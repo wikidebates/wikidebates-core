@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard as Capture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
@@ -9,6 +10,7 @@ use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\SelectQueryBuilder;
 
 require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
+require_once __DIR__ . '/ArgumentGraphDependencySeal.php';
 
 /**
  * Versioned, separate observation-only MariaDB schema. Never installs the
@@ -39,6 +41,8 @@ final class ArgumentGraphDependencyObservationInstallation {
 	];
 	private readonly GraphInstallation $base;
 	private readonly string $owner;
+	private readonly string $sealOwner;
+	private readonly ArgumentGraphDependencySeal $seal;
 
 	public function __construct( private readonly IDatabase $db, string $token,
 		private readonly string $expectedDatabase, private readonly string $contract ) {
@@ -50,11 +54,17 @@ final class ArgumentGraphDependencyObservationInstallation {
 		}
 		$this->base = new GraphInstallation( $db, $token );
 		$this->owner = 'wikidebates-' . self::FORMAT . ':' . $token;
+		$this->sealOwner = Capture::owner( $token );
+		$this->seal = new ArgumentGraphDependencySeal( $db, $token, $contract );
 		foreach ( self::TABLES as $table ) {
 			if ( $db->tableName( $table, 'raw' ) !== $table ) {
 				throw new RuntimeException( 'Unsupported dependency observation table mapping' );
 			}
 		}
+	}
+
+	public function plannerSeal(): ArgumentGraphDependencySeal {
+		return $this->seal;
 	}
 
 	private function commit(): void {
@@ -130,9 +140,20 @@ final class ArgumentGraphDependencyObservationInstallation {
 		if ( $keys !== self::KEYS[$key] ) {
 			return false;
 		}
+		$triggers = Capture::triggerRows( $this->db, [ self::TABLES[$key] ] );
+		if ( $triggers ) {
+			if ( Capture::storageState( $this->db, $this->sealOwner ) !== 'owned' ) {
+				return false;
+			}
+			$definitions = Capture::definitions();
+			foreach ( $triggers as $trigger => $row ) {
+				if ( !isset( $definitions[$trigger] ) ||
+					!Capture::matches( $row, $definitions[$trigger], $this->db->getDBname() ) ) {
+					return false;
+				}
+			}
+		}
 		foreach ( [
-			"SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
-				AND EVENT_OBJECT_TABLE=$name LIMIT 1",
 			"SELECT 1 FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE()
 				AND TABLE_NAME=$name AND CONSTRAINT_TYPE<>'PRIMARY KEY' LIMIT 1",
 			"SELECT 1 FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=DATABASE()
@@ -252,16 +273,19 @@ final class ArgumentGraphDependencyObservationInstallation {
 	 * three optional tables. Neither invokes graph installation/rollback.
 	 * start/step/discard never change the journal, checkpoint or graph.
 	 */
-	public function runLocked( string $action, int $limit = 50, bool $periodicStep = false ): array {
-		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback' ], true ) ||
-			$limit < 1 || $limit > 100 || $this->db->trxLevel() || ( $periodicStep && $action !== 'step' ) ) {
+	public function runLocked( string $action, int $limit = 50, bool $periodicStep = false,
+		bool $automaticSeal = false ): array {
+		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
+			'seal-install', 'seal-audit', 'seal-rollback' ], true ) ||
+			$limit < 1 || $limit > 100 || $this->db->trxLevel() || ( $periodicStep && $action !== 'step' ) ||
+			( $automaticSeal && $action !== 'seal-audit' ) ) {
 			throw new InvalidArgumentException( 'Invalid dependency observation action or transaction' );
 		}
 		$this->guard();
 		$started = hrtime( true );
 		$status = $action === 'status' ? $this->inventory() : $this->safeInventory();
 		$this->commit();
-		if ( in_array( $action, [ 'install', 'rollback' ], true ) ) {
+		if ( in_array( $action, [ 'install', 'rollback', 'seal-install', 'seal-rollback' ], true ) ) {
 			$this->base->configure();
 		}
 		if ( $action === 'install' ) {
@@ -296,6 +320,9 @@ final class ArgumentGraphDependencyObservationInstallation {
 				$this->commit();
 			}
 		} elseif ( $action === 'rollback' ) {
+			if ( Capture::storageState( $this->db ) !== 'absent' ) {
+				throw new RuntimeException( 'Remove dependency seal before observation rollback' );
+			}
 			foreach ( array_reverse( self::TABLES, true ) as $key => $table ) {
 				if ( in_array( $key, $status['present'], true ) ) {
 					$this->ddl( "DROP TABLE $table" );
@@ -309,6 +336,15 @@ final class ArgumentGraphDependencyObservationInstallation {
 		$detail = null;
 		$comparisonEpoch = null;
 		switch ( $action ) {
+			case 'seal-install':
+				$detail = $this->seal->install( $this->ddl( ... ), $this->commit( ... ) );
+				break;
+			case 'seal-audit':
+				$detail = $this->seal->auditAndSeal( $automaticSeal );
+				break;
+			case 'seal-rollback':
+				$detail = $this->seal->rollback( $this->ddl( ... ), $this->commit( ... ) );
+				break;
 			case 'start':
 				$detail = ArgumentGraphDependencyIndex::startBackfillFixture( $this->db );
 				break;
@@ -360,6 +396,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 			$detail = [ 'status' => 'unavailable', 'reason' => 'comparison-superseded', 'authoritative' => false ];
 		}
 		if ( $status['ready'] ) {
+			$status['seal'] = $this->seal->status();
 			$status['generation_matches_observed'] = ArgumentGraphDependencyIndex::generationMatches( $this->db );
 			$status['retained_generation'] = $this->db->newSelectQueryBuilder()->select( 'wdg_id' )
 				->from( ArgumentGraphDependencyIndex::GENERATION )->where( [ 'wdg_id' => 1 ] )

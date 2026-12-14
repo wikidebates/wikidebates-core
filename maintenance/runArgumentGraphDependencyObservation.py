@@ -73,7 +73,8 @@ def main():
 	parser.add_argument("--php", default="php")
 	parser.add_argument("--mode", choices=("dependency-observation", "maintain-reviewed"), required=True)
 	parser.add_argument("--confirm", required=True)
-	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "compare", "recheck", "rollback"))
+	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "compare", "recheck", "rollback",
+		"seal-install", "seal-audit", "seal-rollback"))
 	parser.add_argument("--dependency-observation-limit", type=int)
 	parser.add_argument("--maintain-dependency-observation", action="store_true")
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
@@ -268,6 +269,18 @@ def launch(args, native, mw, php, state, fds):
 				if args.dependency_observation_action == "recheck":
 					wiki["recheck_accepted"] = recheck_accepted(observation)
 					blocked |= not wiki["recheck_accepted"]
+				if args.dependency_observation_action.startswith("seal-"):
+					seal = observation.get("seal")
+					expected = {"seal-install": "installed", "seal-audit": "sealed", "seal-rollback": "removed"}[
+						args.dependency_observation_action]
+					ok = (isinstance(detail, dict) and detail.get("status") == expected and
+						isinstance(seal, dict) and seal.get("conflict") is False and
+						(seal.get("storage") == "absent" if expected == "removed" else
+							seal.get("ready") is True and seal.get("matched_triggers") == 15) and
+						(expected != "sealed" or (seal.get("planner_current") is True and
+							type(detail.get("rows")) is int and 0 <= detail["rows"] <= ROW_LIMIT)))
+					wiki["dependency_seal_accepted"] = ok
+					blocked |= not ok
 				blocked |= bool(observation.get("conflicts"))
 		summary["status"] = "blocked" if blocked else "complete"
 		return int(blocked)

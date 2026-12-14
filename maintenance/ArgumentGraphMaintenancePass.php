@@ -54,7 +54,7 @@ final class ArgumentGraphMaintenancePass {
 		$guard();
 		$commit();
 		$observationReport = null;
-		$synchronize = $observePlan = null;
+		$synchronize = $observePlan = $seal = null;
 		$scopeRefusal = null;
 		if ( $observation !== null ) {
 			$initial = $observation->runLocked( 'status' );
@@ -68,8 +68,16 @@ final class ArgumentGraphMaintenancePass {
 				'planner_scan_us' => 0, 'planner_index_us' => 0,
 				'planner_scanned_states' => 0, 'planner_scanned_edges' => 0, 'planner_matched_rows' => 0,
 				'planner_suppressed_chunks' => 0, 'index_write_attempts' => 0, 'index_write_us' => 0,
+				'planner_indexed' => 0, 'planner_fallback' => 0, 'planner_guard_refusals' => 0,
+				'planner_verified_index_us' => 0, 'planner_verified_matched_rows' => 0,
+				'indexed_repair_ms' => 0, 'fallback_repair_ms' => 0,
+				'seal' => $initial['seal'] ?? null, 'seal_audit_status' => null,
+				'seal_audit_reason' => null, 'seal_audit_elapsed_ms' => null,
 			];
 			if ( $initial['ready'] ) {
+				if ( ( $initial['seal']['ready'] ?? false ) === true ) {
+					$seal = $observation->plannerSeal();
+				}
 				$observePlan = static function ( IDatabase $connection, int $epoch, array $changes,
 					array $reference, int $scanUs ) use ( &$observationReport, &$scopeRefusal ): void {
 					$result = ArgumentGraphDependencyIndex::comparePlanForObservation(
@@ -95,7 +103,7 @@ final class ArgumentGraphMaintenancePass {
 				// optional shadow update inside the owning transaction.
 				// Never adopt a stale generation or an absent build.
 				$synchronize = static function ( IDatabase $connection, int $before, int $after,
-					array $sources ) use ( &$observationReport, &$scopeRefusal ): void {
+					array $sources ) use ( &$observationReport, &$scopeRefusal, $seal ): void {
 					if ( $scopeRefusal !== null ) {
 						$result = $scopeRefusal;
 						$observationReport['planner_suppressed_chunks']++;
@@ -105,6 +113,7 @@ final class ArgumentGraphMaintenancePass {
 						$observationReport['index_write_attempts']++;
 						$observationReport['index_write_us'] += (int)round( ( hrtime( true ) - $started ) / 1000 );
 					}
+					$seal?->finish( $connection, $before, $after, $result === 'synchronized' );
 					$key = $result === 'synchronized' ? 'indexed_chunks' : 'unindexed_chunks';
 					$observationReport[$key]++;
 					if ( !in_array( $result, [ 'synchronized', 'stale-or-absent' ], true ) ) {
@@ -190,8 +199,45 @@ final class ArgumentGraphMaintenancePass {
 			$guard();
 			$commit();
 			$repairStart = hrtime( true );
+			$seal?->resetPlan();
 			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true,
-				$synchronize, $observePlan );
+				$synchronize, $observePlan, $seal === null ? null : $seal->plan( ... ),
+				$seal === null ? null : $seal->lockPlanned( ... ) );
+			if ( $seal !== null ) {
+				$firstMs = round( ( hrtime( true ) - $repairStart ) / 1e6, 3 );
+				if ( ( $repair['planner_mode'] ?? null ) === 'indexed' ) {
+					$observationReport['planner_indexed']++;
+					$observationReport['planner_verified_index_us'] += $repair['planner_elapsed_us'];
+					$observationReport['planner_verified_matched_rows'] += $repair['planner_matched_rows'];
+					$observationReport['indexed_repair_ms'] += $firstMs;
+				} elseif ( ( $repair['planner_mode'] ?? null ) === 'scan-fallback' ) {
+					$observationReport['planner_fallback']++;
+					$observationReport['fallback_repair_ms'] += $firstMs;
+				}
+				// The witness changed after planning. No refused chunk was
+				// written. Replan in this SAME pass, preserving the original
+				// dirty entries and the remaining verified chunk budget.
+				if ( $repair['status'] === 'index-proof-superseded' ) {
+					$observationReport['planner_guard_refusals']++;
+					$remaining = 4000 - ( $repair['committed_chunks'] ?? 0 );
+					if ( $remaining > 0 ) {
+						$first = $repair;
+						$seal->resetPlan();
+						$guard();
+						$commit();
+						$fallbackStart = hrtime( true );
+						$repair = GraphRepairBatch::runCampaign( 100, 10, false, $remaining, null, true, true, true,
+							$synchronize, $observePlan );
+						$observationReport['planner_fallback']++;
+						$observationReport['fallback_repair_ms'] += round( ( hrtime( true ) - $fallbackStart ) / 1e6, 3 );
+						foreach ( [ 'processed_sources', 'committed_chunks', 'verified', 'verified_exclusions',
+							'deferred_terminal_occurrences' ] as $key ) {
+							$repair[$key] = ( $repair[$key] ?? 0 ) + ( $first[$key] ?? 0 );
+						}
+						$repair['planner_mode'] = 'scan-fallback-after-guard';
+					}
+				}
+			}
 			if ( $observationReport !== null && $synchronize === null ) {
 				$observationReport['unindexed_chunks'] += $repair['committed_chunks'] ?? 0;
 			}
@@ -214,7 +260,7 @@ final class ArgumentGraphMaintenancePass {
 				continue;
 			}
 			$reason = $repair['status'];
-			if ( in_array( $reason, [ 'superseded-token', 'superseded-epoch' ], true ) ||
+			if ( in_array( $reason, [ 'superseded-token', 'superseded-epoch', 'index-proof-superseded' ], true ) ||
 				( $reason === 'unavailable-source' && in_array( $repair['reason'] ?? '',
 					[ 'changed-observation', 'source-changed-or-redirect' ], true ) ) ) {
 				$status = 'pending';
@@ -256,9 +302,30 @@ final class ArgumentGraphMaintenancePass {
 				$guard();
 				$commit();
 			}
+			// A completed retained audit or a same-epoch mutation may
+			// leave a current marker but no intact seal. Adopt only after
+			// one fresh independent snapshot audit, without rebuilding.
+			// A parked failure for unchanged bytes is never retried.
+			$pending = GraphChangeJournal::pending( $db, 1 );
+			$commit();
+			$sealState = $observed['seal'] ?? [];
+			if ( $status !== 'blocked' && !$pending && $observed['ready'] &&
+				$observed['generation_matches_observed'] && ( $sealState['ready'] ?? false ) &&
+				( $sealState['binding_available'] ?? false ) && !$sealState['planner_current'] &&
+				!$sealState['audit_parked'] ) {
+				$guard();
+				$commit();
+				$observed = $observation->runLocked( 'seal-audit', 50, false, true );
+				$observationReport['seal_audit_status'] = $observed['detail']['status'];
+				$observationReport['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
+				$observationReport['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
+				$guard();
+				$commit();
+			}
 			$observationReport['schema_ready'] = $observed['ready'];
 			$observationReport['generation_matches_observed'] = $observed['generation_matches_observed'] ?? false;
 			$observationReport['build'] = $observed['build'] ?? null;
+			$observationReport['seal'] = $observed['seal'] ?? null;
 			$progress( 'maintenance-dependency-observation', $observationReport );
 		}
 		$pending = GraphChangeJournal::pending( $db, 1 );

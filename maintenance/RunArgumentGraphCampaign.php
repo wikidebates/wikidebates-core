@@ -46,7 +46,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'confirm', 'install-experiment for run; migrate-experiment for migrate; reconcile-experiment for reconcile; maintain-experiment for maintain; rollback-experiment for rollback', false, true );
 		$this->addOption( 'experimental-checkpoint-seconds', 'Maintain only: publish an experimental checkpoint for 1-3600 seconds, or 0 to revoke only; never authorizes web readers', false, true );
 		$this->addOption( 'reviewed-maintenance-file', 'Maintain-reviewed or dependency-observation: private reviewed descriptor JSON', false, true );
-		$this->addOption( 'dependency-observation-action', 'Dependency-observation only: status, install, start, step, discard, audit, compare, recheck, rollback', false, true );
+		$this->addOption( 'dependency-observation-action', 'Dependency-observation only: status, install, start, step, discard, audit, compare, recheck, rollback, seal-install, seal-audit, seal-rollback', false, true );
 		$this->addOption( 'dependency-observation-limit', 'Dependency-observation step only: 1-100 sources (default 50)', false, true );
 		$this->addOption( 'maintain-dependency-observation', 'Explicit reviewed maintenance only: synchronize an installed observation index and advance one bounded build step; no reader activation' );
 		$this->addOption( 'previous-reviewed-maintenance-file', 'Positive reviewed maintenance only: independently approved predecessor for a deployment handoff', false, true );
@@ -153,7 +153,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$observationAction = $this->getOption( 'dependency-observation-action' );
 		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'transition', 'navigation-checkpoint', 'dependency-observation', 'rollback' ], true ) ||
 			( $mode === 'dependency-observation' && (
-				!in_array( $observationAction, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback' ], true ) ||
+				!in_array( $observationAction, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
+					'seal-install', 'seal-audit', 'seal-rollback' ], true ) ||
 				!$this->hasOption( 'expected-database' ) || !$this->hasOption( 'reviewed-maintenance-file' ) ||
 				$this->getOption( 'confirm' ) !== 'dependency-observation-' . $observationAction ||
 				$this->hasOption( 'repair-rounds' ) || $this->hasOption( 'pause-ms' ) ||
