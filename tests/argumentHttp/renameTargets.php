@@ -153,18 +153,8 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 			$old = $new;
 			continue;
 		}
-		$process = proc_open( [ PHP_BINARY, __DIR__ . '/renameTargetsSnapshot.php', $new, $debate, $parent ],
-			[ STDIN, [ 'pipe', 'w' ], STDERR ], $pipes );
-		ensure( is_resource( $process ), 'Read independent real SMW store' );
-		$output = stream_get_contents( $pipes[1] );
-		fclose( $pipes[1] );
-		ensure( proc_close( $process ) === 0, 'Read-only semantic snapshot succeeds' );
-		$stored = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
-		foreach ( [ 'arg_pro' => $new, 'arg_con' => $new, 'justif' => $new, 'obj' => $new,
-			'parent_debate' => $debate, 'parent_argument' => $parent ] as $property => $title ) {
-			ensure( in_array( [ 9, str_replace( ' ', '_', $title ) . '#0##' ], $stored[$property], true ),
-				'Real SMW property has canonical value: ' . $property . ' / ' . $title . ' / ' . json_encode( $stored ) );
-		}
+		$assertProbe( request( [ 'title' => $new, 'useskin' => $skinName ], $mobile, [] ),
+			$debate, $parent, 'canonical native parent relations after source verification' );
 		echo 'Rename verified: ' . $lang . ' / ' . ( getenv( 'WD_ARGUMENT_HTTP_DB' ) ?: 'sqlite' ) .
 			' / ' . $probe . ' / ' . $suffix . ' / ' . $mode . "\n";
 		if ( $mode === 'combined' ) {

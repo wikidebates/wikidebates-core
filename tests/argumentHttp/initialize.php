@@ -48,6 +48,9 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 
+check( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticMediaWiki' ) &&
+	!\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticResultFormats' ),
+	'HTTP lab must match the retired SMW/SRF production configuration' );
 $services = MediaWikiServices::getInstance();
 $lang = $services->getContentLanguage()->getCode();
 $config = AutoParentLink::supportedConfig( $lang );
@@ -56,13 +59,13 @@ $userNames = [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ];
 if ( $wdArgumentDb === 'mariadb' ) {
 	$userNames[] = 'ArgumentHttpConflictEditor';
 }
-if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+if ( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ) {
 	// Keep the editorial punctuation moves within an independent user's
 	// native move rate limit. Do not relax MediaWiki's security limits.
 	$userNames[] = 'ArgumentHttpEditorialEditor';
 }
 if ( ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' || getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1' ) &&
-	getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+	getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ) {
 	// Keep the real browser moves separate from the HTTP rename rate limit.
 	$userNames[] = 'ArgumentHttpBrowserEditor';
 }
@@ -80,10 +83,10 @@ foreach ( $userNames as $name ) {
 	$services->getAuthManager()->changeAuthenticationData( $auth );
 	$users[] = $user;
 }
-if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
+if ( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) === '1' ) {
 	require dirname( __DIR__ ) . '/fullstackSupport.php';
 	$fsUser = $users[0];
-	require dirname( __DIR__ ) . '/argumentCreationSemanticFixtures.php';
+	require dirname( __DIR__ ) . '/argumentCreationNativeFixtures.php';
 	$form = MessageCatalog::siteNames( $lang )['wk-reading-form-name'];
 	$initialization = $config['initializationParam'];
 	fsSave( Title::makeTitleSafe( PF_NS_FORM, $form )->getPrefixedText(),
@@ -108,7 +111,7 @@ if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
 		fsSave( $raceChild, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Linked actual race fixture}}' );
 		fsFlush();
 	}
-	echo "Initialized real SMW and PageForms HTTP fixture: $lang\n";
+	echo "Initialized native renderer and PageForms HTTP fixture: $lang\n";
 	return;
 }
 $save = static function ( Title $title, string $text ) use ( $services, $users ): void {

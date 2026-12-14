@@ -214,7 +214,7 @@ try {
 	}
 	ensure( $ready, 'Disposable server is listening' );
 	if ( getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1' ) {
-		ensure( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1', 'Net summary suite uses the native non-SMW lab' );
+		ensure( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1', 'Net summary suite uses the minimal native lab' );
 		$browser = proc_open( [ 'node', __DIR__ . '/netSummaryBrowser.cjs' ], [ STDIN, STDOUT, STDERR ], $pipes );
 		ensure( is_resource( $browser ) && proc_close( $browser ) === 0,
 			'Actual PageForms summary adapter and persisted revision comments' );
@@ -222,7 +222,7 @@ try {
 	}
 
 	$editor = loginEditor( 'ArgumentHttpEditor' );
-	if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+	if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ) {
 		$browser = proc_open( [ 'node', __DIR__ . '/moveTitleBrowser.cjs' ], [ STDIN, STDOUT, STDERR ], $pipes );
 		ensure( is_resource( $browser ) && proc_close( $browser ) === 0,
 			'Real browser renames through the multiline field on both skins' );
@@ -233,7 +233,7 @@ try {
 	verifyFailedCreation( $lang, $editor );
 
 	// Real action=edit requests on all HTTP lab variants, including MariaDB
-	// with SMW. The new graph guard must refuse the revision, not just hide
+	// with full native rendering. The new graph guard must refuse the revision, not just hide
 	// a UI control. Successful additions exercise the primary drift check.
 	$cycleEditor = loginEditor( 'ArgumentHttpCycleEditor' );
 	$cycleToken = jsonRequest( [ 'action' => 'query', 'meta' => 'tokens' ], $cycleEditor )['query']['tokens']['csrftoken'];
@@ -368,7 +368,7 @@ try {
 	}
 	echo 'OK: real API cycle prevention and missing-target creation (' . $lang . ")\n";
 
-	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
+	if ( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) === '1' ) {
 		$roles = $lang === 'fr' ? [ 'Argument pour', 'Argument contre', 'Justification', 'Objection' ] :
 			[ 'Pro argument', 'Con argument', 'Justification', 'Objection' ];
 		$summary = $lang === 'fr' ? 'résumé' : 'summary';
@@ -440,7 +440,7 @@ try {
 			ensure( !str_contains( $linked['text'], '|'. $childLabel . '=' . $childName ),
 				'Automatic attachment does not duplicate the displayed title: ' . $role );
 		}
-		// Exercise the real rename POST with SMW loaded, too. Give the
+		// Exercise the real rename POST with native rendering, too. Give the
 		// renamed child a second parent so the internal API saves twice in
 		// the same request, as it does on the production special page.
 		$oldName = 'WD semantic HTTP child 0';
@@ -512,7 +512,7 @@ try {
 		$saved = request( $query, false, $editor, $values );
 		$destination = redirectParams( $saved );
 		ensure( $saved['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $newName,
-			'Real SMW multi-parent rename confirmation commits and redirects' );
+			'Native multi-parent rename confirmation commits and redirects' );
 		// Follow the actual 303, without an API read, manual purge or reload.
 		$assertParents( request( $destination, false, $editor ), array_keys( $before ), 'confirmation redirect' );
 		$assertParents( request( $destination, false, [] ), array_keys( $before ), 'anonymous cached view' );
@@ -520,7 +520,7 @@ try {
 			$after = revision( $parent, $editor );
 			ensure( $after['revid'] !== $record['revid'] &&
 				$after['text'] === str_replace( "|page=$oldName\n|$labelField=$oldName", "|page=$newName\n|$labelField=$newName", $record['text'] ),
-				'Real SMW rename updates the exact displayed title and target: ' . $parent );
+				'Native rename updates the exact displayed title and target: ' . $parent );
 		}
 		ensure( revision( $automaticParent, $editor ) === $automaticBefore,
 			'Automatic parent is not rewritten by the optional title confirmation' );
@@ -544,7 +544,7 @@ try {
 			[ $parentDebate ], 'customized label native move' );
 		ensure( revision( $parentDebate, $editor ) === $customBefore,
 			'Custom parent is untouched until daily maintenance' );
-		echo 'Verified existing real SMW direct multi-parent rename, native and confirmed first views (' . $lang . ")\n";
+		echo 'Verified existing native direct multi-parent rename, native and confirmed first views (' . $lang . ")\n";
 		// Existing children keep their revisions. Warm their anonymous parser
 		// output in separate HTTP requests, then exercise the actual attachment
 		// POST and follow the redirect with no reload or intervening purge.
@@ -604,7 +604,7 @@ try {
 		if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
 			require __DIR__ . '/renameActualRace.php';
 		}
-		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation, rename and attachment HTTP assertions (' . $lang . ")\n";
+		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine native creation, rename and attachment HTTP assertions (' . $lang . ")\n";
 		return;
 	}
 	$other = loginEditor( 'ArgumentHttpOtherEditor' );
