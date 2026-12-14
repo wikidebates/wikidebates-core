@@ -18,6 +18,9 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
+use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
@@ -72,6 +75,19 @@ $isolatedId = $isolated->getPageId();
 $cold( $isolatedId );
 same( 'staged', GraphStore::inspectPage( $isolatedId, true, true )['write'], 'Seed independent argument for impact diagnostic' );
 $commit();
+// Separate independent component with nonempty parent navigation.
+$scopeChildTitle = Title::newFromText( 'WD scope independent child' );
+$scopeParentTitle = Title::newFromText( 'WD scope independent parent' );
+$scopeChild = $save( $scopeChildTitle, '{{' . $config['argumentTemplate'] . '}}' );
+$scopeParent = $save( $scopeParentTitle, '{{' . $config['argumentTemplate'] . '|fixture=' .
+	$scopeChildTitle->getPrefixedText() . '⟬Independent parent relation⟬⟭}}' );
+$scopeChildId = $scopeChild->getPageId();
+$scopeParentId = $scopeParent->getPageId();
+foreach ( [ $scopeChildId, $scopeParentId ] as $id ) {
+	$cold( $id );
+	same( 'staged', GraphStore::inspectPage( $id, true, true )['write'], 'Seed independent nonempty navigation' );
+	$commit();
+}
 $cold( $parentId );
 same( 'staged', GraphStore::inspectPage( $parentId, true, true )['write'], 'Seed actual red-link projection' );
 $commit();
@@ -114,6 +130,19 @@ $checkIndexCount = static function () use ( $db ): void {
 };
 $checkIndexCount();
 $commit();
+$cleanScopeWalk = GraphTraversal::walk( $db, $scopeChildId, 'up', 10000, $contract, time() );
+same( 'candidate', $cleanScopeWalk['status'], 'Independent clean baseline traversal' );
+$commit();
+$scopePrimary = $db->getType() === 'mysql' ? $services->getDBLoadBalancer()->getConnection(
+	ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT ) : null;
+$cleanNavigation = $scopePrimary ? GraphParentNavigation::observeCurrentOnPrimary(
+	$scopePrimary, $scopeChildId, $scopeChildTitle->getDBkey(), $scopeChild->getId(), $language, $contract ) : null;
+if ( $scopePrimary ) {
+	same( 'candidate', $cleanNavigation['status'], 'Independent clean baseline current navigation' );
+	same( [ $scopeParentTitle->getPrefixedText() ], $cleanNavigation['navigation']->justificationParents,
+		'Baseline has a real independent parent' );
+	check( isset( $cleanNavigation['cache_stamp'] ), 'Normal reader produces its ordinary diagnostic cache stamp' );
+}
 
 $identity = static fn ( Title $title, int $id ): array =>
 	[ 'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(), 'page' => $id ];
@@ -162,6 +191,77 @@ check( !$readScoped( $parentId ), 'Diagnostic closes affected actual parent' );
 check( !$fence(), 'Diagnostic does not open the production read fence' );
 $commit();
 echo 'WD_NAVIGATION_IMPACT_REAL=PASS ' . $language . ' ' . $db->getType() . "\n";
+$scopedWalk = static function ( int $id, array $witness ) use ( $db, $contract, $commit ): array {
+	$result = GraphTraversal::walkExperimentalScoped( $db, $id, 10000, $contract, time(), $witness );
+	$commit();
+	return $result;
+};
+$witness = $impact['witness'];
+$current = $scopedWalk( $scopeChildId, $witness );
+same( 'candidate', $current['status'], 'Real recursive read succeeds for independent component while globally closed' );
+same( $cleanScopeWalk['direct'], $current['direct'], 'Independent typed parents match clean baseline exactly' );
+same( $cleanScopeWalk['selected_paths'], $current['selected_paths'], 'Independent paths match clean baseline' );
+same( $cleanScopeWalk['nodes'], $current['nodes'], 'Independent ancestor closure unchanged' );
+same( false, $current['authoritative'], 'Scoped traversal is not authoritative' );
+check( !isset( $current['fence_matched'] ) && $current['scoped_diagnostic'], 'No ordinary fence marker' );
+same( 'unavailable', $scopedWalk( $parentId, $witness )['status'], 'Affected source remains closed' );
+same( 'unavailable', $scopedWalk( $childId, $witness )['status'], 'Newly related target remains closed' );
+$conflict = $witness;
+$conflict['impact'][] = $scopeParentId;
+same( 'scope-closure-conflict', $scopedWalk( $scopeChildId, $conflict )['reason'],
+	'An impacted ancestor vetoes the entire path' );
+if ( $scopePrimary ) {
+	$scopedCurrent = static fn ( array $proof, ?int $revision = null ): array =>
+		GraphParentNavigation::observeExperimentalScopedOnPrimary(
+			$scopePrimary, $scopeChildId, $scopeChildTitle->getDBkey(), $revision ?? $scopeChild->getId(),
+			$language, $contract, $proof );
+	$navigation = $scopedCurrent( $witness );
+	same( 'candidate', $navigation['status'], 'Real fresh primary checks every current public ancestor' );
+	same( (array)$cleanNavigation['navigation'], (array)$navigation['navigation'], 'Real six navigation lists unchanged' );
+	same( 2, $navigation['current_public_nodes_observed'], 'Both current public identities verified' );
+	check( $navigation['scoped_diagnostic'] && !$navigation['authoritative'], 'Explicit nonauthoritative result' );
+	foreach ( [ 'cache_stamp', 'cache_witness', 'fence_matched' ] as $key ) {
+		check( !array_key_exists( $key, $navigation ), 'Scoped diagnostic never emits ' . $key );
+	}
+	same( 'unavailable', $scopedCurrent( $witness, $scopeChild->getId() + 1 )['status'], 'Wrong requested revision rejected' );
+	same( 'unavailable', GraphParentNavigation::observeCurrentOnPrimary(
+		$scopePrimary, $scopeChildId, $scopeChildTitle->getDBkey(), $scopeChild->getId(), $language, $contract )['status'],
+		'Ordinary production read still closed' );
+	$scopePrimary->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+	same( 'fresh-primary-required', $scopedCurrent( $witness )['reason'], 'Old caller transaction refused' );
+	$scopePrimary->cancelAtomic( __METHOD__ );
+}
+// Stale generation closes the same SELECT, not just a prior preflight.
+$db->update( ArgumentGraphDependencyIndex::GENERATION, [ 'wdg_epoch' => $before + 1 ],
+	[ 'wdg_id' => 1 ], __METHOD__ );
+$commit();
+same( 'unavailable', $scopedWalk( $scopeChildId, $witness )['status'], 'Stale dependency generation vetoes traversal' );
+if ( $scopePrimary ) {
+	same( 'unavailable', $scopedCurrent( $witness )['status'], 'Stale generation vetoes real reader' );
+}
+$db->update( ArgumentGraphDependencyIndex::GENERATION, [ 'wdg_epoch' => $before ],
+	[ 'wdg_id' => 1 ], __METHOD__ );
+$commit();
+same( 'candidate', $scopedWalk( $scopeChildId, $witness )['status'], 'Restored fixture generation matches again' );
+
+// A real journal token replacement invalidates the previously prepared
+// scope, even when the dirty identity and graph epoch stay the same.
+$record( [ $witness['entries'][0] ] );
+same( 'unavailable', $scopedWalk( $scopeChildId, $witness )['status'], 'Superseded token vetoes real recursive read' );
+if ( $scopePrimary ) {
+	same( 'unavailable', $scopedCurrent( $witness )['status'], 'Superseded token vetoes real current reader' );
+}
+$impact = ArgumentGraphNavigationImpact::observe( $db, $contract );
+$commit();
+same( 'candidate', $impact['status'], 'Fresh scope from real changed source projections' );
+same( 'candidate', $scopedWalk( $scopeChildId, $impact['witness'] )['status'], 'Fresh exact witness can be observed' );
+if ( $scopePrimary ) {
+	same( 'candidate', $scopedCurrent( $impact['witness'] )['status'], 'Fresh real primary observation' );
+}
+echo 'WD_SCOPED_NAVIGATION_WALK=PASS ' . $language . ' ' . $db->getType() . "\n";
+if ( $scopePrimary ) {
+	echo 'WD_SCOPED_NAVIGATION_CURRENT=PASS ' . $language . " mysql\n";
+}
 $prepare = static function ( int $limit = 25 ) use ( $commit ): array {
 	$plan = GraphRepairBatch::prepare( 25, $limit, true );
 	$commit();

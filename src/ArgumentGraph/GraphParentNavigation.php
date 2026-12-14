@@ -53,6 +53,25 @@ final class GraphParentNavigation {
 	 */
 	public static function observeCurrentOnPrimary( DBConnRef $db, int $id, string $dbKey, int $revision,
 		string $language, string $contract, int $maxRows = 10000 ): array {
+		return self::observeOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, null );
+	}
+
+	/**
+	 * CLI-only experiment. Reuse all real current-public-node and path
+	 * checks, but use an exact lab scope at every SQL boundary instead
+	 * of the clean-journal predicate. Never issue a cache stamp, normal
+	 * fence marker or authority from this separate entry point.
+	 */
+	public static function observeExperimentalScopedOnPrimary( DBConnRef $db, int $id, string $dbKey,
+		int $revision, string $language, string $contract, array $witness, int $maxRows = 10000 ): array {
+		if ( PHP_SAPI !== 'cli' ) {
+			return self::unavailable( 'experimental-cli-only' );
+		}
+		return self::observeOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, $witness );
+	}
+
+	private static function observeOnPrimary( DBConnRef $db, int $id, string $dbKey, int $revision,
+		string $language, string $contract, int $maxRows, ?array $experimentalScope ): array {
 		if ( $id < 1 || $id > 4294967295 || $revision < 1 || $dbKey === '' ||
 			!in_array( $language, [ 'fr', 'en' ], true ) || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			$maxRows < 1 || $maxRows > 100000 ) {
@@ -65,7 +84,12 @@ final class GraphParentNavigation {
 			}
 			$now = time();
 			$epoch = GraphChangeJournal::epoch( $db );
-			$walk = GraphTraversal::walk( $db, $id, 'up', $maxRows, $contract, $now, false, $epoch );
+			$condition = static fn ( int $at ): string => $experimentalScope === null ?
+				GraphChangeJournal::fencePredicate( $db, $contract, $at, $epoch ) :
+				GraphExperimentalScopedFence::indexedPredicate( $db, $id, $contract, $experimentalScope, $at );
+			$walk = $experimentalScope === null ?
+				GraphTraversal::walk( $db, $id, 'up', $maxRows, $contract, $now, false, $epoch ) :
+				GraphTraversal::walkExperimentalScoped( $db, $id, $maxRows, $contract, $now, $experimentalScope );
 			$result = self::fromWalk( $walk, $id, $language );
 			if ( $result['status'] !== 'candidate' ) {
 				return $result;
@@ -98,7 +122,7 @@ final class GraphParentNavigation {
 						'p.page_latest=g.wagp_revision', 'p.page_title=g.wagp_title',
 						'p.page_touched=g.wagp_touched', 'p.page_latest>0',
 						'g.wagp_valid_until>' . $db->addQuotes( time() ),
-						GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch ),
+						$condition( time() ),
 					] )->caller( __METHOD__ )->fetchResultSet();
 				foreach ( $rows as $row ) {
 					$page = (int)$row->wagp_page;
@@ -129,7 +153,7 @@ final class GraphParentNavigation {
 			if ( $db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) || $minimum <= $now ) {
 				return self::unavailable( 'expired-or-snapshot-changed' );
 			}
-			$predicate = GraphChangeJournal::fencePredicate( $db, $contract, $now, $epoch );
+			$predicate = $condition( $now );
 			$deadline = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
 				->from( GraphChangeJournal::TABLE )->where( [
 					'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $predicate,
@@ -137,6 +161,13 @@ final class GraphParentNavigation {
 			$until = min( $minimum, (int)$deadline );
 			if ( $deadline === false || $until <= time() ) {
 				return self::unavailable( 'superseded-observation' );
+			}
+			if ( $experimentalScope !== null ) {
+				return $result + [ 'repair_epoch' => $epoch,
+					'current_public_nodes_observed' => count( $walk['nodes'] ),
+					'scoped_diagnostic' => true,
+					'observation_valid_until' => $until,
+				];
 			}
 			return $result + [ 'repair_epoch' => $epoch,
 				'current_public_nodes_observed' => count( $walk['nodes'] ),

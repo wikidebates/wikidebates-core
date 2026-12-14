@@ -513,3 +513,35 @@ An injected exception after synchronization is also tested in both live
 build phases: the inserted graph and index rows, graph epoch, build epoch,
 cursor, upper bound and counters must roll back together. The diagnostic
 completed-generation check refuses a contradictory active build row.
+
+### Real scoped inverse-navigation observation (CLI experiment)
+
+The scoped predicate now lives in a namespaced experimental helper; the
+original maintenance test name aliases it. The stronger predicate checks
+the exact dirty set, original checkpoint and deadline, matching complete
+shadow-index generation, and absence of an active build in one SELECT.
+The separate CLI-only traversal uses the actual recursive CTE and PHP
+path policy. The separate current-navigation entry point reuses the
+fresh primary autocommit guard, every current public node and anonymous
+permission check, expiry checks, and final revalidation, with the
+experimental condition at every graph-read boundary. An affected
+ancestor in an alleged independent closure refuses the whole result.
+It deliberately emits no ordinary fence marker, cache stamp, or cache
+witness; it cannot grant production rendering authority. Existing
+ordinary reader callers keep the unchanged global-fence path.
+
+Real FR/EN fixtures exercise a nonempty independent parent component
+while another missing target becomes a real argument. They compare
+actual typed parents and paths with the clean baseline, verify that
+affected subjects and contradictory closures fail, test stale index
+generation, replacement dirty tokens, incorrect requested revision and
+an existing MariaDB transaction. SQLite exercises the shared CTE and
+MariaDB exercises the complete fresh-primary current-navigation path.
+
+The witness is still supplied by the private diagnostic full planner;
+it has not been published by a reviewed production writer. Matching
+index generations alone do not authenticate the supplied scope, prove
+complete source capture, or authorize reuse. A true production protocol
+still needs independently bound coverage and generation, trusted
+publication, lifecycle and resource limits, plus the cache/HTTP contract.
+No production config, schema, cache or render caller has been enabled.
