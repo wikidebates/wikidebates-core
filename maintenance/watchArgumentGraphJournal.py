@@ -308,7 +308,7 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 			# A tail or watchdog found real SQL work. Even with the same
 			# marker, require another SQL observation after the runner;
 			# a successful shell exit alone is not proof of recovery.
-			unconfirmed_sql = True
+			unconfirmed_sql = same_marker or unconfirmed_sql
 			settling = None
 			if deadline - clock() < 3:
 				return "hint-deferred", probes, wakes
@@ -550,7 +550,7 @@ def main():
 		"type": "wd-graph-wakeup-observation", "wake_enabled": args.wake,
 		"observation": "queue-hints" if args.hint_fr is not None else "sql-polling",
 		"status": status, "batches": batches, "wakes": wakes, "service": args.service,
-		"idle_sql_check": args.idle_sql_check,
+		**({"idle_sql_check": True} if args.idle_sql_check else {}),
 		"elapsed_ms": round((time.monotonic() - start) * 1000, 3),
 		"child_cpu_ms": round((after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime) * 1000, 3),
 		"child_max_rss_kib": after.ru_maxrss,

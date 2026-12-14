@@ -320,7 +320,7 @@ a new hint, including after the settling tail. The observer now has a strictly
 opt-in `--idle-sql-check` trial: after 20 seconds of unchanged marker state,
 it can issue a real bounded read-only SQL probe pair, at most twice in a
 60-second service window. New markers take priority; idle checks do not use
-the last four probe slots or initiate a fourth idle-driven wake. A confirmed
+the last four probe slots or start a new watchdog check after three wakes. A confirmed
 dirty result uses the existing guarded runner, and requires another SQL
 observation even if no filesystem marker changed. Global quarantine, busy
 locks, deployment holds, unsafe paths and the existing total budget remain
