@@ -324,9 +324,24 @@ final class ArgumentGraphDependencyObservationInstallation {
 			case 'audit':
 				// Full reference observation, never used in an ordinary
 				// maintenance round. Results refer to the read snapshot.
-				$detail = ArgumentGraphDependencyIndex::generationMatches( $this->db ) ?
-					ArgumentGraphDependencyIndex::audit( $this->db ) :
-					[ 'status' => 'unavailable', 'reason' => 'index-generation-unavailable' ];
+				$detail = $this->db->doAtomicSection( __METHOD__, function (): array {
+					if ( !ArgumentGraphDependencyIndex::generationMatches( $this->db ) ) {
+						return [ 'status' => 'unavailable', 'reason' => 'index-generation-unavailable' ];
+					}
+					$detail = ArgumentGraphDependencyIndex::audit( $this->db );
+					if ( $detail['status'] !== 'matching' ) {
+						return $detail;
+					}
+					$controls = iterator_to_array( $this->db->newSelectQueryBuilder()
+						->select( [ 'wdg_id', 'wdg_rows' ] )->from( ArgumentGraphDependencyIndex::GENERATION )
+						->limit( 2 )->caller( __METHOD__ )->fetchResultSet(), false );
+					if ( count( $controls ) !== 1 || (int)$controls[0]->wdg_id !== 1 ||
+						(int)$controls[0]->wdg_rows !== $detail['actual'] ) {
+						$detail['status'] = 'unavailable';
+						$detail['reason'] = 'index-generation-count-mismatch';
+					}
+					return $detail;
+				}, IDatabase::ATOMIC_CANCELABLE );
 				break;
 			case 'compare':
 				// The guard verified the MariaDB REPEATABLE-READ contract.
