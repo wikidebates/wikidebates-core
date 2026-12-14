@@ -80,7 +80,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 			$name = $this->db->addQuotes( $table );
 			$row = $this->db->query( "SELECT TABLE_TYPE AS kind, ENGINE AS engine, TABLE_COMMENT AS owner
 				FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=$name",
-				__METHOD__ )->fetchRow();
+				__METHOD__ )->fetchObject();
 			if ( !$row ) {
 				continue;
 			}
