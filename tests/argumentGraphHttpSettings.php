@@ -67,6 +67,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'ShowExceptionDetails' => $cfg['fixture_show_exception_details'] ?? true,
 		'DebugLogGroups' => [
 			'WikidebatesReading' => $state . '/reading-debug.log',
+			...(is_file($state . '/native-rejection-subject') ?
+				['ParserCache' => $state . '/native-rejection-parser.log'] : []),
 			'exception' => $state . '/exception-debug.log',
 			'WikidebatesGraphMove' => $state . '/move-readiness.log',
 		],
@@ -143,6 +145,71 @@ function wdGraphHttpSettings( $settings ): void {
 			// A test-only probe records the result of the same admission used by
 			// maintenance, before the independent ordinary HTTP cache path runs.
 			'BeforeInitialize' => [ static function ( $title, $unused, $out, $user, $request ) use ( $state, $cfg ) {
+				// Exercise a real rejected native ParserCache value, followed by
+				// an independent ordinary Minerva request. Only the isolated
+				// standard-profile CI lab can seed this invalid test value.
+				$nativeReject = $request->getHeader('X-WD-Test-Native-Rejection');
+				if ($nativeReject) {
+					$target = $state . '/native-rejection-subject';
+					if (PHP_SAPI !== 'cli-server' || getenv('CI') !== 'true' ||
+						getenv('GITHUB_ACTIONS') !== 'true' ||
+						getenv('WD_TEST_DISPOSABLE_MARIADB') !== '1' ||
+						getenv('WD_TEST_STANDARD_MOBILE_PROFILE') !== '1' ||
+						getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' ||
+						!wdGraphHttpDatabaseAllowed($cfg, $state) ||
+						!preg_match('/\Awd_isolated_[a-f0-9]{16}\z/D', $cfg['database']) ||
+						!$title->isSpecial('Blankpage') || !is_file($target) ||
+						!is_file($state . '/standard-mobile-profile') ||
+						!in_array($nativeReject, ['seed-revision', 'seed-missing', 'inspect'], true)) {
+						throw new RuntimeException('Invalid disposable native rejection fixture');
+					}
+					$name = file_get_contents($target);
+					if (!in_array($name, ['WD native recent B child', 'WD native recent Alpha'], true) ||
+						($nativeReject === 'seed-revision' && $name !== 'WD native recent B child') ||
+						($nativeReject === 'seed-missing' && $name !== 'WD native recent Alpha')) {
+						throw new RuntimeException('Unexpected disposable native rejection subject');
+					}
+					$services = \MediaWiki\MediaWikiServices::getInstance();
+					$subject = \MediaWiki\Title\Title::newFromText($name);
+					$page = $services->getWikiPageFactory()->newFromTitle($subject);
+					$options = $page->makeParserOptions('canonical');
+					$options->setRenderReason('page-view');
+					if (\MediaWiki\WikiMap\WikiMap::getCurrentWikiId() !== $cfg['database'] ||
+						!$page->exists() || $subject->getNamespace() !== NS_MAIN || $options->getUseParsoid()) {
+						throw new RuntimeException('Wrong native parser fixture identity');
+					}
+					$key = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache::DATA_KEY;
+					$cache = $services->getParserCache();
+					$before = $cache->get($page, $options);
+					if (!$before || !$before->isCacheable() ||
+						$before->getCacheRevisionId() !== $page->getLatest() ||
+						!is_array($proof = $before->getExtensionData($key))) {
+						throw new RuntimeException('Expected an actual admitted canonical ParserOutput');
+					}
+					$facts = ['mode' => $nativeReject, 'revision' => $page->getLatest(),
+						'admitted' => true, 'proof_revision_matches' => ($proof['revision'] ?? null) === $page->getLatest(),
+						'proof_reason' => $proof['reason'] ?? null];
+					if ($nativeReject !== 'inspect') {
+						$invalid = clone $before;
+						if ($nativeReject === 'seed-revision') {
+							// Invalid proof, NOT a forged current page revision.
+							$proof['revision'] = $page->getLatest() + 1;
+							$invalid->setExtensionData($key, $proof);
+						} else {
+							$invalid->setExtensionData($key, null);
+						}
+						$cache->save($invalid, $page, $options);
+						$services->getDBLoadBalancerFactory()->commitPrimaryChanges(__METHOD__);
+						$facts['rejected'] = $cache->get($page, $options) === false;
+						if (!$facts['rejected']) {
+							throw new RuntimeException('Invalid native fixture must be rejected');
+						}
+					}
+					$services->getDBLoadBalancerFactory()->commitPrimaryChanges(__METHOD__);
+					file_put_contents($state . '/native-rejection-probe.json',
+						json_encode($facts, JSON_THROW_ON_ERROR));
+					return;
+				}
 				// Native cache observation and eviction on a guarded, disposable
 				// Special:Blankpage request; it cannot rewarm the subject.
 				$readingParser = $request->getHeader( 'X-WD-Test-Reading-Parser' );
