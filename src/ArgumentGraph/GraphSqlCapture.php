@@ -279,6 +279,13 @@ final class GraphSqlCapture {
 			$entry = (array)$row;
 			$entry['action_statement'] = self::body( $entry['action_statement'] ?? '' );
 			$entry['action_order'] = (int)$entry['action_order'];
+			// Keep the native editorial capture digest independent of the
+			// exact optional dependency-seal triggers. Unknown or altered
+			// definitions still fail the original native inspection.
+			if ( GraphDependencyMutationGuard::matchesOptionalGraphTrigger( $entry, $database ) &&
+				$db->tableExists( GraphDependencyMutationGuard::TABLE, __METHOD__ ) ) {
+				continue;
+			}
 			$observed[$row->trigger_name] = $entry;
 		}
 		ksort( $observed, SORT_STRING );
