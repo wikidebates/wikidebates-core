@@ -18,6 +18,18 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 LANGUAGES = ("en", "fr")
 FORMAT = "dependency-observation-v1"
+AUDIT_COUNTS = ("expected", "actual", "missing", "extra")
+
+
+def audit_matches(observation):
+	# A matching row count alone is not an exact audit. Preserve the
+	# distinction between an observed generation and reader authority.
+	detail = observation.get("detail")
+	return (observation.get("ready") is True and
+		observation.get("generation_matches_observed") is True and
+		isinstance(detail, dict) and detail.get("status") == "matching" and
+		all(type(detail.get(key)) is int and detail[key] >= 0 for key in AUDIT_COUNTS) and
+		detail["expected"] == detail["actual"] and detail["missing"] == detail["extra"] == 0)
 
 
 def main():
@@ -150,6 +162,9 @@ def launch(args, native, mw, php, state, fds):
 					if event["event"] == "dependency-observation" and isinstance(detail, dict):
 						event["detail"] = {key: detail[key] for key in ("status", "reason", "sources", "rows", "checked")
 							if key in detail and type(detail[key]) in (str, int)}
+						if args.dependency_observation_action == "audit":
+							event["detail"].update({key: detail[key] for key in AUDIT_COUNTS
+								if type(detail.get(key)) is int and detail[key] >= 0})
 					structured.write(json.dumps(event, ensure_ascii=False) + "\n")
 					last = event
 				code = process.wait()
@@ -206,6 +221,11 @@ def launch(args, native, mw, php, state, fds):
 				if isinstance(detail, dict):
 					wiki["observation_status"] = detail.get("status")
 					blocked |= detail.get("status") in ("unavailable", "mismatch")
+				if args.dependency_observation_action == "audit":
+					wiki["audit_matches_observed"] = audit_matches(observation)
+					if isinstance(detail, dict):
+						wiki["audit_counts"] = {key: detail[key] for key in AUDIT_COUNTS if key in detail}
+					blocked |= not wiki["audit_matches_observed"]
 				blocked |= bool(observation.get("conflicts"))
 		summary["status"] = "blocked" if blocked else "complete"
 		return int(blocked)

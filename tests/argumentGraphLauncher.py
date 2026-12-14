@@ -130,6 +130,25 @@ if mode == 'maintain-reviewed' and os.environ.get('FAKE_OBSERVATION_MAINTENANCE'
 if mode == 'dependency-observation':
 	event.update(format='dependency-observation-v1', action=option('--dependency-observation-action'),
 		authoritative=False, readers_enabled=False, ready=True, conflicts=[], generation_matches_observed=True)
+	if action == 'audit':
+		outcome = os.environ.get('FAKE_AUDIT_RESULT', 'matching') if language == 'fr' else 'matching'
+		event['detail'] = dict(status='matching', expected=7, actual=7, missing=0, extra=0, private_witness='must-not-leak')
+		if outcome == 'different':
+			event['detail'].update(status='different', missing=1, extra=1)
+		elif outcome == 'unavailable':
+			event['detail'] = dict(status='unavailable', reason='index-generation-unavailable')
+		elif outcome == 'stale':
+			event['generation_matches_observed'] = False
+		elif outcome == 'missing-count':
+			del event['detail']['expected']
+		elif outcome == 'invalid-count':
+			event['detail']['missing'] = False
+		elif outcome == 'inconsistent':
+			event['detail']['actual'] = 8
+		elif outcome == 'unknown':
+			event['detail']['status'] = 'unknown'
+		elif outcome == 'missing-detail':
+			del event['detail']
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -401,6 +420,31 @@ with tempfile.TemporaryDirectory() as temporary:
 	for summary in observation_summaries:
 		if summary["status"] == "complete":
 			assert all(wiki["observation_ready"] and wiki["observation_current"] for wiki in summary["wikis"].values())
+	audit_args = ("--mode", "dependency-observation", "--dependency-observation-action", "audit",
+		"--confirm", "dependency-observation-audit", *review_args)
+	for outcome in ("matching", "different", "unavailable", "stale", "missing-count",
+		"invalid-count", "inconsistent", "unknown", "missing-detail"):
+		previous_archives = set(directory.glob("report-*.zip"))
+		result = invoke(directory, *audit_args, launcher=observation_launcher,
+			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "audit", "FAKE_AUDIT_RESULT": outcome},
+			ok=outcome == "matching")
+		assert result.returncode == (0 if outcome == "matching" else 1)
+		assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+		new_archives = set(directory.glob("report-*.zip")) - previous_archives
+		assert len(new_archives) == 1
+		with zipfile.ZipFile(next(iter(new_archives))) as report:
+			summary = json.loads(report.read("summary.json"))
+			assert summary["status"] == ("complete" if outcome == "matching" else "blocked")
+			assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+			assert summary["wikis"]["en"]["audit_matches_observed"] is True
+			assert summary["wikis"]["fr"]["audit_matches_observed"] == (outcome == "matching")
+			event = json.loads(report.read("fr-dependency-observation.jsonl").splitlines()[-1])
+			assert "private_witness" not in event.get("detail", {})
+			if outcome in ("matching", "different"):
+				counts = dict(expected=7, actual=7, missing=int(outcome == "different"), extra=int(outcome == "different"))
+				assert summary["wikis"]["fr"]["audit_counts"] == counts
+				assert all(event["detail"][key] == value for key, value in counts.items())
+		observation_archives.update(new_archives)
 	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
 		for value in reviewed) + ("--maintain-dependency-observation",)
 	invoke(directory, *reviewed, "--maintain-dependency-observation", launcher=observation_launcher, ok=False)
@@ -643,7 +687,7 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
 	# Retain the original archive coverage assertion separately from
-	# the four newly verified observation action receipts.
+	# the separately verified observation action and audit receipts.
 	assert len(set(directory.glob("report-*.zip")) - observation_archives) == 18
 	assert observation_archives <= set(directory.glob("report-*.zip"))
 	for archive in directory.glob("report-*.zip"):

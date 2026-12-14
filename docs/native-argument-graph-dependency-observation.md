@@ -60,3 +60,10 @@ and exact runtime/installation/configuration preflights before either
 action. Both modes refuse pending handoff and deployment hold. Private
 receipts use the usual formats and bounded maintenance retention.
 Ordinary cron remains unchanged until a separate reviewed switch.
+
+An explicit audit succeeds only for two ready, current observations with
+`detail.status=matching`, equal nonnegative expected/actual row counts,
+and zero missing/extra rows. A different or unavailable audit, incomplete
+counts or a stale generation blocks the bilingual command. The private
+report retains the four aggregate counters, not dependency content. This
+is still a snapshot observation, not an authorization to serve readers.
