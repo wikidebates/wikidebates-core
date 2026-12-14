@@ -239,6 +239,8 @@ try {
 		'Build survived the repair epoch advance' );
 	check( $firstFill['dependency_observation']['step_sources'] <= 100, 'One bounded build step per pass' );
 	check( !$firstFill['dependency_observation']['generation_matches_observed'], 'Partial build not a completed generation' );
+	same( 1, $firstFill['dependency_observation']['planner_skipped'], 'Partial build is not compared as a complete index' );
+	same( 1, $firstFill['dependency_observation']['index_write_attempts'], 'Partial build is still synchronized' );
 	$fillPasses = 1;
 	do {
 		$filled = $observedPass();
@@ -251,6 +253,28 @@ try {
 	$kept = $observedPass();
 	same( 1, $kept['dependency_observation']['indexed_chunks'], 'Completed generation maintained by next real repair' );
 	check( $kept['dependency_observation']['generation_matches_observed'], 'Completed observation remains current' );
+	same( 1, $kept['dependency_observation']['planner_matching'], 'Actual repair plan compared without repeating the scan' );
+	same( 0, $kept['dependency_observation']['planner_different'], 'Actual plan reasons agree' );
+	check( $kept['dependency_observation']['planner_scanned_states'] > 0 &&
+		$kept['dependency_observation']['planner_matched_rows'] > 0, 'Paired work counters recorded' );
+	same( 1, $kept['dependency_observation']['index_write_attempts'], 'Optional write cost measured' );
+	// Real editorial mutation captured by the installed SQL triggers,
+	// not only an explicit refresh token.
+	$edit = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$edit->setContent( SlotRecord::MAIN, new WikitextContent( 'Plain fixture page, updated.' ) );
+	$edit->saveRevision( CommentStoreComment::newUnsavedComment( 'Graph observation edit fixture' ) );
+	check( $edit->wasSuccessful(), 'Actual editorial edit saved' );
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+	check( in_array( $id, array_column( GraphChangeJournal::pending( $db ), 'page' ), true ),
+		'Real edit captured by installed triggers' );
+	$commit();
+	$edited = $observedPass();
+	same( 'processed', $edited['status'], 'Ordinary worker repairs actual edit' );
+	same( 1, $edited['dependency_observation']['planner_matching'], 'Real dirty edit scope parity' );
+	check( $edited['dependency_observation']['generation_matches_observed'], 'Real edit keeps observation current' );
+	same( 'matching', $observation->runLocked( 'audit' )['detail']['status'], 'Real edited index exact audit' );
 	// Same-epoch corruption of the optional count triggers a bounded
 	// pre-write refusal. The actual verified graph repair must commit
 	// with a new epoch, never keep or adopt the broken observation.
@@ -270,13 +294,39 @@ try {
 		->where( [ 'wdg_id' => 1 ] )->caller( __METHOD__ )->fetchField(), 'Refused index epoch never advanced' );
 	check( !$refused['dependency_observation']['generation_matches_observed'], 'Refused observation is stale' );
 	$commit();
-	$observation->runLocked( 'rollback' );
-	$observation->runLocked( 'install' );
-	$observation->runLocked( 'start' );
-	do {
-		$rebuilt = $observation->runLocked( 'step', 100 );
-		check( in_array( $rebuilt['detail']['status'], [ 'building', 'auditing', 'complete' ], true ), 'Rebuild succeeds' );
-	} while ( $rebuilt['detail']['status'] !== 'complete' );
+	$rebuildObservation = static function () use ( $observation ): void {
+		$observation->runLocked( 'rollback' );
+		$observation->runLocked( 'install' );
+		$observation->runLocked( 'start' );
+		for ( $i = 0; $i < 10; $i++ ) {
+			$rebuilt = $observation->runLocked( 'step', 100 );
+			check( in_array( $rebuilt['detail']['status'], [ 'building', 'auditing', 'complete' ], true ), 'Rebuild succeeds' );
+			if ( $rebuilt['detail']['status'] === 'complete' ) {
+				return;
+			}
+		}
+		throw new RuntimeException( 'Fixture rebuild exceeded budget' );
+	};
+	$rebuildObservation();
+	// Same-epoch missing reason: a matching generation marker alone
+	// cannot establish scope parity. Continue the ordinary repair but
+	// deliberately leave the defective optional index at its old epoch.
+	$stored = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $indexTable )
+		->where( [ 'wdi_source' => $id, 'wdi_reason' => 'stored-source' ] )->caller( __METHOD__ )->fetchRow();
+	check( $stored !== [], 'Fixture has a stored-source reason' );
+	$db->delete( $indexTable, $stored, __METHOD__ );
+	$commit();
+	$requestObservationRefresh();
+	$different = $observedPass();
+	same( 'processed', $different['status'], 'Known scope mismatch never substitutes or blocks verified repair' );
+	same( 1, $different['dependency_observation']['planner_different'], 'Exact reason-set mismatch detected' );
+	same( 1, $different['dependency_observation']['planner_suppressed_chunks'], 'Mismatching generation not advanced' );
+	same( 0, $different['dependency_observation']['index_write_attempts'], 'No optional write after mismatch' );
+	same( 'scope-parity-mismatch', $different['dependency_observation']['last_refusal'], 'Specific parity refusal' );
+	check( !$different['dependency_observation']['generation_matches_observed'], 'Mismatching index becomes stale' );
+	same( [], GraphChangeJournal::pending( $db ), 'Ordinary verified repair acknowledges actual dirty entries' );
+	$commit();
+	$rebuildObservation();
 	$requestObservationRefresh();
 	$ordinary = $observedPass( false );
 	check( !array_key_exists( 'dependency_observation', $ordinary ), 'Default worker never adopts observation tables' );
@@ -285,6 +335,7 @@ try {
 	$stale = $observedPass();
 	same( 'processed', $stale['status'], 'Stale optional generation cannot prevent ordinary repair' );
 	same( 1, $stale['dependency_observation']['unindexed_chunks'], 'Stale generation explicitly not adopted' );
+	same( 1, $stale['dependency_observation']['planner_skipped'], 'Stale generation never compared' );
 	check( !$stale['dependency_observation']['generation_matches_observed'], 'Stale generation stays stale' );
 	$observation->runLocked( 'rollback' );
 	$requestObservationRefresh();

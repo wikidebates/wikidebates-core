@@ -692,6 +692,41 @@ final class ArgumentGraphDependencyIndex {
 	}
 
 	/**
+	 * Shadow comparison for the actual verified repair plan, never a
+	 * replacement for it. The private reviewed maintenance caller owns a
+	 * fresh MariaDB repeatable-read transaction and verified schema.
+	 * Do not scan a second time, audit the full index, or lock dirty rows.
+	 * No raw identity, reason set or source ID enters the report.
+	 */
+	public static function comparePlanForObservation( IDatabase $db, int $epoch, array $changes,
+		array $reference, int $scanUs ): array {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || !$db->trxLevel() || $scanUs < 0 ) {
+			throw new LogicException( 'Expected reviewed private scope observation snapshot' );
+		}
+		if ( $reference['mode'] !== 'targeted' ) {
+			return [ 'status' => 'skipped', 'reason' => 'reference-not-targeted' ];
+		}
+		if ( Journal::epoch( $db ) !== $epoch || !self::generationMatches( $db ) ) {
+			return [ 'status' => 'skipped', 'reason' => 'generation-not-current' ];
+		}
+		$started = hrtime( true );
+		$indexed = self::lookupUnverified( $db, $changes );
+		$elapsed = (int)round( ( hrtime( true ) - $started ) / 1000 );
+		if ( $indexed['status'] !== 'candidate' ) {
+			return [ 'status' => 'unavailable', 'reason' => $indexed['reason'] ];
+		}
+		$matches = $reference['sources'] === $indexed['sources'];
+		return [
+			'status' => $matches ? 'matching' : 'different',
+			'reason' => $matches ? null : 'scope-parity-mismatch',
+			'scan_us' => $scanUs, 'index_us' => $elapsed,
+			'scanned_states' => $reference['scanned']['states'],
+			'scanned_edges' => $reference['scanned']['edges'],
+			'matched_rows' => $indexed['matched_rows'],
+		];
+	}
+
+	/**
 	 * Indexed lookup over a laboratory table. It deliberately does NOT
 	 * certify or audit that table on every call. Comparing results with
 	 * the existing scan is the experiment; no runtime reader may use it.
