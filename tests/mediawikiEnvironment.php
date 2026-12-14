@@ -150,6 +150,16 @@ function wikidebatesTestConfig($settings): void {
 			'PageLanguageUseDB' => true,
 			'MinervaFileCacheSharedMobileProfile' => true
 		] : []),
+		...(defined('WD_TEST_STRUCTURAL_QUEUE_WORKER') ? [
+			'UseFileCache' => true,
+			'FileCacheDirectory' => $temporary . '/vector-files',
+			'WikidebatesReadingFragments' => true,
+			'WikidebatesReadingPrewarm' => true,
+			'WikidebatesReadingCacheDirectory' => $temporary . '/reading-files',
+			'WikidebatesReadingArgumentCategory' => 'WD_fixture_argument',
+			'MinervaFileCacheEnabled' => true,
+			'MinervaFileCacheDebugHeaders' => true
+		] : []),
 		'ShowExceptionDetails' => true,
 		...(defined('WD_TEST_STORED_RENDER_PROFILE') ? StoredRenderProfile::settings(true) : [])
 	]);
