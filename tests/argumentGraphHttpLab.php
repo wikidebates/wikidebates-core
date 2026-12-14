@@ -4681,6 +4681,72 @@ PHP;
 		echo "WD_POST_RENAME_PARENT_VIEWS_HTTP=PASS\n";
 	}
 
+	/** Actual API save followed by the native browser undo, without an active observer. */
+	public function nativeSaveUndoViews( string $title, string $editor, string $password,
+		string $modifiedSource, callable $inspectSaved, callable $repair, array $required ): void {
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $editor, 'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual disposable undo editor authenticated' );
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		$view = function ( string $skin ) use ( $title, &$cookies ): array {
+			return $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'useskin' => $skin,
+			] ), $cookies );
+		};
+		$pending = function ( string $skin ) use ( $view ): void {
+			$result = $view( $skin );
+			same( 503, $result['status'], 'Ordinary native mutation first view waits for verified recovery' );
+			check( str_contains( $result['cache_control'], 'no-store' ), 'Editorial continuation is private' );
+			$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		};
+		$ready = function ( string $skin ) use ( $view, $required ): void {
+			$result = $view( $skin );
+			same( 200, $result['status'], 'Ordinary mutation first complete article is available' );
+			$this->content( $result, $required,
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		};
+
+		$hint = $this->moveHintStamp();
+		$saved = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
+			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+			'summary' => 'Disposable native save before actual undo',
+		] );
+		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+		same( 'Success', $edit['result'] ?? null, 'Actual native API edit commits' );
+		check( (int)$edit['oldrevid'] > 0 && (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Exact new saved revision' );
+		$inspectSaved( false, (int)$edit['newrevid'] );
+		check( $hint !== $this->moveHintStamp(), 'Native edit signals observer after commit' );
+		$pending( 'vector-2022' );
+		$repair();
+		$ready( 'vector-2022' );
+
+		$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $title, 'action' => 'edit', 'undo' => $edit['newrevid'],
+			'undoafter' => $edit['oldrevid'], 'useskin' => 'minerva',
+		] ), $cookies );
+		same( 200, $form['status'], 'Native undo form opens' );
+		[ $action, $fields ] = self::editorialForm( $form['body'], 'editform' );
+		check( isset( $fields['wpTextbox1'], $fields['wpEditToken'] ), 'Actual undo form supplies restored text and token' );
+		$fields['wpSave'] = '1';
+		$hint = $this->moveHintStamp();
+		$undone = $this->editorialRequest( $action, $cookies, $fields );
+		check( in_array( $undone['status'], [ 302, 303 ], true ), 'Native undo saves once and redirects' );
+		$inspectSaved( true, (int)$edit['newrevid'] );
+		check( $hint !== $this->moveHintStamp(), 'Actual native undo signals observer after commit' );
+		$pending( 'minerva' );
+		$repair();
+		$ready( 'minerva' );
+		echo "WD_POST_NATIVE_SAVE_UNDO_HTTP=PASS\n";
+	}
+
 	/** Real authenticated session and actual PageForms schema on the disposable wiki. */
 	public function prepareArgumentLinkEditor( string $editor, string $password, array $config ): array {
 		$this->setFlag( 'editorial-links', true );
