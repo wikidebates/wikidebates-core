@@ -18,7 +18,9 @@ final class ArgumentGraphDependencyIndex {
 	private const MAX_BATCH_ROWS = 5000;
 	private const MAX_STATES = 100000;
 	private const MAX_EDGES = 250000;
-	private const MAX_ROWS = 150000;
+	// The persistent row budget is separate from the full-memory fixture budget.
+	private const MAX_ROWS = 300000;
+	private const MAX_FIXTURE_ROWS = 150000;
 	private const MAX_MATCHES = 20000;
 
 	private static function unavailable( string $reason ): array {
@@ -64,7 +66,7 @@ final class ArgumentGraphDependencyIndex {
 		if ( $lock && !$db->trxLevel() ) {
 			throw new LogicException( 'A current locked observation needs an owning transaction' );
 		}
-		$limit = $sources === null ? self::MAX_ROWS : self::MAX_BATCH_ROWS;
+		$limit = $sources === null ? self::MAX_FIXTURE_ROWS : self::MAX_BATCH_ROWS;
 		$rows = [];
 		$add = static function ( int $source, int $namespace, string $title, int $page,
 			string $reason ) use ( &$rows, $limit ): void {
@@ -425,7 +427,13 @@ final class ArgumentGraphDependencyIndex {
 						[ 'wdb_id' => 1 ], __METHOD__ );
 					return [ 'status' => 'auditing', 'rows' => $rows, 'authoritative' => false ];
 				}
-				if ( $checked !== $rows ) {
+				// Check the physical cardinality once at completion. A row deleted
+				// or added behind the audited cursor must not be hidden by credit
+				// from earlier committed steps. Equal-count corruption still needs
+				// an independent snapshot audit or a future mutation seal.
+				$actual = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( self::TABLE )
+					->caller( __METHOD__ )->fetchField();
+				if ( $checked !== $rows || $actual !== $rows ) {
 					return $refuse( 'backfill-count-mismatch' );
 				}
 				$db->insert( self::GENERATION, [
@@ -668,6 +676,9 @@ final class ArgumentGraphDependencyIndex {
 			throw new RuntimeException( 'fixture-index-delete-mismatch' );
 		}
 		self::insertRows( $db, $expected['rows'] );
+		if ( !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
+			throw new RuntimeException( 'fixture-index-generation-row-mismatch' );
+		}
 		$db->update( self::GENERATION, [ 'wdg_epoch' => $after, 'wdg_rows' => $count ],
 			[ 'wdg_id' => 1, 'wdg_epoch' => $before ], __METHOD__ );
 		if ( $db->affectedRows() !== 1 ) {
@@ -752,21 +763,79 @@ final class ArgumentGraphDependencyIndex {
 	/**
 	 * Exact row-set audit, not a row count. The index is not trusted when
 	 * deriving the expectation. No write, no persistent certificate.
+	 * Use one consistent read snapshot (reviewed MariaDB REPEATABLE-READ)
+	 * and walk the union of graph and index sources in bounded batches.
+	 * An existing caller snapshot is preserved, not committed or refreshed.
 	 */
-	public static function audit( IDatabase $db ): array {
-		$expected = self::expected( $db );
+	public static function audit( IDatabase $db, int $sourceLimit = 100 ): array {
+		if ( $sourceLimit < 1 || $sourceLimit > 100 ) {
+			throw new InvalidArgumentException( 'Invalid audit source budget' );
+		}
+		return $db->doAtomicSection( __METHOD__, static fn (): array =>
+			self::auditSnapshot( $db, $sourceLimit ), IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	private static function auditSnapshot( IDatabase $db, int $sourceLimit ): array {
+		try {
+			$through = self::upperBound( $db, true );
+		} catch ( RuntimeException $error ) {
+			if ( $error->getMessage() !== 'backfill-invalid-source' ) {
+				throw $error;
+			}
+			return self::unavailable( 'invalid-source' );
+		}
+		$after = $expected = $actual = $missing = $extra = $states = $edges = 0;
+		while ( $after < $through ) {
+			$ids = self::nextSources( $db, $after, $through, $sourceLimit, true );
+			if ( !$ids ) {
+				break;
+			}
+			// A dense batch may exceed the replacement budget even though
+			// each individual source fits. Split before crediting any rows.
+			while ( true ) {
+				$batch = self::auditSourceBatch( $db, $ids );
+				if ( $batch['status'] === 'candidate' ) {
+					break;
+				}
+				if ( count( $ids ) === 1 ||
+					!in_array( $batch['reason'], [ 'index-budget', 'edge-budget' ], true ) ) {
+					return $batch;
+				}
+				$ids = array_slice( $ids, 0, intdiv( count( $ids ), 2 ) );
+			}
+			$after = end( $ids );
+			$expected += $batch['expected'];
+			$actual += $batch['actual'];
+			$missing += $batch['missing'];
+			$extra += $batch['extra'];
+			$states += $batch['states'];
+			$edges += $batch['edges'];
+			if ( $expected > self::MAX_ROWS || $actual > self::MAX_ROWS ) {
+				return self::unavailable( 'index-budget' );
+			}
+			if ( $states > self::MAX_STATES ) {
+				return self::unavailable( 'state-budget' );
+			}
+			if ( $edges > self::MAX_EDGES ) {
+				return self::unavailable( 'edge-budget' );
+			}
+		}
+		return [ 'status' => $missing === 0 && $extra === 0 ? 'matching' : 'different',
+			'authoritative' => false, 'expected' => $expected, 'actual' => $actual,
+			'missing' => $missing, 'extra' => $extra ];
+	}
+
+	private static function auditSourceBatch( IDatabase $db, array $ids ): array {
+		$expected = self::expected( $db, $ids );
 		if ( $expected['status'] !== 'candidate' ) {
 			return $expected;
 		}
-		$wanted = [];
-		foreach ( $expected['rows'] as $row ) {
-			$wanted[self::key( $row )] = true;
-		}
-		$missing = $wanted;
+		$wanted = array_fill_keys( array_map( [ self::class, 'key' ], $expected['rows'] ), true );
 		$extra = $count = 0;
 		foreach ( $db->newSelectQueryBuilder()->select( self::fields() )->from( self::TABLE )
-			->limit( self::MAX_ROWS + 1 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
-			if ( ++$count > self::MAX_ROWS ) {
+			->where( [ 'wdi_source' => $ids ] )->limit( self::MAX_BATCH_ROWS + 1 )
+			->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			if ( ++$count > self::MAX_BATCH_ROWS ) {
 				return self::unavailable( 'index-budget' );
 			}
 			try {
@@ -774,14 +843,14 @@ final class ArgumentGraphDependencyIndex {
 			} catch ( JsonException ) {
 				return self::unavailable( 'invalid-index-row' );
 			}
-			if ( !isset( $missing[$key] ) ) {
+			if ( !isset( $wanted[$key] ) ) {
 				$extra++;
 			}
-			unset( $missing[$key] );
+			unset( $wanted[$key] );
 		}
-		return [ 'status' => !$missing && $extra === 0 ? 'matching' : 'different',
-			'authoritative' => false, 'expected' => count( $wanted ), 'actual' => $count,
-			'missing' => count( $missing ), 'extra' => $extra ];
+		return [ 'status' => 'candidate', 'expected' => count( $expected['rows'] ), 'actual' => $count,
+			'missing' => count( $wanted ), 'extra' => $extra,
+			'states' => $expected['states'], 'edges' => $expected['edges'] ];
 	}
 
 	/**
