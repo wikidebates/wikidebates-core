@@ -489,6 +489,69 @@ check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Committed index 
 $checkIndexCount();
 $commit();
 
+// A fresh synthetic checkpoint, followed by a real revision of a
+// referenced child, creates a multi-source repair. Keep the independent
+// component readable through every actual committed partial chunk.
+$publish();
+$save( $target, '{{' . $config['argumentTemplate'] . "}}\n<!-- scoped chunk revision -->" );
+$cold( $childId );
+$cold( $parentId );
+$continuedScope = $prepareScope();
+same( 'prepared', $continuedScope['status'], 'Prepare actual multi-source scope and repair once' );
+check( $continuedScope['prepared_sources'] >= 2, 'Multiple prepared sources for scope continuation' );
+same( 'published', $publishScope( $continuedScope )['status'], 'Initial scope for prepared campaign' );
+$initialScope = $loadScope();
+check( is_array( $initialScope ), 'Initial scope before first chunk' );
+$partials = 0;
+$previousScope = $initialScope;
+$continuedResult = $continuedScope['publication']->runFixtureCampaign( $db, 1, static function ( array $report ) use (
+	&$partials, &$previousScope, $initialScope, $loadScope, $scopedWalk, $scopeChildId, $parentId, $childId,
+	$fence, $db, $commit, $checkIndexCount, $scopePrimary, $publishedCurrent, $cleanNavigation
+): void {
+	check( !$fence(), 'Global checkpoint stays closed through all repair commits' );
+	$checkIndexCount();
+	check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Each committed chunk has exact index generation' );
+	$commit();
+	$current = $loadScope();
+	same( 'unavailable', $scopedWalk( $scopeChildId, $previousScope )['status'],
+		'Previous publication cannot survive a committed repair epoch change' );
+	if ( $report['acknowledged'] > 0 ) {
+		same( null, $current, 'Final acknowledged chunk retires the local publication' );
+		return;
+	}
+	$partials++;
+	check( is_array( $current ) && isset( $current['continuation'] ), 'Partial chunk has a bound continued publication' );
+	same( $initialScope['epoch'], $current['continuation']['origin_epoch'], 'Original certified epoch retained' );
+	same( $initialScope['valid_until'], $current['valid_until'], 'No global baseline extension' );
+	same( $initialScope['publication']['until'], $current['publication']['until'], 'No publication lifetime extension' );
+	same( $initialScope['impact'], $current['impact'], 'Entire original impact retained across chunks' );
+	same( $initialScope['entries'], $current['entries'], 'All original dirty tokens still bound' );
+	same( $report['planned_sources'] - $report['processed_sources'], count( $current['continuation']['remaining'] ),
+		'Only exact committed source prefix consumed' );
+	same( 'candidate', $scopedWalk( $scopeChildId, $current )['status'], 'Independent recursive walk during partial repair' );
+	same( 'unavailable', $scopedWalk( $parentId, $current )['status'], 'Affected source remains closed' );
+	same( 'unavailable', $scopedWalk( $childId, $current )['status'], 'Affected child remains closed' );
+	$unbound = array_diff_key( $current, [ 'publication' => true ] );
+	same( 'unavailable', $scopedWalk( $scopeChildId, $unbound )['status'], 'Continuation requires exact publication binding' );
+	if ( $scopePrimary ) {
+		$navigation = $publishedCurrent();
+		same( 'candidate', $navigation['status'], 'Actual fresh primary navigation during partial repair' );
+		same( (array)$cleanNavigation['navigation'], (array)$navigation['navigation'], 'Independent parent lists still exact' );
+		check( !$navigation['authoritative'] && !array_key_exists( 'cache_stamp', $navigation ),
+			'Continued diagnostic never opens cache admission' );
+	}
+	$previousScope = $current;
+} );
+same( 'reconciled-candidates', $continuedResult['status'], 'Prepared scoped campaign finishes' );
+same( $continuedScope['prepared_sources'] - 1, $partials, 'Independent read tested after every partial commit' );
+same( [], Journal::pending( $db ), 'Final chunk drained exact original tokens' );
+$commit();
+same( 'argument', $edge()->wage_resolution, 'Actual relation retained after referenced revision update' );
+$commit();
+same( null, $loadScope(), 'No local publication after final repair' );
+echo 'WD_SCOPED_NAVIGATION_CHUNKS=PASS ' . $language . ' ' . $db->getType() .
+	' partials=' . $partials . "\n";
+
 // Replace then restore the actual parent relation. Index synchronization
 // must remove obsolete rows, not just append new ones.
 $originalSource = '{{' . $config['argumentTemplate'] . '|fixture=' .

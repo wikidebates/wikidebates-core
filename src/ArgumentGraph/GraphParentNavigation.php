@@ -108,6 +108,9 @@ final class GraphParentNavigation {
 			}
 			$now = time();
 			$epoch = GraphChangeJournal::epoch( $db );
+			if ( $experimentalScope !== null && $epoch !== ( $experimentalScope['epoch'] ?? null ) ) {
+				return self::unavailable( 'superseded-observation' );
+			}
 			$condition = static fn ( int $at ): string => $experimentalScope === null ?
 				GraphChangeJournal::fencePredicate( $db, $contract, $at, $epoch ) :
 				GraphExperimentalScopedFence::indexedPredicate( $db, $id, $contract, $experimentalScope, $at );
@@ -178,10 +181,16 @@ final class GraphParentNavigation {
 				return self::unavailable( 'expired-or-snapshot-changed' );
 			}
 			$predicate = $condition( $now );
-			$deadline = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
+			$continued = $experimentalScope !== null && array_key_exists( 'continuation', $experimentalScope );
+			$control = $db->newSelectQueryBuilder()->select( $continued ? 'wagc_generation' : 'wagc_valid_until' )
 				->from( GraphChangeJournal::TABLE )->where( [
 					'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $predicate,
 				] )->caller( __METHOD__ )->fetchField();
+			// A partial repair has NO global checkpoint. The final SELECT
+			// instead checks the exact continued publication and epoch;
+			// its original deadline may never be extended by a chunk.
+			$deadline = $continued ?
+				( (int)$control === $epoch ? $experimentalScope['valid_until'] : false ) : $control;
 			$until = min( $minimum, (int)$deadline );
 			if ( $deadline === false || $until <= time() ) {
 				return self::unavailable( 'superseded-observation' );

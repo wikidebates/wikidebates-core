@@ -235,6 +235,7 @@ final class ArgumentGraphNavigationImpact {
 		] + ( $shared === null ? [] : [
 			// This is an in-process repair object, never SQL payload.
 			'repair_batch' => $shared['batch'], 'prepared_sources' => $shared['sources'],
+			'prepared_ids' => array_keys( $preparedById ),
 		] );
 	}
 }

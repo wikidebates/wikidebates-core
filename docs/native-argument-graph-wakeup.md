@@ -602,3 +602,42 @@ full index audit is still deliberately retained as a reference, so this
 is not a measured production speed-up or proof of coverage. A batch that
 has been superseded still fails its ordinary locked validation. The
 published scope still expires or closes on the first repair epoch advance.
+
+### Continued private scope during actual prepared repair chunks
+
+A separate CLI-only campaign now iterates the exact prepared batch
+rather than reconstructing each source again. Before any chunk writes,
+the epoch lock and the exact current publication/dirty set must match.
+The transaction updates the real graph, the shadow dependency index,
+and the private scope row together. After a nonfinal chunk, a distinct
+publication identity binds the new epoch, the original checkpoint
+epoch and deadline, the unchanged entire impact, the unchanged dirty
+tokens and the remaining prepared source IDs. The old publication
+cannot survive the commit. The reader accepts this continued witness
+only with its exact persisted identity and with the global checkpoint
+explicitly absent (as ordinary graph writes require); no global
+checkpoint is restored or carried forward. The same fresh-primary
+current identity, visibility, permission and node expiry checks remain.
+The final chunk removes the local publication and acknowledges the
+original tokens; ordinary certification is still needed afterwards.
+
+The conservative argument is conditional on the original complete
+scope: every actual replaced edge starts at a prepared source, and
+every old and proposed descendant lies inside the retained impact.
+No prefix of that impact is released as repair progresses. A mutation
+not in the exact original dirty set or an independent graph write
+invalidates the entire continued observation. Expiry or token
+supersession can retire the optional publication; a later lab chunk
+refuses rather than treating an incomplete proof as authority.
+The committed-progress callback adopts the next in-memory witness only
+after successful primary commit. The experiment is not a persistent
+resume or restart protocol; a lost process cannot reconstruct the old
+baseline after a partial repair. No HTTP/cache credential or production
+scheduler consumes the new path.
+
+Real FR/EN fixtures now modify an already referenced argument, then
+repair one prepared source per transaction, checking the complete
+index, unchanged independent parent navigation, full exclusion set,
+old publication invalidation, original lifetime, unchanged global
+closure, and final local publication retirement after every commit.
+SQLite uses the real CTE and MariaDB also the current-primary reader.

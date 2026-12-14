@@ -19,7 +19,11 @@ final class GraphExperimentalScopePublication {
 
 	public static function payload( array $witness ): ?string {
 		unset( $witness['publication'] );
-		if ( array_keys( $witness ) !== [ 'epoch', 'contract', 'valid_until', 'entries', 'impact' ] ) {
+		$keys = [ 'epoch', 'contract', 'valid_until', 'entries', 'impact' ];
+		if ( array_key_exists( 'continuation', $witness ) ) {
+			$keys[] = 'continuation';
+		}
+		if ( array_keys( $witness ) !== $keys ) {
 			return null;
 		}
 		try {

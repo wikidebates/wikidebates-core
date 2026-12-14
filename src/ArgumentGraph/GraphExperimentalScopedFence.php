@@ -28,7 +28,11 @@ final class GraphExperimentalScopedFence {
 		if ( PHP_SAPI !== 'cli' ) {
 			return '1=0';
 		}
-		$condition = self::predicate( $db, $subject, $contract, $witness, $now );
+		$continued = array_key_exists( 'continuation', $witness );
+		if ( $continued && !array_key_exists( 'publication', $witness ) ) {
+			return '1=0';
+		}
+		$condition = self::witnessPredicate( $db, $subject, $contract, $witness, $now, $continued );
 		if ( $condition === '1=0' ) {
 			return $condition;
 		}
@@ -59,6 +63,14 @@ final class GraphExperimentalScopedFence {
 	 */
 	public static function predicate( IDatabase $db, ?int $subject, string $contract,
 		array $witness, int $now ): string {
+		if ( array_key_exists( 'continuation', $witness ) ) {
+			return '1=0';
+		}
+		return self::witnessPredicate( $db, $subject, $contract, $witness, $now, false );
+	}
+
+	private static function witnessPredicate( IDatabase $db, ?int $subject, string $contract,
+		array $witness, int $now, bool $continued ): string {
 		$epoch = $witness['epoch'] ?? null;
 		$until = $witness['valid_until'] ?? null;
 		$entries = $witness['entries'] ?? null;
@@ -79,6 +91,23 @@ final class GraphExperimentalScopedFence {
 				return '1=0';
 			}
 			$seen[$id] = true;
+		}
+		if ( $continued ) {
+			$continuation = $witness['continuation'];
+			if ( !is_array( $continuation ) || array_keys( $continuation ) !== [ 'origin_epoch', 'remaining' ] ||
+				!is_int( $continuation['origin_epoch'] ) || $continuation['origin_epoch'] < 1 ||
+				$continuation['origin_epoch'] >= $epoch || !is_array( $continuation['remaining'] ) ||
+				!array_is_list( $continuation['remaining'] ) || !$continuation['remaining'] ||
+				count( $continuation['remaining'] ) > self::MAX_TOKENS ) {
+				return '1=0';
+			}
+			$remaining = [];
+			foreach ( $continuation['remaining'] as $id ) {
+				if ( !self::validId( $id ) || !isset( $seen[$id] ) || isset( $remaining[$id] ) ) {
+					return '1=0';
+				}
+				$remaining[$id] = true;
+			}
 		}
 		$conditions = [];
 		foreach ( $entries as $entry ) {
@@ -108,12 +137,19 @@ final class GraphExperimentalScopedFence {
 		$quoted = $db->addQuotes( $contract );
 		$count = count( $conditions );
 		$matches = $db->makeList( array_values( $conditions ), IDatabase::LIST_OR );
+		// The continued local witness carries the ORIGINAL expiry and
+		// impact, not a new global seal. Normal graph writes must have
+		// cleared the control checkpoint. Only indexedPredicate, which
+		// binds the exact persisted publication, admits this branch.
+		$baseline = $continued ?
+			"wd_scope_control.wagc_checkpoint IS NULL AND wd_scope_control.wagc_contract IS NULL
+				AND wd_scope_control.wagc_valid_until=0" :
+			"wd_scope_control.wagc_checkpoint=$epoch AND wd_scope_control.wagc_contract=$quoted
+				AND wd_scope_control.wagc_valid_until=$until AND wd_scope_control.wagc_valid_until>$now";
 		return "EXISTS (SELECT 1 FROM $table AS wd_scope_control
 			WHERE wd_scope_control.wagc_namespace=-1 AND wd_scope_control.wagc_title=''
 				AND wd_scope_control.wagc_page=0 AND wd_scope_control.wagc_generation=$epoch
-				AND wd_scope_control.wagc_checkpoint=$epoch
-				AND wd_scope_control.wagc_contract=$quoted AND wd_scope_control.wagc_valid_until=$until
-				AND wd_scope_control.wagc_valid_until>$now
+				AND ($baseline)
 				AND (SELECT COUNT(*) FROM $table AS wd_scope_all WHERE wagc_namespace<>-1)=$count
 				AND (SELECT COUNT(*) FROM $table AS wd_scope_exact WHERE ($matches))=$count)";
 	}

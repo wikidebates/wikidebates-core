@@ -199,11 +199,21 @@ final class GraphRepairBatch {
 	}
 
 	private function applyIndexedChunk( bool $final, callable $synchronize,
-		bool $verify = false, bool $deferTerminalStates = false, ?array $renewal = null ): array {
+		bool $verify = false, bool $deferTerminalStates = false, ?array $renewal = null,
+		?callable $experimentalGuard = null ): array {
 		$db = GraphStore::database();
 		return $db->doAtomicSection( __METHOD__, function () use (
-			$db, $final, $synchronize, $verify, $deferTerminalStates, $renewal
+			$db, $final, $synchronize, $verify, $deferTerminalStates, $renewal, $experimentalGuard
 		): array {
+			if ( $experimentalGuard !== null ) {
+				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
+					return [ 'status' => 'superseded-epoch', 'acknowledged' => 0, 'coverage_certified' => false ];
+				}
+				if ( !$experimentalGuard( $db, $this->epoch, array_column( $this->prepared, 'id' ), $final ) ) {
+					return [ 'status' => 'scope-publication-unavailable', 'acknowledged' => 0,
+						'coverage_certified' => false ];
+				}
+			}
 			$result = $this->applyChunk( $final, $renewal, $verify, $deferTerminalStates );
 			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				return $result;
@@ -211,6 +221,49 @@ final class GraphRepairBatch {
 			$synchronize( $db, $this->epoch, $result['epoch'], array_column( $this->prepared, 'id' ) );
 			return $result + [ 'index_synchronized' => true ];
 		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
+	 * Disposable in-process campaign over the exact prepared scope batch.
+	 * Unlike the ordinary campaign, do not plan or parse again between
+	 * chunks. The private publisher supplies its pre-write guard and
+	 * transaction-bound synchronizer; normal workers never call this.
+	 * The guard holds the epoch lock before any writes. After a successful
+	 * chunk, the synchronizer runs before commit, then progress after it.
+	 * A refusal leaves earlier commits intact and all unfinished tokens
+	 * pending; it does not resume a partially applied batch automatically.
+	 */
+	public function runExperimentalPreparedCampaign( int $chunkSize, callable $guard,
+		callable $synchronize, ?callable $progress = null ): array {
+		if ( PHP_SAPI !== 'cli' || $chunkSize < 1 || $chunkSize > 100 ||
+			!$this->prepared || count( $this->prepared ) > 100 ) {
+			throw new \InvalidArgumentException( 'Expected bounded CLI prepared campaign' );
+		}
+		$db = GraphStore::database();
+		if ( $db->trxLevel() ) {
+			throw new \LogicException( 'Prepared campaign requires a fresh dedicated primary' );
+		}
+		$epoch = $this->epoch;
+		$counts = [ 'planned_sources' => count( $this->prepared ), 'processed_sources' => 0,
+			'committed_chunks' => 0, 'acknowledged' => 0, 'coverage_certified' => false ];
+		$chunks = array_chunk( $this->prepared, $chunkSize );
+		foreach ( $chunks as $i => $prepared ) {
+			$final = $i === count( $chunks ) - 1;
+			$chunk = new self( $epoch, $this->changes, $prepared, $this->localOnly );
+			$result = $chunk->applyIndexedChunk( $final, $synchronize, false, false, null, $guard );
+			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
+				return [ 'status' => $result['status'] ] + $counts;
+			}
+			$epoch = $result['epoch'];
+			$counts['processed_sources'] += $result['sources'];
+			$counts['committed_chunks']++;
+			$counts['acknowledged'] = $result['acknowledged'];
+			if ( $progress !== null ) {
+				$progress( $counts );
+			}
+		}
+		return [ 'status' => 'reconciled-candidates' ] + $counts;
 	}
 
 	/**
