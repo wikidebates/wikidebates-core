@@ -218,6 +218,63 @@ reviewed schema migration/rollback and verification of existing
 privileges, lock contention, physical identity visibility and audit
 runtime. Do not install the optional schema from a draft checkout.
 
+
+## Reviewed local navigation publication
+
+The next delivery uses the exact audited planner witness rather than
+repeating the exhaustive reference audit and planner before every local
+publication. The previous unsealed payload remains CLI-only. Production
+storage is optional and separately owned; the explicit reviewed
+dependency-observation actions are scope-install and scope-rollback
+(with their exact dependency-observation-... confirmations). Install
+requires the dependency seal; remove the scope table before the seal or
+native graph rollback. No ordinary web or maintenance request creates
+this table.
+
+The maintenance pass attempts local publication only with the exact
+configured reader contract in WikidebatesNativeGraphScopedReadContract
+(default false), owned publication storage, and the complete current
+sealed plan. It prepares the actual complete dirty scope, independently
+checks the literal inputs and calculates the conservative old/new
+impact. It publishes only after the epoch lock, fresh sealed planner
+guard and exact journal predicate agree. The existing verified writer
+consumes those same private projections without replanning or
+reparsing; intermediate publication bytes and the seal are updated in
+the same transaction. The final chunk removes the publication. Loss
+of the proof falls back to the existing verified repair in the same
+pass. A stopped process cannot leave open-ended authority.
+
+A sealed payload binds the exact mutation revision, generation and row
+count, physical InnoDB table IDs, and exact capture definitions/creation
+metadata. The consuming SQL also checks the singleton publication bytes
+and complete dirty tokens. This detects equal-count DML changes and
+TRUNCATE/recreate outside row triggers. Do not broaden database
+privileges for this capability. Reviewed schema/deployment administration
+must revoke reader authority before DDL and serialize under the existing
+locks; hostile database administrators are outside the trust model.
+
+The current HTML and saved-page ApiParse parent-navigation path tries
+this separate proof only after its ordinary global walk is unavailable.
+It uses a fresh primary autocommit connection and repeats the same guard
+for the recursive traversal, every current identity/visibility batch,
+and the final freshness check. Every reached page must be anonymously
+readable AND readable by the actual authority. Affected subjects,
+unsealed fixture publications, old revisions, previews and
+transclusions remain outside the scope. Scoped parser output is
+explicitly private/uncacheable and cannot become a shared neutral,
+global-epoch, or reverse-cache proof. The move readiness barrier still
+requires ordinary current global authority.
+
+The new isolated MariaDB fixture exercises actual owned installation,
+sealed producer and maintenance, current parser and ApiParse calls,
+permission refusal, equal-count corruption and physical DDL, verified
+multi-chunk continuation and final retirement, in FR and EN. This is
+not an assertion of deployed HTTP availability. The separate Farm
+Vector/Minerva HTTP campaign, actual proxy/cache admission, schema
+migration and rollback review, reader configuration/runtime binding and
+end-to-end production timings are mandatory before enabling this
+configuration on either wiki.
+
 ## Direct adoption of retained controls after a reviewed deployment
 
 Once the optional mutation seal is installed, an independent exact audit

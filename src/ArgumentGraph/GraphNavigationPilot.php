@@ -149,12 +149,22 @@ final class GraphNavigationPilot {
 			if ( $id < 1 ) {
 				return null;
 			}
-			$result = GraphParentNavigation::observeCurrent( $id, $page->getDBkey(), $revision, $language, $contract );
+			$result = GraphParentNavigation::observeCurrent( $id, $page->getDBkey(), $revision, $language, $contract,
+				viewer: $reviewed ? $context->getAuthority() : null );
 		} catch ( DBError | \RuntimeException $error ) {
 			return null;
 		}
 		if ( $result['status'] !== 'candidate' || !isset( $result['navigation'], $result['cache_stamp'] ) ) {
 			return null;
+		}
+		if ( ( $result['scoped'] ?? false ) === true ) {
+			// This first reviewed local reader is deliberately private
+			// and uncacheable. Never turn its transient publication into
+			// a global epoch/reverse cache proof, nor a neutral render.
+			$output->setExtensionData( GraphNavigationCache::DATA_KEY, [ 'status' => 'scoped-uncacheable' ] );
+			GraphRenderCache::block( $parser );
+			$frame->setVolatile();
+			return $result['navigation'];
 		}
 		// First pilot is intentionally uncached: a fresh read checks every
 		// reached page's permission. Do not share SQL-rendered parser

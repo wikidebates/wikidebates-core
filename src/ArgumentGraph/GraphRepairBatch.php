@@ -81,6 +81,12 @@ final class GraphRepairBatch {
 		$planningStart = hrtime( true );
 		$plan = $verifiedPlanner === null ? null : $verifiedPlanner( $db, $epoch, $changes );
 		$indexed = $plan !== null;
+		// A complete local publication must have an independently
+		// sealed plan. Do not silently substitute a second exhaustive
+		// plan when the publication-specific prerequisite was refused.
+		if ( $complete && $verifiedPlanner !== null && !$indexed ) {
+			return [ 'status' => 'sealed-index-unavailable' ];
+		}
 		if ( $indexed ) {
 			if ( $plan['mode'] !== 'targeted' || !$plan['sources'] || $plan['reason'] !== 'verified-index' ) {
 				throw new \LogicException( 'Invalid verified dependency plan' );
@@ -168,13 +174,13 @@ final class GraphRepairBatch {
 	 * private traced projections for evidence AND verified writes.
 	 * The caller owns a consistent read snapshot.
 	 */
-	public static function prepareCompleteReference( int $limit = 100 ): array {
+	public static function prepareCompleteReference( int $limit = 100, ?callable $verifiedPlanner = null ): array {
 		$db = GraphStore::database();
 		if ( PHP_SAPI !== 'cli' || !$db->trxLevel() ) {
 			return [ 'status' => 'fresh-cli-reference-required' ];
 		}
 		self::validateBounds( $limit, $limit );
-		$plan = self::plan( $db, $limit, null, true );
+		$plan = self::plan( $db, $limit, null, true, $verifiedPlanner );
 		if ( $plan['status'] !== 'planned' ) {
 			return $plan;
 		}
@@ -190,7 +196,7 @@ final class GraphRepairBatch {
 			'status' => 'prepared', 'epoch' => $plan['epoch'], 'changes' => $plan['changes'],
 			'source_reasons' => $plan['source_reasons'], 'prepared' => $prepared,
 			'batch' => new self( $plan['epoch'], $plan['changes'], $prepared, $plan['local_only'] ),
-		];
+		] + array_intersect_key( $plan, array_flip( [ 'planner_mode', 'planner_elapsed_us', 'planner_matched_rows' ] ) );
 	}
 
 	/**

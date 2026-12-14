@@ -3,7 +3,9 @@
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use Wikimedia\Rdbms\DBConnRef;
 use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\ILoadBalancer;
 
 /**
  * Diagnostic reads of staged graph rows. No production caller or permission
@@ -391,6 +393,24 @@ final class GraphTraversal {
 		$result = self::walkObserved( $db, $id, 'up', $maxRows, $contract, time(), false, null, $scope );
 		$commit();
 		return $scope['valid_until'] <= time() ? self::unavailable( 'expired-publication' ) : $result;
+	}
+
+	/**
+	 * Actual scoped navigation query on the reader's separate autocommit
+	 * primary. The supplied bytes came from the private publication
+	 * table; the recursive SELECT must itself match them and the current
+	 * complete journal and dependency seal. No caller-supplied SQL.
+	 * The result still requires current identity and permission checks.
+	 */
+	public static function walkReviewedScope( DBConnRef $db, int $id, string $contract,
+		array $scope, int $maxRows = self::MAX_ROWS ): array {
+		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ||
+			!GraphScopedNavigationProof::enabledForContract( $contract ) ||
+			!isset( $scope['index_seal'], $scope['publication'] ) ) {
+			return self::unavailable( 'reviewed-scope-unavailable' );
+		}
+		return self::walkObserved( $db, $id, 'up', $maxRows, $contract, time(), false, null, $scope );
 	}
 
 	private static function walkObserved( IDatabase $db, int $id, string $direction, int $maxRows,
