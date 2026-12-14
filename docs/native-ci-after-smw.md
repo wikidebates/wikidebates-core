@@ -28,5 +28,14 @@ results remain in Git history at 181879a12887dd8b5993b216d9b28a115d48551a.
 The old stored-property and SRF comparison harnesses are kept for historical
 reproduction, not called by current integration jobs. Native-only behavior
 must not be claimed to reproduce historical SMW storage or SRF HTML.
-Native semantic search (including E5) and semantic cache invalidation
-are separate from the removed extension and remain active.
+Native semantic search (including E5), native SQL journal capture, reviewed
+graph readers and their cache-admission/invalidation policies are separate
+from the removed extension and remain active. Do not revive the retired SMW
+semantic-cache tracking, eager purge or compatibility integration.
+
+Current entry points are `tests/fullstackNative.php`,
+`tests/fullstackArgumentMapNative.php`, `tests/fullstackArgumentCreationNative.php`
+and the reviewed native graph HTTP suite. Use the exact disposable workflow
+configuration, never a production database. The old SMW live-cache procedure
+is an archive. Historical restore and absence checks do not authorize a new
+SMW installation.
