@@ -48,6 +48,7 @@
 				"tests/argumentGraphHistoricalCacheBoundary.php",
 				"maintenance/ArgumentGraphDependencyIndex.php",
 				"maintenance/ArgumentGraphDependencyObservationInstallation.php",
+				"maintenance/ArgumentGraphDependencySeal.php",
 				"tests/fixtures/argumentGraphDependencyIndex-*.sql"
 			]
 		},
@@ -101,6 +102,7 @@
 				"tests/argumentGraphHistoricalCacheBoundary.php",
 				"maintenance/ArgumentGraphDependencyIndex.php",
 				"maintenance/ArgumentGraphDependencyObservationInstallation.php",
+				"maintenance/ArgumentGraphDependencySeal.php",
 				"tests/fixtures/argumentGraphDependencyIndex-*.sql"
 			]
 		},

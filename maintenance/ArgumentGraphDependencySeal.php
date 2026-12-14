@@ -51,8 +51,8 @@ final class ArgumentGraphDependencySeal {
 		}
 		// ConnectionProvider may return separate wrappers for the same
 		// physical primary. Never carry trust across database sessions.
-		$left = $db->query( 'SELECT CONNECTION_ID() AS connection_id', __METHOD__ )->fetchRow();
-		$right = $this->db->query( 'SELECT CONNECTION_ID() AS connection_id', __METHOD__ )->fetchRow();
+		$left = $db->query( 'SELECT CONNECTION_ID() AS connection_id', __METHOD__ )->fetchObject();
+		$right = $this->db->query( 'SELECT CONNECTION_ID() AS connection_id', __METHOD__ )->fetchObject();
 		return $left && $right && (string)$left->connection_id === (string)$right->connection_id;
 	}
 
