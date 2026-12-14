@@ -112,3 +112,32 @@ worker does not repeat that failed check each minute. After investigation,
 explicit `recheck` can restart the parked audit from zero; discard/rollback
 remain explicit. This is not a full-audit-free generation adoption or a
 new source of planner authority.
+
+
+## Separate stored capacity and exact audit memory
+
+The maintained row ceiling is 300,000 per wiki, instead of 150,000.
+This does not enlarge the 100-source, 5,000-row replacement/audit batch,
+the 100,000-state or 250,000-edge reference budgets, or the 20,000-match
+lookup budget. Full in-memory fixture initialization remains limited to
+150,000 rows. No schema migration or index refill is required.
+
+The explicit independent audit now uses one consistent read snapshot,
+keyset batches over the union of graph and index sources (including
+index-only orphan IDs), and exact expected/actual row-key comparison.
+A dense multi-source batch is split before crediting any result; an
+oversized individual source or an exhausted total budget refuses.
+The audit binds the completed marker and its declared count to that
+same snapshot. Normal repair does not run this full audit each time.
+Measure audit elapsed time and peak memory on production-sized data
+before claiming an operational speedup.
+
+At completed-generation synchronization, re-read the exact replacement
+rows before advancing the marker, as already done for a maintained
+build. A failed post-write invariant rolls back the owning transaction.
+At bounded audit completion, verify the physical index cardinality once
+as well as the credited count. This catches insertion/deletion behind a
+previously checked cursor when the total count differs. It does NOT
+detect equal-count modification behind the cursor, nor make a completed
+generation authoritative for a subsequent plan. A durable mutation seal,
+independent initial proof and trusted planner/fallback are still required.
