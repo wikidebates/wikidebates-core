@@ -273,10 +273,12 @@ final class ArgumentGraphDependencyObservationInstallation {
 	 * three optional tables. Neither invokes graph installation/rollback.
 	 * start/step/discard never change the journal, checkpoint or graph.
 	 */
-	public function runLocked( string $action, int $limit = 50, bool $periodicStep = false ): array {
+	public function runLocked( string $action, int $limit = 50, bool $periodicStep = false,
+		bool $automaticSeal = false ): array {
 		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
 			'seal-install', 'seal-audit', 'seal-rollback' ], true ) ||
-			$limit < 1 || $limit > 100 || $this->db->trxLevel() || ( $periodicStep && $action !== 'step' ) ) {
+			$limit < 1 || $limit > 100 || $this->db->trxLevel() || ( $periodicStep && $action !== 'step' ) ||
+			( $automaticSeal && $action !== 'seal-audit' ) ) {
 			throw new InvalidArgumentException( 'Invalid dependency observation action or transaction' );
 		}
 		$this->guard();
@@ -338,7 +340,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 				$detail = $this->seal->install( $this->ddl( ... ), $this->commit( ... ) );
 				break;
 			case 'seal-audit':
-				$detail = $this->seal->auditAndSeal();
+				$detail = $this->seal->auditAndSeal( $automaticSeal );
 				break;
 			case 'seal-rollback':
 				$detail = $this->seal->rollback( $this->ddl( ... ), $this->commit( ... ) );
