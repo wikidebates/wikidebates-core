@@ -2,8 +2,8 @@
 
 /** Exercise production maintenance's read/lock/revalidate boundary. */
 require __DIR__ . '/bootstrap.php';
-if ( PHP_SAPI !== 'cli' || getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
-	throw new RuntimeException( 'Only the disposable semantic HTTP lab is supported.' );
+if ( PHP_SAPI !== 'cli' || getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ) {
+	throw new RuntimeException( 'Only the disposable native HTTP lab is supported.' );
 }
 define( 'MEDIAWIKI', true );
 define( 'MW_ENTRY_POINT', 'cli' );
