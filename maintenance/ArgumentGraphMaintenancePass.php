@@ -54,21 +54,56 @@ final class ArgumentGraphMaintenancePass {
 		$guard();
 		$commit();
 		$observationReport = null;
-		$synchronize = null;
+		$synchronize = $observePlan = null;
+		$scopeRefusal = null;
 		if ( $observation !== null ) {
 			$initial = $observation->runLocked( 'status' );
 			$observationReport = [
 				'format' => $initial['format'], 'schema_ready' => $initial['ready'],
 				'indexed_chunks' => 0, 'unindexed_chunks' => 0, 'refused_chunks' => 0, 'last_refusal' => null,
 				'step_status' => null, 'authoritative' => false, 'readers_enabled' => false,
+				'planner_matching' => 0, 'planner_different' => 0, 'planner_unavailable' => 0, 'planner_skipped' => 0,
+				'planner_last_status' => null, 'planner_last_reason' => null,
+				'planner_scan_us' => 0, 'planner_index_us' => 0,
+				'planner_scanned_states' => 0, 'planner_scanned_edges' => 0, 'planner_matched_rows' => 0,
+				'planner_suppressed_chunks' => 0, 'index_write_attempts' => 0, 'index_write_us' => 0,
 			];
 			if ( $initial['ready'] ) {
+				$observePlan = static function ( IDatabase $connection, int $epoch, array $changes,
+					array $reference, int $scanUs ) use ( &$observationReport, &$scopeRefusal ): void {
+					$result = ArgumentGraphDependencyIndex::comparePlanForObservation(
+						$connection, $epoch, $changes, $reference, $scanUs );
+					$observationReport['planner_' . $result['status']]++;
+					$observationReport['planner_last_status'] = $result['status'];
+					$observationReport['planner_last_reason'] = $result['reason'];
+					foreach ( [ 'scan_us', 'index_us', 'scanned_states', 'scanned_edges', 'matched_rows' ] as $key ) {
+						$observationReport['planner_' . $key] += $result[$key] ?? 0;
+					}
+					// A proven discrepancy/invalid row is not a harmless
+					// budget refusal. Do not advance this optional index
+					// with the next ordinary verified write. Its old
+					// generation will become stale on real graph advance.
+					// Partial builds and ordinary lookup budget refusals
+					// still use the existing synchronizer.
+					if ( $result['status'] === 'different' ||
+						$result['reason'] === 'invalid-index-row' ) {
+						$scopeRefusal = $result['reason'];
+					}
+				};
 				// This is ONLY the existing verified writer, with an
 				// optional shadow update inside the owning transaction.
 				// Never adopt a stale generation or an absent build.
 				$synchronize = static function ( IDatabase $connection, int $before, int $after,
-					array $sources ) use ( &$observationReport ): void {
-					$result = ArgumentGraphDependencyIndex::synchronizeForObservation( $connection, $before, $after, $sources );
+					array $sources ) use ( &$observationReport, &$scopeRefusal ): void {
+					if ( $scopeRefusal !== null ) {
+						$result = $scopeRefusal;
+						$observationReport['planner_suppressed_chunks']++;
+					} else {
+						$started = hrtime( true );
+						$result = ArgumentGraphDependencyIndex::synchronizeForObservation( $connection, $before, $after, $sources );
+						$observationReport['index_write_attempts']++;
+						$observationReport['index_write_us'] += (int)round( ( hrtime( true ) - $started ) / 1000 );
+					}
 					$key = $result === 'synchronized' ? 'indexed_chunks' : 'unindexed_chunks';
 					$observationReport[$key]++;
 					if ( !in_array( $result, [ 'synchronized', 'stale-or-absent' ], true ) ) {
@@ -154,7 +189,8 @@ final class ArgumentGraphMaintenancePass {
 			$guard();
 			$commit();
 			$repairStart = hrtime( true );
-			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true, $synchronize );
+			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true,
+				$synchronize, $observePlan );
 			if ( $observationReport !== null && $synchronize === null ) {
 				$observationReport['unindexed_chunks'] += $repair['committed_chunks'] ?? 0;
 			}

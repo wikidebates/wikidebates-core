@@ -20,6 +20,20 @@ from summarizeNativeBenchmark import METRICS, aggregate, series
 
 CONTEXTS = ('native', 'native-schema')
 DRIVER = Path(__file__).with_name('nativeCorpus.php').resolve()
+# Reviewed retirement commit (#355); determine the old contract from Git,
+# not the renderer result that the benchmark is supposed to verify.
+ASSESSMENT_RETIREMENT = '6d8299c07f435f738c38e0d2ad69a798bb168af4'
+
+
+def base_has_retired_assessment(root):
+	if Path(subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--show-toplevel'],
+		text=True).strip()).resolve() != root:
+		raise ValueError('Benchmark base must be an exact Git source checkout')
+	result = subprocess.run(['git', '-C', str(root), 'merge-base', '--is-ancestor',
+		ASSESSMENT_RETIREMENT, 'HEAD'], check=False)
+	if result.returncode not in (0, 1):
+		raise ValueError('Cannot establish the historical assessment contract')
+	return result.returncode == 0
 
 
 def signature(row):
@@ -69,7 +83,7 @@ def compare(before, after, label):
 		print(f'{label}: exact verified quotation migration ({len(delta)} cases)')
 
 
-def run(root, output, label, context, opcache, repeats, warmup):
+def run(root, output, label, context, opcache, repeats, warmup, base_assessment_retired):
 	path = output / f'{label}-{context}-opcache-{opcache}.json'
 	with path.open('w', encoding='utf-8') as stream:
 		subprocess.run([
@@ -77,6 +91,7 @@ def run(root, output, label, context, opcache, repeats, warmup):
 			f'--root={root}', f'--context={context}',
 			f'--repeats={repeats}', f'--warmup={warmup}',
 			*(['--retirement-reference', '--adjacent-reference'] if label == 'base' else []),
+			*(['--assessment-retirement-reference'] if label == 'base' and base_assessment_retired else []),
 		], stdout=stream, check=True)
 	with path.open(encoding='utf-8') as stream:
 		result = json.load(stream)
@@ -128,6 +143,8 @@ def main():
 		parser.error('invalid repetition or warmup count')
 	args.output.mkdir(parents=True, exist_ok=True)
 	roots = {'base': args.base_root.resolve(), 'candidate': args.candidate_root.resolve()}
+	base_assessment_retired = base_has_retired_assessment(roots['base'])
+	print(f'Adjacent base assessment retired: {base_assessment_retired}')
 	print('Isolated adjacent-revision comparison; sums of per-case medians, not production measurements.')
 	print('native-schema uses schema filtering only; no live parser, revision lookup, SMW database or strip insertion.')
 	for opcache in (0, 1):
@@ -137,7 +154,7 @@ def main():
 			order = ('base', 'candidate') if (i + opcache) % 2 == 0 else ('candidate', 'base')
 			for label in order:
 				results[label, context] = run(roots[label], args.output, label, context,
-					opcache, args.repeats, args.warmup)
+					opcache, args.repeats, args.warmup, base_assessment_retired)
 		envs = [{k: v for k, v in result['environment'].items() if k not in ('context', 'json_boundary', 'semantic_boundary')}
 			for result in results.values()]
 		if any(env != envs[0] for env in envs):

@@ -22,6 +22,7 @@ final class NativeMinervaMenu {
 	];
 
 	public static function forSkin( array $menu, Skin $skin ): array {
+		$menu = GenericAuthNavigation::forMinervaMenu( $menu, $skin );
 		$services = MediaWikiServices::getInstance();
 		// Match MobileFrontend's OutputPageBodyAttributes hook, not just
 		// the presence of the expanded-menu option (which can vary separately).
