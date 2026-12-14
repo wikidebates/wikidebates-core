@@ -66,6 +66,9 @@ final class ArgumentGraphDependencyIndex {
 					return self::unavailable( 'state-budget' );
 				}
 				$id = (int)$row->wagp_page;
+				if ( !self::validName( NS_MAIN, $row->wagp_title ) ) {
+					return self::unavailable( 'invalid-source-title' );
+				}
 				$add( $id, NS_MAIN, $row->wagp_title, $id, 'stored-source' );
 				try {
 					$deps = json_decode( $row->wagp_dependencies, true, 512, JSON_THROW_ON_ERROR );
@@ -129,13 +132,12 @@ final class ArgumentGraphDependencyIndex {
 	}
 
 	private static function fields(): array {
-		return [ 'source' => 'wdi_source', 'namespace' => 'wdi_namespace', 'title' => 'wdi_title',
-			'page' => 'wdi_page', 'reason' => 'wdi_reason' ];
+		return [ 'wdi_source', 'wdi_namespace', 'wdi_title', 'wdi_page', 'wdi_reason' ];
 	}
 
 	private static function fromRow( object $row ): array {
-		return [ 'source' => (int)$row->source, 'namespace' => (int)$row->namespace,
-			'title' => $row->title, 'page' => (int)$row->page, 'reason' => $row->reason ];
+		return [ 'source' => (int)$row->wdi_source, 'namespace' => (int)$row->wdi_namespace,
+			'title' => $row->wdi_title, 'page' => (int)$row->wdi_page, 'reason' => $row->wdi_reason ];
 	}
 
 	/**
@@ -226,7 +228,15 @@ final class ArgumentGraphDependencyIndex {
 				if ( ++$examined > self::MAX_MATCHES ) {
 					return self::unavailable( 'match-budget' );
 				}
-				$mark( (int)$row->source, $row->reason );
+				$record = self::fromRow( $row );
+				$idOnly = in_array( $record['reason'], [ 'stored-edge-source', 'resolved-child' ], true );
+				if ( !self::validId( $record['source'] ) || !self::validId( $record['page'], true ) ||
+					( $idOnly ? ( $record['namespace'] !== NS_MAIN || $record['title'] !== '' || $record['page'] === 0 ) :
+						( !in_array( $record['reason'], [ 'stored-source', 'transclusion', 'target', 'redirect-chain' ], true ) ||
+							!self::validName( $record['namespace'], $record['title'] ) ) ) ) {
+					return self::unavailable( 'invalid-index-row' );
+				}
+				$mark( $record['source'], $record['reason'] );
 			}
 		}
 		ksort( $sources, SORT_NUMERIC );

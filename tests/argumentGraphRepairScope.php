@@ -153,6 +153,10 @@ same( 1, $bad['extra'], 'Unexpected row detected' );
 $db->delete( $index, array_replace( $required, [ 'wdi_title' => 'Bogus', 'wdi_page' => 83 ] ), __METHOD__ );
 $db->insert( $index, $required, __METHOD__ );
 same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Restored exact index' );
+$db->update( GraphStore::PAGES, [ 'wagp_title' => '' ], [ 'wagp_page' => 10 ], __METHOD__ );
+same( 'invalid-source-title', ArgumentGraphDependencyIndex::audit( $db )['reason'],
+	'An empty stored source title is not an ID-only dependency' );
+$db->update( GraphStore::PAGES, [ 'wagp_title' => 'Source_A' ], [ 'wagp_page' => 10 ], __METHOD__ );
 echo 'WD_DEPENDENCY_INDEX_PARITY=PASS ' . $db->getType() . ' states=' . $expected['states'] .
 	' index_rows=' . count( $expected['rows'] ) . ' max_matched_rows=' . $maximum . "\n";
 
