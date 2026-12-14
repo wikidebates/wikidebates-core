@@ -120,7 +120,9 @@
 	},
 	"ResourceModules": {
 		"ext.wikidebates.authNavigation": {
-			"scripts": [ "navigation/authNavigation.js" ]
+			"scripts": [
+				"navigation/authNavigation.js"
+			]
 		},
 		"ext.wikidebates.metadataSearch.cloud": {
 			"packageFiles": [
