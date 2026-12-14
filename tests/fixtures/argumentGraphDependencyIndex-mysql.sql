@@ -24,3 +24,11 @@ CREATE TABLE /*_*/wd_lab_graph_dependency_build (
 	wdb_checked INT UNSIGNED NOT NULL,
 	PRIMARY KEY (wdb_id)
 ) /*$wgDBTableOptions*/;
+CREATE TABLE /*_*/wd_lab_graph_scope_publication (
+	wsp_id INT UNSIGNED NOT NULL,
+	wsp_nonce VARBINARY(32) NOT NULL,
+	wsp_digest VARBINARY(64) NOT NULL,
+	wsp_until BIGINT UNSIGNED NOT NULL,
+	wsp_payload MEDIUMBLOB NOT NULL,
+	PRIMARY KEY (wsp_id)
+) /*$wgDBTableOptions*/;

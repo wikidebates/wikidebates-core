@@ -545,3 +545,33 @@ complete source capture, or authorize reuse. A true production protocol
 still needs independently bound coverage and generation, trusted
 publication, lifecycle and resource limits, plus the cache/HTTP contract.
 No production config, schema, cache or render caller has been enabled.
+
+### Private scope publication and consuming SQL boundary (laboratory only)
+
+The scoped diagnostic reader can now load a singleton from a disposable
+private SQL table, without receiving an impact set from its caller.
+The only fixture publisher constructor computes the real impact from
+private current projections, the existing independent full dependency
+planner, an exact shadow row-set audit, and equality of indexed and scan
+scopes. Expensive preparation precedes a short epoch-locked publication
+transaction; a superseded baseline, index generation or exact token set
+refuses publication. The 30-second maximum lifetime begins at preparation,
+never at a later publication. Each publication uses a new random identity
+and a digest of its canonical bounded payload. Every consuming statement
+checks that identity, digest and deadline in addition to the complete
+dirty set, epoch, original checkpoint and index generation. Source writes
+do not need a new shared control-row lock; tokens committed after the
+publisher check invalidate the observation at consumption.
+
+The real FR/EN fixtures exercise absence of publication, valid independent
+navigation, affected subjects, altered payload, wrong identity, same-token
+republishing, stale preparation after token replacement, corrupt stored
+bytes and expiry. The published reader still returns no authority or
+cache credentials. All tables exist only in tests/fixtures. The full audit
+and scan on each preparation are conservative reference work, not a
+production performance design. SQL table access by the trusted writer and
+the reviewed capture contract are prerequisites; an unkeyed digest is
+not authentication against arbitrary database writes. A stale primary
+snapshot is not current. No HTTP, cache, migration or production worker
+is enabled; integration with a maintained production generation, actual
+worker scheduling, cache admission and exceptional recovery remain open.

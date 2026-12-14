@@ -12,6 +12,7 @@ require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphScopedFence.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphScopedPublication.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -19,6 +20,7 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphExperimentalScopePublication as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
 use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
@@ -262,6 +264,92 @@ echo 'WD_SCOPED_NAVIGATION_WALK=PASS ' . $language . ' ' . $db->getType() . "\n"
 if ( $scopePrimary ) {
 	echo 'WD_SCOPED_NAVIGATION_CURRENT=PASS ' . $language . " mysql\n";
 }
+// Private producer computes the full scope and independently checks the
+// complete index. No caller-supplied impact is accepted by the publisher.
+$prepareScope = static function () use ( $db, $contract, $commit ): array {
+	$result = ArgumentGraphScopedPublication::prepareFixture( $db, $contract );
+	$commit();
+	return $result;
+};
+$publishScope = static function ( array $prepared ) use ( $db, $commit ): array {
+	same( 'prepared', $prepared['status'], 'Real private publisher prepared the scope' );
+	$result = $prepared['publication']->publishFixture( $db );
+	$commit();
+	return $result;
+};
+$loadScope = static function () use ( $db, $contract, $commit ): ?array {
+	$result = Publication::load( $db, $contract, time() );
+	$commit();
+	return $result;
+};
+$publishedCurrent = static fn (): array => GraphParentNavigation::observePublishedExperimentalOnPrimary(
+	$scopePrimary, $scopeChildId, $scopeChildTitle->getDBkey(), $scopeChild->getId(), $language, $contract );
+same( null, $loadScope(), 'No publication before the private producer runs' );
+if ( $scopePrimary ) {
+	same( 'publication-unavailable', $publishedCurrent()['reason'], 'Published reader has no caller fallback' );
+}
+$preparedScope = $prepareScope();
+same( 'published', $publishScope( $preparedScope )['status'], 'Private scope publication commits' );
+$firstPublished = $loadScope();
+check( is_array( $firstPublished ), 'Load exact privately published witness' );
+same( $impact['ids'], $firstPublished['impact'], 'Publication contains the real conservative scope' );
+same( 'candidate', $scopedWalk( $scopeChildId, $firstPublished )['status'], 'Published scope used in real CTE' );
+same( 'unavailable', $scopedWalk( $childId, $firstPublished )['status'], 'Published affected subject remains closed' );
+if ( $scopePrimary ) {
+	$navigation = $publishedCurrent();
+	same( 'candidate', $navigation['status'], 'Published reader finds exact current navigation without caller proof' );
+	same( (array)$cleanNavigation['navigation'], (array)$navigation['navigation'], 'Published six lists match clean baseline' );
+	check( $navigation['scoped_diagnostic'] && !$navigation['authoritative'] &&
+		!isset( $navigation['cache_stamp'], $navigation['cache_witness'], $navigation['fence_matched'] ),
+		'Published diagnostic cannot authorize cache reuse' );
+}
+
+// Changing the witness contents without changing the publication identity
+// cannot authorize a different scope. Even if its journal tokens match.
+$forged = $firstPublished;
+$forged['impact'][] = $scopeParentId;
+same( 'unavailable', $scopedWalk( $scopeChildId, $forged )['status'], 'Altered payload rejected' );
+$forged = $firstPublished;
+$forged['publication']['nonce'] = str_repeat( 'a', 32 );
+same( 'unavailable', $scopedWalk( $scopeChildId, $forged )['status'], 'Forged publication identity rejected' );
+
+// A new publication for the very same tokens and scope still retires
+// the previous observation; no old publication may cross the boundary.
+same( 'published', $publishScope( $preparedScope )['status'], 'Republish same observation with fresh identity' );
+$secondPublished = $loadScope();
+check( is_array( $secondPublished ) &&
+	$firstPublished['publication']['nonce'] !== $secondPublished['publication']['nonce'], 'New unique publication identity' );
+same( 'unavailable', $scopedWalk( $scopeChildId, $firstPublished )['status'], 'Previous publication revoked in CTE' );
+same( 'candidate', $scopedWalk( $scopeChildId, $secondPublished )['status'], 'Replacement publication works' );
+
+// A prepared-but-not-yet-published scope must not replace the valid row
+// after a same-identity token replacement. Old published scope also closes.
+$record( [ $secondPublished['entries'][0] ] );
+same( null, $loadScope(), 'Token change invalidates published scope' );
+same( 'unavailable', $publishScope( $preparedScope )['status'], 'Stale preparation refused under writer lock' );
+if ( $scopePrimary ) {
+	same( 'publication-unavailable', $publishedCurrent()['reason'], 'Published reader rejects old exact tokens' );
+}
+same( 'published', $publishScope( $prepareScope() )['status'], 'Recompute scope from current tokens' );
+$published = $loadScope();
+check( is_array( $published ), 'Current publication available' );
+
+// Corrupt bytes before loading, then restore exact lab bytes; the loader
+// rejects rather than parsing a substituted impact. Expiry never extends
+// the original observation. The explicit test clock avoids real sleeps.
+$raw = $db->newSelectQueryBuilder()->select( 'wsp_payload' )->from( Publication::TABLE )
+	->where( [ 'wsp_id' => 1 ] )->caller( __METHOD__ )->fetchField();
+$commit();
+$db->update( Publication::TABLE, [ 'wsp_payload' => '{}' ], [ 'wsp_id' => 1 ], __METHOD__ );
+$commit();
+same( null, $loadScope(), 'Corrupted publication payload refused' );
+$db->update( Publication::TABLE, [ 'wsp_payload' => $raw ], [ 'wsp_id' => 1 ], __METHOD__ );
+$commit();
+same( null, Publication::load( $db, $contract, $published['publication']['until'] ), 'Expired publication refused' );
+$commit();
+same( 'candidate', $scopedWalk( $scopeChildId, $published )['status'], 'Exact current fixture publication still valid' );
+echo 'WD_SCOPED_NAVIGATION_PUBLICATION=PASS ' . $language . ' ' . $db->getType() . "\n";
+
 $prepare = static function ( int $limit = 25 ) use ( $commit ): array {
 	$plan = GraphRepairBatch::prepare( 25, $limit, true );
 	$commit();

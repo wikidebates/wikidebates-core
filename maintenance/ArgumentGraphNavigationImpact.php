@@ -118,7 +118,7 @@ final class ArgumentGraphNavigationImpact {
 	 * epoch, plus independent source/target/dependency coverage evidence.
 	 * Returned IDs are diagnostic and must not enter web output.
 	 */
-	public static function observe( IDatabase $db, string $contract ): array {
+	public static function observe( IDatabase $db, string $contract, bool $requireIndexParity = false ): array {
 		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			return self::unavailable( 'invalid-contract' );
 		}
@@ -147,6 +147,18 @@ final class ArgumentGraphNavigationImpact {
 		if ( $scope['mode'] !== 'targeted' || !$scope['sources'] ||
 			count( $scope['sources'] ) > self::MAX_SOURCES ) {
 			return self::unavailable( $scope['mode'] !== 'targeted' ? $scope['reason'] : 'source-budget' );
+		}
+		if ( $requireIndexParity ) {
+			// Publication experiment uses the independent full planner
+			// and exact row audit as reference, not the index alone.
+			if ( !ArgumentGraphDependencyIndex::generationMatches( $db ) ||
+				ArgumentGraphDependencyIndex::audit( $db )['status'] !== 'matching' ) {
+				return self::unavailable( 'index-unavailable' );
+			}
+			$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
+			if ( $indexed['status'] !== 'candidate' || $indexed['sources'] !== $scope['sources'] ) {
+				return self::unavailable( 'index-scope-mismatch' );
+			}
 		}
 		$proposed = [];
 		foreach ( array_keys( $scope['sources'] ) as $id ) {
@@ -191,7 +203,8 @@ final class ArgumentGraphNavigationImpact {
 			return $result;
 		}
 		if ( Journal::epoch( $db ) !== $epoch || Journal::pending( $db, self::MAX_SOURCES + 1 ) !== $changes ||
-			$until <= time() || $baseline() !== $until ) {
+			$until <= time() || $baseline() !== $until ||
+			( $requireIndexParity && !ArgumentGraphDependencyIndex::generationMatches( $db ) ) ) {
 			return self::unavailable( 'superseded-observation' );
 		}
 		return $result + [ 'observed_sources' => count( $proposed ), 'observed_tokens' => count( $changes ),

@@ -23,7 +23,7 @@ final class GraphExperimentalScopedFence {
 	 * admission is enabled. Matching generations alone cannot prove
 	 * completeness or authenticity of the impact witness.
 	 */
-	public static function indexedPredicate( IDatabase $db, int $subject, string $contract,
+	public static function indexedPredicate( IDatabase $db, ?int $subject, string $contract,
 		array $witness, int $now ): string {
 		if ( PHP_SAPI !== 'cli' ) {
 			return '1=0';
@@ -35,9 +35,11 @@ final class GraphExperimentalScopedFence {
 		$epoch = $witness['epoch'];
 		$generation = $db->tableName( 'wd_lab_graph_dependency_generation' );
 		$build = $db->tableName( 'wd_lab_graph_dependency_build' );
+		$published = array_key_exists( 'publication', $witness ) ?
+			GraphExperimentalScopePublication::bindingPredicate( $db, $witness, $now ) : '1=1';
 		return "($condition) AND EXISTS (SELECT 1 FROM $generation
 			WHERE wdg_id=1 AND wdg_epoch=$epoch)
-			AND NOT EXISTS (SELECT 1 FROM $build)";
+			AND NOT EXISTS (SELECT 1 FROM $build) AND ($published)";
 	}
 
 	private static function validId( mixed $id ): bool {
@@ -55,13 +57,13 @@ final class GraphExperimentalScopedFence {
 	 * original checkpoint deadline is also bound (a changed seal cannot
 	 * silently extend the witness). A missing or malformed witness closes.
 	 */
-	public static function predicate( IDatabase $db, int $subject, string $contract,
+	public static function predicate( IDatabase $db, ?int $subject, string $contract,
 		array $witness, int $now ): string {
 		$epoch = $witness['epoch'] ?? null;
 		$until = $witness['valid_until'] ?? null;
 		$entries = $witness['entries'] ?? null;
 		$impact = $witness['impact'] ?? null;
-		if ( !self::validId( $subject ) || $now < 1 ||
+		if ( ( $subject !== null && !self::validId( $subject ) ) || $now < 1 ||
 			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			( $witness['contract'] ?? null ) !== $contract ||
 			!is_int( $epoch ) || $epoch < 1 || !is_int( $until ) || $until <= $now ||

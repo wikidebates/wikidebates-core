@@ -70,6 +70,30 @@ final class GraphParentNavigation {
 		return self::observeOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, $witness );
 	}
 
+	/**
+	 * The published experiment accepts no scope from the requesting
+	 * caller. It loads the private lab publication on this same fresh
+	 * primary connection. All later statements retain its exact binding.
+	 * This still has no HTTP consumer and issues no cache credential.
+	 */
+	public static function observePublishedExperimentalOnPrimary( DBConnRef $db, int $id, string $dbKey,
+		int $revision, string $language, string $contract, int $maxRows = 10000 ): array {
+		if ( PHP_SAPI !== 'cli' ) {
+			return self::unavailable( 'experimental-cli-only' );
+		}
+		try {
+			if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+				$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+				return self::unavailable( 'fresh-primary-required' );
+			}
+			$witness = GraphExperimentalScopePublication::load( $db, $contract, time() );
+			return $witness === null ? self::unavailable( 'publication-unavailable' ) :
+				self::observeOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, $witness );
+		} catch ( \Wikimedia\Rdbms\DBError $error ) {
+			return self::unavailable( 'database-unavailable' );
+		}
+	}
+
 	private static function observeOnPrimary( DBConnRef $db, int $id, string $dbKey, int $revision,
 		string $language, string $contract, int $maxRows, ?array $experimentalScope ): array {
 		if ( $id < 1 || $id > 4294967295 || $revision < 1 || $dbKey === '' ||
@@ -163,6 +187,12 @@ final class GraphParentNavigation {
 				return self::unavailable( 'superseded-observation' );
 			}
 			if ( $experimentalScope !== null ) {
+				if ( isset( $experimentalScope['publication'] ) ) {
+					$until = min( $until, $experimentalScope['publication']['until'] );
+					if ( $until <= time() ) {
+						return self::unavailable( 'publication-expired' );
+					}
+				}
 				return $result + [ 'repair_epoch' => $epoch,
 					'current_public_nodes_observed' => count( $walk['nodes'] ),
 					'scoped_diagnostic' => true,
