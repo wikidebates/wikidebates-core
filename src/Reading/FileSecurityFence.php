@@ -65,11 +65,12 @@ final class FileSecurityFence {
 	}
 
 	/** The native companion must cover both visibility reduction and history transfer. */
-	private static function supportsSourceGuards(string $store): bool {
+	private static function supportsSourceGuards(string $store, string $move, string $merge): bool {
+		$history = '::WIKIDEBATES_SOURCE_HISTORY_GUARD_VERSION';
 		return defined($store . '::SOURCE_VISIBILITY_GUARD_VERSION') &&
 			constant($store . '::SOURCE_VISIBILITY_GUARD_VERSION') === 1 &&
-			defined($store . '::SOURCE_HISTORY_GUARD_VERSION') &&
-			constant($store . '::SOURCE_HISTORY_GUARD_VERSION') === 1;
+			defined($move . $history) && constant($move . $history) === 1 &&
+			defined($merge . $history) && constant($merge . $history) === 1;
 	}
 
 	/**
@@ -85,7 +86,8 @@ final class FileSecurityFence {
 				return true;
 			}
 			$store = \MediaWiki\Extension\MinervaFileCache\Store::class;
-			if (!self::supportsSourceGuards($store)) {
+			if (!self::supportsSourceGuards($store,
+				\MediaWiki\Page\MovePage::class, \MediaWiki\Page\MergeHistory::class)) {
 				return false;
 			}
 			$root = $config->get('MinervaFileCacheDirectory');

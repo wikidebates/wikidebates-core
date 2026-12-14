@@ -11,24 +11,28 @@ function check(bool $ok, string $message): void {
 class LegacySourceGuards {
 	public const SOURCE_VISIBILITY_GUARD_VERSION = 1;
 }
-class CompleteSourceGuards {
-	public const SOURCE_VISIBILITY_GUARD_VERSION = 1;
-	public const SOURCE_HISTORY_GUARD_VERSION = 1;
-}
-class UnsupportedHistoryGuard {
-	public const SOURCE_VISIBILITY_GUARD_VERSION = 1;
-	public const SOURCE_HISTORY_GUARD_VERSION = 2;
-}
 class UnsupportedVisibilityGuard {
 	public const SOURCE_VISIBILITY_GUARD_VERSION = 2;
-	public const SOURCE_HISTORY_GUARD_VERSION = 1;
+}
+class CompleteHistoryGuard {
+	public const WIKIDEBATES_SOURCE_HISTORY_GUARD_VERSION = 1;
+}
+class LegacyHistoryGuard {}
+class UnsupportedHistoryGuard {
+	public const WIKIDEBATES_SOURCE_HISTORY_GUARD_VERSION = 2;
 }
 $capability = new ReflectionMethod(Fence::class, 'supportsSourceGuards');
-check(!$capability->invoke(null, 'MissingSourceGuards'), 'Missing native companion refuses');
-check(!$capability->invoke(null, LegacySourceGuards::class), 'Pre-history companion refuses');
-check(!$capability->invoke(null, UnsupportedHistoryGuard::class), 'Unknown history guard version refuses');
-check(!$capability->invoke(null, UnsupportedVisibilityGuard::class), 'Unknown visibility guard version refuses');
-check($capability->invoke(null, CompleteSourceGuards::class), 'Exact paired native capabilities admit');
+$store = LegacySourceGuards::class;
+$native = CompleteHistoryGuard::class;
+check(!$capability->invoke(null, 'MissingSourceGuards', $native, $native), 'Missing Store refuses');
+check(!$capability->invoke(null, $store, 'MissingMoveGuard', $native), 'Missing move class refuses');
+check(!$capability->invoke(null, $store, $native, 'MissingMergeGuard'), 'Missing merge class refuses');
+check(!$capability->invoke(null, $store, LegacyHistoryGuard::class, $native), 'Pre-history move refuses');
+check(!$capability->invoke(null, $store, $native, LegacyHistoryGuard::class), 'Pre-history merge refuses');
+check(!$capability->invoke(null, $store, UnsupportedHistoryGuard::class, $native), 'Unknown move version refuses');
+check(!$capability->invoke(null, $store, $native, UnsupportedHistoryGuard::class), 'Unknown merge version refuses');
+check(!$capability->invoke(null, UnsupportedVisibilityGuard::class, $native, $native), 'Unknown visibility version refuses');
+check($capability->invoke(null, $store, $native, $native), 'All three exact native capabilities admit');
 
 $root = sys_get_temp_dir() . '/wd-file-security-' . bin2hex(random_bytes(8));
 mkdir($root, 0700);

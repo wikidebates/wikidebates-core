@@ -22,11 +22,10 @@ final class ReviewedCacheCoverage {
 	private const REVIEWED_BLOBS = [
 		GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 		GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-		// Only exact released/reviewed companion pairs. The
+		// Only the two exact released/reviewed companion pairs. The
 		// intermediate lab Store versions are not deployment candidates.
 		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
-			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88',
-			'c0cd21f92139a18ba2c1b389723ca3f4c43604e9'],
+			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88'],
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
@@ -37,7 +36,7 @@ final class ReviewedCacheCoverage {
 		RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
 		FragmentStore::class => '4340257cac0f127905f0ad1ff4f790c1d739d2a4',
 		FileTransclusionWitness::class => 'b8c1413610c51469259b08116602beceb6336d7b',
-		FileSecurityFence::class => '7634027620723487c1aadf8f38c8dc1abc220f79',
+		FileSecurityFence::class => 'cf55f23ad17060a3140e65c7f99a47c23a28c1f0',
 		FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
 		LiteralFileReplayReview::class => 'b64f965e86811abcd059f52fd04bc794609872ad',
 		LiteralArgumentFilePublication::class => '9fad6fa6de655de6c344b5b53fb0462f444e2762',
@@ -80,7 +79,6 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][2], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][3], $blobs[FileHooks::class][2]],
-			[$blobs[HtmlStore::class][4], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}

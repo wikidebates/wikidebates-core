@@ -223,11 +223,12 @@ restorations and ordinary witnessed parent/template revisions do not rotate
 the global marker. No payload is removed by the withdrawal. The older scoped
 pilot remains outside this new global policy.
 
-The companion advertises SOURCE_VISIBILITY_GUARD_VERSION=1 and
-SOURCE_HISTORY_GUARD_VERSION=1. The second capability covers native page moves
-and partial history merges from MediaWiki or File to an unguarded namespace.
-Global replay and publication refuse if either capability is absent or
-unsupported. A version match is not a substitute for the exact installed
+The Store advertises SOURCE_VISIBILITY_GUARD_VERSION=1; the actual native
+MovePage and MergeHistory classes each advertise
+WIKIDEBATES_SOURCE_HISTORY_GUARD_VERSION=1. These two capabilities cover
+page moves and partial history merges from MediaWiki or File to an unguarded
+namespace, respectively. Global replay and publication refuse if any of the
+three capabilities is absent or unsupported. A version match is not a substitute for the exact installed
 source review, nor does it allow a rollback to older binaries while the
 global approval is active. The native hooks do not
 claim historical provenance for message/sidebar caches. This is a conservative
