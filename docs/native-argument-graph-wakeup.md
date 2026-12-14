@@ -750,3 +750,9 @@ ordinary redirect exclusion outside the strict proof, and a stale
 index. The normal idle pass emits no trial event. These are small lab
 timings, not a production benchmark. The entire scope remains
 nonauthoritative and unavailable to HTTP/cache callers.
+
+The maintenance fixture also injects a runtime guard refusal before
+publication: the exception propagates, no fallback masks it, and every
+dirty token and the graph epoch remain unchanged. After the publication
+tests, it removes only the disposable publication table and proves that
+the actual verified ordinary worker remains independent of that schema.

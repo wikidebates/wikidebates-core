@@ -263,13 +263,15 @@ echo 'WD_SCOPED_NAVIGATION_PREVERIFIED=PASS ' . $language . ' ' . $db->getType()
 // This explicit argument is deliberately not exposed by the real CLI.
 $events = [];
 $guards = [];
-$runTrial = static function ( ?callable $interleave = null, bool $enabled = true ) use (
-	$db, $commit, $contract, &$events, &$guards
-): array {
+$runTrial = static function ( ?callable $interleave = null, bool $enabled = true,
+	?callable $guardFault = null ) use ( $db, $commit, $contract, &$events, &$guards ): array {
 	$events = $guards = [];
 	return ArgumentGraphMaintenancePass::run( $db, 3, 0, 0, $commit,
-		static function ( bool $acknowledged = false ) use ( &$guards ): void {
+		static function ( bool $acknowledged = false ) use ( &$guards, $guardFault ): void {
 			$guards[] = $acknowledged;
+			if ( $guardFault !== null ) {
+				$guardFault( count( $guards ), $acknowledged );
+			}
 		},
 		static function ( string $event, array $data ) use ( &$events, $interleave ): void {
 			$events[] = [ $event, $data ];
@@ -336,6 +338,33 @@ check( $repair['scope_trial']['indexed_fallback_chunks'] > 0, 'Fallback maintain
 same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Fallback index remains exact' );
 $commit();
 
+// A runtime/installation guard failure is NOT an optional proof
+// refusal. The actual maintenance loop must propagate it, without
+// touching graph rows, exact dirty tokens or the publication table.
+$seal();
+$updateChild( 'Actual maintenance guard refusal' );
+$guardEpoch = Journal::epoch( $db );
+$guardTokens = Journal::pending( $db );
+$commit();
+try {
+	$runTrial( null, true, static function ( int $call, bool $acknowledged ): void {
+		if ( $call === 3 ) {
+			check( !$acknowledged, 'Prepublication guard cannot have acknowledged work' );
+			throw new RuntimeException( 'fixture-maintenance-guard-refusal' );
+		}
+	} );
+	throw new RuntimeException( 'Expected maintenance guard refusal was not raised' );
+} catch ( RuntimeException $error ) {
+	same( 'fixture-maintenance-guard-refusal', $error->getMessage(), 'Guard exception is not disguised as fallback' );
+}
+$commit();
+same( $guardEpoch, Journal::epoch( $db ), 'Guard refusal writes no graph epoch' );
+same( $guardTokens, Journal::pending( $db ), 'Guard refusal retains every exact token' );
+same( null, Publication::load( $db, $contract, time() ), 'Guard refusal cannot publish a new scope' );
+$commit();
+$assertRepaired( $runTrial() );
+same( 'scoped-verified', $repairTrial()['scope_trial']['path'], 'Fresh guarded retry succeeds' );
+
 // A supported ordinary exclusion is deliberately outside the positive
 // literal scoped proof. It must still be repaired by the real worker.
 $seal();
@@ -362,6 +391,21 @@ same( 'ordinary-fallback', $repair['scope_trial']['path'], 'Stale index falls ba
 same( 'index-unavailable', $repair['scope_trial']['reason'], 'No stale generation adopted' );
 check( $repair['scope_trial']['unindexed_fallback_chunks'] > 0, 'Ordinary repair independent of stale shadow index' );
 check( !ArgumentGraphDependencyIndex::generationMatches( $db ), 'Stale index remains unusable' );
+$commit();
+echo 'WD_SCOPED_MAINTENANCE_ORDINARY_PHASES ' .
+	json_encode( $repair['scope_trial'], JSON_THROW_ON_ERROR ) . "\n";
+
+// The ordinary caller can repair with the experiment absent. Remove
+// ONLY the disposable publication table, after all publication tests.
+$db->query( 'DROP TABLE ' . $db->tableName( Publication::TABLE ), __METHOD__ );
+$commit();
+$seal();
+$updateChild( 'Actual maintenance absent publication table' );
+$assertRepaired( $runTrial() );
+$repair = $repairTrial();
+same( 'ordinary-fallback', $repair['scope_trial']['path'], 'Missing lab table cannot block repair' );
+same( 'lab-schema-unavailable', $repair['scope_trial']['reason'], 'Missing schema detected before scope query' );
+check( $repair['scope_trial']['unindexed_fallback_chunks'] > 0, 'Actual ordinary path requires no lab tables' );
 $commit();
 $idle = $runTrial( null, false );
 same( 'idle', $idle['status'], 'Default maintenance idle path unchanged' );
