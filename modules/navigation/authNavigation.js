@@ -25,7 +25,7 @@
 		if ( !link ) {
 			return;
 		}
-		for ( const id of [ 'login', 'signup', 'minerva-login', 'mobile' ] ) {
+		for ( const id of [ 'login', 'signup', 'minerva-login', 'mobile', 'watch' ] ) {
 			const target = targets[ id ];
 			if ( !target || !link.closest( '.wd-auth-return-' + id ) ||
 				link.getAttribute( 'href' ) !== target.href ||
