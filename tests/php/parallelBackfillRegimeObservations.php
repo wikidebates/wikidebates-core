@@ -40,15 +40,19 @@ try {
 		if ($fail) { return null; }
 		if ($change) { $context['graph_epoch']++; }
 		$variants = ['vector', 'minerva_android', 'minerva_iphone', 'reading'];
+		$n = $warm ? 200 : 10;
 		$row = ['context' => $ctx, 'mode' => 'html', 'complete' => true, 'profile_aware' => true,
 			'seed' => 'sample-' . $collections, 'started_at' => $now, 'finished_at' => $now,
 			'queues' => ['frwikidebates' => 10, 'enwikidebates' => 20],
 			'groups' => ['arguments' => ['population' => 10000, 'selected' => 200, 'checked' => 200,
-				'excluded_or_changed' => 0, 'variants' => array_fill_keys($variants, $warm ? ['admitted' => 200] : ['missing' => 200]),
-				'joint' => ['all-admitted' => $warm ? 200 : 0, 'some-admitted' => 0,
-					'none-admitted' => $warm ? 0 : 200, 'uncertain' => 0]],
+				'excluded_or_changed' => 0, 'variants' => array_fill_keys($variants, ['admitted' => $n, 'missing' => 200 - $n]),
+				'admitted_durability' => array_fill_keys($variants, ['independent-elapsed' => $n]),
+				'durable_joint' => ['all-durable' => $n, 'all-durable-source-elapsed' => $n],
+				'joint' => ['all-admitted' => $n, 'some-admitted' => 0,
+					'none-admitted' => 200 - $n, 'uncertain' => 0]],
 				'other' => ['population' => 0, 'selected' => 0, 'checked' => 0, 'excluded_or_changed' => 0,
-					'variants' => [], 'joint' => ['all-admitted' => 0, 'some-admitted' => 0,
+					'variants' => [], 'admitted_durability' => [],
+					'durable_joint' => ['all-durable' => 0, 'all-durable-source-elapsed' => 0], 'joint' => ['all-admitted' => 0, 'some-admitted' => 0,
 						'none-admitted' => 0, 'uncertain' => 0]]]];
 		return $row;
 	};

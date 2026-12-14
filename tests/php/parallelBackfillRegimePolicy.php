@@ -19,9 +19,11 @@ $stratum = static function (int $population, int $all, int $proof = 0, bool $arg
 	$counts = ['admitted' => $all, 'missing' => $n - $all - $proof, 'proof-refused' => $proof];
 	return ['population' => $population, 'selected' => $n, 'checked' => $n,
 		'excluded_or_changed' => 0, 'variants' => $n ? array_fill_keys($variants, $counts) : [],
+		'admitted_durability' => $all ? array_fill_keys($variants, ['independent-elapsed' => $all]) : [],
+		'durable_joint' => ['all-durable' => $all, 'all-durable-source-elapsed' => $all],
 		'joint' => ['all-admitted' => $all, 'some-admitted' => 0, 'none-admitted' => $n - $all, 'uncertain' => 0]];
 };
-$sample = static function (int $all = 1, int $proof = 0) use ($now, $context, $stratum): array {
+$sample = static function (int $all = 10, int $proof = 0) use ($now, $context, $stratum): array {
 	$base = ['context' => $context, 'mode' => 'html', 'complete' => true, 'profile_aware' => true,
 		'groups' => ['arguments' => $stratum(24133, $all, $proof), 'other' => $stratum(221, 1, 0, false)],
 		'queues' => ['frwikidebates' => 699, 'enwikidebates' => 1559]];
@@ -45,7 +47,9 @@ foreach ($standard as &$row) {
 	$row['mobile_profile'] = 'standard';
 	foreach ($row['groups'] as &$group) {
 		$group['variants']['minerva'] = $group['variants']['minerva_android'];
-		unset($group['variants']['minerva_android'], $group['variants']['minerva_iphone']);
+		$group['admitted_durability']['minerva'] = $group['admitted_durability']['minerva_android'];
+		unset($group['variants']['minerva_android'], $group['variants']['minerva_iphone'],
+			$group['admitted_durability']['minerva_android'], $group['admitted_durability']['minerva_iphone']);
 	}
 	unset($group);
 }
@@ -58,7 +62,7 @@ $expect($bad, 'invalid-stale-or-repeated-observation');
 $bad = $standard;
 $bad[1]['groups']['arguments']['variants']['minerva_iphone'] = ['missing' => 200];
 $expect($bad, 'invalid-stale-or-repeated-observation');
-$check($run($rows)['observations'][0]['estimated_candidate_gaps_lower'] > 24000,
+$check($run($rows)['observations'][0]['estimated_candidate_gaps_lower'] > 22000,
 	'Gap estimate must weight populations, not average stratum percentages');
 $expect($sample(100), 'hysteresis');
 $expect($sample(100), 'hysteresis', 'massive', 'massive');
@@ -136,7 +140,7 @@ unset($row);
 $expect($bad, 'admission-uncertain');
 $bad = $rows;
 foreach ($bad as &$row) {
-	$row['groups']['arguments'] = $stratum(24133, 1, 1);
+	$row['groups']['arguments'] = $stratum(24133, 10, 1);
 }
 unset($row);
 $result = $run($bad);
@@ -145,8 +149,46 @@ $check($result['regime'] === 'massive' &&
 	'Marginal proof refusals must reduce the candidate-gap estimate');
 $small = $rows;
 foreach ($small as &$row) {
-	$row['groups'] = ['arguments' => $stratum(300, 1), 'other' => $stratum(0, 0, 0, false)];
+	$row['groups'] = ['arguments' => $stratum(300, 10), 'other' => $stratum(0, 0, 0, false)];
 }
 unset($row);
 $expect($small, 'hysteresis');
+$expect($sample(1), 'durability-not-proven');
+$legacy = $rows;
+foreach ($legacy as &$row) {
+	unset($row['groups']['arguments']['admitted_durability'], $row['groups']['arguments']['durable_joint']);
+}
+unset($row);
+$expect($legacy, 'durability-not-proven', 'maintenance', 'massive');
+$strict = $sample(199);
+foreach ($strict as &$row) {
+	$group = &$row['groups']['arguments'];
+	$group['admitted_durability'] = array_fill_keys(array_keys($group['variants']), ['strict-only' => 199]);
+	$group['durable_joint'] = ['all-durable' => 0, 'all-durable-source-elapsed' => 0];
+	unset($group);
+}
+unset($row);
+$expect($strict, 'durability-not-proven', 'maintenance', 'massive');
+$notElapsed = $rows;
+$notElapsed[1]['groups']['arguments']['admitted_durability']['reading'] = ['derived-after-source' => 10];
+$expect($notElapsed, 'durability-not-proven');
+$pending = $rows;
+$pending[1]['groups']['arguments']['admitted_durability']['vector'] = ['independent-pending' => 10];
+$pending[1]['groups']['arguments']['durable_joint']['all-durable-source-elapsed'] = 0;
+$expect($pending, 'durability-not-proven');
+$bad = $rows;
+$bad[1]['groups']['arguments']['admitted_durability']['vector']['unexpected'] = 0;
+$expect($bad, 'durability-not-proven');
+$bad = $rows;
+$bad[1]['groups']['arguments']['durable_joint']['all-durable'] = 11;
+$expect($bad, 'durability-not-proven');
+$partial = $rows;
+$partial[1]['groups']['arguments']['admitted_durability']['vector'] = ['independent-elapsed' => 8, 'strict-only' => 2];
+$partial[1]['groups']['arguments']['durable_joint'] = ['all-durable' => 8, 'all-durable-source-elapsed' => 8];
+$expect($partial, 'durability-not-proven');
+$near = $rows;
+$near[1]['groups']['arguments']['admitted_durability']['reading'] = ['derived-elapsed' => 9, 'strict-only' => 1];
+$near[1]['groups']['arguments']['durable_joint'] = ['all-durable' => 9, 'all-durable-source-elapsed' => 9];
+$expect($near, 'large-observed-gap', 'massive');
+$check($run($rows)['observations'][0]['argument_durable_fraction'] === 0.05, 'Durable coverage uses selected denominator');
 echo "OK: $passed cache-regime policy assertions; recommendation only, no execution authority\n";

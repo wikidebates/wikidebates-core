@@ -16,15 +16,19 @@ $signature = str_repeat('a', 64);
 $context = ['wiki' => 'frwikidebates', 'signature' => str_repeat('b', 64), 'graph_epoch' => 19];
 $health = ['cpu_capacity' => 12, 'load_1m' => 1.5, 'available_mb' => 50000, 'database_ms' => 10];
 $sample = static function (bool $warm, int $first = 19700) use (&$context): array {
-	$n = $warm ? 200 : 0;
+	$n = $warm ? 200 : 10;
 	$base = ['context' => $context, 'mode' => 'html', 'complete' => true, 'profile_aware' => true,
 		'queues' => ['frwikidebates' => 10, 'enwikidebates' => 20],
 		'groups' => ['arguments' => ['population' => 10000, 'selected' => 200, 'checked' => 200,
 			'excluded_or_changed' => 0, 'variants' => array_fill_keys(
 				['vector', 'minerva_android', 'minerva_iphone', 'reading'], ['admitted' => $n, 'missing' => 200 - $n]),
+			'admitted_durability' => array_fill_keys(
+				['vector', 'minerva_android', 'minerva_iphone', 'reading'], ['independent-elapsed' => $n]),
+			'durable_joint' => ['all-durable' => $n, 'all-durable-source-elapsed' => $n],
 			'joint' => ['all-admitted' => $n, 'some-admitted' => 0, 'none-admitted' => 200 - $n, 'uncertain' => 0]],
 			'other' => ['population' => 0, 'selected' => 0, 'checked' => 0, 'excluded_or_changed' => 0,
-				'variants' => [], 'joint' => ['all-admitted' => 0, 'some-admitted' => 0, 'none-admitted' => 0, 'uncertain' => 0]]]];
+				'variants' => [], 'admitted_durability' => [],
+				'durable_joint' => ['all-durable' => 0, 'all-durable-source-elapsed' => 0], 'joint' => ['all-admitted' => 0, 'some-admitted' => 0, 'none-admitted' => 0, 'uncertain' => 0]]]];
 	return [$base + ['seed' => 'sample-a-' . $first, 'started_at' => $first, 'finished_at' => $first],
 		$base + ['seed' => 'sample-b-' . $first, 'started_at' => $first + 60, 'finished_at' => $first + 60]];
 };
@@ -65,7 +69,12 @@ $check(Scheduler::recovery($recovery, $checkpoint, $signature, null, [], $health
 	'Graph unavailability alone does not forget previously proved recovery');
 $paused = $checkpoint + ['scheduled_reconstruction' => true, 'reconstruction_cursor_before' => 4];
 $paused['state'] = 'paused';
-$check($plan($paused, [])['action'] === 'resume', 'An existing cycle can resume even after its coverage improved');
+$check($plan($paused, [])['action'] === 'wait', 'Resume requires fresh durability evidence');
+$check($plan($paused, $sample(true))['action'] === 'resume', 'A proved durable cycle may resume after coverage improved');
+$legacy = $sample(false);
+unset($legacy[1]['groups']['arguments']['admitted_durability']);
+$check($plan($paused, $legacy)['reason'] === 'durability-not-proven', 'An unfinished cycle cannot bypass the durability gate');
+$check($plan($checkpoint, $legacy)['action'] === 'maintenance', 'No new cycle from incomplete durability evidence');
 $check($plan($paused + ['manual_stop_requested' => true], $sample(false))['action'] === 'wait', 'Operator stop is sticky');
 $check($plan(array_replace($paused, ['scheduled_reconstruction' => false]), $sample(false))['action'] === 'wait',
 	'Explicit manual reconstruction is not commandeered');
@@ -78,5 +87,6 @@ $check($plan($paused, [], null, null, array_replace($health, ['load_1m' => 8]))[
 $running = array_replace($paused, ['state' => 'running', 'heartbeat_at' => $now - 30]);
 $check($plan($running, [])['action'] === 'wait', 'Recent heartbeat does not trigger a restart');
 $running['heartbeat_at'] = $now - 100;
-$check($plan($running, [])['action'] === 'resume', 'Stale scheduled run may request guarded resume');
+$check($plan($running, [])['action'] === 'wait', 'A stale scheduled run still needs evidence');
+$check($plan($running, $sample(false))['action'] === 'resume', 'Stale scheduled run may request guarded resume');
 echo "OK: $passed reconstruction scheduling assertions\n";
