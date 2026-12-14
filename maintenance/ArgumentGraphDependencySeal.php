@@ -1,0 +1,377 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard as Capture;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
+use Wikimedia\Rdbms\IDatabase;
+
+/**
+ * Durable integrity proof for the reverse dependency planner, NOT a reader
+ * checkpoint. The reviewed CLI owns the existing named campaign lock and
+ * the verified schema/connection contract. No runtime request installs it.
+ *
+ * Every watched DML invalidates the proof transactionally. Adoption is only
+ * after independent exact audit. A verified writer may carry the proof
+ * forward from a locked, identical witness in its owning transaction.
+ */
+final class ArgumentGraphDependencySeal {
+	private readonly string $owner;
+	private ?array $planned = null;
+	private bool $locked = false;
+
+	public function __construct( private readonly IDatabase $db, string $token,
+		private readonly string $contract ) {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			throw new InvalidArgumentException( 'Expected reviewed private dependency seal' );
+		}
+		$this->owner = Capture::owner( $token );
+		foreach ( $this->tables() as $table ) {
+			if ( $db->tableName( $table, 'raw' ) !== $table ) {
+				throw new InvalidArgumentException( 'Unsupported dependency seal table mapping' );
+			}
+		}
+	}
+
+	private function tables(): array {
+		return [ ...array_values( Capture::WATCHED ), Capture::TABLE ];
+	}
+
+	private function inventory(): array {
+		$storage = Capture::storageState( $this->db, $this->owner );
+		$definitions = Capture::definitions();
+		$observed = Capture::triggerRows( $this->db, $this->tables(), array_keys( $definitions ) );
+		$conflict = $storage === 'conflict' || ( $storage === 'absent' && $observed );
+		foreach ( $observed as $name => $row ) {
+			if ( !isset( $definitions[$name] ) ||
+				!Capture::matches( $row, $definitions[$name], $this->db->getDBname() ) ) {
+				$conflict = true;
+			}
+		}
+		return [ 'storage' => $storage, 'conflict' => (bool)$conflict,
+			'missing' => array_diff_key( $definitions, $observed ), 'observed' => $observed,
+			'ready' => !$conflict && $storage === 'owned' && count( $observed ) === count( $definitions ) ];
+	}
+
+	/**
+	 * Physical table IDs detect TRUNCATE/recreate and rebuild DDL which
+	 * do not execute row triggers. Do not acquire or request PROCESS
+	 * privilege here. If the reviewed account cannot observe these IDs,
+	 * the fast path is unavailable. Unexpected DB errors still propagate.
+	 */
+	private function physicalIds( array $tables ): ?array {
+		$names = [];
+		foreach ( $tables as $table ) {
+			$names[] = $this->db->getDBname() . '/' . $table;
+		}
+		$list = implode( ',', array_map( fn ( string $name ): string => $this->db->addQuotes( $name ), $names ) );
+		$result = $this->db->query( "SELECT NAME AS name, TABLE_ID AS table_id, SPACE AS space_id
+			FROM information_schema.INNODB_SYS_TABLES WHERE NAME IN ($list)",
+			__METHOD__, IDatabase::QUERY_SILENCE_ERRORS );
+		if ( $result === false ) {
+			if ( !in_array( (int)$this->db->lastErrno(), [ 1044, 1142, 1227 ], true ) ) {
+				throw new RuntimeException( 'Dependency seal physical identity query failed' );
+			}
+			return null;
+		}
+		$ids = [];
+		foreach ( $result as $row ) {
+			if ( !in_array( $row->name, $names, true ) || isset( $ids[$row->name] ) ||
+				!preg_match( '/^[1-9][0-9]*$/D', (string)$row->table_id ) ) {
+				return null;
+			}
+			$ids[$row->name] = [ (string)$row->table_id, (string)$row->space_id ];
+		}
+		ksort( $ids, SORT_STRING );
+		return count( $ids ) === count( $names ) ? $ids : null;
+	}
+
+	/**
+	 * In the consuming transaction take a bounded read of every actual table
+	 * to hold metadata locks until commit. Recheck exact capture and table
+	 * identities after opening them. No dependency or graph-wide scan.
+	 */
+	private function binding(): ?string {
+		if ( !$this->db->trxLevel() ) {
+			throw new LogicException( 'Dependency seal binding requires a transaction' );
+		}
+		if ( Capture::storageState( $this->db, $this->owner ) !== 'owned' ) {
+			return null;
+		}
+		foreach ( $this->tables() as $table ) {
+			$this->db->newSelectQueryBuilder()->select( '1' )->from( $table )->limit( 1 )
+				->caller( __METHOD__ )->fetchRow();
+		}
+		$inventory = $this->inventory();
+		if ( !$inventory['ready'] ) {
+			return null;
+		}
+		$ids = $this->physicalIds( $this->tables() );
+		if ( $ids === null ) {
+			return null;
+		}
+		$schemas = [];
+		foreach ( $this->tables() as $table ) {
+			$schemas[$table] = (array)$this->db->query( "SHOW CREATE TABLE $table", __METHOD__ )->fetchRow();
+			if ( !$schemas[$table] ) {
+				return null;
+			}
+		}
+		return hash( 'sha256', serialize( [
+			$this->contract, $this->owner, $ids, $schemas, $inventory['observed'],
+		] ) );
+	}
+
+	private function row( bool $lock ): ?array {
+		$query = $this->db->newSelectQueryBuilder()->select( '*' )->from( Capture::TABLE )
+			->limit( 2 )->caller( __METHOD__ );
+		if ( $lock ) {
+			$query->forUpdate();
+		}
+		$rows = iterator_to_array( $query->fetchResultSet(), false );
+		if ( count( $rows ) !== 1 || (int)$rows[0]->wds_id !== 1 ) {
+			return null;
+		}
+		$row = $rows[0];
+		// Treat integral fields as canonical decimal strings before casting,
+		// and reserve the terminal integer so a proof cannot wrap.
+		$out = [];
+		foreach ( [ 'revision', 'verified_revision', 'epoch', 'rows' ] as $field ) {
+			$value = (string)$row->{'wds_' . $field};
+			if ( !preg_match( '/^(0|[1-9][0-9]*)$/D', $value ) ||
+				(string)(int)$value !== $value || (int)$value >= PHP_INT_MAX ) {
+				return null;
+			}
+			$out[$field] = (int)$value;
+		}
+		if ( $out['revision'] < 1 || $out['verified_revision'] > $out['revision'] ||
+			$out['rows'] > 300000 || !is_string( $row->wds_binding ) ||
+			( $row->wds_binding !== '' && !preg_match( '/^[0-9a-f]{64}$/D', $row->wds_binding ) ) ) {
+			return null;
+		}
+		return $out + [ 'binding' => $row->wds_binding ];
+	}
+
+	private function generation( int $epoch, bool $lock ): ?int {
+		$query = $this->db->newSelectQueryBuilder()->select( [ 'wdg_id', 'wdg_epoch', 'wdg_rows' ] )
+			->from( ArgumentGraphDependencyIndex::GENERATION )->limit( 2 )->caller( __METHOD__ );
+		$build = $this->db->newSelectQueryBuilder()->select( 'wdb_id' )
+			->from( ArgumentGraphDependencyIndex::BUILD )->limit( 1 )->caller( __METHOD__ );
+		if ( $lock ) {
+			$query->forUpdate();
+			$build->forUpdate();
+		}
+		$rows = iterator_to_array( $query->fetchResultSet(), false );
+		if ( count( $rows ) !== 1 || (int)$rows[0]->wdg_id !== 1 ||
+			(int)$rows[0]->wdg_epoch !== $epoch || $build->fetchField() !== false ) {
+			return null;
+		}
+		$count = (int)$rows[0]->wdg_rows;
+		return $count >= 0 && $count <= 300000 ? $count : null;
+	}
+
+	private static function matches( ?array $row, ?string $binding, int $epoch, ?int $count ): bool {
+		return $row !== null && $binding !== null && $count !== null && $epoch > 0 &&
+			$row['revision'] === $row['verified_revision'] && $row['epoch'] === $epoch &&
+			$row['rows'] === $count && hash_equals( $row['binding'], $binding );
+	}
+
+	/** Caller holds the revision row lock and has checked the exact witness. */
+	private function stamp( array $row, string $binding, int $epoch, int $count ): array {
+		$expected = [ 'verified_revision' => $row['revision'], 'epoch' => $epoch,
+			'rows' => $count, 'binding' => $binding ];
+		if ( array_intersect_key( $row, $expected ) !== $expected ) {
+			$this->db->update( Capture::TABLE, [
+				'wds_verified_revision' => $row['revision'], 'wds_epoch' => $epoch,
+				'wds_rows' => $count, 'wds_binding' => $binding,
+			], [ 'wds_id' => 1, 'wds_revision' => $row['revision'] ], __METHOD__ );
+			if ( $this->db->affectedRows() !== 1 ) {
+				throw new RuntimeException( 'Dependency seal revision changed while locked' );
+			}
+		}
+		return array_replace( $row, $expected );
+	}
+
+	/** Explicit DDL only. Never adopts retained rows or rebuilds an index. */
+	public function install( callable $ddl, callable $commit ): array {
+		$inventory = $this->inventory();
+		if ( $inventory['conflict'] ) {
+			throw new RuntimeException( 'Conflicting dependency seal schema' );
+		}
+		if ( $this->physicalIds( array_values( Capture::WATCHED ) ) === null ) {
+			$commit();
+			return [ 'status' => 'unavailable', 'reason' => 'physical-identity-unavailable' ];
+		}
+		if ( $inventory['storage'] === 'absent' ) {
+			$ddl( 'CREATE TABLE ' . Capture::TABLE . ' (
+				wds_id INT UNSIGNED NOT NULL,
+				wds_revision BIGINT UNSIGNED NOT NULL,
+				wds_verified_revision BIGINT UNSIGNED NOT NULL,
+				wds_epoch BIGINT UNSIGNED NOT NULL,
+				wds_rows INT UNSIGNED NOT NULL,
+				wds_binding VARBINARY(64) NOT NULL,
+				PRIMARY KEY (wds_id)
+			) ENGINE=InnoDB COMMENT=' . $this->db->addQuotes( $this->owner ) );
+			$inventory = $this->inventory();
+		}
+		if ( $inventory['conflict'] || $inventory['storage'] !== 'owned' ) {
+			throw new RuntimeException( 'Dependency seal storage installation mismatch' );
+		}
+		if ( $this->row( false ) === null ) {
+			if ( $inventory['observed'] || $this->db->newSelectQueryBuilder()->select( '1' )
+				->from( Capture::TABLE )->limit( 1 )->caller( __METHOD__ )->fetchRow() ) {
+				throw new RuntimeException( 'Missing or invalid dependency seal revision row' );
+			}
+			$this->db->insert( Capture::TABLE, [
+				'wds_id' => 1, 'wds_revision' => 1, 'wds_verified_revision' => 0,
+				'wds_epoch' => 0, 'wds_rows' => 0, 'wds_binding' => '',
+			], __METHOD__ );
+		}
+		if ( $inventory['missing'] ) {
+			// Partial installation/resume must never preserve old trust.
+			$this->db->query( 'UPDATE ' . Capture::TABLE . " SET wds_revision=wds_revision+1,
+				wds_verified_revision=0,wds_epoch=0,wds_rows=0,wds_binding='' WHERE wds_id=1", __METHOD__ );
+			if ( $this->db->affectedRows() !== 1 ) {
+				throw new RuntimeException( 'Dependency seal initialization mismatch' );
+			}
+		}
+		$commit();
+		foreach ( $inventory['missing'] as $name => $definition ) {
+			$ddl( GraphSqlCapture::statement( $name, $definition ) );
+		}
+		$inventory = $this->inventory();
+		$commit();
+		if ( !$inventory['ready'] ) {
+			throw new RuntimeException( 'Dependency seal trigger installation incomplete' );
+		}
+		return [ 'status' => 'installed', 'reason' => null ];
+	}
+
+	/** Only exact owned triggers are removed, then the optional counter. */
+	public function rollback( callable $ddl, callable $commit ): array {
+		$inventory = $this->inventory();
+		if ( $inventory['conflict'] ) {
+			throw new RuntimeException( 'Conflicting dependency seal schema; no rollback permitted' );
+		}
+		$commit();
+		foreach ( array_keys( $inventory['observed'] ) as $name ) {
+			$ddl( "DROP TRIGGER $name" );
+		}
+		$inventory = $this->inventory();
+		if ( $inventory['conflict'] || $inventory['observed'] ) {
+			throw new RuntimeException( 'Dependency seal trigger rollback incomplete' );
+		}
+		if ( $inventory['storage'] === 'owned' ) {
+			$ddl( 'DROP TABLE ' . Capture::TABLE );
+		}
+		$commit();
+		return [ 'status' => 'removed', 'reason' => null ];
+	}
+
+	/** Adopt exact retained rows once, in a consistent snapshot. */
+	public function auditAndSeal(): array {
+		return $this->db->doAtomicSection( __METHOD__, function (): array {
+			$binding = $this->binding();
+			if ( $binding === null ) {
+				return [ 'status' => 'unavailable', 'reason' => 'seal-metadata-unavailable' ];
+			}
+			$epoch = Journal::epoch( $this->db );
+			$row = $this->row( false );
+			$count = $this->generation( $epoch, false );
+			if ( $row === null || $count === null ) {
+				return [ 'status' => 'unavailable', 'reason' => 'seal-generation-unavailable' ];
+			}
+			$audit = ArgumentGraphDependencyIndex::audit( $this->db );
+			if ( $audit['status'] !== 'matching' || $audit['actual'] !== $count ) {
+				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-mismatch' ] +
+					array_intersect_key( $audit, array_flip( [ 'expected', 'actual', 'missing', 'extra' ] ) );
+			}
+			if ( Journal::epoch( $this->db, true ) !== $epoch || $this->row( true ) !== $row ||
+				$this->generation( $epoch, true ) !== $count ) {
+				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-superseded' ];
+			}
+			$this->stamp( $row, $binding, $epoch, $count );
+			return [ 'status' => 'sealed', 'reason' => null, 'rows' => $count ];
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	public function status(): array {
+		$inventory = $this->inventory();
+		$ready = $inventory['ready'];
+		$current = false;
+		if ( $ready ) {
+			$current = $this->db->doAtomicSection( __METHOD__, function (): bool {
+				$binding = $this->binding();
+				$epoch = Journal::epoch( $this->db );
+				return self::matches( $this->row( false ), $binding, $epoch, $this->generation( $epoch, false ) );
+			}, IDatabase::ATOMIC_CANCELABLE );
+		}
+		return [ 'storage' => $inventory['storage'], 'ready' => $ready, 'conflict' => $inventory['conflict'],
+			'matched_triggers' => count( $inventory['observed'] ), 'planner_current' => $current ];
+	}
+
+	/** Actual maintenance planner; null means use the ordinary scan. */
+	public function plan( IDatabase $db, int $epoch, array $changes ): ?array {
+		$this->planned = null;
+		$this->locked = false;
+		if ( $db !== $this->db || !$db->trxLevel() ) {
+			throw new LogicException( 'Dependency seal planner connection mismatch' );
+		}
+		$binding = $this->binding();
+		if ( $binding === null ) {
+			return null;
+		}
+		$row = $this->row( false );
+		if ( !self::matches( $row, $binding, $epoch, $this->generation( $epoch, false ) ) ) {
+			return null;
+		}
+		$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
+		if ( $indexed['status'] !== 'candidate' || !$indexed['sources'] ) {
+			return null;
+		}
+		$this->planned = $row;
+		return [ 'mode' => 'targeted', 'reason' => 'verified-index', 'sources' => $indexed['sources'],
+			'scanned' => [ 'states' => 0, 'edges' => 0, 'redirect_traces' => 0 ],
+			'matched_rows' => $indexed['matched_rows'] ];
+	}
+
+	/** Called under the real graph epoch lock BEFORE any chunk write. */
+	public function lockPlanned( IDatabase $db, int $epoch ): bool {
+		$this->locked = false;
+		if ( $db !== $this->db || !$db->trxLevel() || $this->planned === null ||
+			Journal::epoch( $db, true ) !== $epoch ) {
+			return false;
+		}
+		$binding = $this->binding();
+		if ( $binding === null ) {
+			return false;
+		}
+		$row = $this->row( true );
+		$this->locked = $row === $this->planned &&
+			self::matches( $row, $binding, $epoch, $this->generation( $epoch, true ) );
+		return $this->locked;
+	}
+
+	/** Carry trust only through actual independently verified indexed writes. */
+	public function finish( IDatabase $db, int $before, int $after, bool $synchronized ): void {
+		$planned = $this->planned;
+		$this->planned = null;
+		$locked = $this->locked;
+		$this->locked = false;
+		if ( !$locked || !$synchronized ) {
+			return;
+		}
+		if ( $db !== $this->db || !$db->trxLevel() || $planned === null ||
+			$planned['epoch'] !== $before || $after <= $before || Journal::epoch( $db, true ) !== $after ) {
+			throw new RuntimeException( 'Dependency seal writer boundary mismatch' );
+		}
+		$row = $this->row( true );
+		$count = $this->generation( $after, true );
+		if ( $row === null || $count === null || $row['revision'] <= $planned['revision'] ||
+			$row['verified_revision'] !== $planned['verified_revision'] || $row['epoch'] !== $before ||
+			$row['rows'] !== $planned['rows'] || $row['binding'] !== $planned['binding'] ) {
+			throw new RuntimeException( 'Dependency seal writer revision mismatch' );
+		}
+		$this->planned = $this->stamp( $row, $planned['binding'], $after, $count );
+	}
+}
