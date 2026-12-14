@@ -250,6 +250,7 @@ final class ArgumentGraphNavigationImpact {
 			'repair_batch' => $shared['batch'], 'prepared_sources' => $shared['sources'],
 			'prepared_ids' => array_keys( $preparedById ),
 		] ) + ( $evidence === null ? [] : [ 'preverified_sources' => $evidence['sources'],
-			'preverified_inputs' => $evidence['inputs'], 'preverified_edges' => $evidence['edges'] ] );
+			'preverified_inputs' => $evidence['inputs'], 'preverified_edges' => $evidence['edges'],
+			'preverified_valid_until' => $evidence['valid_until'] ] );
 	}
 }

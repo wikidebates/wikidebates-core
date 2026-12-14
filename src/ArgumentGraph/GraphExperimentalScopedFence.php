@@ -28,7 +28,10 @@ final class GraphExperimentalScopedFence {
 		if ( PHP_SAPI !== 'cli' ) {
 			return '1=0';
 		}
-		if ( array_key_exists( 'evidence', $witness ) && $witness['evidence'] !== 'literal-storage-v1' ) {
+		// A strict evidence-marked scope may be validated before its
+		// publication only at the subject-free private producer boundary.
+		if ( array_key_exists( 'evidence', $witness ) && ( $witness['evidence'] !== 'literal-storage-v1' ||
+			( $subject !== null && !array_key_exists( 'publication', $witness ) ) ) ) {
 			return '1=0';
 		}
 		$continued = array_key_exists( 'continuation', $witness );

@@ -717,3 +717,9 @@ outside the literal contract, refusal of a deliberately altered parser
 hash in a disposable copy of the traced batch, and successful recovery
 with restored literal source. The actual publisher never accepts
 caller-supplied candidates or hashes.
+
+The strict publication lifetime is additionally capped by the earliest
+prepared candidate and unchanged terminal expiry. A subject read cannot
+consume an unbound strict witness. The real preflight fixture includes a
+redirect to the edited argument and an independently observed missing
+target, and compares both exact proposed edge records before publication.

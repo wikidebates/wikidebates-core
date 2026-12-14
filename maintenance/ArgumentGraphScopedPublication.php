@@ -37,7 +37,8 @@ final class ArgumentGraphScopedPublication {
 			return $impact;
 		}
 		$witness = $impact['witness'];
-		$until = min( $witness['valid_until'], $started + Publication::MAX_AGE );
+		$until = min( $witness['valid_until'], $started + Publication::MAX_AGE,
+			$impact['preverified_valid_until'] ?? PHP_INT_MAX );
 		if ( $until <= time() || Publication::payload( $witness ) === null ||
 			Fence::indexedPredicate( $db, null, $contract, $witness, time() ) === '1=0' ) {
 			return self::unavailable( 'invalid-or-expired-preparation' );

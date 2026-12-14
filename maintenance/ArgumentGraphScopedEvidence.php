@@ -49,6 +49,7 @@ final class ArgumentGraphScopedEvidence {
 		}
 		$titles = $hashes = $candidates = $targets = [];
 		$edges = 0;
+		$validUntil = PHP_INT_MAX;
 		$remember = static function ( Title $title ) use ( &$titles ): ?string {
 			if ( !$title->canExist() || $title->isExternal() || $title->getFragment() !== '' ||
 				$title->getNamespace() < 0 ) {
@@ -76,6 +77,7 @@ final class ArgumentGraphScopedEvidence {
 				return self::unavailable( 'unsupported-source' );
 			}
 			$candidates[$source['id']] = $candidate;
+			$validUntil = min( $validUntil, $candidate->validUntil );
 			$key = $remember( $candidate->title );
 			if ( $key === null || !isset( $source['template_evidence']['hashes'][$key] ) ) {
 				return self::unavailable( 'source-trace' );
@@ -257,6 +259,7 @@ final class ArgumentGraphScopedEvidence {
 					$row->wagp_language !== $language || $row->wagp_status !== 'candidate' ) {
 					return self::unavailable( 'baseline-terminal-mismatch' );
 				}
+				$validUntil = min( $validUntil, (int)$row->wagp_valid_until );
 			}
 		}
 		$storage = GraphInputEvidence::inspect( $db, $current, $hashes );
@@ -265,11 +268,11 @@ final class ArgumentGraphScopedEvidence {
 			array_diff( $storage, [ 'agrees' ] ) ) {
 			return self::unavailable( 'storage-mismatch' );
 		}
-		if ( AnonymousCacheSafety::forTitles( $titles ) !== $current ||
+		if ( $validUntil <= time() || AnonymousCacheSafety::forTitles( $titles ) !== $current ||
 			GraphLiteralEvidence::inspectModels( $language ) !== $models ) {
 			return self::unavailable( 'superseded' );
 		}
 		return [ 'status' => 'verified', 'sources' => count( $candidates ), 'inputs' => count( $public ),
-			'edges' => $edges, 'authoritative' => false ];
+			'edges' => $edges, 'valid_until' => $validUntil, 'authoritative' => false ];
 	}
 }
