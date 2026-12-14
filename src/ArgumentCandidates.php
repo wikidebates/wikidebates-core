@@ -272,6 +272,9 @@ final class ArgumentCandidates {
 	 * The Dice score also penalizes long, weakly related titles.
 	 */
 	public static function titleScore( string $query, string $title, string $language ): float {
+		if ( ArgumentCandidatePolarity::conflicts( $query, $title, $language ) ) {
+			return 0.0;
+		}
 		$a = self::comparisonWords( $query, $language );
 		$b = self::comparisonWords( $title, $language );
 		$shared = count( array_intersect( $a, $b ) );
@@ -368,7 +371,8 @@ final class ArgumentCandidates {
 			}
 			$title = $page->getTitle();
 			if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
-				$title->getText() !== $candidate['title'] || $title->equals( $parent['title'] ) ) {
+				$title->getText() !== $candidate['title'] || $title->equals( $parent['title'] ) ||
+				ArgumentCandidatePolarity::conflicts( $query, $title->getText(), $language ) ) {
 				continue;
 			}
 			$argument = self::resolveArgument( $context, $title, $parent['config'], IDBAccessObject::READ_LATEST );
@@ -430,7 +434,8 @@ final class ArgumentCandidates {
 				}
 				$argument = self::resolveArgument( $context, $candidate['title'], $config, IDBAccessObject::READ_NORMAL );
 				if ( $argument['status'] !== 'argument' || $argument['title']->equals( $parent['title'] ) ||
-					isset( $seen[$argument['title']->getDBkey()] ) ) {
+					isset( $seen[$argument['title']->getDBkey()] ) ||
+					ArgumentCandidatePolarity::conflicts( $query, $argument['title']->getText(), $language ) ) {
 					continue;
 				}
 				$seen[$argument['title']->getDBkey()] = true;
