@@ -515,6 +515,71 @@ try {
 	check( $sealedIndex['seal']['planner_current'], 'Exact audit grants only planner currency' );
 	check( !$sealedIndex['readers_enabled'], 'Index proof does not authorize local HTTP readers' );
 
+	// A deployment handoff advances the journal epoch without changing
+	// retained graph or index rows. Do not spend one minute per cursor
+	// step, and then audit them all again to acquire the seal.
+	$advanceRetainedEpoch = static function () use ( $db, $commit ): int {
+		$commit();
+		$next = $db->doAtomicSection( __METHOD__, static function () use ( $db ): int {
+			$epoch = GraphChangeJournal::epoch( $db, true );
+			GraphChangeJournal::advance( $db, $epoch );
+			return $epoch + 1;
+		}, \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		return $next;
+	};
+	$retainedBytes = $indexRows();
+	$advanceRetainedEpoch();
+	$stale = $observation->runLocked( 'status' );
+	check( !$stale['generation_matches_observed'] && !$stale['seal']['planner_current'] &&
+		$stale['seal']['retained_candidate'], 'Epoch advance retains a candidate, never authority' );
+	$adopted = $observedPass()['dependency_observation'];
+	same( 'sealed', $adopted['seal_audit_status'], 'Actual idle pass adopts stale retained generation' );
+	same( 'generation', $adopted['seal_audit_adopted_control'], 'Old marker replaced only after exact audit' );
+	same( null, $adopted['step_status'], 'No redundant cursor step before adoption' );
+	same( null, $adopted['recheck_status'], 'No retirement/restart of the retained generation' );
+	check( $adopted['generation_matches_observed'] && $adopted['seal']['planner_current'],
+		'Marker and seal are current atomically' );
+	same( $retainedBytes, $indexRows(), 'Stale-generation adoption changes no dependency rows' );
+	same( null, $observedPass()['dependency_observation']['seal_audit_status'], 'No repeated full audit on intact seal' );
+
+	// An interrupted older deployment already has credited cursor rows.
+	// Their historical credit is never used as independent evidence.
+	$advanceRetainedEpoch();
+	same( 'auditing', $observation->runLocked( 'recheck' )['detail']['status'], 'Legacy retained audit in progress' );
+	same( 'auditing', $observation->runLocked( 'step', 1 )['detail']['status'], 'Retained cursor has credited one batch' );
+	$adopted = $observedPass()['dependency_observation'];
+	same( 'sealed', $adopted['seal_audit_status'], 'Actual idle pass independently audits all retained rows' );
+	same( 'build', $adopted['seal_audit_adopted_control'], 'Audit control atomically becomes generation' );
+	same( null, $adopted['build'], 'No obsolete cursor survives successful adoption' );
+	same( null, $adopted['step_status'], 'No extra step needed' );
+	same( $retainedBytes, $indexRows(), 'Interrupted audit adoption leaves all index rows intact' );
+
+	// Missing content is not repaired by silently stamping its old row
+	// count. A parked refusal does not restart a bounded audit every pass.
+	$advanceRetainedEpoch();
+	$missing = $retainedBytes[0];
+	$db->delete( $indexTable, $missing, __METHOD__ );
+	$commit();
+	$failed = $observedPass()['dependency_observation'];
+	same( 'seal-audit-mismatch', $failed['seal_audit_reason'], 'Corrupted retained generation refuses direct adoption' );
+	check( !$failed['generation_matches_observed'] && $failed['seal']['audit_parked'] &&
+		!$failed['seal']['planner_current'], 'Damaged bytes retain no authority' );
+	same( null, $failed['recheck_status'], 'No cursor reset on failed exact audit' );
+	same( null, $failed['step_status'], 'No bounded step after a parked refusal' );
+	$again = $observedPass()['dependency_observation'];
+	same( null, $again['seal_audit_status'], 'Same failed retained revision is not fully audited again' );
+	same( null, $again['step_status'], 'Parked revision cannot wake itself by cursor writes' );
+	$db->insert( $indexTable, $missing, __METHOD__ );
+	$commit();
+	$adopted = $observedPass()['dependency_observation'];
+	same( 'sealed', $adopted['seal_audit_status'], 'Exact restored revision becomes eligible again' );
+	check( $adopted['seal']['planner_current'], 'Restored stale generation safely adopted' );
+	same( $retainedBytes, $indexRows(), 'No refill during recovery of retained control' );
+	same( [], GraphChangeJournal::pending( $db ), 'Adoption does not acknowledge or create editorial tokens' );
+	$commit();
+	echo "WD_DEPENDENCY_RETAINED_SEAL_ADOPTION=PASS mysql\n";
+
 	// Real editorial save through the actual existing SQL capture path.
 	$edit = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
 	$edit->setContent( SlotRecord::MAIN, new WikitextContent( 'Plain fixture page with sealed planner.' ) );

@@ -217,3 +217,24 @@ replacing or dropping a foreign trigger. A production rollout needs a
 reviewed schema migration/rollback and verification of existing
 privileges, lock contention, physical identity visibility and audit
 runtime. Do not install the optional schema from a draft checkout.
+
+## Direct adoption of retained controls after a reviewed deployment
+
+Once the optional mutation seal is installed, an independent exact audit
+can recertify retained rows even if the old generation epoch is stale or
+an earlier retained audit has already credited some cursor batches. It
+never uses those credits as proof. It checks the entire row set in one
+consistent snapshot, requires the old declared count to agree, and locks
+and rechecks the full generation/build control, epoch and mutation
+revision before retiring obsolete metadata. The generation and mutation
+seal become current in the same transaction. The exact counter must
+account for each metadata write. No dependency row is rewritten, no
+editorial token is acknowledged, and no reader checkpoint is issued.
+Partial fills, discards, conflicting controls, and invalid budgets remain
+ineligible. The idle maintenance pass prefers this path to restarting a
+retained cursor when the seal and binding are available. A parked refusal
+for the same content revision is not woken by another cursor write; the
+ordinary verified repair planner remains available. Without an installed
+seal the existing bounded audit continues unchanged. Measure the duration
+and memory of the full snapshot on both real indexes before considering
+this production optimization complete.
