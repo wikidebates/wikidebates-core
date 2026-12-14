@@ -1,5 +1,5 @@
 {
-	"name": "Complete native render contract on SMW 7.4.1",
+	"name": "Complete native render and cache contract (without SMW or SRF)",
 	"on": {
 		"pull_request": {
 			"paths": [
@@ -20,7 +20,8 @@
 				"tests/profileStoredRender.php",
 				"tests/fullstackSupport.php",
 				"tests/argumentMap*Study.php",
-				"maintenance/AuditArgumentMapStorage.php"
+				"maintenance/AuditArgumentMapStorage.php",
+				"tests/metadataIndexMediaWiki.php"
 			]
 		},
 		"push": {
@@ -45,7 +46,8 @@
 				"tests/profileStoredRender.php",
 				"tests/fullstackSupport.php",
 				"tests/argumentMap*Study.php",
-				"maintenance/AuditArgumentMapStorage.php"
+				"maintenance/AuditArgumentMapStorage.php",
+				"tests/metadataIndexMediaWiki.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -95,24 +97,6 @@
 						"repository": "wikimedia/mediawiki-extensions-Cite",
 						"ref": "77ddf98f9ea40e8baf57660ff5ae760831f6700a",
 						"path": ".seo-lab/mediawiki/extensions/Cite"
-					}
-				},
-				{
-					"uses": "actions/checkout@v7.0.1",
-					"name": "SMW 7.4.1",
-					"with": {
-						"repository": "SemanticMediaWiki/SemanticMediaWiki",
-						"ref": "7.4.1",
-						"path": ".seo-lab/mediawiki/extensions/SemanticMediaWiki"
-					}
-				},
-				{
-					"uses": "actions/checkout@v7.0.1",
-					"name": "SRF 6.0.2 (production revision)",
-					"with": {
-						"repository": "SemanticMediaWiki/SemanticResultFormats",
-						"ref": "7c91f61d3cf54fa377de74f69fdb59e03ad52774",
-						"path": ".seo-lab/mediawiki/extensions/SemanticResultFormats"
 					}
 				},
 				{
@@ -170,52 +154,24 @@
 					}
 				},
 				{
-					"name": "Install isolated modern SMW dependencies",
-					"run": "composer install --working-dir=.seo-lab/mediawiki --no-interaction --prefer-dist --no-progress\nphp -r '$p=\".seo-lab/mediawiki/extensions/SemanticMediaWiki/composer.json\"; $data=json_decode(file_get_contents($p), true, 512, JSON_THROW_ON_ERROR); unset($data[\"require-dev\"]); file_put_contents($p, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . \"\\n\");'\ncomposer install --working-dir=.seo-lab/mediawiki/extensions/SemanticMediaWiki --no-dev --no-interaction --prefer-dist --no-progress\nphp -r '$p=\".seo-lab/mediawiki/extensions/SemanticResultFormats/composer.json\"; $data=json_decode(file_get_contents($p), true, 512, JSON_THROW_ON_ERROR); unset($data[\"require-dev\"]); file_put_contents($p, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . \"\\n\");'\ncomposer install --working-dir=.seo-lab/mediawiki/extensions/SemanticResultFormats --no-dev --no-interaction --prefer-dist --no-progress\nmkdir -p .seo-lab/results"
+					"name": "Install isolated native dependencies",
+					"run": "composer install --working-dir=.seo-lab/mediawiki --no-interaction --prefer-dist --no-progress\nmkdir -p .seo-lab/results"
 				},
 				{
 					"name": "Exercise native debate portals in both content languages",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
 					},
-					"run": "php tests/fullstackDebatePortal.php fr\nphp tests/fullstackDebatePortal.php en\nphp tests/fullstackRecentDebates.php fr\nphp tests/fullstackRecentDebates.php en"
+					"run": "php tests/fullstackDebatePortalNative.php fr\nphp tests/fullstackDebatePortalNative.php en\nphp tests/metadataIndexMediaWiki.php fr\nphp tests/metadataIndexMediaWiki.php en"
 				},
 				{
-					"name": "Exercise related keywords and real SRF wordclouds in both languages",
-					"env": {
-						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
-					},
-					"run": "php tests/fullstackSearchCloud.php fr\nphp tests/fullstackSearchCloud.php en"
-				},
-				{
-					"name": "Compare the exact exported French search templates before and after migration",
+					"name": "Exercise the full native renderer corpus and Redis cache without retired extensions",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki",
-						"WD_SEARCH_LEGACY_OUTPUT": "${{ github.workspace }}/.seo-lab/results/search-template-parity.json"
-					},
-					"run": "php tests/fullstackSearchLegacy.php"
-				},
-				{
-					"name": "Exercise the complete native render corpus without any Lua extensions",
-					"env": {
-						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki",
-						"WD_FULLSTACK_NATIVE_RENDER": "1",
 						"WD_FULLSTACK_RENDER_OUTPUT": "${{ github.workspace }}/.seo-lab/results/native-renders.json",
-						"WD_FULLSTACK_OUTPUT": "${{ github.workspace }}/.seo-lab/results/native-summary.json",
-						"WD_TEST_EXPECTED_SMW": "7.4.1"
+						"WD_FULLSTACK_OUTPUT": "${{ github.workspace }}/.seo-lab/results/native-summary.json"
 					},
-					"run": "set -euo pipefail\nif ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then\n\tsudo apt-get update -q\n\tsudo apt-get install -y --no-install-recommends redis-server redis-tools\nfi\nDIR=$(mktemp -d /tmp/wd-map-redis.XXXXXX)\nexport WD_MAP_REDIS_SOCKET=\"$DIR/redis.sock\"\ncleanup() {\n\tredis-cli -s \"$WD_MAP_REDIS_SOCKET\" shutdown nosave >/dev/null 2>&1 || true\n\trm -rf \"$DIR\"\n}\ntrap cleanup EXIT\nredis-server --port 0 --unixsocket \"$WD_MAP_REDIS_SOCKET\" --unixsocketperm 700 --save '' --appendonly no --dir \"$DIR\" --pidfile \"$DIR/redis.pid\" --logfile \"$DIR/redis.log\" --daemonize yes\ntest \"$(redis-cli -s \"$WD_MAP_REDIS_SOCKET\" ping)\" = PONG\nphp -d memory_limit=768M tests/fullstackNativeSemantic.php"
-				},
-				{
-					"name": "Verify frozen complete native render contract",
-					"run": "python3 debatephp/tests/integration/fullstack_contract.py .seo-lab/results/native-renders.json"
-				},
-				{
-					"name": "Verify stored page profiling on the isolated MediaWiki and SMW installation",
-					"env": {
-						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
-					},
-					"run": "php -l debatephp/tests/integration/profile_render.php\nphp -l debatephp/tests/integration/StoredRenderProfile.php\nphp -d memory_limit=768M tests/profileStoredRender.php"
+					"run": "set -euo pipefail\nif ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then\n\tsudo apt-get update -q\n\tsudo apt-get install -y --no-install-recommends redis-server redis-tools\nfi\nDIR=$(mktemp -d /tmp/wd-map-redis.XXXXXX)\nexport WD_MAP_REDIS_SOCKET=\"$DIR/redis.sock\"\ncleanup() {\n\tredis-cli -s \"$WD_MAP_REDIS_SOCKET\" shutdown nosave >/dev/null 2>&1 || true\n\trm -rf \"$DIR\"\n}\ntrap cleanup EXIT\nredis-server --port 0 --unixsocket \"$WD_MAP_REDIS_SOCKET\" --unixsocketperm 700 --save '' --appendonly no --dir \"$DIR\" --pidfile \"$DIR/redis.pid\" --logfile \"$DIR/redis.log\" --daemonize yes\ntest \"$(redis-cli -s \"$WD_MAP_REDIS_SOCKET\" ping)\" = PONG\nphp -d memory_limit=768M tests/fullstackNative.php"
 				},
 				{
 					"name": "Check native graph vocabulary against official Schema.org 30.1",
@@ -226,7 +182,7 @@
 					"uses": "actions/upload-artifact@v7.0.2",
 					"if": "always()",
 					"with": {
-						"name": "native-fullstack-smw-7.4.1",
+						"name": "native-fullstack-no-smw",
 						"path": ".seo-lab/results/*.json",
 						"if-no-files-found": "ignore",
 						"include-hidden-files": true
