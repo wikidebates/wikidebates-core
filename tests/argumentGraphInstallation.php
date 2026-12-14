@@ -215,6 +215,65 @@ try {
 	$commit();
 	echo 'WD_DEPENDENCY_OBSERVATION_INSTALLATION=PASS mysql steps=' . $steps . "\n";
 
+	// The actual reviewed maintenance pass can explicitly maintain the
+	// three-table observation schema without the publication table or
+	// a different repair planner. Use real dirty refresh requests.
+	$observation->runLocked( 'install' );
+	$observation->runLocked( 'start' );
+	$requestObservationRefresh = static function () use ( $db, $id, $commit ): void {
+		$db->doAtomicSection( __METHOD__, static fn () =>
+			GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+	};
+	$observedPass = static function ( bool $enabled = true ) use ( $db, $commit, $owner, $contract, $observation ): array {
+		return ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $report ): void {},
+			null, null, $enabled ? $observation : null );
+	};
+	$requestObservationRefresh();
+	$firstFill = $observedPass();
+	same( 'processed', $firstFill['status'], 'Ordinary verified maintenance repairs during live build' );
+	same( 1, $firstFill['dependency_observation']['indexed_chunks'], 'Repair maintains live shadow build transactionally' );
+	check( $firstFill['dependency_observation']['build']['epoch_matches_observed'],
+		'Build survived the repair epoch advance' );
+	check( $firstFill['dependency_observation']['step_sources'] <= 100, 'One bounded build step per pass' );
+	check( !$firstFill['dependency_observation']['generation_matches_observed'], 'Partial build not a completed generation' );
+	$fillPasses = 1;
+	do {
+		$filled = $observedPass();
+		$fillPasses++;
+		check( $fillPasses <= 10, 'Bounded normal passes complete small build' );
+		check( !$filled['dependency_observation']['readers_enabled'], 'Observation does not activate readers' );
+	} while ( !$filled['dependency_observation']['generation_matches_observed'] );
+	same( 'matching', $observation->runLocked( 'audit' )['detail']['status'], 'Maintained generation exactly matches real graph' );
+	$requestObservationRefresh();
+	$kept = $observedPass();
+	same( 1, $kept['dependency_observation']['indexed_chunks'], 'Completed generation maintained by next real repair' );
+	check( $kept['dependency_observation']['generation_matches_observed'], 'Completed observation remains current' );
+	$requestObservationRefresh();
+	$ordinary = $observedPass( false );
+	check( !array_key_exists( 'dependency_observation', $ordinary ), 'Default worker never adopts observation tables' );
+	check( !$observation->runLocked( 'status' )['generation_matches_observed'], 'Unindexed writer makes generation stale' );
+	$requestObservationRefresh();
+	$stale = $observedPass();
+	same( 'processed', $stale['status'], 'Stale optional generation cannot prevent ordinary repair' );
+	same( 1, $stale['dependency_observation']['unindexed_chunks'], 'Stale generation explicitly not adopted' );
+	check( !$stale['dependency_observation']['generation_matches_observed'], 'Stale generation stays stale' );
+	$observation->runLocked( 'rollback' );
+	$requestObservationRefresh();
+	$absent = $observedPass();
+	same( 'processed', $absent['status'], 'Missing optional schema cannot prevent ordinary repair' );
+	check( !$absent['dependency_observation']['schema_ready'], 'Worker does not create missing schema' );
+	same( [], GraphChangeJournal::pending( $db ), 'Actual repairs retain exact acknowledgement semantics' );
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	same( 'checkpoint-written', ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $contract, $epoch, 120 )['status'], 'Ordinary certification still independently published' );
+	$commit();
+	echo 'WD_DEPENDENCY_OBSERVATION_MAINTENANCE=PASS mysql passes=' . $fillPasses . "\n";
+
+
 	$reject( static fn () => ArgumentGraphCheckpointCycle::revoke( $db, str_repeat( 'f', 64 ) ), 'foreign' );
 	$commit();
 	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Wrong owner cannot revoke' );

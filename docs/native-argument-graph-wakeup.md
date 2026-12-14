@@ -805,3 +805,32 @@ whose build table disappeared) requires explicit guarded rollback,
 not recreation of an empty table beside stale generation metadata.
 The installation fixture tests this distinction. The actions are still
 a candidate for deployment, not permission to run on production now.
+
+### Reviewed observation-only periodic maintenance
+
+The explicit `--maintain-dependency-observation` flag is admitted only by
+positive `maintain-reviewed` without a predecessor handoff, with the
+distinct `--confirm maintain-reviewed-graph-observation` confirmation.
+The existing runtime/installation/reader review remains mandatory.
+No normal launcher or production scheduler supplies this flag.
+
+The actual maintenance pass uses its ordinary verified ten-source
+campaign, not the experimental scoped publisher, and updates only a
+current owned observation index/build within the graph write
+transaction. Missing/conflicting schema or an already stale generation
+does not activate the index and does not prevent ordinary repair.
+After editorial work, at most one 100-source backfill/audit chunk is
+allowed for an explicitly started, still-current build, when no
+pending journal work was observed. No full audit, auto-start, DDL or
+cursor reset occurs in the periodic pass. Unexpected synchronization
+or database failures still propagate through the existing guarded
+maintenance failure path; they are not silently treated as success.
+The old worker invocation remains a valid way to disable the optional
+index writer, and an unindexed epoch advance invalidates its generation.
+
+The actual installed MariaDB fixture exercises a verified repair during
+fill, completion across bounded maintenance passes, a subsequent
+indexed repair, disabling the observer, a stale generation and absent
+schema. The usual independent checkpoint publisher is still required.
+The report gives aggregate indexed/unindexed chunks, build status and
+step time; no scope publication or reader authority is created.

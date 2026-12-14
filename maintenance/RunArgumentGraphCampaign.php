@@ -48,6 +48,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'reviewed-maintenance-file', 'Maintain-reviewed or dependency-observation: private reviewed descriptor JSON', false, true );
 		$this->addOption( 'dependency-observation-action', 'Dependency-observation only: status, install, start, step, discard, audit, rollback', false, true );
 		$this->addOption( 'dependency-observation-limit', 'Dependency-observation step only: 1-100 sources (default 50)', false, true );
+		$this->addOption( 'maintain-dependency-observation', 'Explicit reviewed maintenance only: synchronize an installed observation index and advance one bounded build step; no reader activation' );
 		$this->addOption( 'previous-reviewed-maintenance-file', 'Positive reviewed maintenance only: independently approved predecessor for a deployment handoff', false, true );
 		$this->addOption( 'reviewed-checkpoint-seconds', 'Maintain-reviewed only: 1-3600 seconds, or 0 to revoke only; not a web-reader contract', false, true );
 		$this->addOption( 'navigation-review-file', 'Navigation checkpoint only: private reviewed descriptor JSON, also retained for revocation', false, true );
@@ -204,8 +205,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $reviewedSeconds === null || $reviewedSeconds === 0 ) ) {
 			$this->fatalError( 'A predecessor requires positive reviewed maintenance' );
 		}
+		$maintainObservation = $this->hasOption( 'maintain-dependency-observation' );
+		if ( $maintainObservation && ( $reviewedSeconds === null || $reviewedSeconds === 0 ||
+			$this->hasOption( 'previous-reviewed-maintenance-file' ) ) ) {
+			$this->fatalError( 'Observation maintenance requires positive reviewed maintenance without handoff' );
+		}
 		if ( $reviewedSeconds !== null && $this->getOption( 'confirm' ) !==
-			( $reviewedSeconds === 0 ? 'revoke-reviewed-graph' : 'maintain-reviewed-graph' ) ) {
+			( $reviewedSeconds === 0 ? 'revoke-reviewed-graph' :
+				( $maintainObservation ? 'maintain-reviewed-graph-observation' : 'maintain-reviewed-graph' ) ) ) {
 			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
 		}
 		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'dependency-observation' ], true ) ||
@@ -825,15 +832,22 @@ class RunArgumentGraphCampaign extends Maintenance {
 			'metadata_sha256' => $installed['capture']['metadata_sha256'],
 		] );
 		if ( $maintain ) {
+			$observation = null;
+			if ( $this->hasOption( 'maintain-dependency-observation' ) ) {
+				require_once __DIR__ . '/ArgumentGraphDependencyObservationInstallation.php';
+				ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
+				$observation = new ArgumentGraphDependencyObservationInstallation( $db, $token,
+					$installed['database_sha256'], $contract );
+			}
 			// Check the fully initialized private runtime and exact installed
 			// schema before and after each bounded repair campaign.
 			$guard = function ( bool $acknowledged = false ) use (
-				$db, $verifyInstallation, $runtime, $language, $previousContract, $review
+				$db, $verifyInstallation, $runtime, $language, $previousContract, $review, $observation
 			): void {
 				$verifyInstallation();
 				try {
 					$current = $this->runtimePreflight( $language );
-					if ( $previousContract !== null ) {
+					if ( $previousContract !== null || $observation !== null ) {
 						ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
 					}
 					if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
@@ -862,7 +876,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 					fn () => $this->commit(), $guard,
 					fn ( string $event, array $data ) => $this->emit( $event, $data ),
 					$review !== null && $previousContract === null && $contract !== null
-						? [ 'language' => $language, 'contract' => $contract ] : null );
+						? [ 'language' => $language, 'contract' => $contract ] : null,
+					null, $observation );
 				if ( $contract !== null ) {
 					$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, $seconds,
 						$result, fn () => $this->commit(), $guard, $previousContract );
