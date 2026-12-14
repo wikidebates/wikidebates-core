@@ -43,6 +43,7 @@ final class ArgumentGraphScopedPublication {
 			'status' => 'prepared', 'authoritative' => false,
 			'publication' => new self( $witness, $until ),
 			'impact_count' => count( $witness['impact'] ),
+			'repair_batch' => $impact['repair_batch'], 'prepared_sources' => $impact['prepared_sources'],
 		];
 	}
 

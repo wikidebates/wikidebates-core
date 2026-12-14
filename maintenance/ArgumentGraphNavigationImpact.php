@@ -3,6 +3,7 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -139,30 +140,47 @@ final class ArgumentGraphNavigationImpact {
 		if ( $until === null ) {
 			return self::unavailable( 'no-current-baseline' );
 		}
-		$changes = Journal::pending( $db, self::MAX_SOURCES + 1 );
-		if ( !$changes || count( $changes ) > self::MAX_SOURCES ) {
-			return self::unavailable( $changes ? 'journal-budget' : 'no-dirty-scope' );
-		}
-		$scope = GraphRepairScope::plan( $db, $changes );
-		if ( $scope['mode'] !== 'targeted' || !$scope['sources'] ||
-			count( $scope['sources'] ) > self::MAX_SOURCES ) {
-			return self::unavailable( $scope['mode'] !== 'targeted' ? $scope['reason'] : 'source-budget' );
-		}
+		$shared = null;
+		$preparedById = [];
 		if ( $requireIndexParity ) {
-			// Publication experiment uses the independent full planner
-			// and exact row audit as reference, not the index alone.
+			// Retain the independent row-set audit and full planner as
+			// the reference. The actual repair batch owns the one plan
+			// and traced private preparation; do not repeat either.
 			if ( !ArgumentGraphDependencyIndex::generationMatches( $db ) ||
 				ArgumentGraphDependencyIndex::audit( $db )['status'] !== 'matching' ) {
 				return self::unavailable( 'index-unavailable' );
 			}
+			$shared = GraphRepairBatch::prepareExperimentalScoped( $db, self::MAX_SOURCES );
+			if ( $shared['status'] !== 'prepared' ) {
+				return self::unavailable( $shared['reason'] ?? $shared['status'] );
+			}
+			if ( $shared['epoch'] !== $epoch ) {
+				return self::unavailable( 'superseded-observation' );
+			}
+			$changes = $shared['changes'];
+			$scope = [ 'sources' => $shared['source_reasons'] ];
+			$preparedById = array_column( $shared['prepared'], null, 'id' );
 			$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
 			if ( $indexed['status'] !== 'candidate' || $indexed['sources'] !== $scope['sources'] ) {
 				return self::unavailable( 'index-scope-mismatch' );
 			}
+			if ( array_keys( $preparedById ) !== array_keys( $scope['sources'] ) ) {
+				return self::unavailable( 'incomplete-prepared-batch' );
+			}
+		} else {
+			$changes = Journal::pending( $db, self::MAX_SOURCES + 1 );
+			if ( !$changes || count( $changes ) > self::MAX_SOURCES ) {
+				return self::unavailable( $changes ? 'journal-budget' : 'no-dirty-scope' );
+			}
+			$scope = GraphRepairScope::plan( $db, $changes );
+			if ( $scope['mode'] !== 'targeted' || !$scope['sources'] ||
+				count( $scope['sources'] ) > self::MAX_SOURCES ) {
+				return self::unavailable( $scope['mode'] !== 'targeted' ? $scope['reason'] : 'source-budget' );
+			}
 		}
 		$proposed = [];
 		foreach ( array_keys( $scope['sources'] ) as $id ) {
-			$prepared = GraphStore::preparePage( $id, true, true, true );
+			$prepared = $shared === null ? GraphStore::preparePage( $id, true, true, true ) : $preparedById[$id];
 			$candidate = $prepared['candidate'];
 			$proposed[$id] = [];
 			if ( !$candidate instanceof GraphCandidate ) {
@@ -214,6 +232,9 @@ final class ArgumentGraphNavigationImpact {
 				'epoch' => $epoch, 'contract' => $contract, 'valid_until' => $until,
 				'entries' => $changes, 'impact' => $result['ids'],
 			],
-		];
+		] + ( $shared === null ? [] : [
+			// This is an in-process repair object, never SQL payload.
+			'repair_batch' => $shared['batch'], 'prepared_sources' => $shared['sources'],
+		] );
 	}
 }

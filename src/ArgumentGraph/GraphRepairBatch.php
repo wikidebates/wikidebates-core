@@ -62,7 +62,7 @@ final class GraphRepairBatch {
 			'absent' => array_values( array_diff( $ids, array_keys( $changes ) ) ) ];
 	}
 
-	private static function plan( IDatabase $db, int $identityLimit ): array {
+	private static function plan( IDatabase $db, int $identityLimit, bool $complete = false ): array {
 		if ( !GraphStore::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
 			return [ 'status' => 'not-installed' ];
 		}
@@ -70,9 +70,12 @@ final class GraphRepairBatch {
 		// GraphStore write advances it, so a later repair cannot publish a
 		// scope planned against older graph rows.
 		$epoch = GraphChangeJournal::epoch( $db );
-		$changes = GraphChangeJournal::pending( $db, $identityLimit );
+		$changes = GraphChangeJournal::pending( $db, $identityLimit + ( $complete ? 1 : 0 ) );
 		if ( !$changes ) {
 			return [ 'status' => 'empty' ];
+		}
+		if ( $complete && count( $changes ) > $identityLimit ) {
+			return [ 'status' => 'journal-budget' ];
 		}
 		$plan = GraphRepairScope::plan( $db, $changes );
 		$counts = [ 'identities' => count( $changes ), 'sources' => count( $plan['sources'] ) ];
@@ -93,6 +96,7 @@ final class GraphRepairBatch {
 			'local_only' => $localOnly,
 			'status' => 'planned', 'epoch' => $epoch, 'changes' => $changes,
 			'ids' => array_keys( $plan['sources'] ),
+			'source_reasons' => $plan['sources'],
 		] + $counts;
 	}
 
@@ -136,6 +140,39 @@ final class GraphRepairBatch {
 			'status' => 'prepared',
 			'batch' => new self( $plan['epoch'], $plan['changes'], $source['prepared'], $plan['local_only'] ),
 		] + $counts;
+	}
+
+	/**
+	 * Lab-only shared preparation. Unlike ordinary bounded batches, a
+	 * scope witness must cover the ENTIRE dirty set, not just a prefix.
+	 * Use the real planner and traced private projection preparation,
+	 * exactly once. The publisher receives the same prepared candidates
+	 * that this returned batch will apply. No caller-supplied candidates
+	 * or projected edges can enter the constructor through this path.
+	 */
+	public static function prepareExperimentalScoped( IDatabase $db, int $limit = 100 ): array {
+		if ( PHP_SAPI !== 'cli' ) {
+			return [ 'status' => 'experimental-cli-only' ];
+		}
+		self::validateBounds( $limit, $limit );
+		$plan = self::plan( $db, $limit, true );
+		if ( $plan['status'] !== 'planned' ) {
+			return $plan;
+		}
+		if ( !$plan['sources'] || $plan['sources'] > $limit ) {
+			return [ 'status' => 'scope-too-large', 'sources' => $plan['sources'] ];
+		}
+		$source = self::prepareSources( $plan['ids'], true, true, true );
+		if ( $source['status'] !== 'prepared' ) {
+			return $source;
+		}
+		$prepared = $source['prepared'];
+		return [
+			'status' => 'prepared', 'epoch' => $plan['epoch'], 'changes' => $plan['changes'],
+			'source_reasons' => $plan['source_reasons'], 'prepared' => $prepared,
+			'batch' => new self( $plan['epoch'], $plan['changes'], $prepared, $plan['local_only'] ),
+			'sources' => count( $prepared ),
+		];
 	}
 
 	/**

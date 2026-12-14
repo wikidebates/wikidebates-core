@@ -353,7 +353,10 @@ same( 'unavailable', $publishScope( $preparedScope )['status'], 'Stale preparati
 if ( $scopePrimary ) {
 	same( 'publication-unavailable', $publishedCurrent()['reason'], 'Published reader rejects old exact tokens' );
 }
-same( 'published', $publishScope( $prepareScope() )['status'], 'Recompute scope from current tokens' );
+$sharedScope = $prepareScope();
+same( 'published', $publishScope( $sharedScope )['status'], 'Recompute scope from current tokens' );
+check( $sharedScope['repair_batch'] instanceof GraphRepairBatch, 'Publication returns the real prepared repair object' );
+check( $sharedScope['prepared_sources'] >= 2, 'Shared plan includes both actual sources' );
 $published = $loadScope();
 check( is_array( $published ), 'Current publication available' );
 
@@ -380,9 +383,10 @@ $prepare = static function ( int $limit = 25 ) use ( $commit ): array {
 };
 $plan = $prepare( 1 );
 same( 'scope-too-large', $plan['status'], 'Parent and child cannot be partially acknowledged' );
-$plan = $prepare();
-same( 'prepared', $plan['status'], 'Actual candidate batch prepared' );
-check( $plan['sources'] >= 2, 'Both parent and child in scope' );
+$plan = [ 'status' => 'prepared', 'batch' => $sharedScope['repair_batch'],
+	'sources' => $sharedScope['prepared_sources'] ];
+same( 'prepared', $plan['status'], 'Use the actual scope preparation for repair, not another plan or parse' );
+check( $plan['sources'] >= 2, 'Both parent and child in shared scope' );
 $observer = $db->getType() === 'mysql' ? new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket ) : null;
 $observedEdge = static function () use ( $observer, $parentId ): string {
 	return $observer->query( "SELECT wage_resolution FROM wk_argument_graph_edge WHERE wage_parent=$parentId" )
@@ -469,6 +473,8 @@ if ( $scopePrimary ) {
 }
 same( 'argument', $edge()->wage_resolution, 'Committed edge resolved' );
 same( [], Journal::pending( $db ), 'Committed acknowledgements drained queue' );
+echo 'WD_SCOPED_NAVIGATION_SHARED_BATCH=PASS ' . $language . ' ' . $db->getType() .
+	' prepared=' . $plan['sources'] . "\n";
 check( !$fence(), 'No certification even with empty queue' );
 same( 'no-current-baseline', ArgumentGraphNavigationImpact::observe( $db, $contract )['reason'],
 	'An advanced repair epoch cannot be treated as the certified old graph' );

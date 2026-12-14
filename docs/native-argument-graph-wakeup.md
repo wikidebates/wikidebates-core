@@ -580,3 +580,25 @@ The publication fixture additionally removes one necessary index row at the
 same epoch and checks that the independent full audit prevents preparation.
 It checks each forbidden cache marker separately and refuses the old
 publication after the real repair commits and revokes its baseline.
+
+### Shared private scope preparation and actual repair batch
+
+The publication path now calls a lab-only complete-set entry point of
+GraphRepairBatch. The real planner is executed once and the real bounded
+preparation routine reconstructs each private traced candidate once.
+Unlike ordinary subset repair, the scope entry point checks one extra
+journal row and refuses an overflowing dirty set before preparing sources.
+The publisher computes the old/new impact from those exact prepared
+candidates, still checking independent full index parity and current
+source/target observations. It returns the actual in-process repair batch
+alongside its publication object. Only the canonical witness is persisted;
+no candidates, source bytes or objects enter the SQL publication.
+
+The FR/EN real repair fixture reuses the publisher's batch for the actual
+index-synchronized transaction, its injected rollback and retry; it
+does not invoke a second ordinary preparation for those writes. The
+ordinary prepare and campaign paths remain unchanged. The independent
+full index audit is still deliberately retained as a reference, so this
+is not a measured production speed-up or proof of coverage. A batch that
+has been superseded still fails its ordinary locked validation. The
+published scope still expires or closes on the first repair epoch advance.
