@@ -1290,6 +1290,10 @@
 			"value": false,
 			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
 		},
+		"WikidebatesNativeGraphDependencyIdentityReview": {
+			"value": false,
+			"description": "Optional independently reviewed SHA-256 of the fixed per-wiki admin-owned restricted InnoDB identity view. False retains direct access only with existing privileges; no automatic grants or view creation."
+		},
 		"WikidebatesNativeGraphScopedReadContract": {
 			"value": false,
 			"description": "Explicitly reviewed current reader contract for sealed local navigation publications. Disabled by default; requires an owned publication schema and separate HTTP/cache approval."

@@ -52,6 +52,67 @@ if ($testSocket !== null) {
 			if ($result) { $result->free(); }
 		} while ($connection->more_results() && $connection->next_result());
 	}
+
+	if (defined('WD_TEST_GRAPH_RESTRICTED_IDENTITY')) {
+		// Isolate the same fixed production view names in the disposable
+		// server only; never use pre-existing accounts or admin schemas.
+		$language = getenv('WD_TEST_LANGUAGE');
+		if (defined('WD_TEST_DUAL_WIKI_HTTP') || !in_array($language, ['fr', 'en'], true) ||
+			!preg_match('/^wd_isolated_[0-9a-f]{16}$/D', $testDatabase)) {
+			throw new RuntimeException('Restricted identity fixture requires an isolated single wiki');
+		}
+		$identitySchema = 'wikidebates_graph_guard';
+		$identityDefiner = 'wikidebates_graph_identity';
+		$identityUser = 'wd_graph_' . substr($testDatabase, -16);
+		$identityView = $identitySchema . '.identity_' . $language;
+		$connection->query("CREATE DATABASE $identitySchema");
+		register_shutdown_function(static function() use ($testSocket, $identitySchema): void {
+			$admin = new mysqli('localhost', 'root', '', '', 0, $testSocket);
+			$admin->query("DROP DATABASE $identitySchema");
+			$admin->close();
+		});
+		$connection->query("CREATE USER '$identityDefiner'@'localhost' ACCOUNT LOCK");
+		register_shutdown_function(static function() use ($testSocket, $identityDefiner): void {
+			$admin = new mysqli('localhost', 'root', '', '', 0, $testSocket);
+			$admin->query("DROP USER '$identityDefiner'@'localhost'");
+			$admin->close();
+		});
+		$connection->query("GRANT PROCESS ON *.* TO '$identityDefiner'@'localhost'");
+		$connection->query("CREATE USER '$identityUser'@'localhost'");
+		register_shutdown_function(static function() use ($testSocket, $identityUser): void {
+			$admin = new mysqli('localhost', 'root', '', '', 0, $testSocket);
+			$admin->query("DROP USER '$identityUser'@'localhost'");
+			$admin->close();
+		});
+		$connection->query("GRANT ALL PRIVILEGES ON $testDatabase.* TO '$identityUser'@'localhost'");
+		$identityNames = array_map(static fn ($name) => "'$testDatabase/$name'", [
+			'wk_argument_graph_page', 'wk_argument_graph_edge', 'wd_lab_graph_dependency_index',
+			'wd_lab_graph_dependency_generation', 'wd_lab_graph_dependency_build', 'wd_lab_graph_dependency_seal'
+		]);
+		$identityDefinition = "CREATE ALGORITHM=TEMPTABLE DEFINER='$identityDefiner'@'localhost'" .
+			" SQL SECURITY DEFINER VIEW $identityView AS SELECT NAME,TABLE_ID,SPACE" .
+			" FROM information_schema.INNODB_SYS_TABLES WHERE NAME IN (" . implode(',', $identityNames) . ")";
+		$connection->query($identityDefinition);
+		$connection->query("GRANT SELECT, SHOW VIEW ON $identityView TO '$identityUser'@'localhost'");
+		// Fixture review calculated independently from the exact DDL just
+		// created on the guarded server; no production auto-approval.
+		$identityFields = ['DATABASE()', 'TABLE_SCHEMA', 'TABLE_NAME', 'VIEW_DEFINITION',
+			'CHECK_OPTION', 'IS_UPDATABLE', 'DEFINER', 'SECURITY_TYPE',
+			'CHARACTER_SET_CLIENT', 'COLLATION_CONNECTION', 'ALGORITHM'];
+		$identityHash = "SHA2(CONCAT(" . implode(",':',", array_map(
+			static fn ($field) => "HEX($field)", $identityFields
+		)) . "),256)";
+		$identityReview = $connection->query("SELECT $identityHash FROM information_schema.VIEWS" .
+			" WHERE TABLE_SCHEMA='$identitySchema' AND TABLE_NAME='identity_$language'")->fetch_row()[0];
+		if (!is_string($identityReview) || !preg_match('/^[0-9a-f]{64}$/D', $identityReview)) {
+			throw new RuntimeException('Missing exact fixture identity view review');
+		}
+		define('WD_TEST_GRAPH_IDENTITY_USER', $identityUser);
+		define('WD_TEST_GRAPH_IDENTITY_REVIEW', $identityReview);
+		// Only the guarded scoped HTTP lab inherits these fixture values.
+		putenv('WD_TEST_GRAPH_IDENTITY_USER=' . $identityUser);
+		putenv('WD_TEST_GRAPH_IDENTITY_REVIEW=' . $identityReview);
+	}
 	$connection->close();
 	if (defined('WD_TEST_DUAL_WIKI_HTTP')) {
 		$marker = $temporary . '/dual-wiki-fixture.json';
@@ -97,7 +158,7 @@ function wikidebatesTestConfig($settings): void {
 		'LanguageCode' => getenv('WD_TEST_LANGUAGE') ?: 'en',
 		'DBtype' => $testSocket === null ? 'sqlite' : 'mysql',
 		'DBserver' => $testSocket === null ? 'localhost' : 'localhost:' . $testSocket,
-		'DBuser' => $testSocket === null ? '' : 'root',
+		'DBuser' => $testSocket === null ? '' : (defined('WD_TEST_GRAPH_IDENTITY_USER') ? WD_TEST_GRAPH_IDENTITY_USER : 'root'),
 		'DBpassword' => '',
 		'DBname' => $testDatabase,
 		'SQLiteDataDir' => $temporary,
@@ -130,6 +191,9 @@ function wikidebatesTestConfig($settings): void {
 		] : []),
 		...(defined('WD_TEST_GRAPH_READ_REVIEW') ? [
 			'WikidebatesNativeGraphReadReview' => WD_TEST_GRAPH_READ_REVIEW
+		] : []),
+		...(defined('WD_TEST_GRAPH_IDENTITY_REVIEW') ? [
+			'WikidebatesNativeGraphDependencyIdentityReview' => WD_TEST_GRAPH_IDENTITY_REVIEW
 		] : []),
 		...(defined('WD_TEST_GRAPH_SCOPED_CONTRACT') ? [
 			'WikidebatesNativeGraphScopedReadContract' => WD_TEST_GRAPH_SCOPED_CONTRACT

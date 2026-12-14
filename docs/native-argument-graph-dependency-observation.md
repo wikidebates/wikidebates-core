@@ -360,3 +360,64 @@ nullable/invalid direct claims, a real redirect and wrong-kind terminal.
 This reduces PHP transfer/allocation for healthy direct occurrences,
 not the requirement to check all rows. Real production wall time must
 be measured before claiming a first-view speedup.
+
+
+## Restricted live InnoDB identity provider (#403)
+
+MariaDB requires global PROCESS for direct INNODB_SYS_TABLES access.
+A production account without it must not receive that privilege merely
+to enable the optional seal. The separately reviewed alternative is a
+fixed non-updatable TEMPTABLE SQL SECURITY DEFINER view per wiki in
+wikidebates_graph_guard (identity_fr / identity_en). Its definer must be
+the dedicated locked wikidebates_graph_identity@localhost account with
+only PROCESS, no login and no application privileges. The administrator
+must verify that the application accounts have no CREATE, CREATE
+TEMPORARY TABLES, ALTER, DROP, CREATE VIEW, grant or other mutation
+privilege in the guard schema (including inherited roles/global grants).
+Grant only SELECT and SHOW VIEW on the appropriate individual view.
+If both wikis use one SQL account, document that separation limitation
+and never claim cross-account isolation without verifying real grants.
+
+The view projects exactly NAME, TABLE_ID, SPACE from
+information_schema.INNODB_SYS_TABLES, filtered to the six literal
+database/table names (GraphDependencyMutationGuard::WATCHED plus TABLE).
+No parameter, caller-controlled schema, stored cache, broad dictionary
+view, or routine accepts arbitrary SQL. Before seal installation the
+sixth identity is absent; the existing five must be present.
+
+After independent admin review of the exact view DDL, privileges, account
+lock, selected database and fixed allowlist, pin the lowercase digest
+computed by GraphDependencyMutationGuard::identityReviewExpression()
+from information_schema.VIEWS in the selected database. Configure
+WikidebatesNativeGraphDependencyIdentityReview separately per wiki with
+that digest, identical for CLI and FPM. Never derive approval merely by
+observing a pre-existing view. The optional setting is bound directly
+into the seal and every scoped publication, independently of the global
+reader contract, so changing it cannot reuse a local witness. False
+retains the original direct access path for already authorized accounts;
+an invalid configured review does not fall back. The default does not
+grant authority. The digest includes the selected database and exact
+view name, definition, definer, security, charset, collation, algorithm
+and non-updatable metadata, all compared inside the consuming SQL.
+The reader still checks every physical ID in that same statement.
+Missing/revoked access or metadata drift refuses; no local publication
+may be promoted into a shared cache proof.
+
+Trusted administrators must serialize view/account/schema changes under
+the established deployment/campaign lock and revoke local authority
+before DDL, just as for graph schema changes. The view and its privileges
+are provisioned only after a separate reviewed migration, not by normal
+maintenance, the PHP application, the updater, or seal-install. Revoke
+scope authority first on rollback, remove scope then seal, and only then
+remove the restricted view/grants if no longer used. Retain all original
+dependency index rows. The disposable fixture cannot certify real
+production SQL privileges, performance or FPM parity.
+
+MediaWiki 1.43 can raise DBQueryError despite QUERY_SILENCE_ERRORS for
+an error during a transaction. The optional CLI dictionary read owns a
+cancelable atomic subsection; only the enumerated access/missing-view
+errors from the exact read are converted to unavailable AFTER successful
+cancellation. Savepoint failures, unexpected query errors and connection
+loss propagate. The enclosing transaction and native journal contract are
+not replaced or committed by the optional read. A refused local plan must
+fall back to the existing independently verified ordinary repair.
