@@ -36,7 +36,7 @@ final class ReviewedCacheCoverage {
 		RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
 		FragmentStore::class => '4340257cac0f127905f0ad1ff4f790c1d739d2a4',
 		FileTransclusionWitness::class => 'b8c1413610c51469259b08116602beceb6336d7b',
-		FileSecurityFence::class => '78ddee8627a48fdf31636fd733100491d704142e',
+		FileSecurityFence::class => 'cf55f23ad17060a3140e65c7f99a47c23a28c1f0',
 		FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
 		LiteralFileReplayReview::class => 'b64f965e86811abcd059f52fd04bc794609872ad',
 		LiteralArgumentFilePublication::class => '9fad6fa6de655de6c344b5b53fb0462f444e2762',
