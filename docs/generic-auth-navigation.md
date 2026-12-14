@@ -41,3 +41,32 @@ continue to expose returnto; cached newer HTML remains usable via
 the generic destination even if the script is unavailable.
 No Cloudflare, robots, cache, notification or production configuration
 change in this commit.
+
+## Production follow-up: Minerva watchstar
+
+FR enabled the pilot at 17:34:07 UTC on 14 December 2026. A fresh
+public HTML response (confirmed graph-cache bypass) had both Vector
+login links and Minerva menu login/settings links generic. The remaining
+Minerva login URL was the separate `#ca-watch` toolbar anchor, generated
+by ToolbarBuilder's anonymous fallback without returntoquery. It was
+not a second menu login item.
+
+Use the existing final Minerva template adapter, gated by the same
+ordinary anonymous view policy. Only the exact native fallback of
+the page-actions-watch entry is changed. Preserve its ID, tracking,
+label, icon and absence of data-mw; real watch/unwatch links remain
+untouched. Minerva's native CTA intercepts clicks and builds the
+login/signup continuation with article_action=watch after activation.
+Do not change that CTA, its permissions or its query. The generic
+fallback still works without JavaScript, with the same limitation
+on automatic return as the other generic links.
+
+Local checks: the exact previous feature blob was restored and the
+targeted PHP watch regression and PHP lint passed with the new blob;
+the seven Node synthetic tests passed (including the new watch target).
+The modified browser suite must exercise the independent fallback,
+inventory initial variable URLs of the target families on the
+plain-text fixture, verify the live native CTA and reset, no-JS
+fallback and the registered watch action. Full real MediaWiki/browser
+CI and coordinated delivery remain required. No cache purge or WAF
+change; the existing FR opt-in stays active.
