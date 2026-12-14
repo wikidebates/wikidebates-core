@@ -214,15 +214,27 @@ def read_queue_cursor(path):
 
 def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 		previous, save_cursor, eligible, clock=time.monotonic, sleep=time.sleep, mutation_only=False,
-		settle_seconds=0):
+		settle_seconds=0, idle_sql_check=False):
 	"""Bounded recurring observer; retain unconfirmed changes across windows.
 
 	A successful shell exit is not evidence that the journal is clean.
 	Advance the watermark only for the metadata observed BEFORE an actual
 	idle SQL probe. Later changes, incomplete repairs and lock contention
 	remain due, including across successive minute invocations.
+
+	The optional diagnostic safety net independently checks the SQL journal
+	even without a marker change. It shares the existing probe/wake ceilings,
+	never advances a filesystem watermark on a watchdog-only result, and is
+	disabled unless explicitly selected.
 	"""
+	if idle_sql_check and not mutation_only:
+		raise ValueError("SQL safety net requires the editorial marker service")
 	deadline = clock() + seconds
+	# At most two additional idle probe pairs per service window. The
+	# normal fast path and its reserved capacity take priority.
+	idle_probes = 0
+	next_idle_check = clock() + 20
+	unconfirmed_sql = False
 	def snapshot():
 		dirs = tuple(directory_stamp(path, webroot) for path in directories)
 		identity = tuple(row[:2] for row in dirs)
@@ -243,7 +255,10 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 		current_identity, current = snapshot()
 		if current_identity != identity:
 			return "hint-directory-replaced", probes, wakes
-		if current == previous:
+		same_marker = current == previous
+		watchdog = (same_marker and not unconfirmed_sql and idle_sql_check and
+			idle_probes < 2 and probes < 8 and wakes < 3 and clock() >= next_idle_check)
+		if same_marker and not watchdog and not unconfirmed_sql:
 			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
 			continue
 		if settling is not None and current != settling:
@@ -262,9 +277,18 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 			sleep(min(0.5, max(0, deadline - clock())))
 			continue
 		probes += 1
+		if watchdog:
+			idle_probes += 1
+			next_idle_check = clock() + 20
 		status = probe(min(6, deadline - clock()), interval_ms, single=True)
 		if status == "idle":
 			last = "service-clean" if wakes else "no-dirty-hint"
+			unconfirmed_sql = False
+			if same_marker:
+				# A watchdog may confirm recovery, but cannot attribute
+				# it to a new editorial event or move a durable cursor.
+				next_idle_check = clock() + 20
+				continue
 			if settle_seconds > 0 and previous is not None:
 				if settling is None:
 					settling = current
@@ -281,9 +305,10 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 			settling = None
 			continue
 		if status == "dirty":
-			# A tail found real late SQL work even without a new marker.
-			# Restart settling after its next clean probe; no watermark
-			# advancement on a successful (possibly skipped) shell exit.
+			# A tail or watchdog found real SQL work. Even with the same
+			# marker, require another SQL observation after the runner;
+			# a successful shell exit alone is not proof of recovery.
+			unconfirmed_sql = same_marker or unconfirmed_sql
 			settling = None
 			if deadline - clock() < 3:
 				return "hint-deferred", probes, wakes
@@ -299,7 +324,7 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 			sleep(min(0.5, max(0, deadline - clock())))
 			continue
 		return status, probes, wakes
-	if settling is not None:
+	if settling is not None or unconfirmed_sql:
 		return "hint-deferred", probes, wakes
 	return last, probes, wakes
 
@@ -366,7 +391,11 @@ def main():
 	parser.add_argument("--hint-en", type=Path, help="Existing private EN cache preparation queue")
 	parser.add_argument("--wake", action="store_true", help="Explicitly allow the existing minute runner to be woken")
 	parser.add_argument("--service", action="store_true", help="Recurring bounded queue-hint window with a private watermark")
+	parser.add_argument("--idle-sql-check", action="store_true",
+		help="Trial: at most two independent idle SQL probe pairs per service window")
 	args = parser.parse_args()
+	if args.idle_sql_check and not (args.service and args.wake and args.hint_fr and args.hint_en):
+		parser.error("Idle SQL trial requires the authorized two-wiki wake service")
 	if not 5 <= args.seconds <= (60 if args.service else 50) or not 250 <= args.interval_ms <= 2000:
 		parser.error("Expected a bounded observation window and 250–2000 ms")
 	if args.service and not args.wake:
@@ -500,7 +529,7 @@ def main():
 				status, batches, wakes = serve_queue_hints(args.seconds, args.interval_ms,
 					directories, mw, probe, wake, read_queue_cursor(cursor),
 					lambda stamps: L["save"](cursor, {"schema": 1, "stamps": stamps}), service_eligible,
-					mutation_only=True, settle_seconds=4)
+					mutation_only=True, settle_seconds=4, idle_sql_check=args.idle_sql_check)
 			else:
 				status, batches = observe_queue_hints(args.seconds, args.interval_ms,
 					directories, mw, probe, wake if args.wake else None)
@@ -521,6 +550,7 @@ def main():
 		"type": "wd-graph-wakeup-observation", "wake_enabled": args.wake,
 		"observation": "queue-hints" if args.hint_fr is not None else "sql-polling",
 		"status": status, "batches": batches, "wakes": wakes, "service": args.service,
+		**({"idle_sql_check": True} if args.idle_sql_check else {}),
 		"elapsed_ms": round((time.monotonic() - start) * 1000, 3),
 		"child_cpu_ms": round((after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime) * 1000, 3),
 		"child_max_rss_kib": after.ru_maxrss,

@@ -361,6 +361,87 @@ class WakeupTest(unittest.TestCase):
 				lambda: "ready", clock.clock, clock.sleep, mutation_only=True, settle_seconds=4)
 			self.assertEqual(result, ("no-dirty-hint", 0, 0))
 
+	def test_optional_sql_safety_net_recovers_unannounced_mutation(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+				(path / "locks").mkdir(mode=0o700)
+			web = root / "web"
+			previous = tuple(M["mutation_stamp"](path, web)[1] for path in directories)
+			clock = Clock()
+			saved = []
+			calls = []
+			wakes = []
+			dirty = True
+
+			def probe(*args, **kwargs):
+				calls.append(clock.now)
+				self.assertEqual(kwargs, {"single": True})
+				return "dirty" if dirty else "idle"
+
+			def wake():
+				nonlocal dirty
+				wakes.append(clock.now)
+				dirty = False
+				return "runner-returned-zero"
+
+			result = M["serve_queue_hints"](60, 250, directories, web, probe, wake,
+				previous, saved.append, lambda: "ready", clock.clock, clock.sleep,
+				mutation_only=True, settle_seconds=4, idle_sql_check=True)
+			self.assertEqual(result, ("service-clean", 3, 1))
+			self.assertEqual(wakes, [20])
+			self.assertEqual(calls, [20, 20.25, 40.25])
+			self.assertFalse(dirty)
+			self.assertEqual(saved, [], "Watchdog-only recovery never writes the marker cursor")
+
+			# An entirely idle opted-in window has a strict cost ceiling;
+			# the default remains zero PHP bootstraps.
+			clock = Clock()
+			calls.clear()
+			result = M["serve_queue_hints"](60, 250, directories, web, probe,
+				lambda: self.fail("An idle journal must not wake maintenance"),
+				previous, saved.append, lambda: "ready", clock.clock, clock.sleep,
+				mutation_only=True, idle_sql_check=True)
+			self.assertEqual(result, ("no-dirty-hint", 2, 0))
+			self.assertEqual(calls, [20, 40])
+			self.assertEqual(saved, [])
+
+	def test_sql_safety_net_respects_global_quarantine_and_locks(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			directories = (root / "fr", root / "en")
+			for path in directories:
+				path.mkdir(mode=0o700)
+				(path / "locks").mkdir(mode=0o700)
+			web = root / "web"
+			previous = tuple(M["mutation_stamp"](path, web)[1] for path in directories)
+			for status in ("quarantined", "unavailable"):
+				clock = Clock()
+				result = M["serve_queue_hints"](60, 250, directories, web,
+					lambda *args, **kwargs: status,
+					lambda: self.fail("Unsafe SQL observation must not wake maintenance"),
+					previous, lambda stamps: self.fail("Must not advance cursor"),
+					lambda: "ready", clock.clock, clock.sleep,
+					mutation_only=True, idle_sql_check=True)
+				self.assertEqual(result, (status, 1, 0))
+			clock = Clock()
+			result = M["serve_queue_hints"](60, 250, directories, web,
+				lambda *args, **kwargs: self.fail("Passive proof excludes watchdog probes"),
+				lambda: self.fail("Must not wake"),
+				previous, lambda stamps: self.fail("Must not advance cursor"),
+				lambda: "wake-paused", clock.clock, clock.sleep,
+				mutation_only=True, idle_sql_check=True)
+			self.assertEqual(result[1:], (0, 0))
+			clock = Clock()
+			result = M["serve_queue_hints"](60, 250, directories, web,
+				lambda *args, **kwargs: "dirty", lambda: "runner-returned-zero",
+				previous, lambda stamps: self.fail("Dirty graph must never advance cursor"),
+				lambda: "ready", clock.clock, clock.sleep,
+				mutation_only=True, idle_sql_check=True)
+			self.assertEqual(result, ("service-budget", 4, 4))
+
 	def test_interrupted_settling_keeps_durable_hint(self):
 		with tempfile.TemporaryDirectory() as directory:
 			root = Path(directory)
