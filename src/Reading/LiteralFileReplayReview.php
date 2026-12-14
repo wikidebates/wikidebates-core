@@ -150,6 +150,10 @@ final class LiteralFileReplayReview {
 					}
 				}
 				ksort($transition['sources'], SORT_STRING);
+				if (is_array($transition['scope'] ?? null) && array_is_list($transition['scope']) &&
+					count(array_filter($transition['scope'], 'is_string')) === count($transition['scope'])) {
+					sort($transition['scope'], SORT_STRING);
+				}
 				ksort($transition, SORT_STRING);
 			}
 			$state['profile_transition'] = $transition;

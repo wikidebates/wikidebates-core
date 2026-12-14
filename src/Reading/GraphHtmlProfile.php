@@ -89,12 +89,22 @@ final class GraphHtmlProfile {
 			if ($profile === null || !self::standardRequired($config, $skin) ||
 				$config->get(GraphFileRetention::CONFIG) !== true) { return null; }
 			$review = $config->get(self::TRANSITION_CONFIG);
-			$epoch = FileReplayPolicy::epoch(FileReplayPolicy::forSubject(
-				$config->get(FileReplayPolicy::CONFIG), $title->getPrefixedDBkey(), $identity));
-			if ($epoch === null || !is_array($review) || count($review) !== 2 ||
+			$base = $config->get(FileReplayPolicy::CONFIG);
+			$page = $title->getPrefixedDBkey();
+			$epoch = FileReplayPolicy::epoch(FileReplayPolicy::forSubject($base, $page, $identity));
+			if ($epoch === null || !is_array($review) ||
 				($review['security_epoch'] ?? null) !== $epoch || !is_array($review['sources'] ?? null) ||
 				$review['sources'] === [] ||
 				array_diff_key($review['sources'], ['vector' => true, 'vector-2022' => true, 'minerva' => true])) {
+				return null;
+			}
+			// A legacy transition inherits the bounded pilot only. Removing
+			// that pilot scope must not silently broaden historical aliases.
+			$explicitScope = array_key_exists('scope', $review);
+			$scope = $review['scope'] ?? null;
+			if (count($review) !== ($explicitScope ? 3 : 2) ||
+				($explicitScope && (!is_array($scope) || !self::validScope($scope))) ||
+				(!$explicitScope && FileReplayPolicy::epoch($base) !== null)) {
 				return null;
 			}
 			foreach ($review['sources'] as $sources) {
@@ -114,8 +124,9 @@ final class GraphHtmlProfile {
 				self::forPrewarm($config, $title, $skin, $contract, $exact, $identity) !== $profile) {
 				return null;
 			}
-			return ['variant' => $exact, 'skin' => $skin, 'security_epoch' => $epoch,
+			$approval = ['variant' => $exact, 'skin' => $skin, 'security_epoch' => $epoch,
 				'sources' => $review['sources'][$skin]];
+			return $explicitScope ? $approval + ['scope' => $scope, 'page' => $page] : $approval;
 		} catch (\Throwable $error) {
 			return null;
 		}
@@ -128,6 +139,14 @@ final class GraphHtmlProfile {
 			($entry['retention']['security_epoch'] ?? null) !== $approval['security_epoch'] ||
 			!is_array($entry['identity'] ?? null) || ($entry['identity']['skin'] ?? null) !== $approval['skin']) {
 			return false;
+		}
+		if (array_key_exists('scope', $approval)) {
+			// Compare the original identity, not current page_touched. A
+			// reviewed indirect touch must not require rewriting the original.
+			$digest = is_string($approval['page'] ?? null) ?
+				FileReplayPolicy::scopeDigest($approval['page'], $entry['identity']) : null;
+			if ($digest === null || !is_array($approval['scope']) ||
+				!in_array($digest, $approval['scope'], true)) { return false; }
 		}
 		$source = FileReplayPolicy::legacySource($entry['identity'], 'html');
 		return $source !== null && in_array($source, $approval['sources'], true);

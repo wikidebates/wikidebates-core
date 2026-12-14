@@ -959,26 +959,61 @@ final class WDGraphHttpLab {
 				check(touch($vectorFlag), 'Enable only the disposable standard Vector profile');
 				if ($transition) {
 					$sources = [];
+					$scope = [];
+					$pageKey = \MediaWiki\Title\Title::newFromText($legacy)->getPrefixedDBkey();
 					foreach (array_keys($legacyOriginal) as $file) {
 						$entry = json_decode(gzdecode(file_get_contents($file)), true, 512, JSON_THROW_ON_ERROR);
 						$source = \MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy::legacySource($entry['identity'], 'html');
 						check(is_string($source), 'Exact original runtime source digest');
 						$sources[$entry['identity']['skin']][] = $source;
+						$digest = \MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy::scopeDigest($pageKey, $entry['identity']);
+						check(is_string($digest), 'Original predecessor subject digest');
+						$scope[] = $digest;
 					}
 					foreach ($sources as &$values) { $values = array_values(array_unique($values)); }
 					unset($values);
-					$approved = ['security_epoch' => $cfg['fixture_file_replay']['security_epoch'], 'sources' => $sources];
-					$reject = function () use ($legacy, $legacyOriginal, $legacyFiles): void {
+					$inherited = ['security_epoch' => $cfg['fixture_file_replay']['security_epoch'], 'sources' => $sources];
+					$approved = $inherited + ['scope' => array_values(array_unique($scope))];
+					$probeTransition = function (bool $expected) use ($legacy, $legacyOriginal, $legacyFiles): void {
 						foreach (['vector', 'minerva'] as $skin) {
 							$probe = $this->state . '/local-probe.json';
 							if (is_file($probe)) { unlink($probe); }
 							$this->request($legacy, $skin, ['Cache-Control: no-cache', 'X-WD-Test-Local-Probe: ' . $skin]);
 							check(is_file($probe), 'Actual predecessor eligibility probe');
-							same(false, json_decode(file_get_contents($probe), true), 'Unapproved predecessor does not acknowledge prewarm');
+							same($expected, json_decode(file_get_contents($probe), true, 32, JSON_THROW_ON_ERROR),
+								'Expected predecessor local admission: ' . $skin);
 						}
-						same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Refusal neither writes nor removes originals');
+						same($legacyOriginal, $legacyFiles($legacy, $this->state), 'Probe neither writes nor removes originals');
 					};
+					$reject = static fn() => $probeTransition(false);
 					$reject();
+					// The production pilot uses the old two-field descriptor.
+					// Check the exact same original files before and after the
+					// inherited scope is removed, with no global opt-in yet.
+					$pilot = $cfg;
+					$pilot['fixture_file_replay']['scope'] = $approved['scope'];
+					$pilot['fixture_indirect_file_retention'] = false;
+					$pilot['fixture_standard_profile_transition'] = $inherited;
+					$write($pilot);
+					$probeTransition(true);
+					$excluded = $pilot;
+					$excluded['fixture_file_replay']['scope'] = [str_repeat('0', 64)];
+					$write($excluded);
+					$reject();
+					$write($pilot);
+					$probeTransition(true);
+					echo "WD_SCOPED_PREDECESSOR_COMPATIBILITY=PASS\n";
+					$wrong = $cfg;
+					$wrong['fixture_standard_profile_transition'] = $inherited;
+					$write($wrong);
+					$reject(); // A global policy cannot inherit the old two-field pilot alias.
+					foreach ([[], 'main', [str_repeat('0', 64)], array_fill(0, 257, str_repeat('0', 64)),
+						[$approved['scope'][0], $approved['scope'][0]]] as $wrongScope) {
+						$wrong = $cfg;
+						$wrong['fixture_standard_profile_transition'] = array_replace($approved, ['scope' => $wrongScope]);
+						$write($wrong);
+						$reject();
+					}
 					$wrong = $cfg;
 					$wrong['fixture_standard_profile_transition'] = $approved;
 					$wrong['fixture_standard_profile_transition']['security_epoch'] = str_repeat('0', 64);

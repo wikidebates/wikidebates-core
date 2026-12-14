@@ -127,9 +127,22 @@ actual fork, renderer and source review, and coordinated delivery.
 
 `$wgWikidebatesNativeGraphStandardProfileTransition` defaults to false. It is
 a separate explicit review, not inferred from enabling a standard profile.
-It contains exactly a `security_epoch` (the current effective file replay
-epoch, including existing scoped approval where applicable) and `sources`,
-a nonempty map keyed by actual skin name (vector, vector-2022 or minerva).
+The two-field descriptor contains a `security_epoch` (the current
+effective file replay epoch) and `sources`, a nonempty map keyed by actual
+skin name (vector, vector-2022 or minerva). It is accepted only while the
+base replay review is a bounded pilot. Under a global replay review, an
+independent third field, `scope`, is mandatory: a nonempty list of at most
+256 distinct original subject digests from
+`FileReplayPolicy::scopeDigest($page, $originalIdentity)`. It may also be
+used to narrow a pilot. Copy only explicitly reviewed original identities;
+the existing pilot scope can be reused where those identities match.
+Removing the base pilot scope must not broaden the alias approval.
+The list matches the original title, page, revision and touched identity,
+not a later touched timestamp, so a separately authorized indirect touch
+does not by itself withdraw an original alias. This bounded historical
+migration list is not a scope or limit on ordinary new global publications.
+An absent, malformed or nonmatching scope refuses the alias under a global
+review, without deleting or re-signing any file.
 Each value is a nonempty list of at most 128 distinct original runtime
 source digests, computed by `FileReplayPolicy::legacySource($identity, 'html')`.
 Approve only source tuples whose historical canonical desktop or Android
@@ -156,9 +169,10 @@ historical source review and integration tests.
 
 The existing main-namespace reconstruction and regime observation signature
 binds the standard Vector selector and the predecessor transition descriptor,
-including original source approval changes. The standard Minerva selector was
-already part of the signature. Disabled settings keep historical signatures;
-reordering the same transition source set does not change it. This prevents
+including original source and predecessor scope approval changes. The
+standard Minerva selector was already part of the signature. Disabled
+settings keep historical signatures; reordering the same transition source
+or scope set does not change it. This prevents
 resuming an incompatible frontier or reusing coverage advice across profile
 activation or withdrawal even with an unchanged graph contract. It does not
 change file keys, admission, publication, expiry, or existing payloads. The
