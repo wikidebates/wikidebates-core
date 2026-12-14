@@ -1,0 +1,263 @@
+<?php
+
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
+use MediaWiki\MediaWikiServices;
+use Wikimedia\Rdbms\IDatabase;
+
+require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
+
+/**
+ * Versioned, separate observation-only MariaDB schema. Never installs the
+ * local-reader publication table or changes the existing graph contract.
+ * Caller must hold the existing graph campaign lock and its reviewed
+ * installation/runtime guard. Only the explicit reviewed CLI enables actions.
+ */
+final class ArgumentGraphDependencyObservationInstallation {
+	public const FORMAT = 'dependency-observation-v1';
+	private const TABLES = [
+		'index' => ArgumentGraphDependencyIndex::TABLE,
+		'generation' => ArgumentGraphDependencyIndex::GENERATION,
+		'build' => ArgumentGraphDependencyIndex::BUILD,
+	];
+	private const COLUMNS = [
+		'index' => [ 'wdi_source' => 'int unsigned', 'wdi_namespace' => 'int',
+			'wdi_title' => 'varbinary(255)', 'wdi_page' => 'int unsigned', 'wdi_reason' => 'varbinary(32)' ],
+		'generation' => [ 'wdg_id' => 'int unsigned', 'wdg_epoch' => 'bigint unsigned', 'wdg_rows' => 'int unsigned' ],
+		'build' => [ 'wdb_id' => 'int unsigned', 'wdb_epoch' => 'bigint unsigned', 'wdb_phase' => 'varbinary(16)',
+			'wdb_after' => 'int unsigned', 'wdb_through' => 'int unsigned', 'wdb_rows' => 'int unsigned',
+			'wdb_checked' => 'int unsigned' ],
+	];
+	private const KEYS = [
+		'index' => [ 'PRIMARY' => [ 'wdi_source', 'wdi_namespace', 'wdi_title', 'wdi_page', 'wdi_reason' ],
+			'wdi_id' => [ 'wdi_page', 'wdi_source' ], 'wdi_name' => [ 'wdi_namespace', 'wdi_title', 'wdi_source' ] ],
+		'generation' => [ 'PRIMARY' => [ 'wdg_id' ] ],
+		'build' => [ 'PRIMARY' => [ 'wdb_id' ] ],
+	];
+	private readonly GraphInstallation $base;
+	private readonly string $owner;
+
+	public function __construct( private readonly IDatabase $db, string $token,
+		private readonly string $expectedDatabase, private readonly string $contract ) {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' ||
+			!preg_match( '/^[0-9a-f]{32}$/D', $token ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $expectedDatabase ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			throw new InvalidArgumentException( 'Invalid dependency observation installation binding' );
+		}
+		$this->base = new GraphInstallation( $db, $token );
+		$this->owner = 'wikidebates-' . self::FORMAT . ':' . $token;
+		foreach ( self::TABLES as $table ) {
+			if ( $db->tableName( $table, 'raw' ) !== $table ) {
+				throw new RuntimeException( 'Unsupported dependency observation table mapping' );
+			}
+		}
+	}
+
+	private function commit(): void {
+		MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	}
+
+	private function guard(): void {
+		$this->base->assertLock();
+		if ( $this->base->identity() !== $this->expectedDatabase ) {
+			throw new RuntimeException( 'Dependency observation database mismatch' );
+		}
+		$this->base->verifyInstalled( $this->contract );
+		$this->commit();
+	}
+
+	/**
+	 * Check exact owned storage, column and index shape before any DDL.
+	 * A similar-looking or partially conflicting table is never adopted.
+	 * The explicit owner comment survives interruption after CREATE.
+	 * No raw metadata, database names or SQL are returned.
+	 */
+	private function inventory(): array {
+		$present = [];
+		$conflicts = [];
+		foreach ( self::TABLES as $key => $table ) {
+			$name = $this->db->addQuotes( $table );
+			$row = $this->db->query( "SELECT TABLE_TYPE AS kind, ENGINE AS engine, TABLE_COMMENT AS owner
+				FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=$name",
+				__METHOD__ )->fetchObject();
+			if ( !$row ) {
+				continue;
+			}
+			$present[] = $key;
+			if ( $row->kind !== 'BASE TABLE' || strtoupper( $row->engine ?? '' ) !== 'INNODB' ||
+				$row->owner !== $this->owner || !$this->shapeMatches( $key, $name ) ) {
+				$conflicts[] = $key;
+			}
+		}
+		return [ 'format' => self::FORMAT, 'present' => $present, 'conflicts' => $conflicts,
+			'ready' => count( $present ) === count( self::TABLES ) && !$conflicts,
+			'authoritative' => false, 'readers_enabled' => false ];
+	}
+
+	private function shapeMatches( string $key, string $name ): bool {
+		$columns = [];
+		foreach ( $this->db->query( "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type,
+			IS_NULLABLE AS nullable, COLUMN_DEFAULT AS default_value, EXTRA AS extra
+			FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=$name
+			ORDER BY ORDINAL_POSITION", __METHOD__ ) as $row ) {
+			if ( $row->nullable !== 'NO' || $row->default_value !== null || $row->extra !== '' ) {
+				return false;
+			}
+			// MariaDB display widths are not a storage-type difference.
+			$columns[$row->name] = preg_replace( '/\\b(int|bigint)\\([0-9]+\\)/', '$1', strtolower( $row->type ) );
+		}
+		if ( $columns !== self::COLUMNS[$key] ) {
+			return false;
+		}
+		$keys = [];
+		foreach ( $this->db->query( "SELECT INDEX_NAME AS name, COLUMN_NAME AS column_name,
+			SEQ_IN_INDEX AS sequence_no, NON_UNIQUE AS non_unique, INDEX_TYPE AS index_type,
+			SUB_PART AS prefix_length, COLLATION AS direction
+			FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=$name
+			ORDER BY INDEX_NAME, SEQ_IN_INDEX", __METHOD__ ) as $row ) {
+			if ( (int)$row->non_unique !== ( $row->name === 'PRIMARY' ? 0 : 1 ) ||
+				strtoupper( $row->index_type ) !== 'BTREE' || $row->prefix_length !== null ||
+				$row->direction !== 'A' || (int)$row->sequence_no !== count( $keys[$row->name] ?? [] ) + 1 ) {
+				return false;
+			}
+			$keys[$row->name][] = $row->column_name;
+		}
+		ksort( $keys, SORT_STRING );
+		if ( $keys !== self::KEYS[$key] ) {
+			return false;
+		}
+		foreach ( [
+			"SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
+				AND EVENT_OBJECT_TABLE=$name LIMIT 1",
+			"SELECT 1 FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=DATABASE()
+				AND TABLE_NAME=$name AND CONSTRAINT_TYPE<>'PRIMARY KEY' LIMIT 1",
+			"SELECT 1 FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=DATABASE()
+				AND TABLE_NAME=$name AND PARTITION_NAME IS NOT NULL LIMIT 1",
+		] as $sql ) {
+			if ( $this->db->query( $sql, __METHOD__ )->fetchRow() ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private function safeInventory(): array {
+		$status = $this->inventory();
+		if ( $status['conflicts'] ) {
+			throw new RuntimeException( 'Conflicting dependency observation schema; no DDL or build permitted' );
+		}
+		return $status;
+	}
+
+	private function ddl( string $sql ): void {
+		$this->base->assertLock();
+		$this->commit();
+		if ( $this->db->trxLevel() ) {
+			throw new RuntimeException( 'Dependency observation DDL requires a fresh boundary' );
+		}
+		$this->db->query( $sql, __METHOD__, IDatabase::QUERY_CHANGE_SCHEMA | IDatabase::QUERY_NO_RETRY );
+		$this->commit();
+	}
+
+	/**
+	 * Run one explicit bounded action under the existing campaign lock.
+	 * install resumes only exact owned subsets, rollback drops only these
+	 * three optional tables. Neither invokes graph installation/rollback.
+	 * start/step/discard never change the journal, checkpoint or graph.
+	 */
+	public function runLocked( string $action, int $limit = 50 ): array {
+		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'rollback' ], true ) ||
+			$limit < 1 || $limit > 100 || $this->db->trxLevel() ) {
+			throw new InvalidArgumentException( 'Invalid dependency observation action or transaction' );
+		}
+		$this->guard();
+		$started = hrtime( true );
+		$status = $action === 'status' ? $this->inventory() : $this->safeInventory();
+		$this->commit();
+		if ( in_array( $action, [ 'install', 'rollback' ], true ) ) {
+			$this->base->configure();
+		}
+		if ( $action === 'install' ) {
+			// A partial creation is resumable ONLY while all surviving
+			// tables are empty. A missing table beside populated rows or
+			// a generation could otherwise manufacture a false match.
+			if ( !$status['ready'] ) {
+				foreach ( $status['present'] as $key ) {
+					$table = self::TABLES[$key];
+					if ( $this->db->newSelectQueryBuilder()->select( '1' )->from( $table )
+						->limit( 1 )->caller( __METHOD__ )->fetchRow() ) {
+						throw new RuntimeException( 'Populated partial observation schema; explicit rollback required' );
+					}
+				}
+				$this->commit();
+			}
+			foreach ( self::TABLES as $key => $table ) {
+				if ( in_array( $key, $status['present'], true ) ) {
+					continue;
+				}
+				$sql = file_get_contents( dirname( __DIR__ ) .
+					"/sql/mysql/argument-graph-dependency-observation-$key-v1.sql" );
+				if ( !is_string( $sql ) || !str_starts_with( $sql, "CREATE TABLE /*_*/$table (" ) ||
+					!str_ends_with( trim( $sql ), '/*$wgDBTableOptions*/;' ) ||
+					substr_count( $sql, ';' ) !== 1 ) {
+					throw new RuntimeException( 'Unexpected dependency observation DDL' );
+				}
+				$sql = str_replace( [ '/*_*/', '/*i*/', '/*$wgDBTableOptions*/' ],
+					[ '', '', 'ENGINE=InnoDB COMMENT=' . $this->db->addQuotes( $this->owner ) ], trim( $sql ) );
+				$this->ddl( rtrim( $sql, ';' ) );
+				$status = $this->safeInventory();
+				$this->commit();
+			}
+		} elseif ( $action === 'rollback' ) {
+			foreach ( array_reverse( self::TABLES, true ) as $key => $table ) {
+				if ( in_array( $key, $status['present'], true ) ) {
+					$this->ddl( "DROP TABLE $table" );
+					$status = $this->safeInventory();
+					$this->commit();
+				}
+			}
+		} elseif ( $action !== 'status' && !$status['ready'] ) {
+			throw new RuntimeException( 'Complete owned dependency observation schema required' );
+		}
+		$detail = null;
+		switch ( $action ) {
+			case 'start':
+				$detail = ArgumentGraphDependencyIndex::startBackfillFixture( $this->db );
+				break;
+			case 'step':
+				$detail = ArgumentGraphDependencyIndex::backfillFixtureStep( $this->db, $limit );
+				break;
+			case 'discard':
+				$detail = ArgumentGraphDependencyIndex::discardBackfillFixtureStep( $this->db );
+				break;
+			case 'audit':
+				// Full reference observation, never used in an ordinary
+				// maintenance round. Results refer to the read snapshot.
+				$detail = ArgumentGraphDependencyIndex::generationMatches( $this->db ) ?
+					ArgumentGraphDependencyIndex::audit( $this->db ) :
+					[ 'status' => 'unavailable', 'reason' => 'index-generation-unavailable' ];
+				break;
+		}
+		$this->commit();
+		$this->guard();
+		if ( $status['ready'] ) {
+			$status['generation_matches_observed'] = ArgumentGraphDependencyIndex::generationMatches( $this->db );
+			$build = $this->db->newSelectQueryBuilder()->select( [
+				'wdb_phase', 'wdb_epoch', 'wdb_rows', 'wdb_checked',
+			] )->from( ArgumentGraphDependencyIndex::BUILD )->where( [ 'wdb_id' => 1 ] )
+				->caller( __METHOD__ )->fetchRow();
+			$status['build'] = $build ? [
+				'phase' => $build->wdb_phase, 'epoch_matches_observed' => (int)$build->wdb_epoch === Journal::epoch( $this->db ),
+				'rows' => (int)$build->wdb_rows, 'checked' => (int)$build->wdb_checked,
+			] : null;
+		}
+		$this->commit();
+		// Avoid returning cursor IDs or private normalized dependency rows.
+		if ( $detail !== null ) {
+			unset( $detail['after'], $detail['ids'], $detail['witness'] );
+		}
+		return $status + [ 'action' => $action, 'detail' => $detail,
+			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ) ];
+	}
+}

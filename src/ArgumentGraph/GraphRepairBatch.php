@@ -149,6 +149,26 @@ final class GraphRepairBatch {
 	}
 
 	/**
+	 * Optional private observation writer, never selected by a web
+	 * caller. It runs in the same graph transaction AFTER the verified
+	 * writes and exact acknowledgements. Unexpected failure cancels
+	 * that entire chunk. No reader/checkpoint authority is added.
+	 */
+	private function applyIndexedChunk( bool $final, callable $synchronize, bool $verify,
+		bool $deferTerminalStates ): array {
+		$db = GraphStore::database();
+		return $db->doAtomicSection( __METHOD__, function () use (
+			$db, $final, $synchronize, $verify, $deferTerminalStates
+		): array {
+			$result = $this->applyChunk( $final, null, $verify, $deferTerminalStates );
+			if ( in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
+				$synchronize( $db, $this->epoch, $result['epoch'], array_column( $this->prepared, 'id' ) );
+			}
+			return $result;
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
 	 * Test-only experiment: carry an existing synthetic checkpoint across
 	 * one completely repaired, independently checked local batch. Never
 	 * issue a first checkpoint, extend its lifetime, or promote authority.
@@ -401,8 +421,12 @@ final class GraphRepairBatch {
 	 */
 	public static function runCampaign( int $identityLimit = 25, int $chunkSize = 25,
 		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null,
-		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false ): array {
+		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false,
+		?callable $observationWriter = null ): array {
 		self::validateBounds( $identityLimit, $chunkSize );
+		if ( $observationWriter !== null && ( PHP_SAPI !== 'cli' || !$verify || !$forcePrivate ) ) {
+			throw new \InvalidArgumentException( 'Observation writer requires the verified private CLI campaign' );
+		}
 		if ( $deferTerminalStates && !$verify ) {
 			throw new \InvalidArgumentException( 'Terminal deferral requires verified migration repair' );
 		}
@@ -448,7 +472,9 @@ final class GraphRepairBatch {
 			}
 			$final = $offset + count( $source['prepared'] ) === $total;
 			$chunk = new self( $epoch, $changes, $source['prepared'] );
-			$result = $chunk->applyChunk( $final, null, $verify, $deferTerminalStates );
+			$result = $observationWriter === null ?
+				$chunk->applyChunk( $final, null, $verify, $deferTerminalStates ) :
+				$chunk->applyIndexedChunk( $final, $observationWriter, $verify, $deferTerminalStates );
 			$commit();
 			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				return [ 'status' => $result['status'] ] + $counts;

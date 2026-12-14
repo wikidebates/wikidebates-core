@@ -8,6 +8,7 @@ require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphProductionCheckpoint.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyObservationInstallation.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -145,6 +146,160 @@ try {
 	$reject( static fn () => $owner->verifyInstalled(), 'Unexpected published checkpoint' );
 	$commit();
 	$owner->verifyInstalled( $contract );
+
+	// Separate observation schema, using the SAME actual campaign lock.
+	// Keep the existing live checkpoint and native capture untouched.
+	$observation = new ArgumentGraphDependencyObservationInstallation( $db, str_repeat( 'a', 32 ),
+		$installed['database_sha256'], $contract );
+	$wrongDatabase = new ArgumentGraphDependencyObservationInstallation( $db, str_repeat( 'a', 32 ),
+		str_repeat( 'f', 64 ), $contract );
+	$reject( static fn () => $wrongDatabase->runLocked( 'install' ), 'database mismatch' );
+	$commit();
+	same( [], $observation->runLocked( 'status' )['present'], 'Observation readiness is read-only' );
+	$indexTable = ArgumentGraphDependencyIndex::TABLE;
+	$buildTable = ArgumentGraphDependencyIndex::BUILD;
+	$observer->query( "CREATE TABLE $indexTable (fixture INT NOT NULL PRIMARY KEY) ENGINE=InnoDB" );
+	same( [ 'index' ], $observation->runLocked( 'status' )['conflicts'], 'Foreign table detected without adopting it' );
+	$reject( static fn () => $observation->runLocked( 'install' ), 'Conflicting dependency observation schema' );
+	$commit();
+	same( false, $db->tableExists( $buildTable, __METHOD__ ), 'Conflict prevents all further DDL' );
+	$commit();
+	$observer->query( "DROP TABLE $indexTable" );
+	$schema = $observation->runLocked( 'install' );
+	check( $schema['ready'] && !$schema['readers_enabled'], 'All three owned observation tables installed without readers' );
+	check( !$db->tableExists( 'wd_lab_graph_scope_publication', __METHOD__ ), 'No publication table installed' );
+	$commit();
+	same( $schema['present'], $observation->runLocked( 'install' )['present'], 'Idempotent installation' );
+	// Simulate a process interrupted after creating only a subset.
+	$observer->query( "DROP TABLE $buildTable" );
+	check( !$observation->runLocked( 'status' )['ready'], 'Partial owned installation not ready' );
+	$reject( static fn () => $observation->runLocked( 'start' ), 'Complete owned dependency observation schema' );
+	$commit();
+	check( $observation->runLocked( 'install' )['ready'], 'Resume exact owned partial schema' );
+	same( 'building', $observation->runLocked( 'start' )['detail']['status'], 'Start bounded observation build' );
+	$steps = 0;
+	do {
+		$built = $observation->runLocked( 'step', 1 );
+		$steps++;
+		check( $steps <= 10, 'Small fixture build finishes within step budget' );
+		if ( $built['detail']['status'] !== 'complete' ) {
+			check( !$built['generation_matches_observed'], 'Incomplete build has no matching generation' );
+		}
+	} while ( $built['detail']['status'] !== 'complete' );
+	check( $built['generation_matches_observed'], 'Completed shadow observation matches graph epoch' );
+	$audit = $observation->runLocked( 'audit' );
+	same( 'matching', $audit['detail']['status'], 'Exact observation audit agrees' );
+	check( $audit['detail']['actual'] > 0, 'Actual native graph source was indexed' );
+	$observer->query( "ALTER TABLE $indexTable ADD COLUMN fixture INT NOT NULL" );
+	same( [ 'index' ], $observation->runLocked( 'status' )['conflicts'], 'Owned but altered table not adopted' );
+	$reject( static fn () => $observation->runLocked( 'rollback' ), 'Conflicting dependency observation schema' );
+	$commit();
+	check( $db->tableExists( $buildTable, __METHOD__ ), 'Conflicting rollback removes nothing' );
+	$commit();
+	$observer->query( "ALTER TABLE $indexTable DROP COLUMN fixture" );
+	// Losing a table after a completed build is not an interrupted
+	// initial installation. Never recreate an empty part of a live index.
+	$observer->query( "DROP TABLE $buildTable" );
+	$reject( static fn () => $observation->runLocked( 'install' ), 'Populated partial observation schema' );
+	$commit();
+	check( !$db->tableExists( $buildTable, __METHOD__ ), 'Populated partial installation is not silently repaired' );
+	$commit();
+	same( [], $observation->runLocked( 'rollback' )['present'], 'Rollback removes only exact observation tables' );
+	same( [], $observation->runLocked( 'rollback' )['present'], 'Observation rollback is idempotent' );
+	$verifiedBase = $owner->verifyInstalled( $contract );
+	same( $installed['schema_sha256'], $verifiedBase['schema_sha256'], 'Existing graph tables unchanged' );
+	same( $installed['capture']['metadata_sha256'], $verifiedBase['capture']['metadata_sha256'], 'Capture unchanged' );
+	same( $epoch, $verifiedBase['epoch'], 'Observation lifecycle never advances graph epoch' );
+	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Existing global checkpoint remains live' );
+	same( [], GraphChangeJournal::pending( $db ), 'Observation lifecycle acknowledges no journal token' );
+	$commit();
+	echo 'WD_DEPENDENCY_OBSERVATION_INSTALLATION=PASS mysql steps=' . $steps . "\n";
+
+	// The actual reviewed maintenance pass can explicitly maintain the
+	// three-table observation schema without the publication table or
+	// a different repair planner. Use real dirty refresh requests.
+	$observation->runLocked( 'install' );
+	$observation->runLocked( 'start' );
+	$requestObservationRefresh = static function () use ( $db, $id, $commit ): void {
+		$db->doAtomicSection( __METHOD__, static fn () =>
+			GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+	};
+	$observedPass = static function ( bool $enabled = true ) use ( $db, $commit, $owner, $contract, $observation ): array {
+		return ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $report ): void {},
+			null, $enabled ? $observation : null );
+	};
+	$requestObservationRefresh();
+	$firstFill = $observedPass();
+	same( 'processed', $firstFill['status'], 'Ordinary verified maintenance repairs during live build' );
+	same( 1, $firstFill['dependency_observation']['indexed_chunks'], 'Repair maintains live shadow build transactionally' );
+	check( $firstFill['dependency_observation']['build']['epoch_matches_observed'],
+		'Build survived the repair epoch advance' );
+	check( $firstFill['dependency_observation']['step_sources'] <= 100, 'One bounded build step per pass' );
+	check( !$firstFill['dependency_observation']['generation_matches_observed'], 'Partial build not a completed generation' );
+	$fillPasses = 1;
+	do {
+		$filled = $observedPass();
+		$fillPasses++;
+		check( $fillPasses <= 10, 'Bounded normal passes complete small build' );
+		check( !$filled['dependency_observation']['readers_enabled'], 'Observation does not activate readers' );
+	} while ( !$filled['dependency_observation']['generation_matches_observed'] );
+	same( 'matching', $observation->runLocked( 'audit' )['detail']['status'], 'Maintained generation exactly matches real graph' );
+	$requestObservationRefresh();
+	$kept = $observedPass();
+	same( 1, $kept['dependency_observation']['indexed_chunks'], 'Completed generation maintained by next real repair' );
+	check( $kept['dependency_observation']['generation_matches_observed'], 'Completed observation remains current' );
+	// Same-epoch corruption of the optional count triggers a bounded
+	// pre-write refusal. The actual verified graph repair must commit
+	// with a new epoch, never keep or adopt the broken observation.
+	$generationTable = ArgumentGraphDependencyIndex::GENERATION;
+	$oldEpoch = GraphChangeJournal::epoch( $db );
+	$db->update( $generationTable, [ 'wdg_rows' => 0 ], [ 'wdg_id' => 1 ], __METHOD__ );
+	$commit();
+	$requestObservationRefresh();
+	$refused = $observedPass();
+	same( 'processed', $refused['status'], 'Optional row-budget refusal does not block verified repair' );
+	same( 1, $refused['dependency_observation']['refused_chunks'], 'Bounded index refusal explicitly reported' );
+	same( 'fixture-index-row-budget', $refused['dependency_observation']['last_refusal'], 'Specific private refusal reason' );
+	same( 1, $refused['dependency_observation']['unindexed_chunks'], 'Actual repair committed without index' );
+	check( GraphChangeJournal::epoch( $db ) > $oldEpoch, 'Real graph epoch advanced' );
+	same( [], GraphChangeJournal::pending( $db ), 'Exact tokens acknowledged by verified repair' );
+	same( $oldEpoch, (int)$db->newSelectQueryBuilder()->select( 'wdg_epoch' )->from( $generationTable )
+		->where( [ 'wdg_id' => 1 ] )->caller( __METHOD__ )->fetchField(), 'Refused index epoch never advanced' );
+	check( !$refused['dependency_observation']['generation_matches_observed'], 'Refused observation is stale' );
+	$commit();
+	$observation->runLocked( 'rollback' );
+	$observation->runLocked( 'install' );
+	$observation->runLocked( 'start' );
+	do {
+		$rebuilt = $observation->runLocked( 'step', 100 );
+		check( in_array( $rebuilt['detail']['status'], [ 'building', 'auditing', 'complete' ], true ), 'Rebuild succeeds' );
+	} while ( $rebuilt['detail']['status'] !== 'complete' );
+	$requestObservationRefresh();
+	$ordinary = $observedPass( false );
+	check( !array_key_exists( 'dependency_observation', $ordinary ), 'Default worker never adopts observation tables' );
+	check( !$observation->runLocked( 'status' )['generation_matches_observed'], 'Unindexed writer makes generation stale' );
+	$requestObservationRefresh();
+	$stale = $observedPass();
+	same( 'processed', $stale['status'], 'Stale optional generation cannot prevent ordinary repair' );
+	same( 1, $stale['dependency_observation']['unindexed_chunks'], 'Stale generation explicitly not adopted' );
+	check( !$stale['dependency_observation']['generation_matches_observed'], 'Stale generation stays stale' );
+	$observation->runLocked( 'rollback' );
+	$requestObservationRefresh();
+	$absent = $observedPass();
+	same( 'processed', $absent['status'], 'Missing optional schema cannot prevent ordinary repair' );
+	check( !$absent['dependency_observation']['schema_ready'], 'Worker does not create missing schema' );
+	same( [], GraphChangeJournal::pending( $db ), 'Actual repairs retain exact acknowledgement semantics' );
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	same( 'checkpoint-written', ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $contract, $epoch, 120 )['status'], 'Ordinary certification still independently published' );
+	$commit();
+	echo 'WD_DEPENDENCY_OBSERVATION_MAINTENANCE=PASS mysql passes=' . $fillPasses . "\n";
+
+
 	$reject( static fn () => ArgumentGraphCheckpointCycle::revoke( $db, str_repeat( 'f', 64 ) ), 'foreign' );
 	$commit();
 	check( GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Wrong owner cannot revoke' );

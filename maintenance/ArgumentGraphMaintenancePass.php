@@ -41,14 +41,43 @@ final class ArgumentGraphMaintenancePass {
 	 * An incomplete/global/unavailable scope is explicitly blocked.
 	 */
 	public static function run( IDatabase $db, int $rounds, int $renewLimit, int $renewBefore,
-		callable $commit, callable $guard, callable $progress, ?array $reviewedRenewal = null ): array {
+		callable $commit, callable $guard, callable $progress, ?array $reviewedRenewal = null,
+		?ArgumentGraphDependencyObservationInstallation $observation = null ): array {
 		if ( $rounds < 1 || $rounds > 100 || $renewLimit < 0 || $renewLimit > 100 ||
 			$renewBefore < 0 || $renewBefore > 1209600 ) {
 			throw new InvalidArgumentException( 'Invalid maintenance budget' );
 		}
+		if ( $observation !== null && ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' ) ) {
+			throw new InvalidArgumentException( 'Observation maintenance requires reviewed CLI mode' );
+		}
 		$started = hrtime( true );
 		$guard();
 		$commit();
+		$observationReport = null;
+		$synchronize = null;
+		if ( $observation !== null ) {
+			$initial = $observation->runLocked( 'status' );
+			$observationReport = [
+				'format' => $initial['format'], 'schema_ready' => $initial['ready'],
+				'indexed_chunks' => 0, 'unindexed_chunks' => 0, 'refused_chunks' => 0, 'last_refusal' => null,
+				'step_status' => null, 'authoritative' => false, 'readers_enabled' => false,
+			];
+			if ( $initial['ready'] ) {
+				// This is ONLY the existing verified writer, with an
+				// optional shadow update inside the owning transaction.
+				// Never adopt a stale generation or an absent build.
+				$synchronize = static function ( IDatabase $connection, int $before, int $after,
+					array $sources ) use ( &$observationReport ): void {
+					$result = ArgumentGraphDependencyIndex::synchronizeForObservation( $connection, $before, $after, $sources );
+					$key = $result === 'synchronized' ? 'indexed_chunks' : 'unindexed_chunks';
+					$observationReport[$key]++;
+					if ( !in_array( $result, [ 'synchronized', 'stale-or-absent' ], true ) ) {
+						$observationReport['refused_chunks']++;
+						$observationReport['last_refusal'] = $result;
+					}
+				};
+			}
+		}
 		$renewed = $identical = 0;
 		$initialPending = self::pendingCount( $db );
 		$pending = GraphChangeJournal::pending( $db, 1 );
@@ -125,7 +154,10 @@ final class ArgumentGraphMaintenancePass {
 			$guard();
 			$commit();
 			$repairStart = hrtime( true );
-			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true );
+			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true, $synchronize );
+			if ( $observationReport !== null && $synchronize === null ) {
+				$observationReport['unindexed_chunks'] += $repair['committed_chunks'] ?? 0;
+			}
 			$repair['repair_elapsed_ms'] = round( ( hrtime( true ) - $repairStart ) / 1e6, 3 );
 			// A runtime change observed after writes must stop this pass.
 			// Nothing here authorizes serving any candidate, even on idle.
@@ -154,6 +186,32 @@ final class ArgumentGraphMaintenancePass {
 			$status = 'blocked';
 			break;
 		}
+		if ( $observation !== null ) {
+			// Give editorial work priority. No full audit, auto-start,
+			// reset, DDL, or unbounded filling in a periodic pass.
+			// A single 100-source transaction advances an explicitly
+			// started, still-current build after normal repair.
+			$pending = GraphChangeJournal::pending( $db, 1 );
+			$commit();
+			$observed = $observation->runLocked( 'status' );
+			$build = $observed['build'] ?? null;
+			if ( $status !== 'blocked' && !$pending && $observed['ready'] && $build &&
+				$build['epoch_matches_observed'] && in_array( $build['phase'], [ 'build', 'audit' ], true ) ) {
+				$guard();
+				$commit();
+				$step = $observation->runLocked( 'step', 100 );
+				$observationReport['step_status'] = $step['detail']['status'];
+				$observationReport['step_sources'] = $step['detail']['sources'] ?? 0;
+				$observationReport['step_elapsed_ms'] = $step['elapsed_ms'];
+				$observed = $step;
+				$guard();
+				$commit();
+			}
+			$observationReport['schema_ready'] = $observed['ready'];
+			$observationReport['generation_matches_observed'] = $observed['generation_matches_observed'] ?? false;
+			$observationReport['build'] = $observed['build'] ?? null;
+			$progress( 'maintenance-dependency-observation', $observationReport );
+		}
 		$pending = GraphChangeJournal::pending( $db, 1 );
 		$due = self::dueIds( $db, time() + $renewBefore, 1 );
 		$finalPending = self::pendingCount( $db );
@@ -171,7 +229,7 @@ final class ArgumentGraphMaintenancePass {
 			'renewal_window_seconds' => $renewBefore,
 			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ),
 			'full_validation_performed' => false,
-		] + $counts;
+		] + $counts + ( $observationReport === null ? [] : [ 'dependency_observation' => $observationReport ] );
 	}
 
 	private static function pendingCount( IDatabase $db ): int {
