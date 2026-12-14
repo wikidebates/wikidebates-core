@@ -88,13 +88,16 @@ final class ParallelBackfillFailures {
 	 * Called BEFORE a lane's deferred cursor checkpoint. A crash before the
 	 * checkpoint can repeat this write, but cannot lose the page's error.
 	 */
-	public function record(int $pageId, int $revisionId, string $reason): void {
+	public function record(int $pageId, int $revisionId, string $reason, ?string $cooldownKey = null): void {
+		if ($cooldownKey !== null && !preg_match('/\A[a-f0-9]{64}\z/D', $cooldownKey)) {
+			throw new \InvalidArgumentException('Invalid structural cooldown key');
+		}
 		if ($revisionId < 1) {
 			throw new \InvalidArgumentException('Invalid revision for cache failure');
 		}
 		$old = $this->read($pageId);
 		$now = time();
-		$this->write($pageId, [
+		$record = [
 			'version' => 1, 'page_id' => $pageId,
 			'revision_id' => $revisionId,
 			'reason' => self::safeCode($reason),
@@ -103,7 +106,23 @@ final class ParallelBackfillFailures {
 			'last_at' => $now,
 			'attempts' => min(1000000, ($old['attempts'] ?? 0) + 1),
 			'resolved_at' => null
-		]);
+		];
+		if ($cooldownKey !== null) {
+			$record['cooldown_key'] = $cooldownKey;
+		}
+		$this->write($pageId, $record);
+	}
+
+	/**
+	 * Private scheduling metadata only. Never include the key in summary,
+	 * notifications or public diagnostics. Old and resolved records cannot
+	 * suppress any preparation; ordinary attempts replace the marker.
+	 */
+	public function cooldownCandidate(int $pageId): ?array {
+		$record = $this->read($pageId);
+		return $record !== null && $record['resolved_at'] === null &&
+			is_string($record['cooldown_key'] ?? null) &&
+			preg_match('/\A[a-f0-9]{64}\z/D', $record['cooldown_key']) ? $record : null;
 	}
 
 	/**
