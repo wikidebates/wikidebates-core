@@ -80,8 +80,12 @@ final class ParallelBackfillReconstructionPolicy {
 				($checkpoint['heartbeat_at'] > $now || $now - $checkpoint['heartbeat_at'] <= 90)) {
 				return $answer('wait', 'supervisor-recently-active');
 			}
-			// The unfinished range is already admitted as a cycle. It need
-			// not continue to look like a globally cold wiki in the sample.
+			// An unfinished range need not remain globally cold, but it
+			// still needs the same fresh durability and safety evidence.
+			$decision = ParallelBackfillRegimePolicy::recommend('maintenance', $context, $rows, $health, $now);
+			if (!in_array($decision['reason'], ['large-observed-gap', 'hysteresis', 'coverage-restored'], true)) {
+				return $answer('wait', $decision['reason']);
+			}
 			return $answer('resume', 'unfinished-scheduled-reconstruction');
 		}
 		$decision = ParallelBackfillRegimePolicy::recommend('maintenance', $context, $rows, $health, $now);
