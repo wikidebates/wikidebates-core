@@ -17,6 +17,7 @@ use Wikimedia\Rdbms\IDatabase;
 final class ArgumentGraphDependencySeal {
 	private readonly string $owner;
 	private ?array $planned = null;
+	private ?array $plannedScopeMetadata = null;
 	private bool $locked = false;
 
 	public function __construct( private readonly IDatabase $db, string $token,
@@ -39,7 +40,22 @@ final class ArgumentGraphDependencySeal {
 
 	public function resetPlan(): void {
 		$this->planned = null;
+		$this->plannedScopeMetadata = null;
 		$this->locked = false;
+	}
+
+	/**
+	 * Private transport of the actual audited planner witness. A later
+	 * publisher must lockPlanned() again, and consuming SQL must bind the
+	 * exact revision, generation and physical/capture identities.
+	 */
+	public function plannedScopeWitness( int $epoch ): ?array {
+		$row = $this->planned;
+		if ( $row === null || $row['epoch'] !== $epoch || $this->plannedScopeMetadata === null ) {
+			return null;
+		}
+		return [ 'revision' => $row['revision'], 'rows' => $row['rows'], 'binding' => $row['binding'] ] +
+			$this->plannedScopeMetadata;
 	}
 
 	private function sameConnection( IDatabase $db ): bool {
@@ -110,7 +126,8 @@ final class ArgumentGraphDependencySeal {
 	 * to hold metadata locks until commit. Recheck exact capture and table
 	 * identities after opening them. No dependency or graph-wide scan.
 	 */
-	private function binding(): ?string {
+	private function binding( ?array &$scopeMetadata = null ): ?string {
+		$scopeMetadata = null;
 		if ( !$this->db->trxLevel() ) {
 			throw new LogicException( 'Dependency seal binding requires a transaction' );
 		}
@@ -135,6 +152,31 @@ final class ArgumentGraphDependencySeal {
 			if ( !$schemas[$table] ) {
 				return null;
 			}
+		}
+		$physical = [];
+		foreach ( $this->tables() as $table ) {
+			$identity = $ids[$this->db->getDBname() . '/' . $table];
+			$physical[$table] = [ 'table_id' => $identity[0], 'space_id' => $identity[1] ];
+		}
+		ksort( $physical, SORT_STRING );
+		$triggers = [];
+		foreach ( $inventory['observed'] as $name => $entry ) {
+			// A trigger dropped/recreated around an unobserved write
+			// must not inherit the previous publication. If creation
+			// metadata is unavailable, the normal planner still works,
+			// but the short-lived scoped publication is not available.
+			if ( !is_string( $entry['created_at'] ?? null ) || $entry['created_at'] === '' ) {
+				$triggers = null;
+				break;
+			}
+			$triggers[$name] = array_intersect_key( $entry, array_flip( [
+				'created_at', 'definer', 'sql_mode', 'client_charset',
+				'connection_collation', 'database_collation',
+			] ) );
+			ksort( $triggers[$name], SORT_STRING );
+		}
+		if ( $triggers !== null ) {
+			$scopeMetadata = [ 'physical' => $physical, 'triggers' => $triggers ];
 		}
 		return hash( 'sha256', serialize( [
 			$this->contract, $this->owner, $ids, $schemas, $inventory['observed'],
@@ -355,7 +397,7 @@ final class ArgumentGraphDependencySeal {
 		if ( !$this->sameConnection( $db ) ) {
 			return null;
 		}
-		$binding = $this->binding();
+		$binding = $this->binding( $scopeMetadata );
 		if ( $binding === null ) {
 			return null;
 		}
@@ -368,6 +410,7 @@ final class ArgumentGraphDependencySeal {
 			return null;
 		}
 		$this->planned = $row;
+		$this->plannedScopeMetadata = $scopeMetadata;
 		return [ 'mode' => 'targeted', 'reason' => 'verified-index', 'sources' => $indexed['sources'],
 			'scanned' => [ 'states' => 0, 'edges' => 0, 'redirect_traces' => 0 ],
 			'matched_rows' => $indexed['matched_rows'] ];
@@ -397,6 +440,7 @@ final class ArgumentGraphDependencySeal {
 		$locked = $this->locked;
 		$this->locked = false;
 		if ( !$locked || !$synchronized ) {
+			$this->plannedScopeMetadata = null;
 			return;
 		}
 		if ( !$this->sameConnection( $db ) || $planned === null ||
