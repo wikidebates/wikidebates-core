@@ -307,6 +307,9 @@ try {
 	$oldEpoch = GraphChangeJournal::epoch( $db );
 	$db->update( $generationTable, [ 'wdg_rows' => 0 ], [ 'wdg_id' => 1 ], __METHOD__ );
 	$commit();
+	$metadataAudit = $observation->runLocked( 'audit' )['detail'];
+	same( 'unavailable', $metadataAudit['status'], 'Exact rows alone cannot validate a wrong generation count' );
+	same( 'index-generation-count-mismatch', $metadataAudit['reason'], 'Generation metadata refusal reason' );
 	$requestObservationRefresh();
 	$refused = $observedPass();
 	same( 'processed', $refused['status'], 'Optional row-budget refusal does not block verified repair' );
@@ -398,6 +401,26 @@ try {
 	check( !$rechecking['generation_matches_observed'], 'Recheck start cannot authorize even observation currency' );
 	same( 'active', $observation->runLocked( 'recheck' )['detail']['status'], 'Current audit remains resumable' );
 	same( 'auditing', $observation->runLocked( 'step', 1 )['detail']['status'], 'One bounded audit step' );
+	// The smallest source has already been checked and committed. Delete
+	// a row at that source without changing the graph epoch. The later
+	// batches must not publish the historical count as a current marker.
+	$behind = $retained[0];
+	$db->delete( $indexTable, $behind, __METHOD__ );
+	$commit();
+	for ( $i = 0; $i < 10; $i++ ) {
+		$lateAudit = $observation->runLocked( 'step', 100, true );
+		if ( $lateAudit['detail']['status'] !== 'auditing' ) {
+			break;
+		}
+	}
+	same( 'backfill-count-mismatch', $lateAudit['detail']['reason'],
+		'Physical cardinality detects deletion behind the committed cursor' );
+	same( 'audit-failed', $lateAudit['build']['phase'], 'Behind-cursor count mismatch parks periodic audit' );
+	check( !$lateAudit['generation_matches_observed'], 'No completed generation on stale audit credit' );
+	$db->insert( $indexTable, $behind, __METHOD__ );
+	$commit();
+	same( 'auditing', $observation->runLocked( 'recheck' )['detail']['status'], 'Recheck drops invalid audit credit' );
+	same( 'auditing', $observation->runLocked( 'step', 1 )['detail']['status'], 'Corrected first batch rechecked' );
 	same( 'checkpoint-written', ArgumentGraphCheckpointAssessment::publishReviewed(
 		$db, $language, $contract, $afterRevocation, 120 )['status'], 'Second fixture seal' );
 	$commit();

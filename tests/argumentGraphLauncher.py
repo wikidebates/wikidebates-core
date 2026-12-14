@@ -149,6 +149,9 @@ if mode == 'dependency-observation':
 			event['detail']['status'] = 'unknown'
 		elif outcome == 'missing-detail':
 			del event['detail']
+		elif outcome in ('capacity', 'over-capacity'):
+			rows = 300000 if outcome == 'capacity' else 300001
+			event['detail'].update(expected=rows, actual=rows)
 	if action == 'compare':
 		event['detail'] = dict(status='matching', cases=2, matching_cases=2, scan_us=80,
 			index_us=10, scanned_states=20, scanned_edges=30, matched_rows=4, private_witness='must-not-leak')
@@ -177,6 +180,10 @@ if mode == 'dependency-observation':
 			event['detail']['status'] = 'auditing'
 			event['build']['checked'] = 1
 			event['detail']['checked'] = 1
+		elif outcome in ('capacity', 'over-capacity'):
+			rows = 300000 if outcome == 'capacity' else 300001
+			event['detail'].update(status='auditing', rows=rows)
+			event['build']['rows'] = rows
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -451,21 +458,21 @@ with tempfile.TemporaryDirectory() as temporary:
 	audit_args = ("--mode", "dependency-observation", "--dependency-observation-action", "audit",
 		"--confirm", "dependency-observation-audit", *review_args)
 	for outcome in ("matching", "different", "unavailable", "stale", "missing-count",
-		"invalid-count", "inconsistent", "unknown", "missing-detail"):
+		"invalid-count", "inconsistent", "unknown", "missing-detail", "capacity", "over-capacity"):
 		previous_archives = set(directory.glob("report-*.zip"))
+		ok = outcome in ("matching", "capacity")
 		result = invoke(directory, *audit_args, launcher=observation_launcher,
-			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "audit", "FAKE_AUDIT_RESULT": outcome},
-			ok=outcome == "matching")
-		assert result.returncode == (0 if outcome == "matching" else 1)
+			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "audit", "FAKE_AUDIT_RESULT": outcome}, ok=ok)
+		assert result.returncode == (0 if ok else 1)
 		assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
 		new_archives = set(directory.glob("report-*.zip")) - previous_archives
 		assert len(new_archives) == 1
 		with zipfile.ZipFile(next(iter(new_archives))) as report:
 			summary = json.loads(report.read("summary.json"))
-			assert summary["status"] == ("complete" if outcome == "matching" else "blocked")
+			assert summary["status"] == ("complete" if ok else "blocked")
 			assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
 			assert summary["wikis"]["en"]["audit_matches_observed"] is True
-			assert summary["wikis"]["fr"]["audit_matches_observed"] == (outcome == "matching")
+			assert summary["wikis"]["fr"]["audit_matches_observed"] == ok
 			event = json.loads(report.read("fr-dependency-observation.jsonl").splitlines()[-1])
 			assert "private_witness" not in event.get("detail", {})
 			if outcome in ("matching", "different"):
@@ -498,9 +505,9 @@ with tempfile.TemporaryDirectory() as temporary:
 		"--confirm", "dependency-observation-recheck", *review_args)
 	invoke(directory, *recheck_args, "--dependency-observation-limit", "25", launcher=observation_launcher, ok=False)
 	assert calls() == []
-	for outcome in ("auditing", "current", "active", "unavailable", "stale", "premature"):
+	for outcome in ("auditing", "current", "active", "unavailable", "stale", "premature", "capacity", "over-capacity"):
 		previous_archives = set(directory.glob("report-*.zip"))
-		ok = outcome in ("auditing", "current", "active")
+		ok = outcome in ("auditing", "current", "active", "capacity")
 		result = invoke(directory, *recheck_args, launcher=observation_launcher,
 			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "recheck", "FAKE_RECHECK_RESULT": outcome}, ok=ok)
 		assert result.returncode == (0 if ok else 1)

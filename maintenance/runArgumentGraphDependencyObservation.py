@@ -18,6 +18,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 LANGUAGES = ("en", "fr")
 FORMAT = "dependency-observation-v1"
+ROW_LIMIT = 300000
 AUDIT_COUNTS = ("expected", "actual", "missing", "extra")
 COMPARISON_COUNTS = ("cases", "matching_cases", "scan_us", "index_us",
 	"scanned_states", "scanned_edges", "matched_rows")
@@ -31,7 +32,7 @@ def audit_matches(observation):
 		observation.get("generation_matches_observed") is True and
 		isinstance(detail, dict) and detail.get("status") == "matching" and
 		all(type(detail.get(key)) is int and detail[key] >= 0 for key in AUDIT_COUNTS) and
-		detail["expected"] == detail["actual"] and detail["missing"] == detail["extra"] == 0)
+		detail["expected"] == detail["actual"] <= ROW_LIMIT and detail["missing"] == detail["extra"] == 0)
 
 
 def comparison_matches(observation):
@@ -51,7 +52,7 @@ def recheck_accepted(observation):
 		return False
 	status = detail.get("status")
 	rows = detail.get("rows")
-	if type(rows) is not int or not 0 <= rows <= 150000:
+	if type(rows) is not int or not 0 <= rows <= ROW_LIMIT:
 		return False
 	if status == "current":
 		return observation.get("generation_matches_observed") is True and build is None

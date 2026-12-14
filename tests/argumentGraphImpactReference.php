@@ -295,6 +295,63 @@ $row = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $table )
 	->caller( __METHOD__ )->fetchRow();
 check( $row !== [], 'Fixture contains a stored dependency' );
 $commit();
+// Force one source per snapshot batch, including index-only IDs outside
+// the graph's upper bound. An equal row count is not evidence of parity.
+$baselineAudit = ArgumentGraphDependencyIndex::audit( $db, 1 );
+same( 'matching', $baselineAudit['status'], 'Bounded snapshot audit matches the full fixture' );
+$commit();
+$altered = $row;
+$altered['wdi_reason'] = 'altered-reason';
+$db->delete( $table, $row, __METHOD__ );
+$db->insert( $table, $altered, __METHOD__ );
+$commit();
+$changedAudit = ArgumentGraphDependencyIndex::audit( $db, 1 );
+same( 'different', $changedAudit['status'], 'Equal-count alteration is detected across batches' );
+same( $baselineAudit['expected'], $changedAudit['expected'], 'Independent expected count unchanged' );
+same( $baselineAudit['actual'], $changedAudit['actual'], 'Physical count unchanged' );
+same( 1, $changedAudit['missing'], 'One expected row missing' );
+same( 1, $changedAudit['extra'], 'One altered row extra' );
+$commit();
+$db->delete( $table, $altered, __METHOD__ );
+$db->insert( $table, $row, __METHOD__ );
+$orphan = $row;
+$orphan['wdi_source'] = 4294967295;
+$db->insert( $table, $orphan, __METHOD__ );
+$commit();
+$orphanAudit = ArgumentGraphDependencyIndex::audit( $db, 1 );
+same( 'different', $orphanAudit['status'], 'Index-only source beyond the graph maximum is audited' );
+same( 0, $orphanAudit['missing'], 'No expected source lost' );
+same( 1, $orphanAudit['extra'], 'Orphan is counted exactly once' );
+$commit();
+$db->delete( $table, $orphan, __METHOD__ );
+$commit();
+same( $baselineAudit, ArgumentGraphDependencyIndex::audit( $db, 1 ), 'Exact row set restored' );
+$commit();
+// Exceed one 5,000-row batch without exceeding a single-source limit.
+// The independent audit must split and count every row, not truncate.
+$denseIds = [ 4294967294, 4294967295 ];
+foreach ( $denseIds as $denseId ) {
+	for ( $offset = 0; $offset < 2600; $offset += 100 ) {
+		$chunk = [];
+		for ( $i = $offset; $i < $offset + 100; $i++ ) {
+			$chunk[] = [ 'wdi_source' => $denseId, 'wdi_namespace' => NS_MAIN,
+				'wdi_title' => 'DenseAudit' . $i, 'wdi_page' => 0, 'wdi_reason' => 'target' ];
+		}
+		$db->insert( $table, $chunk, __METHOD__ );
+	}
+}
+$commit();
+$denseAudit = ArgumentGraphDependencyIndex::audit( $db );
+same( 'different', $denseAudit['status'], 'Dense multi-source batch is split rather than truncated' );
+same( $baselineAudit['expected'], $denseAudit['expected'], 'Dense audit independent count unchanged' );
+same( $baselineAudit['actual'] + 5200, $denseAudit['actual'], 'Every dense physical row counted' );
+same( 0, $denseAudit['missing'], 'Dense split loses no expected rows' );
+same( 5200, $denseAudit['extra'], 'Dense split credits extras exactly once' );
+$commit();
+$db->delete( $table, [ 'wdi_source' => $denseIds ], __METHOD__ );
+$commit();
+same( $baselineAudit, ArgumentGraphDependencyIndex::audit( $db ), 'Dense fixture removed completely' );
+$commit();
 $db->delete( $table, $row, __METHOD__ );
 $commit();
 same( 'index-unavailable', $observe()['reason'], 'Full independent audit catches missing dependency' );
