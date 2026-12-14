@@ -11,6 +11,7 @@ require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphScopedPublication.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -256,3 +257,114 @@ same( [], Journal::pending( $db ), 'All real dirty entries recovered' );
 $commit();
 echo 'WD_SCOPED_NAVIGATION_PREVERIFIED=PASS ' . $language . ' ' . $db->getType() . "\n";
 
+
+
+// Invoke the ACTUAL maintenance loop, not a bespoke test repair driver.
+// This explicit argument is deliberately not exposed by the real CLI.
+$events = [];
+$guards = [];
+$runTrial = static function ( ?callable $interleave = null, bool $enabled = true ) use (
+	$db, $commit, $contract, &$events, &$guards
+): array {
+	$events = $guards = [];
+	return ArgumentGraphMaintenancePass::run( $db, 3, 0, 0, $commit,
+		static function ( bool $acknowledged = false ) use ( &$guards ): void {
+			$guards[] = $acknowledged;
+		},
+		static function ( string $event, array $data ) use ( &$events, $interleave ): void {
+			$events[] = [ $event, $data ];
+			if ( $interleave !== null ) {
+				$interleave( $event, $data );
+			}
+		}, null, $enabled ? $contract : null );
+};
+$repairTrial = static function () use ( &$events ): array {
+	$repairs = array_values( array_filter( $events, static fn ( array $event ): bool => $event[0] === 'maintenance-repair' ) );
+	same( 1, count( $repairs ), 'Exactly one maintenance repair round' );
+	$repair = $repairs[0][1];
+	foreach ( [ 'prepare_ms', 'publish_ms', 'scoped_repair_ms', 'fallback_ms' ] as $key ) {
+		check( isset( $repair['scope_trial'][$key] ) && $repair['scope_trial'][$key] >= 0,
+			'Actual phase elapsed time recorded' );
+	}
+	check( !$repair['scope_trial']['authoritative'], 'Maintenance trial never authorizes readers' );
+	return $repair;
+};
+$updateChild = static function ( string $label ) use ( $save, $childTitle, $cold, $child, $parent ): void {
+	$save( $childTitle, '{{Argument|text=' . $label . '}}' );
+	$cold( $child->getPageId() );
+	$cold( $parent->getPageId() );
+};
+$assertRepaired = static function ( array $result ) use ( $db, $commit ): void {
+	same( 'processed', $result['status'], 'Actual maintenance completes' );
+	check( $result['acknowledged'] > 0 && !$result['journal_pending_observed'], 'Exact durable work acknowledged' );
+	same( false, $result['coverage_certified'], 'Maintenance alone does not certify coverage' );
+	same( [], Journal::pending( $db ), 'Actual current journal empty' );
+	$commit();
+};
+
+$seal();
+$updateChild( 'Actual scoped maintenance' );
+$assertRepaired( $runTrial() );
+$repair = $repairTrial();
+same( 'scoped-verified', $repair['scope_trial']['path'], 'Actual maintenance selects strict shared verified path' );
+same( 2, $repair['verified'], 'Actual maintenance verifies both prepared sources' );
+check( in_array( true, $guards, true ), 'Real guard runs after acknowledgements' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Index remains exact after actual scoped maintenance' );
+$commit();
+echo 'WD_SCOPED_MAINTENANCE_PHASES ' . json_encode( $repair['scope_trial'], JSON_THROW_ON_ERROR ) . "\n";
+
+// The publication is superseded before the first actual scoped
+// transaction. Fresh ordinary verified repair must process the new
+// token instead of silently abandoning the current journal.
+$seal();
+$updateChild( 'Actual maintenance superseded' );
+$changed = false;
+$assertRepaired( $runTrial( static function ( string $event ) use ( $db, $commit, $child, $childTitle, &$changed ): void {
+	if ( $event === 'maintenance-scope-published' && !$changed ) {
+		$db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ [
+			'namespace' => NS_MAIN, 'title' => $childTitle->getDBkey(), 'page' => $child->getPageId(),
+		] ] ), IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		$changed = true;
+	}
+} ) );
+check( $changed, 'Token replaced after actual maintenance publication' );
+$repair = $repairTrial();
+same( 'ordinary-fallback', $repair['scope_trial']['path'], 'Superseded publication falls back' );
+same( 'publication-unavailable', $repair['scope_trial']['reason'], 'Fresh reader rejected old publication' );
+check( $repair['scope_trial']['indexed_fallback_chunks'] > 0, 'Fallback maintains current index atomically' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Fallback index remains exact' );
+$commit();
+
+// A supported ordinary exclusion is deliberately outside the positive
+// literal scoped proof. It must still be repaired by the real worker.
+$seal();
+$save( $independentParentTitle, '#REDIRECT [[' . $childTitle->getPrefixedText() . ']]' );
+$assertRepaired( $runTrial() );
+$repair = $repairTrial();
+same( 'ordinary-fallback', $repair['scope_trial']['path'], 'Unsupported scope uses existing exclusion repair' );
+same( 'scope-evidence-unsupported-source', $repair['scope_trial']['reason'], 'Strict proof refuses exclusion' );
+check( $repair['verified_exclusions'] > 0, 'Actual ordinary independent exclusion verification retained' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Fallback clears obsolete index rows' );
+$commit();
+
+// An absent or stale shadow generation can never be adopted, but
+// neither can it prevent the actual ordinary repair from completing.
+$seal();
+$before = Journal::epoch( $db );
+$commit();
+$db->update( ArgumentGraphDependencyIndex::GENERATION, [ 'wdg_epoch' => $before - 1 ], [ 'wdg_id' => 1 ], __METHOD__ );
+$commit();
+$updateChild( 'Actual maintenance stale index' );
+$assertRepaired( $runTrial() );
+$repair = $repairTrial();
+same( 'ordinary-fallback', $repair['scope_trial']['path'], 'Stale index falls back' );
+same( 'index-unavailable', $repair['scope_trial']['reason'], 'No stale generation adopted' );
+check( $repair['scope_trial']['unindexed_fallback_chunks'] > 0, 'Ordinary repair independent of stale shadow index' );
+check( !ArgumentGraphDependencyIndex::generationMatches( $db ), 'Stale index remains unusable' );
+$commit();
+$idle = $runTrial( null, false );
+same( 'idle', $idle['status'], 'Default maintenance idle path unchanged' );
+same( [], $events, 'No trial events or repair work on ordinary idle pass' );
+$commit();
+echo 'WD_SCOPED_MAINTENANCE_FALLBACK=PASS ' . $language . ' ' . $db->getType() . "\n";

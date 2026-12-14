@@ -723,3 +723,30 @@ prepared candidate and unchanged terminal expiry. A subject read cannot
 consume an unbound strict witness. The real preflight fixture includes a
 redirect to the edited argument and an independently observed missing
 target, and compares both exact proposed edge records before publication.
+
+### Explicit scoped trial in the actual maintenance loop
+
+ArgumentGraphMaintenancePass accepts an explicit CLI-only laboratory
+contract parameter, omitted by every normal production caller. Its
+trial uses strict preverified publication and the actual independently
+verified ten-source repair campaign, retaining the existing runtime and
+installation guards before publication and after committed chunks. A
+refused or superseded optional scope falls back to fresh ordinary
+verified reconciliation; it does not swallow DB, invariant, verification
+or runtime exceptions. An indexed fallback may synchronize a still
+current completed or live-build generation in the owning transaction,
+but cannot adopt a stale/missing generation. Known index audit/parity
+refusals deliberately leave the old generation stale. Missing lab
+tables do not block ordinary repair. No CLI option or production
+scheduler enables this trial.
+
+The diagnostic report measures preparation, publication, scoped repair
+and fallback separately, with actual committed-source and verification
+counts, never private tokens or source content. Counts may include
+redoing earlier committed sources in a fresh fallback. Real FR/EN
+fixtures call the actual periodic maintenance pass, test the strict
+path, a replaced token between publication and repair, a supported
+ordinary redirect exclusion outside the strict proof, and a stale
+index. The normal idle pass emits no trial event. These are small lab
+timings, not a production benchmark. The entire scope remains
+nonauthoritative and unavailable to HTTP/cache callers.

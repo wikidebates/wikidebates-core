@@ -583,6 +583,30 @@ final class ArgumentGraphDependencyIndex {
 	}
 
 	/**
+	 * Optional lab fallback writer. Called AFTER the actual graph writes
+	 * under their epoch lock. A stale/absent generation or incomplete
+	 * discard must not block ordinary verified repair. Never adopt a
+	 * missing epoch; actual synchronization failures still propagate
+	 * and roll back the owning transaction.
+	 */
+	public static function synchronizeIfCurrent( IDatabase $db, int $before, int $after, array $sources ): bool {
+		if ( !$db->trxLevel() || Journal::epoch( $db, true ) !== $after || $after <= $before ) {
+			throw new RuntimeException( 'fixture-index-invalid-boundary' );
+		}
+		$generation = $db->newSelectQueryBuilder()->select( 'wdg_epoch' )->from( self::GENERATION )
+			->where( [ 'wdg_id' => 1 ] )->forUpdate()->caller( __METHOD__ )->fetchField();
+		$build = self::buildControl( $db );
+		if ( $generation !== false ?
+			( $build || (int)$generation !== $before ) :
+			( !$build || (int)$build->wdb_epoch !== $before ||
+				!in_array( $build->wdb_phase, [ 'build', 'audit' ], true ) ) ) {
+			return false;
+		}
+		self::synchronize( $db, $before, $after, $sources );
+		return true;
+	}
+
+	/**
 	 * Single-statement generation observation, not an authorization or
 	 * protection for a later SELECT. Unindexed writers advance the real
 	 * epoch; missing/stale generation cannot be used as current evidence.

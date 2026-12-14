@@ -51,7 +51,8 @@
 				"tests/fixtures/argumentGraphDependencyIndex-*.sql",
 				"maintenance/ArgumentGraphScopedFence.php",
 				"maintenance/ArgumentGraphScopedPublication.php",
-				"maintenance/ArgumentGraphScopedEvidence.php"
+				"maintenance/ArgumentGraphScopedEvidence.php",
+				"maintenance/ArgumentGraphScopedMaintenanceTrial.php"
 			]
 		},
 		"push": {
@@ -107,7 +108,8 @@
 				"tests/fixtures/argumentGraphDependencyIndex-*.sql",
 				"maintenance/ArgumentGraphScopedFence.php",
 				"maintenance/ArgumentGraphScopedPublication.php",
-				"maintenance/ArgumentGraphScopedEvidence.php"
+				"maintenance/ArgumentGraphScopedEvidence.php",
+				"maintenance/ArgumentGraphScopedMaintenanceTrial.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -134,7 +136,7 @@
 				},
 				{
 					"name": "Lint new graph code and run pure contract tests",
-					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php src/RecentDebateChanges.php maintenance/DiagnoseRecentDebateChanges.php maintenance/DiagnoseParentNavigation.php maintenance/ArgumentGraphDependencyIndex.php maintenance/ArgumentGraphNavigationImpact.php maintenance/ArgumentGraphScopedFence.php maintenance/ArgumentGraphScopedPublication.php maintenance/ArgumentGraphScopedEvidence.php maintenance/ArgumentGraphJournalProbe.php maintenance/ProbeArgumentGraphJournal.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php maintenance/ArgumentGraphMaintenancePass.php maintenance/ArgumentGraphCheckpointAssessment.php maintenance/ArgumentGraphCheckpointCycle.php maintenance/ArgumentGraphReviewedMaintenance.php maintenance/ArgumentGraphTransitionProbe.php maintenance/ArgumentGraphSettings.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphNavigationImpact.php\nphp tests/argumentGraphMoveReadiness.php\nphp tests/argumentGraphLiteralEvidence.php\npython3 tests/argumentGraphLauncher.py\npython3 tests/argumentGraphRecoveryTimings.py\npython3 tests/argumentGraphWakeup.py\nphp tests/argumentGraphCampaignSettings.php\nphp tests/argumentGraphHookFingerprint.php\nphp tests/readingFragments/unit.php"
+					"run": "set -euo pipefail\nfor file in src/ArgumentGraph/*.php tests/argumentGraph*.php src/RecentDebateChanges.php maintenance/DiagnoseRecentDebateChanges.php maintenance/DiagnoseParentNavigation.php maintenance/ArgumentGraphDependencyIndex.php maintenance/ArgumentGraphNavigationImpact.php maintenance/ArgumentGraphScopedFence.php maintenance/ArgumentGraphScopedPublication.php maintenance/ArgumentGraphScopedEvidence.php maintenance/ArgumentGraphScopedMaintenanceTrial.php maintenance/ArgumentGraphJournalProbe.php maintenance/ProbeArgumentGraphJournal.php maintenance/AuditArgumentGraph.php maintenance/LoadArgumentGraphSnapshot.php maintenance/BenchmarkArgumentGraph.php maintenance/RunArgumentGraphCampaign.php maintenance/ArgumentGraphMaintenancePass.php maintenance/ArgumentGraphCheckpointAssessment.php maintenance/ArgumentGraphCheckpointCycle.php maintenance/ArgumentGraphReviewedMaintenance.php maintenance/ArgumentGraphTransitionProbe.php maintenance/ArgumentGraphSettings.php; do\n\tphp -l \"$file\"\ndone\nphp tests/argumentGraphFoundation.php\nphp tests/argumentGraphNavigationImpact.php\nphp tests/argumentGraphMoveReadiness.php\nphp tests/argumentGraphLiteralEvidence.php\npython3 tests/argumentGraphLauncher.py\npython3 tests/argumentGraphRecoveryTimings.py\npython3 tests/argumentGraphWakeup.py\nphp tests/argumentGraphCampaignSettings.php\nphp tests/argumentGraphHookFingerprint.php\nphp tests/readingFragments/unit.php"
 				},
 				{
 					"name": "Pure parent navigation renderer contract",

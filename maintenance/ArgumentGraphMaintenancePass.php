@@ -41,10 +41,20 @@ final class ArgumentGraphMaintenancePass {
 	 * An incomplete/global/unavailable scope is explicitly blocked.
 	 */
 	public static function run( IDatabase $db, int $rounds, int $renewLimit, int $renewBefore,
-		callable $commit, callable $guard, callable $progress, ?array $reviewedRenewal = null ): array {
+		callable $commit, callable $guard, callable $progress, ?array $reviewedRenewal = null,
+		?string $experimentalScopeContract = null ): array {
 		if ( $rounds < 1 || $rounds > 100 || $renewLimit < 0 || $renewLimit > 100 ||
 			$renewBefore < 0 || $renewBefore > 1209600 ) {
 			throw new InvalidArgumentException( 'Invalid maintenance budget' );
+		}
+		// Explicit private laboratory entry only. The maintenance CLI
+		// and normal production scheduler never supply this parameter.
+		if ( $experimentalScopeContract !== null ) {
+			if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $experimentalScopeContract ) ||
+				( $reviewedRenewal !== null && $reviewedRenewal['contract'] !== $experimentalScopeContract ) ) {
+				throw new InvalidArgumentException( 'Invalid private scoped maintenance trial' );
+			}
+			require_once __DIR__ . '/ArgumentGraphScopedMaintenanceTrial.php';
 		}
 		$started = hrtime( true );
 		$guard();
@@ -125,7 +135,10 @@ final class ArgumentGraphMaintenancePass {
 			$guard();
 			$commit();
 			$repairStart = hrtime( true );
-			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true );
+			$repair = $experimentalScopeContract === null ?
+				GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true ) :
+				ArgumentGraphScopedMaintenanceTrial::runRound( $db, $experimentalScopeContract,
+					$commit, $guard, $progress );
 			$repair['repair_elapsed_ms'] = round( ( hrtime( true ) - $repairStart ) / 1e6, 3 );
 			// A runtime change observed after writes must stop this pass.
 			// Nothing here authorizes serving any candidate, even on idle.
