@@ -52,7 +52,7 @@
 			},
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"persist-credentials": false
 					}
@@ -67,7 +67,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki",
 						"ref": "1.43.12",
@@ -76,7 +76,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-CirrusSearch",
 						"ref": "3175dbb503462f4fb725dcf3cbaccc4ad6d3afe2",
@@ -85,7 +85,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-Elastica",
 						"ref": "dc22ccac223a628226e0c6b42074b16361f2cbd5",
@@ -94,7 +94,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-AdvancedSearch",
 						"ref": "3853b91e84e0f40851c2e40c0253b4cdf18051b0",
@@ -103,7 +103,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-vector",
 						"ref": "d34758b7ee897f5da392dd5cb192e369c1155471",
@@ -112,7 +112,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
 						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
@@ -122,7 +122,7 @@
 					"name": "Public Minerva baseline (same as AddArgument HTTP tests)"
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
 						"ref": "94c64a5191a02c72674688ea862331309cd3fe7d",

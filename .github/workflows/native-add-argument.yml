@@ -99,7 +99,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7"
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -116,7 +116,7 @@
 					"if": "matrix.database == 'sqlite'"
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"name": "MediaWiki 1.43.12",
 					"with": {
 						"repository": "wikimedia/mediawiki",
@@ -125,7 +125,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"name": "Pinned production PageForms fork only",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-farm",
@@ -136,7 +136,7 @@
 				},
 				{
 					"name": "Pinned HTTP skin dependency: Vector",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-skins-Vector",
 						"ref": "726214f61ab790e218720592ef05f7b69f3a4565",
@@ -145,7 +145,7 @@
 				},
 				{
 					"name": "Pinned HTTP skin dependency: MinervaNeue",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-skins-MinervaNeue",
 						"ref": "3e1384140e74b1c17d1286dd0f021f25819bb057",
@@ -154,7 +154,7 @@
 				},
 				{
 					"name": "Pinned HTTP skin dependency: MobileFrontend",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
 						"ref": "6ad6fec0e68c585bd0a5b047bd3ab404160ea090",
