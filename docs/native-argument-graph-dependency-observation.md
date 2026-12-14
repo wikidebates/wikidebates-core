@@ -99,3 +99,16 @@ observation generation. If the rows really differ, the audit stops; an
 explicit discard/rebuild is then required. Never restamp a stale marker
 based solely on a successful deployment or an epoch difference. FR and
 EN may have different states; each receipt must be checked separately.
+
+## Automatic retained-row verification in opt-in maintenance
+
+After a deployment advances the epoch, an otherwise idle observation pass
+may start the existing exact retained-row audit, or restart a stale audit
+from zero. It never starts an empty index or adopts a stale partial fill.
+Editorial work has priority, and each pass still executes at most one
+100-source step. A deterministic periodic audit mismatch parks its build
+as `audit-failed`, preserving all rows and refusing reader authority. The
+worker does not repeat that failed check each minute. After investigation,
+explicit `recheck` can restart the parked audit from zero; discard/rollback
+remain explicit. This is not a full-audit-free generation adoption or a
+new source of planner authority.

@@ -425,6 +425,51 @@ try {
 	check( !GraphChangeJournal::matchesFence( $db, $contract, time() ), 'Recheck never publishes a reader checkpoint' );
 	$commit();
 	echo "WD_DEPENDENCY_OBSERVATION_RECHECK=PASS mysql\n";
+	// No operator intervention after a reviewed checkpoint-only epoch
+	// advance. On a clean idle pass the opt-in worker reuses the rows.
+	same( 'checkpoint-written', ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $contract, $finalEpoch, 120 )['status'], 'Seal before automatic recheck' );
+	$commit();
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Native revocation before idle recovery' );
+	$commit();
+	$automatic = $observedPass()['dependency_observation'];
+	same( 'auditing', $automatic['recheck_status'], 'Idle worker automatically rechecks retained generation' );
+	check( $automatic['step_sources'] <= 100, 'Automatic recovery retains the one-step budget' );
+	for ( $i = 0; !$automatic['generation_matches_observed'] && $i < 10; $i++ ) {
+		$automatic = $observedPass()['dependency_observation'];
+	}
+	check( $automatic['generation_matches_observed'], 'Ordinary passes recover completed index' );
+	same( $retained, $indexRows(), 'Automatic recheck preserves every retained row' );
+	$epoch = GraphChangeJournal::epoch( $db );
+	$commit();
+	same( 'checkpoint-written', ArgumentGraphCheckpointAssessment::publishReviewed(
+		$db, $language, $contract, $epoch, 120 )['status'], 'Seal before mismatch case' );
+	$commit();
+	$missing = $retained[0];
+	$db->delete( $indexTable, $missing, __METHOD__ );
+	$commit();
+	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $contract ), 'Stale damaged generation fixture' );
+	$commit();
+	$failed = $observedPass()['dependency_observation'];
+	same( 'audit-failed', $failed['build']['phase'], 'Periodic exact mismatch parks audit' );
+	same( 'backfill-row-mismatch', $failed['step_reason'], 'Mismatch reason retained' );
+	check( !$failed['generation_matches_observed'], 'Parked failure cannot produce current generation' );
+	$again = $observedPass()['dependency_observation'];
+	same( null, $again['recheck_status'], 'No automatic restart of failed verification' );
+	same( null, $again['step_status'], 'No repeated failed SQL audit per minute' );
+	$db->insert( $indexTable, $missing, __METHOD__ );
+	$commit();
+	same( 'auditing', $observation->runLocked( 'recheck' )['detail']['status'],
+		'Explicit recovery restarts parked audit from zero after correction' );
+	for ( $i = 0; $i < 10; $i++ ) {
+		$restored = $observation->runLocked( 'step', 100 );
+		if ( $restored['generation_matches_observed'] ) {
+			break;
+		}
+	}
+	check( $restored['generation_matches_observed'], 'Corrected retained rows reverified' );
+	same( $retained, $indexRows(), 'Recovery never recreates or replaces dependency rows' );
+	echo "WD_DEPENDENCY_OBSERVATION_AUTO_RECHECK=PASS mysql\n";
 	$observation->runLocked( 'rollback' );
 	$requestObservationRefresh();
 	$absent = $observedPass();

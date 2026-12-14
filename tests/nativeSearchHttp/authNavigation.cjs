@@ -16,12 +16,20 @@ async function links( page ) {
 }
 
 async function checkAuthNavigation( browser, origin, language, skin, root ) {
+	await checkAuthNavigationCase( browser, origin, language, skin, root, 'Zebralab home', false );
+	if ( skin === 'minerva' ) {
+		const portal = language === 'fr' ? 'Portail' : 'Portal';
+		await checkAuthNavigationCase( browser, origin, language, skin, root, portal + ':Zebralab watch', true );
+	}
+}
+
+async function checkAuthNavigationCase( browser, origin, language, skin, root, article, visibleWatch ) {
 	assert.equal( origin, 'http://127.0.0.1:8767' );
 	assert.ok( root && path.basename( root ).startsWith( 'wd-native-search-http.' ) &&
 		fs.readFileSync( path.join( root, '.disposable' ), 'utf8' ) === 'native-search-http' );
 	const flag = path.join( root, 'generic-auth-navigation' );
 	const mobile = skin === 'minerva';
-	const view = ( title = 'Zebralab home', extra = {} ) => origin + '/index.php?' + new URLSearchParams( {
+	const view = ( title = article, extra = {} ) => origin + '/index.php?' + new URLSearchParams( {
 		title, useskin: skin, ...( mobile ? { useformat: 'mobile' } : {} ), ...extra
 	} );
 	const absolute = href => new URL( href, origin ).href;
@@ -114,10 +122,15 @@ async function checkAuthNavigation( browser, origin, language, skin, root ) {
 				}
 			};
 			await checkLinks( page );
-			if ( mobile ) {
+			// Keep the initial DOM inventory on ordinary articles, including
+			// hidden links. Test a real visible watchstar on the portal,
+			// without overriding the skin's CSS or forcing the click.
+			if ( visibleWatch ) {
+				assert.equal( await page.locator( 'body.ns-3000.skin-minerva' ).count(), 1 );
 				await page.waitForFunction( () => window.mw?.loader?.getState( 'skins.minerva.scripts' ) === 'ready' &&
 					window.jQuery?.isReady );
 				const originalPage = page.url();
+				await page.locator( '#ca-watch' ).waitFor( { state: 'visible' } );
 				await page.locator( '#ca-watch' ).click();
 				await page.locator( '.cta-drawer__anchors' ).waitFor( { state: 'visible' } );
 				assert.equal( page.url(), originalPage, 'Native watch CTA still intercepts navigation' );
@@ -198,7 +211,7 @@ async function checkAuthNavigation( browser, origin, language, skin, root ) {
 				await registered.close();
 			}
 		}
-		console.log( 'PASS native generic auth navigation', language, skin );
+		console.log( 'PASS native generic auth navigation', language, skin, article );
 	} finally {
 		fs.unlinkSync( flag );
 	}
