@@ -26,13 +26,13 @@ final class GraphStore {
 	}
 
 	/** Explicit internal staging only; no automatic reads or writes on a web request. */
-	public static function stage( Title $title ): string {
+	public static function stage( Title $title, ?callable $experimentalIndex = null ): string {
 		$db = self::database();
 		if ( !self::available( $db ) ) {
 			return 'not-installed';
 		}
 		$candidate = GraphCandidate::capture( $title );
-		return $candidate ? self::replace( $db, $candidate ) : 'unavailable';
+		return $candidate ? self::replace( $db, $candidate, false, $experimentalIndex ) : 'unavailable';
 	}
 
 	/** Every staged write, even outside a batch, invalidates a journal checkpoint. */
@@ -41,17 +41,33 @@ final class GraphStore {
 			GraphChangeJournal::epoch( $db, true ) : null;
 	}
 
-	private static function noteWrite( IDatabase $db, ?int $epoch ): void {
-		if ( $epoch !== null ) {
-			GraphChangeJournal::advance( $db, $epoch );
+	/**
+	 * All direct state/edge replacement and exclusion writers meet here.
+	 * An explicitly supplied laboratory synchronizer runs under the same
+	 * control lock and transaction, after the epoch advances. It cannot
+	 * commit, publish a checkpoint or be selected by an HTTP request.
+	 * Normal production callers supply no synchronizer.
+	 */
+	private static function noteWrite( IDatabase $db, ?int $epoch, int $id,
+		?callable $experimentalIndex ): void {
+		if ( $epoch === null ) {
+			if ( $experimentalIndex !== null ) {
+				throw new \LogicException( 'Experimental index requires a repair epoch' );
+			}
+			return;
+		}
+		GraphChangeJournal::advance( $db, $epoch );
+		if ( $experimentalIndex !== null ) {
+			$experimentalIndex( $db, $epoch, $epoch + 1, [ $id ] );
 		}
 	}
 
-	private static function replace( IDatabase $db, GraphCandidate $candidate, bool $repair = false ): string {
+	private static function replace( IDatabase $db, GraphCandidate $candidate, bool $repair = false,
+		?callable $experimentalIndex = null ): string {
 		$id = $candidate->identity['pageId'];
 		$revision = $candidate->identity['revisionId'];
 		$hash = self::edgeHash( $candidate->edges );
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash, $repair ): string {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash, $repair, $experimentalIndex ): string {
 			$epoch = self::lockRepairEpoch( $db );
 			// Serialize writers for the same source with ordinary MediaWiki page edits.
 			$page = $db->newSelectQueryBuilder()
@@ -81,7 +97,7 @@ final class GraphStore {
 						[ 'wage_parent' => $id ] + $row, $chunk ), __METHOD__ );
 				}
 			}
-			self::noteWrite( $db, $epoch );
+			self::noteWrite( $db, $epoch, $id, $experimentalIndex );
 			return $rewrite ? 'staged' : 'unchanged-edges';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
@@ -285,15 +301,15 @@ final class GraphStore {
 	}
 
 	/** Internal staging API; a caller must not acknowledge on failure. */
-	public static function applyPrepared( array $prepared ): string {
+	public static function applyPrepared( array $prepared, ?callable $experimentalIndex = null ): string {
 		$db = self::database();
 		$id = $prepared['id'];
 		$candidate = $prepared['candidate'];
 		if ( $candidate instanceof GraphCandidate && $candidate->identity['pageId'] === $id ) {
-			return self::replace( $db, $candidate, true );
+			return self::replace( $db, $candidate, true, $experimentalIndex );
 		}
 		if ( $candidate === null && self::actionable( $prepared ) ) {
-			return self::discardExcluded( $db, $id );
+			return self::discardExcluded( $db, $id, $experimentalIndex );
 		}
 		return 'unavailable';
 	}
@@ -361,8 +377,8 @@ final class GraphStore {
 	}
 
 	/** Only remove a source that is still excluded under a primary page lock. */
-	private static function discardExcluded( IDatabase $db, int $id ): string {
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $id ): string {
+	private static function discardExcluded( IDatabase $db, int $id, ?callable $experimentalIndex ): string {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $id, $experimentalIndex ): string {
 			$epoch = self::lockRepairEpoch( $db );
 			$page = $db->newSelectQueryBuilder()
 				->select( [ 'page_title', 'page_namespace', 'page_is_redirect', 'rev_deleted' ] )
@@ -376,7 +392,7 @@ final class GraphStore {
 			}
 			$db->delete( self::EDGES, [ 'wage_parent' => $id ], __METHOD__ );
 			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
-			self::noteWrite( $db, $epoch );
+			self::noteWrite( $db, $epoch, $id, $experimentalIndex );
 			return 'excluded-cleared';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}

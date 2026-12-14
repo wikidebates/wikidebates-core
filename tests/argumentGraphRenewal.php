@@ -11,6 +11,7 @@ if ( getenv( 'WD_TEST_MARIADB_SOCKET' ) ) {
 	define( 'WD_TEST_GRAPH_NAVIGATION_CACHE', true );
 }
 require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -48,6 +49,7 @@ $db = GraphStore::database();
 foreach ( [ 'page', 'edge', 'change' ] as $table ) {
 	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
 }
+$db->sourceFile( __DIR__ . '/fixtures/argumentGraphDependencyIndex-' . $db->getType() . '.sql' );
 Journal::initialize( $db );
 $commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 $flush = static function () use ( $commit ): void {
@@ -155,6 +157,13 @@ $record = static function ( Title $title, int $id ) use ( $db, $commit ): void {
 };
 $publish();
 check( $fence(), 'Initial synthetic baseline is readable' );
+ArgumentGraphDependencyIndex::initializeFixture( $db );
+$commit();
+$initialIndex = ArgumentGraphDependencyIndex::expected( $db )['rows'];
+$commit();
+$syncIndex = static function ( IDatabase $connection, int $from, int $to, array $sources ): void {
+	ArgumentGraphDependencyIndex::synchronize( $connection, $from, $to, $sources );
+};
 if ( $db->getType() === 'mysql' ) {
 	require __DIR__ . '/argumentGraphSqlComplement.php';
 	installGraphSqlComplement( $testSocket, $testDatabase, true );
@@ -233,6 +242,13 @@ if ( $db->getType() === 'mysql' ) {
 	$after['state']['wagp_valid_until'] = $before['state']['wagp_valid_until'];
 	same( $before, $after, 'Only expiry changed; all graph bytes, epoch and original seal preserved' );
 	check( $fence(), 'Live clean certificate stays readable after no-op renewal' );
+	// Expiry-only writes do not alter any normalized dependency row or
+	// advance the graph epoch. They must not rebuild the shadow index.
+	check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Expiry-only renewal keeps index generation' );
+	same( $initialIndex, ArgumentGraphDependencyIndex::expected( $db )['rows'], 'Expiry-only renewal keeps dependency rows' );
+	same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Index remains exact after real no-op maintenance' );
+	$commit();
+	echo 'WD_DEPENDENCY_INDEX_EXPIRY=PASS ' . $language . " mysql\n";
 } else {
 	$services->getHookContainer()->register( 'RevisionFromEditComplete',
 		static function ( $page, RevisionRecord $revision ) use ( $db ): void {
@@ -265,7 +281,10 @@ $observerGate = static function () use ( $observer, $contract ): bool {
 			(SELECT 1 FROM wk_argument_graph_change AS pending WHERE pending.wagc_namespace<>-1)" )->num_rows === 1;
 };
 $db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
-$result = $plan->applyWithExperimentalRenewal( $contract, $language );
+$result = $plan->applyWithExperimentalRenewal( $contract, $language, $syncIndex );
+same( true, $result['index_synchronized'], 'Baseline carry-forward includes index synchronization' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Writer sees renewed index generation' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Writer sees renewed exact index' );
 same( 'carried-forward', $result['renewal'], 'Real red link repaired and baseline carried forward' );
 same( $expiry, $result['valid_until'], 'Original lifetime is never extended' );
 check( Journal::matchesFence( $db, $contract, time() ), 'Writer sees renewed fence in same transaction' );
@@ -276,8 +295,16 @@ $db->cancelAtomic( __METHOD__ );
 $commit();
 check( !$fence(), 'Rollback restores pending token and dirty veto' );
 same( 'missing', $edge(), 'Rollback restores original red link' );
-$result = $plan->applyWithExperimentalRenewal( $contract, $language );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Rollback restores index generation too' );
+same( $initialIndex, ArgumentGraphDependencyIndex::expected( $db )['rows'], 'Rollback restores normalized rows' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Rolled-back index exact parity' );
 $commit();
+$result = $plan->applyWithExperimentalRenewal( $contract, $language, $syncIndex );
+$commit();
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Committed carry-forward has matching index generation' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Committed carry-forward exact index' );
+$commit();
+echo 'WD_DEPENDENCY_INDEX_RENEWAL=PASS ' . $language . ' ' . $db->getType() . "\n";
 same( 'carried-forward', $result['renewal'], 'Retry carries forward the same baseline' );
 same( $expiry, $result['valid_until'], 'Retry cannot extend expiry' );
 check( $fence(), 'Fresh reader can use experimental gate' );

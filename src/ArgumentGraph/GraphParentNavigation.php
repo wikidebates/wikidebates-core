@@ -53,6 +53,49 @@ final class GraphParentNavigation {
 	 */
 	public static function observeCurrentOnPrimary( DBConnRef $db, int $id, string $dbKey, int $revision,
 		string $language, string $contract, int $maxRows = 10000 ): array {
+		return self::observeOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, null );
+	}
+
+	/**
+	 * CLI-only experiment. Reuse all real current-public-node and path
+	 * checks, but use an exact lab scope at every SQL boundary instead
+	 * of the clean-journal predicate. Never issue a cache stamp, normal
+	 * fence marker or authority from this separate entry point.
+	 */
+	public static function observeExperimentalScopedOnPrimary( DBConnRef $db, int $id, string $dbKey,
+		int $revision, string $language, string $contract, array $witness, int $maxRows = 10000 ): array {
+		if ( PHP_SAPI !== 'cli' ) {
+			return self::unavailable( 'experimental-cli-only' );
+		}
+		return self::observeOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, $witness );
+	}
+
+	/**
+	 * The published experiment accepts no scope from the requesting
+	 * caller. It loads the private lab publication on this same fresh
+	 * primary connection. All later statements retain its exact binding.
+	 * This still has no HTTP consumer and issues no cache credential.
+	 */
+	public static function observePublishedExperimentalOnPrimary( DBConnRef $db, int $id, string $dbKey,
+		int $revision, string $language, string $contract, int $maxRows = 10000 ): array {
+		if ( PHP_SAPI !== 'cli' ) {
+			return self::unavailable( 'experimental-cli-only' );
+		}
+		try {
+			if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+				$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+				return self::unavailable( 'fresh-primary-required' );
+			}
+			$witness = GraphExperimentalScopePublication::load( $db, $contract, time() );
+			return $witness === null ? self::unavailable( 'publication-unavailable' ) :
+				self::observeOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, $witness );
+		} catch ( \Wikimedia\Rdbms\DBError $error ) {
+			return self::unavailable( 'database-unavailable' );
+		}
+	}
+
+	private static function observeOnPrimary( DBConnRef $db, int $id, string $dbKey, int $revision,
+		string $language, string $contract, int $maxRows, ?array $experimentalScope ): array {
 		if ( $id < 1 || $id > 4294967295 || $revision < 1 || $dbKey === '' ||
 			!in_array( $language, [ 'fr', 'en' ], true ) || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			$maxRows < 1 || $maxRows > 100000 ) {
@@ -65,7 +108,15 @@ final class GraphParentNavigation {
 			}
 			$now = time();
 			$epoch = GraphChangeJournal::epoch( $db );
-			$walk = GraphTraversal::walk( $db, $id, 'up', $maxRows, $contract, $now, false, $epoch );
+			if ( $experimentalScope !== null && $epoch !== ( $experimentalScope['epoch'] ?? null ) ) {
+				return self::unavailable( 'superseded-observation' );
+			}
+			$condition = static fn ( int $at ): string => $experimentalScope === null ?
+				GraphChangeJournal::fencePredicate( $db, $contract, $at, $epoch ) :
+				GraphExperimentalScopedFence::indexedPredicate( $db, $id, $contract, $experimentalScope, $at );
+			$walk = $experimentalScope === null ?
+				GraphTraversal::walk( $db, $id, 'up', $maxRows, $contract, $now, false, $epoch ) :
+				GraphTraversal::walkExperimentalScoped( $db, $id, $maxRows, $contract, $now, $experimentalScope );
 			$result = self::fromWalk( $walk, $id, $language );
 			if ( $result['status'] !== 'candidate' ) {
 				return $result;
@@ -98,7 +149,7 @@ final class GraphParentNavigation {
 						'p.page_latest=g.wagp_revision', 'p.page_title=g.wagp_title',
 						'p.page_touched=g.wagp_touched', 'p.page_latest>0',
 						'g.wagp_valid_until>' . $db->addQuotes( time() ),
-						GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch ),
+						$condition( time() ),
 					] )->caller( __METHOD__ )->fetchResultSet();
 				foreach ( $rows as $row ) {
 					$page = (int)$row->wagp_page;
@@ -129,14 +180,33 @@ final class GraphParentNavigation {
 			if ( $db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) || $minimum <= $now ) {
 				return self::unavailable( 'expired-or-snapshot-changed' );
 			}
-			$predicate = GraphChangeJournal::fencePredicate( $db, $contract, $now, $epoch );
-			$deadline = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
+			$predicate = $condition( $now );
+			$continued = $experimentalScope !== null && array_key_exists( 'continuation', $experimentalScope );
+			$control = $db->newSelectQueryBuilder()->select( $continued ? 'wagc_generation' : 'wagc_valid_until' )
 				->from( GraphChangeJournal::TABLE )->where( [
 					'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $predicate,
 				] )->caller( __METHOD__ )->fetchField();
+			// A partial repair has NO global checkpoint. The final SELECT
+			// instead checks the exact continued publication and epoch;
+			// its original deadline may never be extended by a chunk.
+			$deadline = $continued ?
+				( (int)$control === $epoch ? $experimentalScope['valid_until'] : false ) : $control;
 			$until = min( $minimum, (int)$deadline );
 			if ( $deadline === false || $until <= time() ) {
 				return self::unavailable( 'superseded-observation' );
+			}
+			if ( $experimentalScope !== null ) {
+				if ( isset( $experimentalScope['publication'] ) ) {
+					$until = min( $until, $experimentalScope['publication']['until'] );
+					if ( $until <= time() ) {
+						return self::unavailable( 'publication-expired' );
+					}
+				}
+				return $result + [ 'repair_epoch' => $epoch,
+					'current_public_nodes_observed' => count( $walk['nodes'] ),
+					'scoped_diagnostic' => true,
+					'observation_valid_until' => $until,
+				];
 			}
 			return $result + [ 'repair_epoch' => $epoch,
 				'current_public_nodes_observed' => count( $walk['nodes'] ),

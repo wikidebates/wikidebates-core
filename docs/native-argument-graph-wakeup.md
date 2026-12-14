@@ -311,3 +311,526 @@ then undoes the replacement, checking both unchanged child revisions and
 actual parent-banner presence/absence after independently verified repair.
 Transitive and dynamic relations, deletion-related pages and non-editor
 availability are deliberately not claimed by this bounded continuation.
+
+## Diagnostic foundation for localized parent-navigation availability (#403)
+
+The current read fence rejects every query for any pending journal row. It
+is unsafe to remove this predicate merely because a subject revision and
+its previously known ancestors are unchanged: a new incoming edge can
+reach that subject via an entirely different source.
+
+For the next isolated experiment, compute a conservative impact set before
+applying a complete transition. Seed each possibly changed source, plus
+every proposed resolved child, and walk the OLD graph downwards. Old
+children remain reachable even after a proposed removal. Every new path
+has its last new edge's child seeded; the suffix uses old edges. Therefore
+a newly added bridge, role change, cycle or replacement cannot escape
+this bound merely because it was not present in the old reverse traversal.
+The model exhaustively exercises all 512 three-vertex graphs and eight
+replacement adjacency lists per source, plus a two-source bridge and
+budget/error cases. The disposable real-projection test uses the actual
+repair scope planner and a formerly missing child that now exists, with
+an independent argument outside the candidate set.
+
+This is deliberately maintenance-only and not a certificate. No reader,
+cache stamp, journal writer, schema, runtime hook or current fence changes.
+The diagnostic requires the original unexpired checkpoint for its exact
+contract and epoch, even though the dirty journal vetoes normal reads.
+After a repair revokes that baseline, the diagnostic refuses to classify
+the graph as the original certified state. That check does not itself
+prove the safety of a future partially repaired or renewed baseline.
+A future scoped authority needs independent complete coverage of all dirty
+sources (including dependencies, identities and exceptional capture), an
+atomically bound token set and repair epoch, current public identities and
+permissions, and cache admission/version checks. Unknown or over-budget
+input must fall back to the existing global closure. A global quarantine
+cannot be classified as local. The current planner scans all stored
+dependencies and target traces; an indexed, independently checked reverse
+dependency witness is required before considering use on a GET path.
+
+### Disposable reverse-dependency index
+
+The experimental lookup now normalizes stored source identities, all
+transclusion observations (including missing names), all redirect-chain
+observations, direct targets and resolved child IDs into a deduplicated
+shadow table. Independent name and ID indexes allow lookup by the old
+and current identities without repeating the full dependency scan.
+The existing scan remains unchanged and is the parity reference.
+
+Only isolated tests create the shadow table. A full, independent row-set
+audit checks missing and unexpected observations, not just cardinality;
+the experiment intentionally replaces one required redirect observation
+with a bogus row while preserving the total count. Malformed baseline
+inputs invalidate the audit even if the table still contains old rows.
+The tests compare exact source IDs AND reasons and include a thousand-scale
+set of unrelated stored sources. Returned match counts measure rows
+returned by the indexed queries, not physical DB I/O or production latency.
+
+No runtime caller, new production schema, certification or permission
+change is introduced. A future index must be updated atomically with every
+graph change, bind complete audited coverage to a reviewed epoch, and
+refuse stale or partially populated generations. A row audit performed
+earlier cannot authorize a subsequent lookup by itself. Actual performance,
+query plans, resource budgets and a migration/rollback policy require
+separate testing before enabling a production index.
+
+### Exact dirty-set boundary
+
+The diagnostic impact witness now retains its original contract, repair
+epoch, deadline and the entire bounded set of dirty identities and tokens.
+The lab-only scoped predicate compares both the total dirty-row count and
+the exact identity/token match count in the same SQL statement that
+selects a graph row. An added token, removed token, replacement token with
+unchanged cardinality, global quarantine, changed epoch or deadline
+closes this candidate read. Subjects inside the impact set always close.
+The production predicate remains unchanged.
+
+The new disposable tests exercise SQLite and MariaDB, rollback and
+independent MariaDB observation, and actual FR/EN projected arguments.
+This is a candidate SQL boundary, not a local certification mechanism:
+the impact witness is not signed or published, the predicate cannot
+detect an incomplete or forged impact set, and separate old RR snapshots
+are not current reads. No production query or cache stamp consumes it.
+Future work must bind an independently complete, atomically maintained
+dependency index and impact witness to publication, and separately
+verify all current public identities, permissions and expiry.
+
+### Atomic shadow-index maintenance in the real bounded repair transaction
+
+The lab now exercises the real GraphRepairBatch writer with an explicit
+experimental outer atomic section. Its synchronizer receives exactly the
+prepared source IDs and the old/new repair epochs after all normal graph
+writes and exact token acknowledgements, before the owning commit. It
+derives replacement rows from current locked states and edges for only
+those IDs, removes obsolete index rows, inserts their replacements, and
+advances a singleton shadow generation in the same transaction. The
+normal apply and runCampaign paths are unchanged and do not call it.
+
+The isolated test initializer creates the fixture generation under a
+repair lock; it is deliberately not a scalable production backfill.
+The increment is bounded to 100 sources and 5000 matched/normalized
+rows; a stale, missing or over-budget generation refuses and rolls back
+the indexed repair. A normal graph writer that does not maintain the
+shadow index advances the actual epoch and makes the old generation
+unusable. A generation observation is not permission to read and cannot
+detect arbitrary same-epoch corruption.
+
+The FR/EN SQLite/MariaDB batch tests check real missing-to-resolved
+relations, removal and restoration, actual redirect exclusion and conversion
+back to an argument, exact full-row and generation-row-count parity, independent
+MariaDB visibility of the graph/journal/index generation together,
+rollback after a deliberately injected post-index-write error, late
+token replacement and stale-generation refusal. No production table,
+hook, reader, checkpoint or cache admission is changed. Multi-chunk
+maintenance, direct stage/discard, expiry-only writes, recovery and an
+online generation backfill still require a unified reviewed contract
+before any production use.
+
+### Direct writers and interrupted multi-chunk maintenance
+
+The explicit lab synchronization argument now reaches the common
+GraphStore replacement/exclusion transaction boundary, including the
+direct prepared and cache-only staging APIs. Ordinary callers still
+pass nothing. The same indexed chunk wrapper handles the bounded repair
+and every committed campaign chunk, with acknowledgements only in the
+final chunk. It never uses an index generation as a graph certificate.
+
+Real FR/EN fixtures now exercise the direct prepared writer, partial
+campaign commit and journal-based restart, failure after a second
+chunk's index writes, and superseded tokens between committed indexed
+chunks. Every committed chunk is independently compared with the
+complete normalized dependency rows. Partial graph states remain
+ineligible for old-baseline scoped reads; matching index generations
+alone do not change that rule.
+
+### Expiry-only and reviewed-baseline experiments
+
+The optional lab synchronizer also covers the bounded experimental
+carry-forward transaction, after graph writes and exact token
+acknowledgements, without altering the existing certificate lifetime.
+The actual expiry-only renewal path changes only the expiry column,
+which is not part of the normalized dependency index, and preserves
+the graph epoch. Its fixture now checks exact index parity without an
+unnecessary index rebuild. Direct cache-only stage and explicit hidden
+source exclusion are exercised separately in the MediaWiki fixture.
+
+Any unindexed graph writer or other repair-epoch transition still makes
+the lab generation stale. This is intentional fail-closed behavior,
+not proof that all production writers are already integrated. There is
+still no production table installation, publication or reader consumer.
+
+### Bounded restartable backfill trial
+
+The lab shadow index has a separate durable build-control row, and no
+completed generation during fill or verification. Each short transaction
+locks the real repair epoch, enumerates at most 100 distinct stored source
+IDs by keyset (including edge-only sources), and writes only the bounded
+normalized rows for those IDs. A second pass enumerates both the stored
+graph and shadow index and compares exact per-chunk row sets, not just
+counts. The final transaction creates the generation and removes the
+build cursor atomically. Between chunks ordinary graph writers remain free
+to advance the epoch; a changed epoch refuses the incomplete build rather
+than adopting a cursor that might have skipped a new source behind it.
+The incomplete build can be discarded in bounded committed deletes.
+The completed generation cannot be implicitly discarded or replaced.
+
+Disposable fixtures with more than 2000 stored sources test durable
+cursor resumption, a concurrent epoch advance and insertion behind that
+cursor, equal-cardinality corruption before verification, bounded discard
+and restart, exact full audit after completion, and edge-only coverage.
+The entire process remains non-authoritative. A continuous stream of
+graph repairs can starve this conservative restart-on-epoch-change
+approach. A scalable production migration still needs a reviewed
+capture/dual-write or catch-up protocol and access/permission controls,
+plus a measured lock/latency budget. This is not a production schema or
+a proof against unauthorized same-epoch mutation of already verified
+chunks. Normal maintenance and readers do not use these tables.
+
+### Maintaining an incomplete backfill during indexed graph writes
+
+The explicit lab synchronizer now also maintains a live build. During
+fill, it replaces only the already visited source prefix and extends
+the upper bound for new IDs. During verification, it replaces all
+affected sources, reads back their exact row sets, adjusts the verified
+prefix row count, and extends the bound without resetting the cursor.
+The build epoch advances in the same graph transaction, including
+acknowledgements; a nonparticipating writer still invalidates the build.
+No completed generation is inserted by a repair transaction during
+backfill. The final bounded verification step remains the only publisher.
+
+Tests interleave synthetic source creation, deletion and dependency
+replacement on both sides of both cursors, including IDs above the
+original upper bound, plus real multi-chunk MediaWiki repairs during
+fill and audit. Full exact row parity and generation counts are checked
+after completion. This is conditional on complete participation of all
+graph writers and protection of the private tables; it is not yet a
+production migration. A corrupt cursor, undisclosed changed source,
+unindexed epoch transition, or unexpected same-epoch mutation is not
+made safe simply by the generation matching. Sustained write load and
+measured latency/lock budgets still need review.
+
+An injected exception after synchronization is also tested in both live
+build phases: the inserted graph and index rows, graph epoch, build epoch,
+cursor, upper bound and counters must roll back together. The diagnostic
+completed-generation check refuses a contradictory active build row.
+
+### Real scoped inverse-navigation observation (CLI experiment)
+
+The scoped predicate now lives in a namespaced experimental helper; the
+original maintenance test name aliases it. The stronger predicate checks
+the exact dirty set, original checkpoint and deadline, matching complete
+shadow-index generation, and absence of an active build in one SELECT.
+The separate CLI-only traversal uses the actual recursive CTE and PHP
+path policy. The separate current-navigation entry point reuses the
+fresh primary autocommit guard, every current public node and anonymous
+permission check, expiry checks, and final revalidation, with the
+experimental condition at every graph-read boundary. An affected
+ancestor in an alleged independent closure refuses the whole result.
+It deliberately emits no ordinary fence marker, cache stamp, or cache
+witness; it cannot grant production rendering authority. Existing
+ordinary reader callers keep the unchanged global-fence path.
+
+Real FR/EN fixtures exercise a nonempty independent parent component
+while another missing target becomes a real argument. They compare
+actual typed parents and paths with the clean baseline, verify that
+affected subjects and contradictory closures fail, test stale index
+generation, replacement dirty tokens, incorrect requested revision and
+an existing MariaDB transaction. SQLite exercises the shared CTE and
+MariaDB exercises the complete fresh-primary current-navigation path.
+
+The witness is still supplied by the private diagnostic full planner;
+it has not been published by a reviewed production writer. Matching
+index generations alone do not authenticate the supplied scope, prove
+complete source capture, or authorize reuse. A true production protocol
+still needs independently bound coverage and generation, trusted
+publication, lifecycle and resource limits, plus the cache/HTTP contract.
+No production config, schema, cache or render caller has been enabled.
+
+### Private scope publication and consuming SQL boundary (laboratory only)
+
+The scoped diagnostic reader can now load a singleton from a disposable
+private SQL table, without receiving an impact set from its caller.
+The only fixture publisher constructor computes the real impact from
+private current projections, the existing independent full dependency
+planner, an exact shadow row-set audit, and equality of indexed and scan
+scopes. Expensive preparation precedes a short epoch-locked publication
+transaction; a superseded baseline, index generation or exact token set
+refuses publication. The 30-second maximum lifetime begins at preparation,
+never at a later publication. Each publication uses a new random identity
+and a digest of its canonical bounded payload. Every consuming statement
+checks that identity, digest and deadline in addition to the complete
+dirty set, epoch, original checkpoint and index generation. Source writes
+do not need a new shared control-row lock; tokens committed after the
+publisher check invalidate the observation at consumption.
+
+The real FR/EN fixtures exercise absence of publication, valid independent
+navigation, affected subjects, altered payload, wrong identity, same-token
+republishing, stale preparation after token replacement, corrupt stored
+bytes and expiry. The published reader still returns no authority or
+cache credentials. All tables exist only in tests/fixtures. The full audit
+and scan on each preparation are conservative reference work, not a
+production performance design. SQL table access by the trusted writer and
+the reviewed capture contract are prerequisites; an unkeyed digest is
+not authentication against arbitrary database writes. A stale primary
+snapshot is not current. No HTTP, cache, migration or production worker
+is enabled; integration with a maintained production generation, actual
+worker scheduling, cache admission and exceptional recovery remain open.
+
+The publication fixture additionally removes one necessary index row at the
+same epoch and checks that the independent full audit prevents preparation.
+It checks each forbidden cache marker separately and refuses the old
+publication after the real repair commits and revokes its baseline.
+
+### Shared private scope preparation and actual repair batch
+
+The publication path now calls a lab-only complete-set entry point of
+GraphRepairBatch. The real planner is executed once and the real bounded
+preparation routine reconstructs each private traced candidate once.
+Unlike ordinary subset repair, the scope entry point checks one extra
+journal row and refuses an overflowing dirty set before preparing sources.
+The publisher computes the old/new impact from those exact prepared
+candidates, still checking independent full index parity and current
+source/target observations. It returns the actual in-process repair batch
+alongside its publication object. Only the canonical witness is persisted;
+no candidates, source bytes or objects enter the SQL publication.
+
+The FR/EN real repair fixture reuses the publisher's batch for the actual
+index-synchronized transaction, its injected rollback and retry; it
+does not invoke a second ordinary preparation for those writes. The
+ordinary prepare and campaign paths remain unchanged. The independent
+full index audit is still deliberately retained as a reference, so this
+is not a measured production speed-up or proof of coverage. A batch that
+has been superseded still fails its ordinary locked validation. The
+published scope still expires or closes on the first repair epoch advance.
+
+### Continued private scope during actual prepared repair chunks
+
+A separate CLI-only campaign now iterates the exact prepared batch
+rather than reconstructing each source again. Before any chunk writes,
+the epoch lock and the exact current publication/dirty set must match.
+The transaction updates the real graph, the shadow dependency index,
+and the private scope row together. After a nonfinal chunk, a distinct
+publication identity binds the new epoch, the original checkpoint
+epoch and deadline, the unchanged entire impact, the unchanged dirty
+tokens and the remaining prepared source IDs. The old publication
+cannot survive the commit. The reader accepts this continued witness
+only with its exact persisted identity and with the global checkpoint
+explicitly absent (as ordinary graph writes require); no global
+checkpoint is restored or carried forward. The same fresh-primary
+current identity, visibility, permission and node expiry checks remain.
+The final chunk removes the local publication and acknowledges the
+original tokens; ordinary certification is still needed afterwards.
+
+The conservative argument is conditional on the original complete
+scope: every actual replaced edge starts at a prepared source, and
+every old and proposed descendant lies inside the retained impact.
+No prefix of that impact is released as repair progresses. A mutation
+not in the exact original dirty set or an independent graph write
+invalidates the entire continued observation. Expiry or token
+supersession can retire the optional publication; a later lab chunk
+refuses rather than treating an incomplete proof as authority.
+The committed-progress callback adopts the next in-memory witness only
+after successful primary commit. The experiment is not a persistent
+resume or restart protocol; a lost process cannot reconstruct the old
+baseline after a partial repair. No HTTP/cache credential or production
+scheduler consumes the new path.
+
+Real FR/EN fixtures now modify an already referenced argument, then
+repair one prepared source per transaction, checking the complete
+index, unchanged independent parent navigation, full exclusion set,
+old publication invalidation, original lifetime, unchanged global
+closure, and final local publication retirement after every commit.
+SQLite uses the real CTE and MariaDB also the current-primary reader.
+
+### Interruption and rollback of a continued scope
+
+The real prepared-campaign fixture now tests a replacement token, an
+additional dirty identity and an injected interruption immediately after
+the first committed chunk. Exact journal equality closes the local
+reader on either new token, including same-cardinality replacement. A
+plain interruption leaves only the last committed scope, with its
+original expiry; the original in-memory batch cannot start again from
+the partially repaired baseline. Ordinary fresh indexed reconciliation
+can repair the remaining journal without a scope publication or
+persistent cursor, but does not publish a global certificate.
+
+A separate explicit lab-only fault seam throws after the actual scope
+row update or deletion of the second chunk, before its owning commit.
+It tests rollback of graph rows/epoch, index, exact acknowledgements
+and the publication together while retaining the first commit. This is
+not an application hook or a production recovery protocol. The
+disposable fixtures restore the ordinary clean graph through existing
+repair before continuing, without granting HTTP/cache authority.
+
+### Preserve the existing independently verified writer
+
+The actual maintenance worker uses GraphRepairBatch::runCampaign with
+private traced reconstruction, verified writes and terminal-state
+deferral. Earlier graph-scope fixtures used synthetic models and did
+not exercise that full write contract. The lab prepared campaign can
+now explicitly use the same GraphStoredAudit::verifyPrepared path,
+with its existing ten-source limit and the same terminal deferral.
+The aggregate verification and exclusion counts are retained across
+commits. A separate disposable fixture uses all six real reviewed
+literal model shapes, two related and two independent arguments,
+native revision mutation and an independently audited baseline.
+It checks each actual verified chunk, the continued reader, exact
+index parity and a fresh independent post-campaign audit.
+
+This is still a diagnostic and not a production publisher. The
+existing literal/storage/terminal write verification must never be
+omitted in a real integration. In particular a future scope must
+establish independent evidence for the proposed edges BEFORE granting
+any reader authority, not solely after writing each chunk. The
+fixture's synthetic checkpoint and lab publication are not such a
+production proof. No ordinary worker or runtime reader is switched.
+
+### Independent evidence before publishing a narrow literal scope
+
+The strict lab publication preparation now verifies the actual traced
+batch before calculating/publishing its scope. It requires the six
+reviewed literal model definitions, current public source/dependency
+and target identities, independent literal source projection and
+full ordered edge equality with independently resolved public
+redirects/missing names/literal terminals. A resolved terminal must
+match either a prepared candidate or a current state in the original
+reviewed baseline. The existing independent primary slot/content/blob
+comparison validates the exact traced parser hashes, model hashes and
+source/target bytes used in the literal reconstruction. No second
+parser run or graph write occurs in this preflight. Bounds cover names,
+sources, edges and accumulated source/target text.
+
+Only the strict private producer adds the literal-storage-v1 marker
+to the canonical publication. The marker is bound to the exact
+persisted payload and retained in continued publications; the strict
+campaign refuses unverified writes. This is still only a lab diagnostic,
+not a new reader or cache authority. Nonliteral, excluded/nonargument
+sources, unsupported redirects/storage and missing proof close this
+optional route; ordinary reconciliation remains the fallback. The
+existing capture and runtime/model contracts, completeness of the
+baseline/index, exact journal and epoch rechecks remain prerequisites.
+This is not a general independent evaluator of arbitrary wikitext.
+
+The real bilingual fixture tests evidence before any publication,
+retention across verified writes, refusal of a real positive projection
+outside the literal contract, refusal of a deliberately altered parser
+hash in a disposable copy of the traced batch, and successful recovery
+with restored literal source. The actual publisher never accepts
+caller-supplied candidates or hashes.
+
+The strict publication lifetime is additionally capped by the earliest
+prepared candidate and unchanged terminal expiry. A subject read cannot
+consume an unbound strict witness. The real preflight fixture includes a
+redirect to the edited argument and an independently observed missing
+target, and compares both exact proposed edge records before publication.
+
+### Explicit scoped trial in the actual maintenance loop
+
+ArgumentGraphMaintenancePass accepts an explicit CLI-only laboratory
+contract parameter, omitted by every normal production caller. Its
+trial uses strict preverified publication and the actual independently
+verified ten-source repair campaign, retaining the existing runtime and
+installation guards before publication and after committed chunks. A
+refused or superseded optional scope falls back to fresh ordinary
+verified reconciliation; it does not swallow DB, invariant, verification
+or runtime exceptions. An indexed fallback may synchronize a still
+current completed or live-build generation in the owning transaction,
+but cannot adopt a stale/missing generation. Known index audit/parity
+refusals deliberately leave the old generation stale. Missing lab
+tables do not block ordinary repair. No CLI option or production
+scheduler enables this trial.
+
+The diagnostic report measures preparation, publication, scoped repair
+and fallback separately, with actual committed-source and verification
+counts, never private tokens or source content. Counts may include
+redoing earlier committed sources in a fresh fallback. Real FR/EN
+fixtures call the actual periodic maintenance pass, test the strict
+path, a replaced token between publication and repair, a supported
+ordinary redirect exclusion outside the strict proof, and a stale
+index. The normal idle pass emits no trial event. These are small lab
+timings, not a production benchmark. The entire scope remains
+nonauthoritative and unavailable to HTTP/cache callers.
+
+The maintenance fixture also injects a runtime guard refusal before
+publication: the exception propagates, no fallback masks it, and every
+dirty token and the graph epoch remain unchanged. After the publication
+tests, it removes only the disposable publication table and proves that
+the actual verified ordinary worker remains independent of that schema.
+
+### Versioned observation-only schema lifecycle
+
+The first migration candidate uses three separate MariaDB v1 DDL files
+under sql/mysql, for the already tested shadow-index, build and
+generation tables. Their existing lab names are intentional: no reader
+publication table is installed. ArgumentGraphDependencyObservationInstallation
+uses the existing GraphInstallation named lock and validates the selected
+database digest and existing owned graph/capture/contract before and
+after each operation. Each new table has a separate versioned owner
+comment. Exact columns, null/default/extra attributes, primary and
+secondary indexes, InnoDB engine, and visible constraints/triggers and
+partitions are checked. Partial matching installations can resume; a
+foreign or changed table refuses all DDL/build/rollback. DDL is separate
+and bounded by the existing short metadata lock timeout; it does not
+alter the native graph schema, journal, capture or checkpoints.
+Each bounded start/step/discard uses the existing backfill protocol;
+audit is explicitly a full historical reference observation, not a seal.
+
+The isolated actual MariaDB installation test checks foreign schema
+refusal, idempotency, interruption after partial creation, a complete
+keyset build and exact audit of real stored graph rows, conflicting
+rollback refusal and guarded removal of only the observation tables,
+while the original live checkpoint, epoch, capture and graph schema
+remain unchanged. The production CLI and scheduler still have no entry
+point to these actions. Before scheduling, they require a reviewed
+runtime/installation binding, bounded observation maintenance and
+measured performance. No reader authority follows from installing
+these tables; this is not a production deployment.
+
+The explicit private CLI entry is now `RunArgumentGraphCampaign.php
+--mode dependency-observation` with the existing campaign ID,
+language, expected database, completed state and private reviewed
+maintenance descriptor, plus an action and its matching
+`--confirm dependency-observation-<action>`. Only `step` accepts
+`--dependency-observation-limit` (1-100). The existing initialized
+runtime, reviewed installation provenance and configured reader
+contract must match before and after the action. This mode does not
+invoke the reconciliation/checkpoint cycle, revoke the existing seal,
+or rewrite the migration cursor. Normal launcher/scheduler commands
+are unchanged. Use only a newly reviewed deployment; never bypass the
+runtime guard to migrate a different checkout.
+
+An owned partial schema may be resumed only if every surviving table
+is empty. A populated partial installation (including a generation
+whose build table disappeared) requires explicit guarded rollback,
+not recreation of an empty table beside stale generation metadata.
+The installation fixture tests this distinction. The actions are still
+a candidate for deployment, not permission to run on production now.
+
+### Reviewed observation-only periodic maintenance
+
+The explicit `--maintain-dependency-observation` flag is admitted only by
+positive `maintain-reviewed` without a predecessor handoff, with the
+distinct `--confirm maintain-reviewed-graph-observation` confirmation.
+The existing runtime/installation/reader review remains mandatory.
+No normal launcher or production scheduler supplies this flag.
+
+The actual maintenance pass uses its ordinary verified ten-source
+campaign, not the experimental scoped publisher, and updates only a
+current owned observation index/build within the graph write
+transaction. Missing/conflicting schema or an already stale generation
+does not activate the index and does not prevent ordinary repair.
+After editorial work, at most one 100-source backfill/audit chunk is
+allowed for an explicitly started, still-current build, when no
+pending journal work was observed. No full audit, auto-start, DDL or
+cursor reset occurs in the periodic pass. Unexpected synchronization
+or database failures still propagate through the existing guarded
+maintenance failure path; they are not silently treated as success.
+The old worker invocation remains a valid way to disable the optional
+index writer, and an unindexed epoch advance invalidates its generation.
+
+The actual installed MariaDB fixture exercises a verified repair during
+fill, completion across bounded maintenance passes, a subsequent
+indexed repair, disabling the observer, a stale generation and absent
+schema. The usual independent checkpoint publisher is still required.
+The report gives aggregate indexed/unindexed chunks, build status and
+step time; no scope publication or reader authority is created.
