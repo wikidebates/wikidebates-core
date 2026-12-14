@@ -4817,7 +4817,40 @@ PHP;
 	 */
 	public function argumentLinkWithWorker( array &$cookies, string $parent, int $parentId, string $role,
 		string $child, ?string $selection, array $config, callable $repair, array $ancestors,
-		array $descendantParents = [], string $postSkin = 'vector-2022', string $observerMode = 'active' ): void {
+		array $descendantParents = [], string $postSkin = 'vector-2022', string $observerMode = 'active',
+		?string $previousRole = null, bool $checkAnonymous = false ): void {
+		$roleIndex = array_search( $role, array_keys( $config['types'] ), true );
+		check( $roleIndex !== false, 'Exact bilingual link role' );
+		$kind = $roleIndex % 2 === 0 ? 'is-pro' : 'is-against';
+		$assertRole = static function ( string $html, string $kind, bool $expected, string $stage ) use ( $parent ): void {
+			$dom = new DOMDocument();
+			check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET ), 'Parse actual role banner' );
+			$xpath = new DOMXPath( $dom );
+			$links = $xpath->query( '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument")' .
+				' and contains(@class,"' . $kind . '")]//a[@title="' . $parent . '"]' );
+			same( $expected, $links->length > 0, 'Actual direct parent role ' . $kind . ': ' . $stage );
+		};
+		$previousKind = null;
+		if ( $previousRole !== null ) {
+			$previousIndex = array_search( $previousRole, array_keys( $config['types'] ), true );
+			check( $selection !== null && $previousIndex !== false && ( $previousIndex ^ 1 ) === $roleIndex,
+				'Existing opposite role fixture' );
+			$previousKind = $previousIndex % 2 === 0 ? 'is-pro' : 'is-against';
+			foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+				// Warm the genuine anonymous rendering before the editorial
+				// operation, then prove a current contributor sees only the
+				// original role. No fabricated parser output or SMW store.
+				$warm = $this->request( $child, $skin, [], [ 'useskin' => $skin ] );
+				$assertRole( $warm['body'], $previousKind, true, 'anonymous before reuse' );
+				$assertRole( $warm['body'], $kind, false, 'anonymous before reuse' );
+				$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+					'title' => $child, 'useskin' => $skin,
+				] ), $cookies );
+				same( 200, $view['status'], 'Current editor view before reuse' );
+				$assertRole( $view['body'], $previousKind, true, 'registered before reuse' );
+				$assertRole( $view['body'], $kind, false, 'registered before reuse' );
+			}
+		}
 		$entry = '/index.php?' . http_build_query( [
 			'title' => $this->language === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument',
 			'parent' => $parentId, 'relation' => $role,
@@ -4941,6 +4974,9 @@ PHP;
 			] ), $cookies );
 			same( 200, $first['status'], 'First redirected editor article' );
 			$this->content( $first, [ $child ], [ 'wk-graph-navigation-unavailable' ] );
+			if ( $selection === null ) {
+				$assertRole( $first['body'], $kind, true, 'actual creation redirect' );
+			}
 			foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
 				$views = [ $child => [ $parent, ...$ancestors ] ] + $descendantParents;
 				foreach ( $views as $name => $parents ) {
@@ -4949,6 +4985,20 @@ PHP;
 					] ), $cookies );
 					same( 200, $view['status'], 'Registered current view: ' . $name );
 					$this->content( $view, [ 'skin-' . $skin ], [ 'wk-graph-navigation-unavailable' ] );
+					if ( $name === $child ) {
+						$assertRole( $view['body'], $kind, true, 'registered after link / ' . $skin );
+						if ( $previousKind !== null ) {
+							$assertRole( $view['body'], $previousKind, true, 'registered preserved role / ' . $skin );
+						}
+						if ( $checkAnonymous ) {
+							$anonymous = $this->request( $child, $skin, [], [ 'useskin' => $skin ] );
+							$this->content( $anonymous, [ $parent ], [ 'wk-graph-navigation-unavailable' ] );
+							$assertRole( $anonymous['body'], $kind, true, 'anonymous after link / ' . $skin );
+							if ( $previousKind !== null ) {
+								$assertRole( $anonymous['body'], $previousKind, true, 'anonymous preserved role / ' . $skin );
+							}
+						}
+					}
 					$dom = new DOMDocument();
 					check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $view['body'], LIBXML_NONET ), 'Parse registered parent banners' );
 					$xpath = new DOMXPath( $dom );
@@ -4967,6 +5017,7 @@ PHP;
 				'language' => $this->language, 'mode' => $selection === null ? 'creation' : 'reuse',
 				'role' => $role, 'post_skin' => $postSkin, 'registered_views' => 2 * ( 2 + count( $descendantParents ) ),
 				'retention' => is_file( $this->state . '/editorial-links-retention' ), 'observer' => $observerMode,
+				'previous_role' => $previousRole, 'anonymous_current_views' => $checkAnonymous,
 			], JSON_THROW_ON_ERROR ) . "\n";
 		} finally {
 			if ( is_resource( $process ) ) {

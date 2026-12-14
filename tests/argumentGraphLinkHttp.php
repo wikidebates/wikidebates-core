@@ -58,15 +58,26 @@ $linkSnapshot = static function ( string $name ) use ( $services, $probeDb, $com
 // on separate successful writes. These are all real HTTP operations.
 $createdDebateChild = 'WD native link new debate child';
 $createdArgumentChild = 'WD native link new objection';
+$dualDebate = 'WD native link dual debate role';
+$dualArgument = 'WD native link dual argument role';
 $cases = [
-	[ $beta, $roles[0], $confirmedName, true, [ $alpha ], [ $b => [ $confirmedName, $alpha, $beta ] ], 'vector-2022', true, 'active' ],
-	[ $beta, $roles[1], $createdDebateChild, false, [], [], 'minerva', false, 'active' ],
-	[ $createdDebateChild, 'Objection', $createdArgumentChild, false, [ $beta ], [], 'vector-2022', true, 'active' ],
-	[ $createdDebateChild, 'Justification', $b, true, [ $alpha, $beta, $confirmedName ], [], 'minerva', false, 'active' ],
-	[ $orphan, 'Justification', $createdArgumentChild, true, [ $createdDebateChild, $beta ], [], 'vector-2022', true, 'absent' ],
-	[ $orphan, 'Objection', 'WD native link stalled observer child', false, [], [], 'minerva', true, 'stalled' ],
+	[ $beta, $roles[0], $confirmedName, true, [ $alpha ], [ $b => [ $confirmedName, $alpha, $beta ] ], 'vector-2022', true, 'active', null ],
+	[ $beta, $roles[1], $createdDebateChild, false, [], [], 'minerva', false, 'active', null ],
+	[ $createdDebateChild, 'Objection', $createdArgumentChild, false, [ $beta ], [], 'vector-2022', true, 'active', null ],
+	[ $createdDebateChild, 'Justification', $b, true, [ $alpha, $beta, $confirmedName ], [], 'minerva', false, 'active', null ],
+	[ $orphan, 'Justification', $createdArgumentChild, true, [ $createdDebateChild, $beta ], [], 'vector-2022', true, 'absent', null ],
+	[ $orphan, 'Objection', 'WD native link stalled observer child', false, [], [], 'minerva', true, 'stalled', null ],
+	// All four creation/reuse roles now exercise actual reviewed navigation.
+	// For dual-role cases, disable indirect file retention: anonymous views
+	// are expected to show both current roles, not an earlier retained file.
+	[ $beta, $roles[0], $createdDebateChild, true, [], [], 'vector-2022', false, 'active', $roles[1] ],
+	[ $createdDebateChild, 'Justification', $createdArgumentChild, true, [ $beta ], [], 'minerva', false, 'active', 'Objection' ],
+	[ $beta, $roles[0], $dualDebate, false, [], [], 'vector-2022', false, 'active', null ],
+	[ $beta, $roles[1], $dualDebate, true, [], [], 'minerva', false, 'active', $roles[0] ],
+	[ $orphan, 'Justification', $dualArgument, false, [], [], 'minerva', false, 'active', null ],
+	[ $orphan, 'Objection', $dualArgument, true, [], [], 'vector-2022', false, 'active', 'Justification' ],
 ];
-foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $descendants, $skin, $retention, $observerMode ] ) {
+foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $descendants, $skin, $retention, $observerMode, $previousRole ] ) {
 	$httpLab->setFlag( 'editorial-links-retention', $retention );
 	$beforeParent = $linkSnapshot( $parentName );
 	$beforeChild = $linkSnapshot( $childName );
@@ -100,7 +111,7 @@ foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $de
 			$child['revision'], $language, $contract ), 'Independent worker restores the current graph' );
 	};
 	$httpLab->argumentLinkWithWorker( $linkCookies, $parentName, $beforeParent['id'], $role, $childName,
-		$selection, $config, $inspect, $ancestors, $descendants, $skin, $observerMode );
+		$selection, $config, $inspect, $ancestors, $descendants, $skin, $observerMode, $previousRole, !$retention );
 	$afterParent = $linkSnapshot( $parentName );
 	$afterChild = $linkSnapshot( $childName );
 	check( $afterParent !== null && $afterChild !== null, 'Link remains saved after first views' );
@@ -113,4 +124,4 @@ foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $de
 }
 $httpLab->setFlag( 'editorial-links-retention', false );
 $httpLab->setFlag( 'editorial-links', false );
-echo "WD_ARGUMENT_LINK_HTTP_COMPLETE $language 6\n";
+echo "WD_ARGUMENT_LINK_HTTP_COMPLETE $language " . count( $cases ) . "\n";
