@@ -13,7 +13,7 @@ epoch and therefore make an unmaintained observation stale.
 Use the existing private campaign launcher, named lock, reviewed
 deployment and completed migration state. Actions are explicitly
 selected by mode dependency-observation, action
-status/install/start/step/discard/audit/compare/rollback, matching confirmation
+status/install/start/step/discard/audit/compare/recheck/rollback, matching confirmation
 dependency-observation-<action>, and the existing language, campaign ID,
 expected database and reviewed maintenance descriptor. Only step has a
 1–100 source limit. A completed generation cannot be silently rebuilt
@@ -81,3 +81,21 @@ snapshot. The report exposes only aggregate case counts, elapsed
 microseconds and examined rows. It never writes a journal token, changes a
 page or activates the index. This small deterministic sample is not
 representative performance evidence or a proof of complete reader scope.
+
+## Retain exact rows across reviewed deployment
+
+Checkpoint revocation in the existing native handoff advances the graph
+epoch even when no dependency changed. The explicit `recheck` action
+(`dependency-observation-recheck` confirmation) is available after the
+reviewed handoff has completed. It is not an implicit scheduler action.
+Under the existing graph epoch lock it retires a stale completed marker
+and starts the existing exact audit at zero over the union of graph and
+index sources; or restarts a stale audit with no retained audit credit.
+It does not delete or rewrite index rows, change graph data, or issue
+any certificate. A current generation or current build is unchanged.
+A stale partial fill, missing/conflicting control state or invalid count
+refuses. Only completed exact bounded verification can publish the new
+observation generation. If the rows really differ, the audit stops; an
+explicit discard/rebuild is then required. Never restamp a stale marker
+based solely on a successful deployment or an epoch difference. FR and
+EN may have different states; each receipt must be checked separately.

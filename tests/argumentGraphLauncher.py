@@ -161,6 +161,22 @@ if mode == 'dependency-observation':
 			event['generation_matches_observed'] = False
 		elif outcome == 'bad-budget':
 			event['detail'].update(cases=9, matching_cases=9)
+	if action == 'recheck':
+		outcome = os.environ.get('FAKE_RECHECK_RESULT', 'auditing') if language == 'fr' else 'current'
+		event['detail'] = dict(status=outcome, rows=7, checked=0)
+		event['build'] = None
+		if outcome != 'current':
+			event['generation_matches_observed'] = False
+			event['build'] = dict(phase='audit', epoch_matches_observed=True, rows=7, checked=0)
+		if outcome == 'unavailable':
+			event['detail'] = dict(status='unavailable', reason='recheck-incomplete-fill')
+		elif outcome == 'stale':
+			event['detail']['status'] = 'auditing'
+			event['build']['epoch_matches_observed'] = False
+		elif outcome == 'premature':
+			event['detail']['status'] = 'auditing'
+			event['build']['checked'] = 1
+			event['detail']['checked'] = 1
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -477,6 +493,26 @@ with tempfile.TemporaryDirectory() as temporary:
 			assert "private_witness" not in event["detail"]
 			if outcome == "matching":
 				assert event["detail"]["scan_us"] == 80 and event["detail"]["index_us"] == 10
+		observation_archives.update(new_archives)
+	recheck_args = ("--mode", "dependency-observation", "--dependency-observation-action", "recheck",
+		"--confirm", "dependency-observation-recheck", *review_args)
+	invoke(directory, *recheck_args, "--dependency-observation-limit", "25", launcher=observation_launcher, ok=False)
+	assert calls() == []
+	for outcome in ("auditing", "current", "active", "unavailable", "stale", "premature"):
+		previous_archives = set(directory.glob("report-*.zip"))
+		ok = outcome in ("auditing", "current", "active")
+		result = invoke(directory, *recheck_args, launcher=observation_launcher,
+			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "recheck", "FAKE_RECHECK_RESULT": outcome}, ok=ok)
+		assert result.returncode == (0 if ok else 1)
+		assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+		new_archives = set(directory.glob("report-*.zip")) - previous_archives
+		assert len(new_archives) == 1
+		with zipfile.ZipFile(next(iter(new_archives))) as report:
+			summary = json.loads(report.read("summary.json"))
+			assert summary["status"] == ("complete" if ok else "blocked")
+			assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+			assert summary["wikis"]["en"]["recheck_accepted"] is True
+			assert summary["wikis"]["fr"]["recheck_accepted"] == ok
 		observation_archives.update(new_archives)
 	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
 		for value in reviewed) + ("--maintain-dependency-observation",)

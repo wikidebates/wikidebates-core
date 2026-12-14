@@ -43,6 +43,27 @@ def comparison_matches(observation):
 		1 <= detail["cases"] <= 8 and detail["matching_cases"] == detail["cases"])
 
 
+def recheck_accepted(observation):
+	# A successful start is not a completed audit or a reader proof.
+	detail = observation.get("detail")
+	build = observation.get("build")
+	if observation.get("ready") is not True or not isinstance(detail, dict):
+		return False
+	status = detail.get("status")
+	rows = detail.get("rows")
+	if type(rows) is not int or not 0 <= rows <= 150000:
+		return False
+	if status == "current":
+		return observation.get("generation_matches_observed") is True and build is None
+	return (status in ("auditing", "active") and
+		observation.get("generation_matches_observed") is False and isinstance(build, dict) and
+		build.get("epoch_matches_observed") is True and
+		build.get("phase") in ("build", "audit") and build.get("rows") == rows and
+		type(detail.get("checked")) is int and 0 <= detail["checked"] <= rows and
+		build.get("checked") == detail["checked"] and
+		(status != "auditing" or (build["phase"] == "audit" and detail["checked"] == 0)))
+
+
 def main():
 	os.umask(0o077)
 	parser = argparse.ArgumentParser(description=__doc__)
@@ -51,7 +72,7 @@ def main():
 	parser.add_argument("--php", default="php")
 	parser.add_argument("--mode", choices=("dependency-observation", "maintain-reviewed"), required=True)
 	parser.add_argument("--confirm", required=True)
-	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "compare", "rollback"))
+	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "compare", "recheck", "rollback"))
 	parser.add_argument("--dependency-observation-limit", type=int)
 	parser.add_argument("--maintain-dependency-observation", action="store_true")
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
@@ -243,6 +264,9 @@ def launch(args, native, mw, php, state, fds):
 					if isinstance(detail, dict):
 						wiki["comparison_counts"] = {key: detail[key] for key in COMPARISON_COUNTS if key in detail}
 					blocked |= not wiki["comparison_matches_observed"]
+				if args.dependency_observation_action == "recheck":
+					wiki["recheck_accepted"] = recheck_accepted(observation)
+					blocked |= not wiki["recheck_accepted"]
 				blocked |= bool(observation.get("conflicts"))
 		summary["status"] = "blocked" if blocked else "complete"
 		return int(blocked)

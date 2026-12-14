@@ -253,7 +253,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 	 * start/step/discard never change the journal, checkpoint or graph.
 	 */
 	public function runLocked( string $action, int $limit = 50 ): array {
-		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'rollback' ], true ) ||
+		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback' ], true ) ||
 			$limit < 1 || $limit > 100 || $this->db->trxLevel() ) {
 			throw new InvalidArgumentException( 'Invalid dependency observation action or transaction' );
 		}
@@ -311,6 +311,9 @@ final class ArgumentGraphDependencyObservationInstallation {
 		switch ( $action ) {
 			case 'start':
 				$detail = ArgumentGraphDependencyIndex::startBackfillFixture( $this->db );
+				break;
+			case 'recheck':
+				$detail = ArgumentGraphDependencyIndex::recheckRetainedRows( $this->db );
 				break;
 			case 'step':
 				$detail = ArgumentGraphDependencyIndex::backfillFixtureStep( $this->db, $limit );
