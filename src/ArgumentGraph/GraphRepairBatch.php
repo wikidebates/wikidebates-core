@@ -162,10 +162,12 @@ final class GraphRepairBatch {
 	}
 
 	private function applyIndexedChunk( bool $final, callable $synchronize,
-		bool $verify = false, bool $deferTerminalStates = false ): array {
+		bool $verify = false, bool $deferTerminalStates = false, ?array $renewal = null ): array {
 		$db = GraphStore::database();
-		return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $synchronize, $verify, $deferTerminalStates ): array {
-			$result = $this->applyChunk( $final, null, $verify, $deferTerminalStates );
+		return $db->doAtomicSection( __METHOD__, function () use (
+			$db, $final, $synchronize, $verify, $deferTerminalStates, $renewal
+		): array {
+			$result = $this->applyChunk( $final, $renewal, $verify, $deferTerminalStates );
 			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				return $result;
 			}
@@ -180,11 +182,14 @@ final class GraphRepairBatch {
 	 * issue a first checkpoint, extend its lifetime, or promote authority.
 	 * Ordinary apply/runCampaign continue to clear checkpoints.
 	 */
-	public function applyWithExperimentalRenewal( string $contract, string $language ): array {
+	public function applyWithExperimentalRenewal( string $contract, string $language,
+		?callable $experimentalIndex = null ): array {
 		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || !in_array( $language, [ 'fr', 'en' ], true ) ) {
 			throw new \InvalidArgumentException( 'Invalid experimental renewal contract' );
 		}
-		return $this->applyChunk( true, [ 'contract' => $contract, 'language' => $language ] );
+		$renewal = [ 'contract' => $contract, 'language' => $language ];
+		return $experimentalIndex === null ? $this->applyChunk( true, $renewal ) :
+			$this->applyIndexedChunk( true, $experimentalIndex, false, false, $renewal );
 	}
 
 	/**

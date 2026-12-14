@@ -442,3 +442,19 @@ chunks. Every committed chunk is independently compared with the
 complete normalized dependency rows. Partial graph states remain
 ineligible for old-baseline scoped reads; matching index generations
 alone do not change that rule.
+
+### Expiry-only and reviewed-baseline experiments
+
+The optional lab synchronizer also covers the bounded experimental
+carry-forward transaction, after graph writes and exact token
+acknowledgements, without altering the existing certificate lifetime.
+The actual expiry-only renewal path changes only the expiry column,
+which is not part of the normalized dependency index, and preserves
+the graph epoch. Its fixture now checks exact index parity without an
+unnecessary index rebuild. Direct cache-only stage and explicit hidden
+source exclusion are exercised separately in the MediaWiki fixture.
+
+Any unindexed graph writer or other repair-epoch transition still makes
+the lab generation stale. This is intentional fail-closed behavior,
+not proof that all production writers are already integrated. There is
+still no production table installation, publication or reader consumer.

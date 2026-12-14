@@ -8,12 +8,14 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
@@ -186,13 +188,41 @@ $state = $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
 same( $parentRevision->getId(), (int)$state->wagp_revision, 'State tracks newest revision' );
 same( 'candidate', $state->wagp_status, 'No authoritative state introduced' );
 
+// The cache-only direct stage uses exactly the same index boundary.
+// Keep all earlier no-journal tests unchanged.
+$flush();
+$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . '/argument-graph-change.sql' );
+$db->sourceFile( __DIR__ . '/fixtures/argumentGraphDependencyIndex-' . $db->getType() . '.sql' );
+Journal::initialize( $db );
+$flush();
+ArgumentGraphDependencyIndex::initializeFixture( $db );
+$flush();
+$syncIndex = static function ( $connection, int $from, int $to, array $sources ): void {
+	ArgumentGraphDependencyIndex::synchronize( $connection, $from, $to, $sources );
+};
+$oldEpoch = Journal::epoch( $db );
+$flush();
+same( 'unchanged-edges', GraphStore::stage( $parent, $syncIndex ), 'Cache-only staging synchronizes shadow index' );
+$flush();
+same( $oldEpoch + 1, Journal::epoch( $db ), 'Direct stage advances epoch' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Index follows direct stage' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Direct stage index exact parity' );
+$flush();
+
 $db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
 	[ 'rev_id' => $parentRevision->getId() ], __METHOD__ );
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 same( 'unavailable', GraphStore::stage( $parent ), 'Hidden source cannot be staged' );
 same( 'unverified-existing', GraphStore::inspectPage( $parentId )['storage_before'], 'Read-only audit does not mutate hidden-source rows' );
-same( 'excluded-cleared', GraphStore::inspectPage( $parentId, true )['write'], 'Explicit cleanup of hidden source' );
+same( 'excluded-cleared', GraphStore::applyPrepared( GraphStore::preparePage( $parentId ), $syncIndex ),
+	'Direct cleanup of hidden source synchronizes index' );
+$flush();
 same( 0, $count( GraphStore::PAGES ), 'Hidden source state removed' );
+same( 0, $count( ArgumentGraphDependencyIndex::TABLE ), 'Hidden source dependency observations removed' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Index follows direct exclusion' );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Direct exclusion index exact parity' );
+$flush();
+echo 'WD_DEPENDENCY_INDEX_DIRECT=PASS ' . $language . ' ' . $db->getType() . "\n";
 
 // Include and remove orphan edges even without a source state row.
 $orphan = 1000000;
