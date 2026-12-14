@@ -9,6 +9,7 @@ putenv( 'WD_TEST_LANGUAGE=' . $language );
 define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -63,6 +64,11 @@ $parent = Title::newFromText( 'WD repair batch parent' );
 $parentRevision = $save( $parent, '{{' . $config['argumentTemplate'] . '|fixture=' .
 	$target->getPrefixedText() . '⟬Label⟬⟭}}' );
 $parentId = $parentRevision->getPageId();
+$isolated = $save( Title::newFromText( 'WD impact independent argument' ), '{{' . $config['argumentTemplate'] . '}}' );
+$isolatedId = $isolated->getPageId();
+$cold( $isolatedId );
+same( 'staged', GraphStore::inspectPage( $isolatedId, true, true )['write'], 'Seed independent argument for impact diagnostic' );
+$commit();
 $cold( $parentId );
 same( 'staged', GraphStore::inspectPage( $parentId, true, true )['write'], 'Seed actual red-link projection' );
 $commit();
@@ -114,6 +120,16 @@ $cold( $parentId );
 same( $before, $epoch(), 'Source edit leaves repair epoch alone' );
 check( !$fence(), 'Actual mutation makes dirty queue veto old checkpoint' );
 $commit();
+$impact = ArgumentGraphNavigationImpact::observe( $db );
+$commit();
+same( 'candidate', $impact['status'], 'Real formerly missing target has bounded navigation impact' );
+check( in_array( $parentId, $impact['ids'], true ) && in_array( $childId, $impact['ids'], true ),
+	'Actual parent and newly resolved child are in the diagnostic scope' );
+check( !in_array( $isolatedId, $impact['ids'], true ), 'Independent real argument stays outside impact' );
+same( false, $impact['authoritative'], 'Impact never authorizes rendering' );
+check( !$fence(), 'Diagnostic does not open the production read fence' );
+$commit();
+echo 'WD_NAVIGATION_IMPACT_REAL=PASS ' . $language . ' ' . $db->getType() . "\n";
 $prepare = static function ( int $limit = 25 ) use ( $commit ): array {
 	$plan = GraphRepairBatch::prepare( 25, $limit, true );
 	$commit();

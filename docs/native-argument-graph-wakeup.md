@@ -311,3 +311,34 @@ then undoes the replacement, checking both unchanged child revisions and
 actual parent-banner presence/absence after independently verified repair.
 Transitive and dynamic relations, deletion-related pages and non-editor
 availability are deliberately not claimed by this bounded continuation.
+
+## Diagnostic foundation for localized parent-navigation availability (#403)
+
+The current read fence rejects every query for any pending journal row. It
+is unsafe to remove this predicate merely because a subject revision and
+its previously known ancestors are unchanged: a new incoming edge can
+reach that subject via an entirely different source.
+
+For the next isolated experiment, compute a conservative impact set before
+applying a complete transition. Seed each possibly changed source, plus
+every proposed resolved child, and walk the OLD graph downwards. Old
+children remain reachable even after a proposed removal. Every new path
+has its last new edge's child seeded; the suffix uses old edges. Therefore
+a newly added bridge, role change, cycle or replacement cannot escape
+this bound merely because it was not present in the old reverse traversal.
+The model exhaustively exercises all 512 three-vertex graphs and eight
+replacement adjacency lists per source, plus a two-source bridge and
+budget/error cases. The disposable real-projection test uses the actual
+repair scope planner and a formerly missing child that now exists, with
+an independent argument outside the candidate set.
+
+This is deliberately maintenance-only and not a certificate. No reader,
+cache stamp, journal writer, schema, runtime hook or current fence changes.
+A future scoped authority needs independent complete coverage of all dirty
+sources (including dependencies, identities and exceptional capture), an
+atomically bound token set and repair epoch, current public identities and
+permissions, and cache admission/version checks. Unknown or over-budget
+input must fall back to the existing global closure. A global quarantine
+cannot be classified as local. The current planner scans all stored
+dependencies and target traces; an indexed, independently checked reverse
+dependency witness is required before considering use on a GET path.
