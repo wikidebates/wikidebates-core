@@ -48,15 +48,15 @@ and independently audit the result. Do not enable HTTP/cache use.
 A failed or stale index can be discarded/rebuilt explicitly without
 changing graph tables, triggers, or the ordinary certification.
 
-## Bilingual launcher integration
+## Separate bilingual observation companion
 
-The ordinary private Python launcher now accepts dependency-observation
-with the same explicit action, confirmation and optional step budget.
-It requires the original campaign and both reviewed private descriptors,
-uses the deployed code, inherits the same production Farm deployment
-lock, takes the existing private campaign lock, and checks both wikis'
-runtime and installation provenance before either action. The optional
-maintenance flag is also propagated, with the distinct confirmation.
-Neither mode can run during a pending review handoff or deployment
-hold. No scheduler flag changes automatically. The launcher reports
-only aggregate observation state and preserves the usual private logs.
+Use runArgumentGraphDependencyObservation.py for explicit actions and
+observation maintenance. The native runArgumentGraphCampaign.py stays
+byte-for-byte identical, so an ordinary reviewed deployment handoff
+can resume on either side of the release. The companion reuses the
+native campaign/review/lock/hold functions. It requires the deployed
+checkout, both shared reader descriptors, original distinct databases,
+and exact runtime/installation/configuration preflights before either
+action. Both modes refuse pending handoff and deployment hold. Private
+receipts use the usual formats and bounded maintenance retention.
+Ordinary cron remains unchanged until a separate reviewed switch.

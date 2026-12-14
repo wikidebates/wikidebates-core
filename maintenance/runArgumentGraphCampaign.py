@@ -26,7 +26,7 @@ DEPLOYMENT_HOLD_FILE = "deployment-review-hold.json"
 
 def reviewed_deployment_lock(mw, root, mode, *, exclusive=False, production_root=PRODUCTION_MW, execute=os.execv):
 	"""Hold the existing farm lock for the entire production reviewed pass."""
-	if mode not in ("maintain-reviewed", "dependency-observation") or mw != production_root:
+	if mode != "maintain-reviewed" or mw != production_root:
 		return ()
 	if root != (mw / "extensions/Wikidebates/maintenance").resolve(strict=True):
 		raise RuntimeError("Reviewed maintenance must use the official deployed checkout")
@@ -340,16 +340,13 @@ def main():
 	parser.add_argument("--mediawiki", required=True, type=Path)
 	parser.add_argument("--directory", required=True, type=Path)
 	parser.add_argument("--php", default="php")
-	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "dependency-observation", "rollback"], default="status")
+	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"], default="status")
 	parser.add_argument("--confirm")
 	parser.add_argument("--verified-repair", action="store_true")
 	parser.add_argument("--assess-seconds", type=int)
 	parser.add_argument("--sample-per-kind", type=int)
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
-	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "rollback"))
-	parser.add_argument("--dependency-observation-limit", type=int)
-	parser.add_argument("--maintain-dependency-observation", action="store_true")
 	parser.add_argument("--deployment-hold-id", help="Resume positive reviewed maintenance under a matching private deployment hold")
 	parser.add_argument("--stage-review-handoff", action="store_true")
 	parser.add_argument("--bootstrap-review-handoff", action="store_true")
@@ -380,20 +377,6 @@ def main():
 	completing = args.complete_review_handoff
 	selecting = args.select_review_handoff is not None
 	next_reviews = args.fr_next_review is not None or args.en_next_review is not None
-	observation_action = args.mode == "dependency-observation"
-	if observation_action:
-		if (not args.dependency_observation_action or not args.fr_review or not args.en_review or
-			args.confirm != "dependency-observation-" + args.dependency_observation_action or
-			args.reviewed_checkpoint_seconds is not None or
-			(args.dependency_observation_limit is not None and
-				(args.dependency_observation_action != "step" or not 1 <= args.dependency_observation_limit <= 100))):
-			parser.error("Observation action requires both private reviews, exact confirmation and bounded step limit")
-	elif args.dependency_observation_action is not None or args.dependency_observation_limit is not None:
-		parser.error("Observation action options require dependency-observation mode")
-	if args.maintain_dependency_observation and (args.mode != "maintain-reviewed" or
-		not args.reviewed_checkpoint_seconds or handoff or staging or bootstrapping or completing or selecting or
-		args.deployment_hold_id is not None):
-		parser.error("Observation maintenance requires positive reviewed maintenance without handoff or deployment hold")
 	if (staging or bootstrapping) != next_reviews or sum((staging, bootstrapping, completing, selecting, handoff)) > 1:
 		parser.error("Stage, bootstrap, select, complete and explicit predecessor operations are separate")
 	if (handoff or staging or bootstrapping or completing or selecting) and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
@@ -409,13 +392,12 @@ def main():
 				"stage-reviewed-graph-handoff" if staging else "bootstrap-reviewed-graph-handoff" if bootstrapping else
 				"complete-reviewed-graph-handoff" if completing else
 				"select-reviewed-graph-handoff" if selecting else
-				"revoke-reviewed-graph" if args.reviewed_checkpoint_seconds == 0 else
-				"maintain-reviewed-graph-observation" if args.maintain_dependency_observation else "maintain-reviewed-graph") or \
+				"revoke-reviewed-graph" if args.reviewed_checkpoint_seconds == 0 else "maintain-reviewed-graph") or \
 			(args.reviewed_checkpoint_seconds == 0 and any(getattr(args, name) is not None
 				for name in ("repair_rounds", "renew_limit", "renew_before"))):
 			parser.error("Reviewed maintenance requires both private reviews, bounded seconds and explicit confirmation; zero revokes only")
-	elif not observation_action and (args.reviewed_checkpoint_seconds is not None or args.fr_review or args.en_review):
-		parser.error("Reviewed options require maintain-reviewed or dependency-observation mode")
+	elif args.reviewed_checkpoint_seconds is not None or args.fr_review or args.en_review:
+		parser.error("Reviewed options require maintain-reviewed mode")
 	for language in ("fr", "en"):
 		raw = getattr(args, "refresh_" + language)
 		if raw is not None and (args.mode != "reconcile" or
@@ -469,12 +451,10 @@ def main():
 	# One cooperating launcher per private campaign directory.
 	with lock_path.open("a", encoding="utf-8") as lock:
 		fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-		if (observation_action or (args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds > 0)) and \
+		if args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds > 0 and \
 			not deployment_hold_allows(state_dir, args.deployment_hold_id):
 			print("MAINTENANCE=DEPLOYMENT_HOLD", flush=True)
 			return 75
-		if (observation_action or args.maintain_dependency_observation) and pending_handoff(state_dir) is not None:
-			raise RuntimeError("Observation actions cannot run during a pending review handoff")
 		return launch(args, php, mw, root, state_dir, deployment_fds + (lock.fileno(),))
 
 
@@ -495,7 +475,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		plan = load(plan_path)
 		if plan.get("binding") != binding:
 			raise RuntimeError("Campaign settings differ; use the original selectors")
-	elif args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "dependency-observation", "rollback"):
+	elif args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
 		raise RuntimeError("Original campaign.json is required for migration, reconciliation or rollback")
 	else:
 		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
@@ -506,7 +486,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 	targets = {}
 	directions = {}
 	intent = None
-	if args.mode in ("maintain-reviewed", "dependency-observation"):
+	if args.mode == "maintain-reviewed":
 		if not isinstance(plan.get("databases"), dict) or set(plan["databases"]) != set(languages) or \
 			not isinstance(plan.get("tokens"), dict) or set(plan["tokens"]) != set(languages):
 			raise RuntimeError("Original bilingual installation plan required")
@@ -518,7 +498,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			raise RuntimeError("Pending review handoff requires an exclusive deployment lock")
 		if args.stage_review_handoff or args.bootstrap_review_handoff:
 			targets = reviewed_inputs(args, root, mw, state_dir, plan, role="next_review")
-		elif args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds > 0:
+		elif args.reviewed_checkpoint_seconds > 0:
 			previous_reviews = reviewed_inputs(args, root, mw, state_dir, plan, role="previous_review")
 			if intent is not None:
 				if previous_reviews:
@@ -558,8 +538,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			command.extend(["--server", settings["server"]])
 		if expected:
 			command.extend(["--expected-database", expected])
-		if mode == "preflight" and (intent is not None or args.stage_review_handoff or args.bootstrap_review_handoff or
-			args.mode == "dependency-observation" or args.maintain_dependency_observation):
+		if mode == "preflight" and (intent is not None or args.stage_review_handoff or args.bootstrap_review_handoff):
 			command.append("--observe-review-installation")
 		if mode == "run":
 			command.extend(["--confirm", "install-experiment", "--state", str(state_dir / (language + ".json"))])
@@ -590,20 +569,12 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				"--state", str(state_dir / (language + ".json")),
 				"--reviewed-maintenance-file", str(reviews[language][0]),
 				"--reviewed-checkpoint-seconds", str(args.reviewed_checkpoint_seconds)])
-			if args.maintain_dependency_observation:
-				command.append("--maintain-dependency-observation")
 			if language in previous_reviews:
 				command.extend(["--previous-reviewed-maintenance-file", str(previous_reviews[language][0])])
 			for name in ("repair_rounds", "renew_limit", "renew_before"):
 				value = getattr(args, name)
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
-		elif mode == "dependency-observation":
-			command.extend(["--confirm", args.confirm, "--state", str(state_dir / (language + ".json")),
-				"--reviewed-maintenance-file", str(reviews[language][0]),
-				"--dependency-observation-action", args.dependency_observation_action])
-			if args.dependency_observation_limit is not None:
-				command.extend(["--dependency-observation-limit", str(args.dependency_observation_limit)])
 		elif mode == "transition":
 			command.extend(["--state", str(state_dir / (language + ".json"))])
 			if args.sample_per_kind is not None:
@@ -645,7 +616,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				process.terminate()
 				process.wait()
 				raise
-		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "maintain-reviewed": "maintained", "assess": "assessed", "transition": "transition-probed", "dependency-observation": "dependency-observation", "rollback": "rolled-back"}[mode]
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "maintain-reviewed": "maintained", "assess": "assessed", "transition": "transition-probed", "rollback": "rolled-back"}[mode]
 		if code or not last or last.get("event") != expected_event:
 			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
 		if mode == "run" and last.get("status") != "experimental-observations-match":
@@ -665,13 +636,10 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			summary["wikis"][language] = {"preflight": True}
 			if preflight_mode == "preflight" and result.get("ready") is not True:
 				raise RuntimeError("Preflight not ready")
-			if args.mode in ("maintain-reviewed", "dependency-observation"):
+			if args.mode == "maintain-reviewed":
 				review = reviews[language][1]
 				if result.get("database_sha256") != review["database_sha256"]:
 					raise RuntimeError("Reviewed installation preflight differs for " + language)
-				if (args.mode == "dependency-observation" or args.maintain_dependency_observation) and \
-					not reviewed_installation_matches(review, result):
-					raise RuntimeError("Observation installation preflight differs for " + language)
 				if preflight_mode == "preflight" and not reviewed_runtime_matches(review, result):
 					runtime_mismatches.add(language)
 					summary["wikis"][language]["maintenance_status"] = "runtime-mismatch"
@@ -682,9 +650,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			raise RuntimeError("FR and EN resolved to the same database")
 		if plan["databases"] is not None and plan["databases"] != databases:
 			raise RuntimeError("Selected databases differ from original campaign")
-		if args.mode == "dependency-observation" and runtime_mismatches:
-			raise RuntimeError("Both reviewed runtimes must match before observation actions")
-		if args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "dependency-observation", "rollback") and plan["databases"] is None:
+		if args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback") and plan["databases"] is None:
 			raise RuntimeError("No previous installation preflight recorded")
 		if plan["databases"] is None:
 			plan["databases"] = databases
@@ -725,7 +691,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			summary["status"] = "complete"
 			summary["handoff"] = "staged"
 			return 0
-		if args.mode in ("run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "dependency-observation", "rollback"):
+		if args.mode in ("run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
 			for language in languages:
 				if language in runtime_mismatches:
 					continue
@@ -740,18 +706,6 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 					blocked = True
 					continue
 				summary["wikis"][language][args.mode] = True
-				if args.mode == "dependency-observation":
-					if (result.get("format") != "dependency-observation-v1" or
-						result.get("action") != args.dependency_observation_action or
-						result.get("authoritative") is not False or result.get("readers_enabled") is not False):
-						raise RuntimeError("Unexpected observation-only report")
-					summary["wikis"][language]["observation_ready"] = result.get("ready") is True
-					summary["wikis"][language]["observation_current"] = result.get("generation_matches_observed") is True
-					detail = result.get("detail")
-					if isinstance(detail, dict):
-						summary["wikis"][language]["observation_status"] = detail.get("status")
-						blocked |= detail.get("status") in ("unavailable", "mismatch")
-					blocked |= bool(result.get("conflicts"))
 				if args.mode in ("maintain", "maintain-reviewed"):
 					status = result.get("status")
 					if status not in ("idle", "processed", "pending", "blocked"):
@@ -770,12 +724,6 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 							raise RuntimeError("Unexpected reviewed maintenance checkpoint status")
 						summary["wikis"][language]["reviewed_maintenance_checkpoint_status"] = seal["status"]
 						blocked |= seal["status"] == "blocked" or status not in ("idle", "processed")
-						if args.maintain_dependency_observation:
-							observation = result.get("dependency_observation")
-							if (not isinstance(observation, dict) or observation.get("format") != "dependency-observation-v1" or
-								observation.get("authoritative") is not False or observation.get("readers_enabled") is not False):
-								raise RuntimeError("Missing or unexpected observation maintenance report")
-							summary["wikis"][language]["observation"] = observation
 					blocked |= status == "blocked"
 				if args.mode == "transition":
 					status = result.get("status")

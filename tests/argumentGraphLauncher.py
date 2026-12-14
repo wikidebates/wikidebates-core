@@ -294,6 +294,8 @@ with tempfile.TemporaryDirectory() as temporary:
 	deployed.mkdir(parents=True)
 	reviewed_launcher = deployed / LAUNCHER.name
 	shutil.copyfile(LAUNCHER, reviewed_launcher)
+	observation_launcher = deployed / "runArgumentGraphDependencyObservation.py"
+	shutil.copyfile(LAUNCHER.with_name(observation_launcher.name), observation_launcher)
 	# Exercise the exact production lock wiring with a private test root and
 	# a fixture for the separately tested Farm helper.
 	lock_helper = runpy.run_path(str(LAUNCHER))["reviewed_deployment_lock"]
@@ -327,7 +329,7 @@ with tempfile.TemporaryDirectory() as temporary:
 				raise AssertionError("Incomplete lock must refuse")
 			os.environ["WD_FARM_DEPLOY_LOCK_MODE"] = "exclusive"
 			assert lock_helper(mw, deployed, "maintain-reviewed", production_root=mw) == (fd,)
-			assert lock_helper(mw, deployed, "dependency-observation", production_root=mw) == (fd,)
+			# The companion reuses the native reviewed lock, not a new lock protocol.
 		finally:
 			os.close(fd)
 	finally:
@@ -360,22 +362,29 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	# The observation-only launcher uses the same deployed checkout,
 	# original campaign, two private reviews and both preflights.
+	# Real production actions require both shared reader descriptors.
+	for lang in ("en", "fr"):
+		path = directory / (lang + "-review.json")
+		review = json.loads(path.read_text())
+		review.update(web_deployment_sha256="8" * 64, reader_review_sha256="9" * 64)
+		path.write_text(json.dumps(review))
+	observation_extra = {"FAKE_SHARED_REVIEW_DIR": str(directory)}
 	observation_before = set(directory.glob("report-*.zip"))
 	observation = ("--mode", "dependency-observation", "--dependency-observation-action", "status",
 		"--confirm", "dependency-observation-status", *review_args)
-	invoke(directory, *observation, ok=False)
+	invoke(directory, *observation, launcher=LAUNCHER.with_name(observation_launcher.name), ok=False)
 	assert calls() == []
-	invoke(directory, *observation, launcher=reviewed_launcher)
+	invoke(directory, *observation, launcher=observation_launcher, extra=observation_extra)
 	assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
-	invoke(directory, *observation, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
+	invoke(directory, *observation, launcher=observation_launcher, extra=observation_extra | {"FAKE_DRIFT":"fr"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight"]
-	invoke(directory, *observation, launcher=reviewed_launcher, extra={"FAKE_SCHEMA_DRIFT":"fr"}, ok=False)
+	invoke(directory, *observation, launcher=observation_launcher, extra=observation_extra | {"FAKE_SCHEMA_DRIFT":"fr"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight"]
-	invoke(directory, *observation, "--dependency-observation-limit", "25", launcher=reviewed_launcher, ok=False)
+	invoke(directory, *observation, "--dependency-observation-limit", "25", launcher=observation_launcher, ok=False)
 	assert calls() == []
 	invoke(directory, "--mode", "dependency-observation", "--dependency-observation-action", "step",
 		"--confirm", "dependency-observation-step", "--dependency-observation-limit", "25",
-		*review_args, launcher=reviewed_launcher, extra={"FAKE_OBSERVATION_ACTION":"step"})
+		*review_args, launcher=observation_launcher, extra=observation_extra | {"FAKE_OBSERVATION_ACTION":"step"})
 	assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
 	observation_archives = set(directory.glob("report-*.zip")) - observation_before
 	assert len(observation_archives) == 4, observation_archives
@@ -394,10 +403,13 @@ with tempfile.TemporaryDirectory() as temporary:
 			assert all(wiki["observation_ready"] and wiki["observation_current"] for wiki in summary["wikis"].values())
 	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
 		for value in reviewed) + ("--maintain-dependency-observation",)
-	invoke(directory, *reviewed, "--maintain-dependency-observation", launcher=reviewed_launcher, ok=False)
+	invoke(directory, *reviewed, "--maintain-dependency-observation", launcher=observation_launcher, ok=False)
 	assert calls() == []
-	invoke(directory, *observe_maintenance, launcher=reviewed_launcher, extra={"FAKE_OBSERVATION_MAINTENANCE":"1"})
+	invoke(directory, *observe_maintenance, launcher=observation_launcher, extra=observation_extra | {"FAKE_OBSERVATION_MAINTENANCE":"1"})
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	for lang in ("en", "fr"):
+		path = directory / (lang + "-review.json")
+		path.write_bytes(originals[path])
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
@@ -429,7 +441,7 @@ with tempfile.TemporaryDirectory() as temporary:
 	hold_path.write_text(json.dumps({"version": 1, "id": hold_id}))
 	hold_path.chmod(0o600)
 	hold_bytes = hold_path.read_bytes()
-	invoke(directory, *observation, launcher=reviewed_launcher, ok=False)
+	invoke(directory, *observation, launcher=observation_launcher, ok=False)
 	assert calls() == []
 	result = invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
 	assert result.returncode == 75 and "MAINTENANCE=DEPLOYMENT_HOLD" in result.stdout

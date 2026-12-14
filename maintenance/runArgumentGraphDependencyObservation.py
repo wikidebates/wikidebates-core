@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Explicit private observation-only companion; keep the native handoff launcher unchanged."""
+
+import argparse
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import secrets
+import shutil
+import subprocess
+import sys
+import zipfile
+
+
+HERE = Path(__file__).resolve().parent
+LANGUAGES = ("en", "fr")
+FORMAT = "dependency-observation-v1"
+
+
+def main():
+	os.umask(0o077)
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--mediawiki", required=True, type=Path)
+	parser.add_argument("--directory", required=True, type=Path)
+	parser.add_argument("--php", default="php")
+	parser.add_argument("--mode", choices=("dependency-observation", "maintain-reviewed"), required=True)
+	parser.add_argument("--confirm", required=True)
+	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "rollback"))
+	parser.add_argument("--dependency-observation-limit", type=int)
+	parser.add_argument("--maintain-dependency-observation", action="store_true")
+	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
+	parser.add_argument("--repair-rounds", type=int)
+	parser.add_argument("--renew-limit", type=int)
+	parser.add_argument("--renew-before", type=int)
+	for language in LANGUAGES:
+		parser.add_argument("--" + language + "-config", type=Path)
+		parser.add_argument("--" + language + "-review", required=True, type=Path)
+		selector = parser.add_mutually_exclusive_group()
+		selector.add_argument("--" + language + "-wiki")
+		selector.add_argument("--" + language + "-server")
+	args = parser.parse_args()
+	action = args.dependency_observation_action
+	maintain = args.mode == "maintain-reviewed"
+	if maintain:
+		if (not args.maintain_dependency_observation or args.confirm != "maintain-reviewed-graph-observation" or
+			args.reviewed_checkpoint_seconds is None or not 1 <= args.reviewed_checkpoint_seconds <= 3600 or
+			action is not None or args.dependency_observation_limit is not None):
+			parser.error("Expected explicit positive observation maintenance")
+		for name, low, high in (("repair_rounds", 1, 100), ("renew_limit", 0, 100), ("renew_before", 0, 1209600)):
+			value = getattr(args, name)
+			if value is not None and not low <= value <= high:
+				parser.error("Maintenance budget outside supported bounds")
+	else:
+		if (not action or args.confirm != "dependency-observation-" + action or
+			args.maintain_dependency_observation or args.reviewed_checkpoint_seconds is not None or
+			any(getattr(args, name) is not None for name in ("repair_rounds", "renew_limit", "renew_before")) or
+			(args.dependency_observation_limit is not None and
+				(action != "step" or not 1 <= args.dependency_observation_limit <= 100))):
+			parser.error("Expected exact observation action confirmation and bounded step budget")
+	mw = args.mediawiki.resolve(strict=True)
+	if HERE != (mw / "extensions/Wikidebates/maintenance").resolve(strict=True):
+		raise RuntimeError("Observation requires the official deployed checkout")
+	native_path = HERE / "runArgumentGraphCampaign.py"
+	native = runpy.run_path(str(native_path))
+	# Reuse the native lock verifier, but on a fresh acquisition reload
+	# this companion, not the native handoff entry point.
+	def reload_companion(executable, command):
+		position = command.index(str(native_path))
+		command[position] = str(Path(__file__).resolve())
+		os.execv(executable, command)
+	fds = native["reviewed_deployment_lock"](mw, HERE, "maintain-reviewed", execute=reload_companion)
+	php = shutil.which(args.php)
+	if not php or not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
+		raise RuntimeError("Expected installed MediaWiki and PHP")
+	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
+		check=True, pass_fds=fds)
+	state = native["private_dir"](args.directory)
+	with (state / "launcher.lock").open("a", encoding="utf-8") as lock:
+		fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		if not native["deployment_hold_allows"](state, None):
+			print("MAINTENANCE=DEPLOYMENT_HOLD", flush=True)
+			return 75
+		if native["pending_handoff"](state) is not None:
+			raise RuntimeError("Observation cannot run during a pending review handoff")
+		return launch(args, native, mw, php, state, fds + (lock.fileno(),))
+
+
+def launch(args, native, mw, php, state, fds):
+	config = {lang: {
+		"base": str((getattr(args, lang + "_config") or mw / "LocalSettings.php").resolve(strict=True)),
+		"wiki": getattr(args, lang + "_wiki"), "server": getattr(args, lang + "_server"),
+	} for lang in LANGUAGES}
+	plan = native["load"](state / "campaign.json")
+	if (config["en"] == config["fr"] or plan.get("binding") != {"mediawiki": str(mw), "config": config} or
+		not isinstance(plan.get("tokens"), dict) or set(plan["tokens"]) != set(LANGUAGES) or
+		not isinstance(plan.get("databases"), dict) or set(plan["databases"]) != set(LANGUAGES) or
+		plan["databases"]["en"] == plan["databases"]["fr"]):
+		raise RuntimeError("Original distinct bilingual campaign required")
+	reviews = native["reviewed_inputs"](args, HERE, mw, state, plan)
+	maintain = args.mode == "maintain-reviewed"
+	reports_root = native["private_dir"](state / "maintenance-runs") if maintain else state
+	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
+	reports = native["private_dir"](reports_root / stamp)
+	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
+
+	def invoke(lang, mode):
+		settings = config[lang]
+		env = os.environ | {"MW_INSTALL_PATH": str(mw), "WD_GRAPH_BASE_SETTINGS": settings["base"],
+			"WD_GRAPH_SERVER": settings["server"] or ""}
+		command = [php, str(HERE / "RunArgumentGraphCampaign.php"), "--conf", str(HERE / "ArgumentGraphSettings.php"),
+			"--language", lang, "--campaign-id", plan["tokens"][lang], "--mode", mode]
+		for option in ("wiki", "server"):
+			if settings[option]:
+				command.extend(["--" + option, settings[option]])
+		if mode == "preflight":
+			command.append("--observe-review-installation")
+		else:
+			command.extend(["--expected-database", plan["databases"][lang], "--state", str(state / (lang + ".json")),
+				"--reviewed-maintenance-file", str(reviews[lang][0]), "--confirm", args.confirm])
+			if maintain:
+				command.extend(["--maintain-dependency-observation", "--reviewed-checkpoint-seconds",
+					str(args.reviewed_checkpoint_seconds)])
+				for name in ("repair_rounds", "renew_limit", "renew_before"):
+					if getattr(args, name) is not None:
+						command.extend(["--" + name.replace("_", "-"), str(getattr(args, name))])
+			else:
+				command.extend(["--dependency-observation-action", args.dependency_observation_action])
+				if args.dependency_observation_limit is not None:
+					command.extend(["--dependency-observation-limit", str(args.dependency_observation_limit)])
+		last = None
+		with (reports / (lang + "-" + mode + ".log")).open("x", encoding="utf-8") as raw, \
+			(reports / (lang + "-" + mode + ".jsonl")).open("x", encoding="utf-8") as structured:
+			process = subprocess.Popen(command, env=env, cwd=mw, stdout=subprocess.PIPE,
+				stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1, pass_fds=fds)
+			try:
+				for line in process.stdout:
+					raw.write(line)
+					try:
+						event = json.loads(line)
+					except (ValueError, TypeError):
+						continue
+					if (not isinstance(event, dict) or event.get("coverage_certified") is not False or
+						event.get("readers_enabled") is not False or "event" not in event):
+						continue
+					# Keep arbitrary diagnostic details out of the report.
+					detail = event.pop("detail", None)
+					if event["event"] == "dependency-observation" and isinstance(detail, dict):
+						event["detail"] = {key: detail[key] for key in ("status", "reason", "sources", "rows", "checked")
+							if key in detail and type(detail[key]) in (str, int)}
+					structured.write(json.dumps(event, ensure_ascii=False) + "\n")
+					last = event
+				code = process.wait()
+			except BaseException:
+				process.terminate()
+				process.wait()
+				raise
+		expected = {"preflight": "preflight", "maintain-reviewed": "maintained",
+			"dependency-observation": "dependency-observation"}[mode]
+		if code or not last or last.get("event") != expected:
+			raise RuntimeError(lang + " " + mode + " stopped; private report retained")
+		return last
+
+	try:
+		observations = {lang: invoke(lang, "preflight") for lang in LANGUAGES}
+		for lang in LANGUAGES:
+			path, review = reviews[lang]
+			event = observations[lang]
+			if (event.get("ready") is not True or event.get("database_sha256") != plan["databases"][lang] or
+				not native["reviewed_installation_matches"](review, event) or
+				not native["reviewed_runtime_matches"](review, event) or
+				not native["shared_review_matches"](path, review, event)):
+				raise RuntimeError("Reviewed observation preflight differs: " + lang)
+			summary["wikis"][lang] = {"preflight": True}
+		blocked = False
+		for lang in LANGUAGES:
+			try:
+				result = invoke(lang, args.mode)
+			except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+				summary["wikis"][lang]["status"] = "stopped"
+				summary["wikis"][lang]["error_class"] = type(error).__name__
+				blocked = True
+				continue
+			observation = result.get("dependency_observation") if maintain else result
+			if (not isinstance(observation, dict) or observation.get("format") != FORMAT or
+				observation.get("authoritative") is not False or observation.get("readers_enabled") is not False):
+				raise RuntimeError("Unexpected observation report")
+			wiki = summary["wikis"][lang]
+			if maintain:
+				seal = result.get("reviewed_maintenance_checkpoint")
+				status = result.get("status")
+				if not isinstance(seal, dict) or seal.get("status") not in ("checkpoint-written", "blocked"):
+					raise RuntimeError("Unexpected ordinary checkpoint result")
+				wiki["maintenance_status"] = status
+				wiki["reviewed_maintenance_checkpoint_status"] = seal["status"]
+				wiki["observation"] = observation
+				blocked |= status not in ("idle", "processed") or seal["status"] != "checkpoint-written"
+			else:
+				if observation.get("action") != args.dependency_observation_action:
+					raise RuntimeError("Observation action mismatch")
+				wiki["observation_ready"] = observation.get("ready") is True
+				wiki["observation_current"] = observation.get("generation_matches_observed") is True
+				detail = observation.get("detail")
+				if isinstance(detail, dict):
+					wiki["observation_status"] = detail.get("status")
+					blocked |= detail.get("status") in ("unavailable", "mismatch")
+				blocked |= bool(observation.get("conflicts"))
+		summary["status"] = "blocked" if blocked else "complete"
+		return int(blocked)
+	except BaseException as error:
+		summary["status"] = "stopped"
+		summary["error_class"] = type(error).__name__
+		raise
+	finally:
+		native["save"](reports / "summary.json", summary)
+		archive = reports_root / ("report-" + stamp + ".zip")
+		with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as output:
+			for file in sorted(reports.iterdir()):
+				if file.suffix in (".json", ".jsonl"):
+					output.write(file, file.name)
+		print("REPORT=" + str(archive), flush=True)
+		if maintain:
+			# Same retention boundary as the native launcher.
+			import re
+			runs = sorted(path for path in reports_root.iterdir() if
+				re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}", path.name) and path.is_dir() and not path.is_symlink())
+			for old in runs[:-48]:
+				old_archive = reports_root / ("report-" + old.name + ".zip")
+				if old_archive.is_file() and not old_archive.is_symlink():
+					shutil.rmtree(old)
+					old_archive.unlink()
+
+
+if __name__ == "__main__":
+	try:
+		sys.exit(main())
+	except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+		print(str(error), file=sys.stderr)
+		sys.exit(1)
