@@ -4,8 +4,13 @@ Routine Core CI no longer installs Semantic MediaWiki or Semantic Result Formats
 The supported test target is MediaWiki 1.43 and PHP 8.4 with the native SQL,
 parser, revision and cache readers.
 
-- AddArgument: real FR/EN PageForms and MariaDB concurrency, first-response
-  rendering, attachment and rename checks.
+- AddArgument: real FR/EN PageForms, exact committed source roles before
+  POSTSEND, MariaDB concurrency, attachment and rename checks. This small
+  source-only lab has no reviewed graph authority; it must not pretend to
+  certify parent banners. The native Farm HTTP campaign uses real graph
+  staging, SQL journal capture, independent post-commit repair and actual
+  reader certification for first-response parent banners, all four roles,
+  redirects, both skins, cache and mutation recovery.
 - ArgumentMap: native parser/API parity, revision and redirect visibility,
   cache dependencies and the native maintenance benchmark.
 - Fullstack: the existing 144 renderer fixtures, native source persistence,

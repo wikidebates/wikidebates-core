@@ -210,7 +210,7 @@
 					"if": "matrix.database == 'sqlite'"
 				},
 				{
-					"name": "Verify first view before asynchronous indexing in both languages",
+					"name": "Verify exact committed source roles before POSTSEND (FR/EN)",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
 					},
@@ -218,7 +218,7 @@
 					"if": "matrix.database == 'sqlite'"
 				},
 				{
-					"name": "Follow actual native FormEdit redirect, first view and multi-parent rename",
+					"name": "Native FormEdit redirect, source roles, cache invalidation and multi-parent rename",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
 						"WD_ARGUMENT_HTTP_NATIVE_FULL": "1"

@@ -52,6 +52,8 @@ check( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'Sem
 	!\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticResultFormats' ),
 	'HTTP lab must match the retired SMW/SRF production configuration' );
 $services = MediaWikiServices::getInstance();
+check( !\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::enabled(),
+	'This transactional HTTP fixture has no reviewed graph authority; reviewed UI runs separately' );
 $lang = $services->getContentLanguage()->getCode();
 $config = AutoParentLink::supportedConfig( $lang );
 $users = [];

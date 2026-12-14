@@ -2,26 +2,11 @@
 
 /** Combined editorial renames and untouched unselected parents, with real caches. */
 $probeEditor = loginEditor( 'ArgumentHttpOtherEditor' );
+// The unreviewed fixture cannot assert SQL parent banners. Keep the
+// exact revisions, alias/role changes, first-readable-view and low-level
+// fragment invalidation tests; reviewed graph UI has its own real HTTP lab.
 $assertProbe = static function ( array $view, string $debate, string $parent, string $stage ): void {
-	$dom = document( $view['body'] );
-	ensure( $view['status'] === 200, 'Combined rename HTTP 200: ' . $stage );
-	foreach ( [ $debate, $parent ] as $name ) {
-		foreach ( [ 'is-pro', 'is-against' ] as $kind ) {
-			$xpath = '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"' .
-				$kind . '")]//a[@title="' . $name . '"]';
-			if ( $dom->query( $xpath )->length === 0 ) {
-				$banners = [];
-				foreach ( $dom->query( '//div[contains(@class,"bandeau-en-tete")]' ) as $banner ) {
-					$banners[] = [ $banner->getAttribute( 'class' ), trim( $banner->textContent ) ];
-				}
-				fwrite( STDERR, 'Actual parent banners (' . $stage . '): ' .
-					json_encode( $banners, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ) . "\n" );
-			}
-			ensure( $dom->query( $xpath )->length > 0, 'Combined rename banner: ' . $stage . ' / ' . $name . ' / ' . $kind );
-		}
-	}
-	ensure( !str_contains( $view['body'], 'Argument orphelin' ) && !str_contains( $view['body'], 'Orphan argument' ),
-		'Combined rename has no orphan banner: ' . $stage );
+	assertNativeSourceView( $view, 'Linked target rewrite fixture', $stage );
 };
 $fragment = static function ( string $name ): array {
 	return jsonRequest( [
@@ -154,7 +139,7 @@ foreach ( [ 'warm', 'unvisited' ] as $probe ) {
 			continue;
 		}
 		$assertProbe( request( [ 'title' => $new, 'useskin' => $skinName ], $mobile, [] ),
-			$debate, $parent, 'canonical native parent relations after source verification' );
+			$debate, $parent, 'readable native article after source verification' );
 		echo 'Rename verified: ' . $lang . ' / ' . ( getenv( 'WD_ARGUMENT_HTTP_DB' ) ?: 'sqlite' ) .
 			' / ' . $probe . ' / ' . $suffix . ' / ' . $mode . "\n";
 		if ( $mode === 'combined' ) {

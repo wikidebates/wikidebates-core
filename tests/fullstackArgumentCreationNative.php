@@ -1,6 +1,6 @@
 <?php
 
-/** Isolated regression: first view before MediaWiki's POSTSEND work. */
+/** Source transaction regression before POSTSEND, without a reviewed SQL reader. */
 define( 'WD_FULLSTACK_TEST', true );
 define( 'WD_TEST_CREATION_CACHE', true );
 $lang = $argv[1] ?? '';
@@ -14,7 +14,9 @@ require __DIR__ . '/fullstackSupport.php';
 
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\MediaWikiServices;
-use MediaWiki\Parser\ParserOptions;
+use MediaWiki\Extension\Wikidebates\AutoParentLink;
+use MediaWiki\Revision\SlotRecord;
+use Wikimedia\Rdbms\IDBAccessObject;
 use MediaWiki\Title\Title;
 
 $services = MediaWikiServices::getInstance();
@@ -39,24 +41,23 @@ foreach ( [ 'arg_pro', 'arg_con', 'justif', 'obj' ] as $index => $key ) {
 		$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 		$parentPage = $services->getWikiPageFactory()->newFromTitle( $parent );
 		$parentSource = $parentPage->getContent()->getText();
-		check( str_contains( $parentSource, '|page=' . $childName ), 'Parent source committed before response: ' . $roles[$index] );
-		$page = $services->getWikiPageFactory()->newFromTitle( $child );
-		$first = $page->getParserOutput( ParserOptions::newFromAnon() );
-		check( $first instanceof \MediaWiki\Parser\ParserOutput, 'First ordinary cached view available' );
-		$dom = new DOMDocument();
-		@$dom->loadHTML( '<?xml encoding="UTF-8">' . $first->getText(), LIBXML_NONET );
-		$xpath = new DOMXPath( $dom );
-		$kind = $index % 2 === 0 ? 'is-pro' : 'is-against';
-		$links = $xpath->query( '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"' .
-			$kind . '")]//a[@title="' . $parentName . '"]' );
-		check( $links->length > 0, 'First ordinary view displays the correct parent: ' . $roles[$index] );
-		check( $first->isCacheable(), 'Correct first view can be cached' );
+		same( 'already-linked', AutoParentLink::planLink( $parentSource, $childName, $roles[$index], $config )['status'],
+			'Exact native parent relation committed before response: ' . $roles[$index] );
+		$beforeDeferred = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
+		check( $beforeDeferred !== null && $beforeDeferred->getContent( SlotRecord::MAIN )->getText() === $text,
+			'Exact child source and initialization committed before response' );
+		$beforeParent = $services->getRevisionLookup()->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
+		check( $beforeParent !== null, 'Current parent revision exists before POSTSEND' );
 	} finally {
 		$guard = null;
 	}
 	fsFlush();
-	$second = $services->getWikiPageFactory()->newFromTitle( $child )->getParserOutput( ParserOptions::newFromAnon() );
-	check( $second && str_contains( $second->getText(), $parentName ), 'Deferred work preserves the relation' );
+	$afterChild = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
+	$afterParent = $services->getRevisionLookup()->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
+	same( $beforeDeferred->getId(), $afterChild?->getId(), 'POSTSEND never rewrites the child' );
+	same( $beforeParent->getId(), $afterParent?->getId(), 'POSTSEND never duplicates the committed parent edit' );
+	same( 'already-linked', AutoParentLink::planLink( $afterParent->getContent( SlotRecord::MAIN )->getText(),
+		$childName, $roles[$index], $config )['status'], 'Deferred work preserves the exact native role' );
 }
 
-echo "OK: all four native creation relations visible before POSTSEND ($lang)\n";
+echo "OK: all four native creation relations committed before POSTSEND ($lang)\n";
