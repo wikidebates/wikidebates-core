@@ -360,6 +360,7 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	# The observation-only launcher uses the same deployed checkout,
 	# original campaign, two private reviews and both preflights.
+	observation_before = set(directory.glob("report-*.zip"))
 	observation = ("--mode", "dependency-observation", "--dependency-observation-action", "status",
 		"--confirm", "dependency-observation-status", *review_args)
 	invoke(directory, *observation, ok=False)
@@ -376,6 +377,21 @@ with tempfile.TemporaryDirectory() as temporary:
 		"--confirm", "dependency-observation-step", "--dependency-observation-limit", "25",
 		*review_args, launcher=reviewed_launcher, extra={"FAKE_OBSERVATION_ACTION":"step"})
 	assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+	observation_archives = set(directory.glob("report-*.zip")) - observation_before
+	assert len(observation_archives) == 4, observation_archives
+	observation_summaries = []
+	for archive in observation_archives:
+		with zipfile.ZipFile(archive) as report:
+			assert report.testzip() is None
+			summary = json.loads(report.read("summary.json"))
+			assert summary["mode"] == "dependency-observation"
+			assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+			observation_summaries.append(summary)
+	assert sorted(summary["status"] for summary in observation_summaries) == [
+		"complete", "complete", "stopped", "stopped"]
+	for summary in observation_summaries:
+		if summary["status"] == "complete":
+			assert all(wiki["observation_ready"] and wiki["observation_current"] for wiki in summary["wikis"].values())
 	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
 		for value in reviewed) + ("--maintain-dependency-observation",)
 	invoke(directory, *reviewed, "--maintain-dependency-observation", launcher=reviewed_launcher, ok=False)
@@ -614,7 +630,10 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert json.loads((directory / "campaign.json").read_text()) == plan
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
-	assert len(list(directory.glob("report-*.zip"))) == 18
+	# Retain the original archive coverage assertion separately from
+	# the four newly verified observation action receipts.
+	assert len(set(directory.glob("report-*.zip")) - observation_archives) == 18
+	assert observation_archives <= set(directory.glob("report-*.zip"))
 	for archive in directory.glob("report-*.zip"):
 		with zipfile.ZipFile(archive) as report:
 			assert report.testzip() is None
