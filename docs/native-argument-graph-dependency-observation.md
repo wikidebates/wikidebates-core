@@ -322,3 +322,21 @@ ordinary verified repair planner remains available. This is bounded
 recovery of the index derived from stored graph evidence, not automatic
 reconstruction of arbitrary damaged graph evidence or a production
 first-view guarantee.
+
+## Scoped reader on the exact Farm HTTP path
+
+The default reviewed-graph HTTP campaign also starts the independent
+scoped fixture in its own disposable database with the exact installed
+Vector/Minerva skins, native web entry points, explicitly configured
+scoped reader contract and actual login session. It observes canonical
+anonymous and registered views, saved-page ApiParse, conditional HTTP
+requests, actual ParserOutput proof/expiry, public ancestor refusal,
+same-epoch mutation refusal and the first complete views after real
+parent-edge removal and repair. Scope publications are prepared only
+by the private fixture producer, never an HTTP request. The measured
+fixture timings are not production first-view timings: the affected
+subject is deliberately refused before verified repair, and the final
+checkpoint is explicitly published by the fixture. The remaining
+production acceptance must measure save-to-first-view including the
+real wakeup and actual checkpoint, with deployed privileges and cache
+configuration.
