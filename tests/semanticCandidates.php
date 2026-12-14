@@ -238,6 +238,7 @@ namespace {
 	same( '73:173', $find( 'Examples include etc' )['exact']['selection'], 'Protected abbreviation punctuation is not collapsed' );
 
 	// Replay the two apostrophe spellings reported by the authenticated API.
+	$pagesBeforeApostrophes = $services->pages;
 	$add( 80, "La conscience ne s'explique pas par le cerveau" );
 	$curlyQuery = 'La conscience ne s’explique pas par le cerveau';
 	$curly = $find( $curlyQuery );
@@ -290,6 +291,9 @@ namespace {
 		'Accent differences do not become exact identity' );
 	same( 'missing', ArgumentCandidates::exactForCreation( $context, str_repeat( 'a', 250 ) . "'abc", $parent )['status'],
 		'An overlong typographic alternative cannot invalidate a valid missing title' );
+	// The later polarity fixtures reuse one of these literal titles with a
+	// different synthetic ID. Restore the original database of doubles.
+	$services->pages = $pagesBeforeApostrophes;
 	same( '4:104', $find( 'Old alias' )['exact']['selection'], 'Exact redirect' );
 	same( 'occupied', $find( 'Not an argument' )['status'], 'Occupied title' );
 	same( 'invalid-title', $find( 'Bad#title' )['status'], 'Invalid title' );
