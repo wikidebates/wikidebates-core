@@ -104,7 +104,7 @@ final class GraphDependencyMutationGuard {
 			ACTION_ORIENTATION AS action_orientation, ACTION_STATEMENT AS action_statement,
 			ACTION_ORDER AS action_order, SQL_MODE AS sql_mode, DEFINER AS definer,
 			CHARACTER_SET_CLIENT AS client_charset, COLLATION_CONNECTION AS connection_collation,
-			DATABASE_COLLATION AS database_collation
+			DATABASE_COLLATION AS database_collation, CREATED AS created_at
 			FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND ($condition)",
 			__METHOD__ ) as $row ) {
 			$entry = (array)$row;
