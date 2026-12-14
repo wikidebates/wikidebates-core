@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 LANGUAGES = ("en", "fr")
 FORMAT = "dependency-observation-v1"
 AUDIT_COUNTS = ("expected", "actual", "missing", "extra")
+COMPARISON_COUNTS = ("cases", "matching_cases", "scan_us", "index_us",
+	"scanned_states", "scanned_edges", "matched_rows")
 
 
 def audit_matches(observation):
@@ -32,6 +34,15 @@ def audit_matches(observation):
 		detail["expected"] == detail["actual"] and detail["missing"] == detail["extra"] == 0)
 
 
+def comparison_matches(observation):
+	detail = observation.get("detail")
+	return (observation.get("ready") is True and
+		observation.get("generation_matches_observed") is True and
+		isinstance(detail, dict) and detail.get("status") == "matching" and
+		all(type(detail.get(key)) is int and detail[key] >= 0 for key in COMPARISON_COUNTS) and
+		1 <= detail["cases"] <= 8 and detail["matching_cases"] == detail["cases"])
+
+
 def main():
 	os.umask(0o077)
 	parser = argparse.ArgumentParser(description=__doc__)
@@ -40,7 +51,7 @@ def main():
 	parser.add_argument("--php", default="php")
 	parser.add_argument("--mode", choices=("dependency-observation", "maintain-reviewed"), required=True)
 	parser.add_argument("--confirm", required=True)
-	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "rollback"))
+	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "compare", "rollback"))
 	parser.add_argument("--dependency-observation-limit", type=int)
 	parser.add_argument("--maintain-dependency-observation", action="store_true")
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
@@ -162,9 +173,10 @@ def launch(args, native, mw, php, state, fds):
 					if event["event"] == "dependency-observation" and isinstance(detail, dict):
 						event["detail"] = {key: detail[key] for key in ("status", "reason", "sources", "rows", "checked")
 							if key in detail and type(detail[key]) in (str, int)}
-						if args.dependency_observation_action == "audit":
-							event["detail"].update({key: detail[key] for key in AUDIT_COUNTS
-								if type(detail.get(key)) is int and detail[key] >= 0})
+						counts = {"audit": AUDIT_COUNTS, "compare": COMPARISON_COUNTS}.get(
+							args.dependency_observation_action, ())
+						event["detail"].update({key: detail[key] for key in counts
+							if type(detail.get(key)) is int and detail[key] >= 0})
 					structured.write(json.dumps(event, ensure_ascii=False) + "\n")
 					last = event
 				code = process.wait()
@@ -226,6 +238,11 @@ def launch(args, native, mw, php, state, fds):
 					if isinstance(detail, dict):
 						wiki["audit_counts"] = {key: detail[key] for key in AUDIT_COUNTS if key in detail}
 					blocked |= not wiki["audit_matches_observed"]
+				if args.dependency_observation_action == "compare":
+					wiki["comparison_matches_observed"] = comparison_matches(observation)
+					if isinstance(detail, dict):
+						wiki["comparison_counts"] = {key: detail[key] for key in COMPARISON_COUNTS if key in detail}
+					blocked |= not wiki["comparison_matches_observed"]
 				blocked |= bool(observation.get("conflicts"))
 		summary["status"] = "blocked" if blocked else "complete"
 		return int(blocked)

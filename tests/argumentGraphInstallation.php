@@ -190,6 +190,27 @@ try {
 	$audit = $observation->runLocked( 'audit' );
 	same( 'matching', $audit['detail']['status'], 'Exact observation audit agrees' );
 	check( $audit['detail']['actual'] > 0, 'Actual native graph source was indexed' );
+	$comparison = $observation->runLocked( 'compare' );
+	same( 'matching', $comparison['detail']['status'], 'Same-snapshot sampled planner parity' );
+	check( $comparison['detail']['cases'] > 0 && $comparison['detail']['cases'] <= 8, 'Bounded comparison cases' );
+	same( $comparison['detail']['cases'], $comparison['detail']['matching_cases'], 'Every sampled source and reason agrees' );
+	check( $comparison['detail']['scanned_states'] > 0 && $comparison['detail']['matched_rows'] > 0, 'Real planner work observed' );
+	same( false, $comparison['authoritative'], 'Comparison cannot enable any reader' );
+	// Deliberate same-epoch damage in the disposable fixture, not a
+	// production repair. Exact scope comparison must detect the missing reason.
+	$stored = (array)$db->newSelectQueryBuilder()->select( '*' )->from( $indexTable )
+		->where( [ 'wdi_source' => $id, 'wdi_reason' => 'stored-source' ] )->caller( __METHOD__ )->fetchRow();
+	check( $stored !== [], 'Fixture contains a stored-source reason' );
+	$commit();
+	$db->delete( $indexTable, $stored, __METHOD__ );
+	$commit();
+	same( 'different', $observation->runLocked( 'compare' )['detail']['status'], 'Same-epoch scope mismatch refused' );
+	$db->insert( $indexTable, $stored, __METHOD__ );
+	$commit();
+	same( 'matching', $observation->runLocked( 'compare' )['detail']['status'], 'Exact comparison restored' );
+	same( $epoch, GraphChangeJournal::epoch( $db ), 'Comparison never advances graph epoch' );
+	same( [], GraphChangeJournal::pending( $db ), 'Comparison never records or acknowledges tokens' );
+	$commit();
 	$observer->query( "ALTER TABLE $indexTable ADD COLUMN fixture INT NOT NULL" );
 	same( [ 'index' ], $observation->runLocked( 'status' )['conflicts'], 'Owned but altered table not adopted' );
 	$reject( static fn () => $observation->runLocked( 'rollback' ), 'Conflicting dependency observation schema' );

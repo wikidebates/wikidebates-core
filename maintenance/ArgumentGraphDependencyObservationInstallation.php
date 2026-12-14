@@ -2,6 +2,8 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -161,13 +163,96 @@ final class ArgumentGraphDependencyObservationInstallation {
 	}
 
 	/**
+	 * One explicit read-only comparison on the reviewed MariaDB RR snapshot.
+	 * Sample existing stored source identities at both ID extremes and a
+	 * few distinct observed dependency roles, not randomly chosen titles.
+	 * These are simulated change inputs, never journal writes. At most eight
+	 * full reference scans; stop between cases if the time budget is spent.
+	 * No locking reads, raw titles, source IDs, or publication authority.
+	 */
+	private function compare( int $epoch ): array {
+		$unavailable = static fn ( string $reason ): array =>
+			[ 'status' => 'unavailable', 'reason' => $reason, 'authoritative' => false ];
+		if ( !$this->db->trxLevel() || Journal::epoch( $this->db ) !== $epoch ||
+			!Journal::matchesFence( $this->db, $this->contract, time() ) ||
+			!ArgumentGraphDependencyIndex::generationMatches( $this->db ) ) {
+			return $unavailable( 'comparison-baseline-unavailable' );
+		}
+		$started = hrtime( true );
+		$ids = [];
+		foreach ( [ IDatabase::SORT_ASC, IDatabase::SORT_DESC ] as $direction ) {
+			foreach ( $this->db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+				->orderBy( 'wagp_page', $direction )->limit( 2 )->caller( __METHOD__ )->fetchFieldValues() as $id ) {
+				$ids[(int)$id] = true;
+			}
+		}
+		if ( !$ids ) {
+			return $unavailable( 'comparison-no-sources' );
+		}
+		$sample = ArgumentGraphDependencyIndex::expected( $this->db, array_keys( $ids ) );
+		if ( $sample['status'] !== 'candidate' ) {
+			return $unavailable( 'comparison-sample-unavailable' );
+		}
+		$identities = $roles = [];
+		foreach ( $sample['rows'] as $row ) {
+			$role = $row['reason'];
+			if ( $row['page'] <= 0 || $row['title'] === '' ||
+				( $role !== 'stored-source' && ( isset( $roles[$role] ) ||
+					!in_array( $role, [ 'transclusion', 'target', 'redirect-chain' ], true ) ) ) ) {
+				continue;
+			}
+			$identity = [ 'namespace' => $row['namespace'], 'title' => $row['title'], 'page' => $row['page'] ];
+			$identities[json_encode( $identity, JSON_THROW_ON_ERROR )] = $identity;
+			$roles[$role] = true;
+		}
+		$cases = array_map( static fn ( array $entry ): array => [ $entry ], array_values( $identities ) );
+		if ( count( $identities ) > 1 ) {
+			$cases[] = array_values( $identities );
+		}
+		if ( !$cases || count( $cases ) > 8 ) {
+			return $unavailable( 'comparison-case-budget' );
+		}
+		$counts = [ 'cases' => 0, 'matching_cases' => 0, 'scan_us' => 0, 'index_us' => 0,
+			'scanned_states' => 0, 'scanned_edges' => 0, 'matched_rows' => 0 ];
+		foreach ( $cases as $i => $changes ) {
+			if ( hrtime( true ) - $started > 5000000000 ) {
+				return $unavailable( 'comparison-time-budget' ) + $counts;
+			}
+			// Alternate order to reduce systematic warm-cache bias.
+			$scan = $indexed = null;
+			foreach ( $i % 2 ? [ 'index', 'scan' ] : [ 'scan', 'index' ] as $method ) {
+				$begin = hrtime( true );
+				if ( $method === 'scan' ) {
+					$scan = GraphRepairScope::plan( $this->db, $changes );
+				} else {
+					$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $this->db, $changes );
+				}
+				$counts[$method . '_us'] += (int)round( ( hrtime( true ) - $begin ) / 1000 );
+			}
+			$counts['cases']++;
+			if ( $scan['mode'] !== 'targeted' || $indexed['status'] !== 'candidate' ) {
+				return $unavailable( 'comparison-scope-unavailable' ) + $counts;
+			}
+			$counts['scanned_states'] += $scan['scanned']['states'];
+			$counts['scanned_edges'] += $scan['scanned']['edges'];
+			$counts['matched_rows'] += $indexed['matched_rows'];
+			if ( $scan['sources'] !== $indexed['sources'] ) {
+				return [ 'status' => 'different', 'reason' => 'comparison-scope-mismatch',
+					'authoritative' => false ] + $counts;
+			}
+			$counts['matching_cases']++;
+		}
+		return [ 'status' => 'matching', 'authoritative' => false ] + $counts;
+	}
+
+	/**
 	 * Run one explicit bounded action under the existing campaign lock.
 	 * install resumes only exact owned subsets, rollback drops only these
 	 * three optional tables. Neither invokes graph installation/rollback.
 	 * start/step/discard never change the journal, checkpoint or graph.
 	 */
 	public function runLocked( string $action, int $limit = 50 ): array {
-		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'rollback' ], true ) ||
+		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'rollback' ], true ) ||
 			$limit < 1 || $limit > 100 || $this->db->trxLevel() ) {
 			throw new InvalidArgumentException( 'Invalid dependency observation action or transaction' );
 		}
@@ -221,6 +306,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 			throw new RuntimeException( 'Complete owned dependency observation schema required' );
 		}
 		$detail = null;
+		$comparisonEpoch = null;
 		switch ( $action ) {
 			case 'start':
 				$detail = ArgumentGraphDependencyIndex::startBackfillFixture( $this->db );
@@ -238,9 +324,22 @@ final class ArgumentGraphDependencyObservationInstallation {
 					ArgumentGraphDependencyIndex::audit( $this->db ) :
 					[ 'status' => 'unavailable', 'reason' => 'index-generation-unavailable' ];
 				break;
+			case 'compare':
+				// The guard verified the MariaDB REPEATABLE-READ contract.
+				// Take a fresh read snapshot; never hold dirty-range locks.
+				$comparisonEpoch = Journal::epoch( $this->db );
+				$this->commit();
+				$detail = $this->db->doAtomicSection( __METHOD__, fn () =>
+					$this->compare( $comparisonEpoch ), IDatabase::ATOMIC_CANCELABLE );
+				break;
 		}
 		$this->commit();
 		$this->guard();
+		if ( $comparisonEpoch !== null && ( Journal::epoch( $this->db ) !== $comparisonEpoch ||
+			!Journal::matchesFence( $this->db, $this->contract, time() ) ||
+			!ArgumentGraphDependencyIndex::generationMatches( $this->db ) ) ) {
+			$detail = [ 'status' => 'unavailable', 'reason' => 'comparison-superseded', 'authoritative' => false ];
+		}
 		if ( $status['ready'] ) {
 			$status['generation_matches_observed'] = ArgumentGraphDependencyIndex::generationMatches( $this->db );
 			$build = $this->db->newSelectQueryBuilder()->select( [

@@ -13,7 +13,7 @@ epoch and therefore make an unmaintained observation stale.
 Use the existing private campaign launcher, named lock, reviewed
 deployment and completed migration state. Actions are explicitly
 selected by mode dependency-observation, action
-status/install/start/step/discard/audit/rollback, matching confirmation
+status/install/start/step/discard/audit/compare/rollback, matching confirmation
 dependency-observation-<action>, and the existing language, campaign ID,
 expected database and reviewed maintenance descriptor. Only step has a
 1–100 source limit. A completed generation cannot be silently rebuilt
@@ -67,3 +67,17 @@ and zero missing/extra rows. A different or unavailable audit, incomplete
 counts or a stale generation blocks the bilingual command. The private
 report retains the four aggregate counters, not dependency content. This
 is still a snapshot observation, not an authorization to serve readers.
+
+After a successful independent audit, the explicit `compare` action
+(`dependency-observation-compare` confirmation) samples stored identities at
+both source-ID extremes and up to three distinct observed dependency roles.
+At most eight cases including a combined batch compare exact source IDs AND
+reason sets, not just counts, using the existing planner and index lookup
+in the reviewed MariaDB repeatable-read snapshot. The case order alternates
+which method runs first. The action stops between cases after five seconds;
+each individual scan retains its existing row budget (not a hard timeout).
+It checks the clean fence and current generation before and after the
+snapshot. The report exposes only aggregate case counts, elapsed
+microseconds and examined rows. It never writes a journal token, changes a
+page or activates the index. This small deterministic sample is not
+representative performance evidence or a proof of complete reader scope.

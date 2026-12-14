@@ -149,6 +149,18 @@ if mode == 'dependency-observation':
 			event['detail']['status'] = 'unknown'
 		elif outcome == 'missing-detail':
 			del event['detail']
+	if action == 'compare':
+		event['detail'] = dict(status='matching', cases=2, matching_cases=2, scan_us=80,
+			index_us=10, scanned_states=20, scanned_edges=30, matched_rows=4, private_witness='must-not-leak')
+		outcome = os.environ.get('FAKE_COMPARISON_RESULT', 'matching') if language == 'fr' else 'matching'
+		if outcome == 'different':
+			event['detail'].update(status='different', matching_cases=1)
+		elif outcome == 'missing-count':
+			del event['detail']['scan_us']
+		elif outcome == 'stale':
+			event['generation_matches_observed'] = False
+		elif outcome == 'bad-budget':
+			event['detail'].update(cases=9, matching_cases=9)
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -444,6 +456,27 @@ with tempfile.TemporaryDirectory() as temporary:
 				counts = dict(expected=7, actual=7, missing=int(outcome == "different"), extra=int(outcome == "different"))
 				assert summary["wikis"]["fr"]["audit_counts"] == counts
 				assert all(event["detail"][key] == value for key, value in counts.items())
+		observation_archives.update(new_archives)
+	compare_args = ("--mode", "dependency-observation", "--dependency-observation-action", "compare",
+		"--confirm", "dependency-observation-compare", *review_args)
+	for outcome in ("matching", "different", "missing-count", "stale", "bad-budget"):
+		previous_archives = set(directory.glob("report-*.zip"))
+		result = invoke(directory, *compare_args, launcher=observation_launcher,
+			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "compare", "FAKE_COMPARISON_RESULT": outcome},
+			ok=outcome == "matching")
+		assert result.returncode == (0 if outcome == "matching" else 1)
+		assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+		new_archives = set(directory.glob("report-*.zip")) - previous_archives
+		assert len(new_archives) == 1
+		with zipfile.ZipFile(next(iter(new_archives))) as report:
+			summary = json.loads(report.read("summary.json"))
+			assert summary["status"] == ("complete" if outcome == "matching" else "blocked")
+			assert summary["wikis"]["en"]["comparison_matches_observed"] is True
+			assert summary["wikis"]["fr"]["comparison_matches_observed"] == (outcome == "matching")
+			event = json.loads(report.read("fr-dependency-observation.jsonl").splitlines()[-1])
+			assert "private_witness" not in event["detail"]
+			if outcome == "matching":
+				assert event["detail"]["scan_us"] == 80 and event["detail"]["index_us"] == 10
 		observation_archives.update(new_archives)
 	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
 		for value in reviewed) + ("--maintain-dependency-observation",)
