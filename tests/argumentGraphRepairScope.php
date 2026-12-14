@@ -2,6 +2,7 @@
 
 /** Synthetic stored observations, including missing nested dependencies. */
 require __DIR__ . '/mediawikiEnvironment.php';
+require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
@@ -89,11 +90,81 @@ $late = $plan( $change( NS_MAIN, 'Reused', 40 ) );
 same( [ 40, 41, 50 ], $ids( $late ), 'Stale name, reused old name and current-name dependency all covered' );
 same( [ 'transclusion' ], $late['sources'][50], 'Current title recovered from stable ID' );
 
+// Disposable shadow index only. No installation path or production schema.
+// Add unrelated states to demonstrate lookup work is proportional to matches,
+// not to the total stored state count.
+for ( $i = 1000; $i < 3000; $i++ ) {
+	$source( $i, 'Independent_' . $i, [] );
+}
+$db->sourceFile( __DIR__ . '/fixtures/argumentGraphDependencyIndex-' . $db->getType() . '.sql' );
+$index = ArgumentGraphDependencyIndex::TABLE;
+$expected = ArgumentGraphDependencyIndex::expected( $db );
+same( 'candidate', $expected['status'], 'Complete shadow index proposal' );
+same( false, $expected['authoritative'], 'No authority from normalized rows' );
+foreach ( array_chunk( $expected['rows'], 100 ) as $chunk ) {
+	$rows = array_map( static fn ( array $row ): array => [
+		'wdi_source' => $row['source'], 'wdi_namespace' => $row['namespace'], 'wdi_title' => $row['title'],
+		'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
+	], $chunk );
+	$db->insert( $index, $rows, __METHOD__ );
+}
+$audit = ArgumentGraphDependencyIndex::audit( $db );
+same( 'matching', $audit['status'], 'Exact independently normalized rows match' );
+same( false, $audit['authoritative'], 'Index audit not a certificate' );
+$queries = [
+	[ $change( NS_TEMPLATE, '123', 100 ) ],
+	[ $change( NS_MAIN, '123', 101 ) ],
+	[ $change( NS_MAIN, 'Intermediate', 82 ) ],
+	[ $change( NS_TEMPLATE, 'Renamed_template', 70 ) ],
+	[ $change( NS_MAIN, 'Renamed_child', 90 ) ],
+	[ $change( NS_MAIN, 'Reused', 40 ) ],
+	[ $change( NS_MAIN, 'Absent', 200 ) ],
+	[ $change( NS_MAIN, 'Independent_2500', 2500 ) ],
+	[ $change( NS_MAIN, 'Renamed_source', 20 ) ],
+	[ $change( NS_TEMPLATE, '123', 100 ), $change( NS_MAIN, '123', 101 ),
+		$change( NS_MAIN, 'Reused', 40 ), $change( NS_MAIN, 'Reused', 40 ) ],
+];
+$maximum = 0;
+foreach ( $queries as $entries ) {
+	$scan = $plan( ...$entries );
+	$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $entries );
+	same( 'targeted', $scan['mode'], 'Scan reference is complete' );
+	same( 'candidate', $indexed['status'], 'Indexed scope candidate' );
+	same( $scan['sources'], $indexed['sources'], 'Exact source and reason parity, not merely count' );
+	same( false, $indexed['authoritative'], 'Indexed lookup never authorizes rendering' );
+	$maximum = max( $maximum, $indexed['matched_rows'] );
+}
+check( $expected['states'] >= 2000 && $maximum < 50, 'Bounded lookup result despite many unrelated states' );
+same( 'global-change', ArgumentGraphDependencyIndex::lookupUnverified( $db,
+	[ $change( -2, '', 0 ) ] )['reason'], 'Global quarantine never receives local scope' );
+
+// Replace a required observation with a bogus row. Count is unchanged;
+// exact audit must detect both the missing and extra record.
+$required = [ 'wdi_source' => 20, 'wdi_namespace' => NS_MAIN, 'wdi_title' => 'Intermediate',
+	'wdi_page' => 82, 'wdi_reason' => 'redirect-chain' ];
+$db->delete( $index, $required, __METHOD__ );
+same( 1, $db->affectedRows(), 'Delete one necessary redirect dependency' );
+$db->insert( $index, array_replace( $required, [ 'wdi_title' => 'Bogus', 'wdi_page' => 83 ] ), __METHOD__ );
+$bad = ArgumentGraphDependencyIndex::audit( $db );
+same( 'different', $bad['status'], 'Equal cardinality cannot conceal incorrect dependency index' );
+same( $bad['expected'], $bad['actual'], 'Counts deliberately still equal' );
+same( 1, $bad['missing'], 'Missing row detected' );
+same( 1, $bad['extra'], 'Unexpected row detected' );
+$db->delete( $index, array_replace( $required, [ 'wdi_title' => 'Bogus', 'wdi_page' => 83 ] ), __METHOD__ );
+$db->insert( $index, $required, __METHOD__ );
+same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Restored exact index' );
+echo 'WD_DEPENDENCY_INDEX_PARITY=PASS ' . $db->getType() . ' states=' . $expected['states'] .
+	' index_rows=' . count( $expected['rows'] ) . ' max_matched_rows=' . $maximum . "\n";
+
 $db->update( GraphStore::PAGES, [ 'wagp_dependencies' => '{' ], [ 'wagp_page' => 10 ], __METHOD__ );
 same( 'invalid-dependencies', $plan( $change( NS_MAIN, 'Unrelated', 200 ) )['reason'],
 	'Malformed dependency cannot silently narrow scope' );
+same( 'invalid-dependencies', ArgumentGraphDependencyIndex::audit( $db )['reason'],
+	'Cannot audit against a malformed baseline, even with a populated index' );
 $db->update( GraphStore::PAGES, [ 'wagp_dependencies' => '[]' ], [ 'wagp_page' => 10 ], __METHOD__ );
 $db->update( GraphStore::EDGES, [ 'wage_trace' => '{' ], [ 'wage_parent' => 20 ], __METHOD__ );
 same( 'invalid-target-observation', $plan( $change( NS_MAIN, 'Unrelated', 200 ) )['reason'],
 	'Malformed redirect trace cannot silently narrow scope' );
+same( 'invalid-target-observation', ArgumentGraphDependencyIndex::audit( $db )['reason'],
+	'Malformed redirect trace cannot be certified by the index' );
 echo "OK: {$db->getType()} targeted repair scope, missing names, nested redirects, namespace, title reuse, corruption and global fallback\n";

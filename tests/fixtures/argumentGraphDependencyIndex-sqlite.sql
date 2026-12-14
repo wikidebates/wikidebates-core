@@ -1,0 +1,10 @@
+CREATE TABLE /*_*/wd_lab_graph_dependency_index (
+	wdi_source INTEGER NOT NULL,
+	wdi_namespace INTEGER NOT NULL,
+	wdi_title TEXT NOT NULL,
+	wdi_page INTEGER NOT NULL,
+	wdi_reason TEXT NOT NULL,
+	PRIMARY KEY (wdi_source, wdi_namespace, wdi_title, wdi_page, wdi_reason)
+);
+CREATE INDEX /*i*/wdi_name ON /*_*/wd_lab_graph_dependency_index (wdi_namespace, wdi_title, wdi_source);
+CREATE INDEX /*i*/wdi_id ON /*_*/wd_lab_graph_dependency_index (wdi_page, wdi_source);

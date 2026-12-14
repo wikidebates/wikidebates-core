@@ -347,3 +347,29 @@ input must fall back to the existing global closure. A global quarantine
 cannot be classified as local. The current planner scans all stored
 dependencies and target traces; an indexed, independently checked reverse
 dependency witness is required before considering use on a GET path.
+
+### Disposable reverse-dependency index
+
+The experimental lookup now normalizes stored source identities, all
+transclusion observations (including missing names), all redirect-chain
+observations, direct targets and resolved child IDs into a deduplicated
+shadow table. Independent name and ID indexes allow lookup by the old
+and current identities without repeating the full dependency scan.
+The existing scan remains unchanged and is the parity reference.
+
+Only isolated tests create the shadow table. A full, independent row-set
+audit checks missing and unexpected observations, not just cardinality;
+the experiment intentionally replaces one required redirect observation
+with a bogus row while preserving the total count. Malformed baseline
+inputs invalidate the audit even if the table still contains old rows.
+The tests compare exact source IDs AND reasons and include a thousand-scale
+set of unrelated stored sources. Returned match counts measure rows
+returned by the indexed queries, not physical DB I/O or production latency.
+
+No runtime caller, new production schema, certification or permission
+change is introduced. A future index must be updated atomically with every
+graph change, bind complete audited coverage to a reviewed epoch, and
+refuse stale or partially populated generations. A row audit performed
+earlier cannot authorize a subsequent lookup by itself. Actual performance,
+query plans, resource budgets and a migration/rollback policy require
+separate testing before enabling a production index.
