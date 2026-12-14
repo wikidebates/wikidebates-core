@@ -6,9 +6,9 @@ use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
- * Private fixture transport for an independently prepared local navigation
- * proof. Never a production publisher, permission decision or cache stamp.
- * The singleton is written only by the trusted CLI reference producer.
+ * Short-lived private transport for independently prepared navigation.
+ * Only the separately reviewed, sealed publication can be consumed by
+ * HTTP. The older unsealed format remains a private CLI fixture.
  * Loading is not authority: every consuming statement binds the exact
  * bytes, nonce, deadline, complete dirty set, baseline and generation.
  */
@@ -229,7 +229,9 @@ final class GraphScopedNavigationProof {
 	public static function predicate( IDatabase $db, ?int $subject, string $contract,
 		array $witness, int $now, bool $requirePublication ): string {
 		$payload = self::payload( $witness );
-		if ( PHP_SAPI !== 'cli' || $now < 1 || $payload === null ||
+		if ( ( PHP_SAPI !== 'cli' && ( !$requirePublication ||
+				!isset( $witness['index_seal'] ) || !self::enabledForContract( $contract ) ) ) ||
+			$now < 1 || $payload === null ||
 			$witness['contract'] !== $contract || $witness['valid_until'] <= $now ||
 			$witness['valid_until'] > $now + self::MAX_AGE ||
 			( isset( $witness['continuation'] ) && !$requirePublication ) ||
@@ -291,7 +293,8 @@ final class GraphScopedNavigationProof {
 
 	/** Load exact bytes only; the later consuming statement rechecks them. */
 	public static function load( IDatabase $db, string $contract, int $now ): ?array {
-		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
+		if ( ( PHP_SAPI !== 'cli' && !self::enabledForContract( $contract ) ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			!$db->tableExists( self::TABLE, __METHOD__ ) ) {
 			return null;
 		}
@@ -312,6 +315,7 @@ final class GraphScopedNavigationProof {
 			return null;
 		}
 		if ( !is_array( $witness ) || array_key_exists( 'publication', $witness ) ||
+			( PHP_SAPI !== 'cli' && !isset( $witness['index_seal'] ) ) ||
 			self::payload( $witness ) !== $payload || $witness['contract'] !== $contract ) {
 			return null;
 		}
