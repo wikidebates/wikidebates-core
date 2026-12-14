@@ -311,3 +311,24 @@ then undoes the replacement, checking both unchanged child revisions and
 actual parent-banner presence/absence after independently verified repair.
 Transitive and dynamic relations, deletion-related pages and non-editor
 availability are deliberately not claimed by this bounded continuation.
+
+## Optional SQL-journal safety net trial (#403)
+
+The fast private hint remains an acceleration, not a complete notification
+source. SQL triggers can record new dirty work without an editorial hook or
+a new hint, including after the settling tail. The observer now has a strictly
+opt-in `--idle-sql-check` trial: after 20 seconds of unchanged marker state,
+it can issue a real bounded read-only SQL probe pair, at most twice in a
+60-second service window. New markers take priority; idle checks do not use
+the last four probe slots or initiate a fourth idle-driven wake. A confirmed
+dirty result uses the existing guarded runner, and requires another SQL
+observation even if no filesystem marker changed. Global quarantine, busy
+locks, deployment holds, unsafe paths and the existing total budget remain
+strict. Watchdog-only observations never advance the durable marker cursor.
+
+This is not a permanent scheduling change: default idle windows still use
+zero PHP bootstraps. The extra cost, deployment interaction, and actual
+late-mutation recovery latency must be measured before any production opt-in.
+A watchdog cannot guarantee immediate availability and does not authorize
+reading a partially invalid graph. The original minute runner remains the
+fallback; no service/cron change is made by this source candidate.
