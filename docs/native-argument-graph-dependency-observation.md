@@ -141,3 +141,79 @@ previously checked cursor when the total count differs. It does NOT
 detect equal-count modification behind the cursor, nor make a completed
 generation authoritative for a subsequent plan. A durable mutation seal,
 independent initial proof and trusted planner/fallback are still required.
+
+
+## Reviewed dependency-sealed planner
+
+The optional seal is a separate private maintenance capability, not a
+reader certificate. The existing three observation tables and native
+editorial journal are retained. The explicit actions use the same
+bilingual reviewed launcher, current deployed descriptors, existing
+campaign lock and exact action confirmation:
+
+- seal-install / dependency-observation-seal-install
+- seal-audit / dependency-observation-seal-audit
+- seal-rollback / dependency-observation-seal-rollback
+
+Installation adds one owned singleton table and fifteen exact AFTER
+INSERT/UPDATE/DELETE triggers on the graph page/edge and dependency
+index/generation/build tables. It does not populate, reset, or replace
+any dependency row. The page UPDATE trigger watches only the identity
+and dependency projection columns, so identical lifetime renewal does
+not invalidate the dependency proof. The native editorial trigger
+inventory remains exact and its metadata digest excludes only these
+separately recognized exact optional triggers with owned seal storage.
+No ordinary maintenance invocation installs DDL.
+
+Every watched DML advances a revision in the same InnoDB transaction.
+An exact independent snapshot audit can stamp a unique current
+generation, only after rechecking the graph epoch, revision and
+generation row under the current locks. It binds the reviewed contract,
+exact table/trigger metadata and InnoDB physical table identities.
+The latter detect table replacement/TRUNCATE, which bypass row triggers.
+If the existing reviewed database account cannot observe the physical
+identities, installation refuses before DDL; do not broaden privileges
+automatically. Runtime absence or mismatch of the proof selects the
+ordinary scan. The model assumes trusted administration of the proof
+row itself, reviewed DDL through the maintenance lock, and no hostile
+database administrator forging metadata or disabling capture.
+
+The actual GraphRepairBatch planner now consumes the reverse index only
+when the proof is current, instead of running GraphRepairScope::plan
+first. Every real ten-source chunk takes the existing epoch lock and
+rechecks the exact planned witness before writes. The verified writer
+checks its actual replacement rows, synchronizes the index and advances
+the proof in that same transaction. If an index budget refusal occurs,
+the proof is not carried. If a later chunk loses its proof, the refused
+chunk writes/acknowledges nothing and the maintenance pass replans with
+the ordinary scan using the remaining chunk budget. The exact journal
+acknowledgement and independent verification remain unchanged.
+
+On an idle/clean pass with a completed current generation but an
+invalid seal, a fresh bounded-memory independent snapshot audit may
+adopt the retained rows automatically. A deterministic audit mismatch
+is parked for that exact content revision and binding, with epoch zero
+(no authority); unchanged failures are not repeatedly audited every
+minute. A completed retained-generation recovery may require one
+additional exact snapshot audit because previous cursor credit alone
+does not establish the mutation proof. No index refill is performed.
+Automatic repair of damaged retained rows and stronger interruption
+handling remain separate obligations; the ordinary verified scan is the
+safe fallback meanwhile.
+
+The private report distinguishes actual indexed plans, scan fallback,
+guard refusals, lookup work, repair elapsed time and automatic seal audit.
+No performance gain or production activation follows from a fixture
+pass. Measure actual end-to-end repair and HTTP first-view latency on
+both wikis. This does not activate the scoped HTML/API reader.
+
+Roll back the optional seal explicitly before removing observation or
+native graph tables, or reverting to a checkout predating recognition of
+these optional triggers. Remove exact triggers first, then the owned
+singleton; leave all graph/index rows intact. A partially interrupted
+installation never adopts an old proof when adding missing triggers.
+Any conflicting DDL requires explicit review rather than silently
+replacing or dropping a foreign trigger. A production rollout needs a
+reviewed schema migration/rollback and verification of existing
+privileges, lock contention, physical identity visibility and audit
+runtime. Do not install the optional schema from a draft checkout.
