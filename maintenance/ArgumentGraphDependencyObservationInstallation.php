@@ -4,6 +4,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard as Capture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
@@ -13,8 +14,8 @@ require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 require_once __DIR__ . '/ArgumentGraphDependencySeal.php';
 
 /**
- * Versioned, separate observation-only MariaDB schema. Never installs the
- * local-reader publication table or changes the existing graph contract.
+ * Versioned, separate MariaDB observation schema. Optional publication
+ * storage is installed explicitly, never by ordinary maintenance.
  * Caller must hold the existing graph campaign lock and its reviewed
  * installation/runtime guard. Only the explicit reviewed CLI enables actions.
  */
@@ -32,16 +33,20 @@ final class ArgumentGraphDependencyObservationInstallation {
 		'build' => [ 'wdb_id' => 'int unsigned', 'wdb_epoch' => 'bigint unsigned', 'wdb_phase' => 'varbinary(16)',
 			'wdb_after' => 'int unsigned', 'wdb_through' => 'int unsigned', 'wdb_rows' => 'int unsigned',
 			'wdb_checked' => 'int unsigned' ],
+		'scope' => [ 'wsp_id' => 'int unsigned', 'wsp_nonce' => 'varbinary(32)',
+			'wsp_digest' => 'varbinary(64)', 'wsp_until' => 'bigint unsigned', 'wsp_payload' => 'mediumblob' ],
 	];
 	private const KEYS = [
 		'index' => [ 'PRIMARY' => [ 'wdi_source', 'wdi_namespace', 'wdi_title', 'wdi_page', 'wdi_reason' ],
 			'wdi_id' => [ 'wdi_page', 'wdi_source' ], 'wdi_name' => [ 'wdi_namespace', 'wdi_title', 'wdi_source' ] ],
 		'generation' => [ 'PRIMARY' => [ 'wdg_id' ] ],
 		'build' => [ 'PRIMARY' => [ 'wdb_id' ] ],
+		'scope' => [ 'PRIMARY' => [ 'wsp_id' ] ],
 	];
 	private readonly GraphInstallation $base;
 	private readonly string $owner;
 	private readonly string $sealOwner;
+	private readonly string $scopeOwner;
 	private readonly ArgumentGraphDependencySeal $seal;
 
 	public function __construct( private readonly IDatabase $db, string $token,
@@ -55,8 +60,9 @@ final class ArgumentGraphDependencyObservationInstallation {
 		$this->base = new GraphInstallation( $db, $token );
 		$this->owner = 'wikidebates-' . self::FORMAT . ':' . $token;
 		$this->sealOwner = Capture::owner( $token );
+		$this->scopeOwner = 'wikidebates-dependency-scope-v1:' . $token;
 		$this->seal = new ArgumentGraphDependencySeal( $db, $token, $contract );
-		foreach ( self::TABLES as $table ) {
+		foreach ( [ ...array_values( self::TABLES ), Publication::TABLE ] as $table ) {
 			if ( $db->tableName( $table, 'raw' ) !== $table ) {
 				throw new RuntimeException( 'Unsupported dependency observation table mapping' );
 			}
@@ -65,6 +71,81 @@ final class ArgumentGraphDependencyObservationInstallation {
 
 	public function plannerSeal(): ArgumentGraphDependencySeal {
 		return $this->seal;
+	}
+
+	/** The producer consumes the same private reviewed installation. */
+	public function reviewedContract(): string {
+		return $this->contract;
+	}
+
+	/**
+	 * A table name alone is not authority. Require the exact owned
+	 * singleton schema, the native lock/contract, and no foreign rows.
+	 * This method is for the private producer; never a web DDL path.
+	 */
+	public function scopedPublicationReady(): bool {
+		$this->guard();
+		$status = $this->publicationStorage();
+		$this->commit();
+		return $status === 'owned';
+	}
+
+	private function publicationStorage(): string {
+		$name = $this->db->addQuotes( Publication::TABLE );
+		$row = $this->db->query( "SELECT TABLE_TYPE AS kind, ENGINE AS engine, TABLE_COMMENT AS owner
+			FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=$name",
+			__METHOD__ )->fetchObject();
+		if ( !$row ) {
+			return 'absent';
+		}
+		if ( $row->kind !== 'BASE TABLE' || strtoupper( $row->engine ?? '' ) !== 'INNODB' ||
+			$row->owner !== $this->scopeOwner || !$this->shapeMatches( 'scope', $name ) ) {
+			return 'conflict';
+		}
+		$foreign = $this->db->newSelectQueryBuilder()->select( 'wsp_id' )->from( Publication::TABLE )
+			->where( 'wsp_id<>1' )->limit( 1 )->caller( __METHOD__ )->fetchField();
+		return $foreign === false ? 'owned' : 'conflict';
+	}
+
+	private function scopeLifecycle( string $action ): array {
+		$status = $this->publicationStorage();
+		$this->commit();
+		if ( $status === 'conflict' ) {
+			throw new RuntimeException( 'Conflicting scoped publication schema; no DDL permitted' );
+		}
+		if ( $action === 'scope-install' ) {
+			if ( !$this->seal->status()['ready'] ) {
+				$this->commit();
+				return [ 'status' => 'unavailable', 'reason' => 'dependency-seal-not-installed' ];
+			}
+			$this->commit();
+			if ( $status === 'absent' ) {
+				$this->ddl( 'CREATE TABLE ' . Publication::TABLE . ' (
+					wsp_id INT UNSIGNED NOT NULL,
+					wsp_nonce VARBINARY(32) NOT NULL,
+					wsp_digest VARBINARY(64) NOT NULL,
+					wsp_until BIGINT UNSIGNED NOT NULL,
+					wsp_payload MEDIUMBLOB NOT NULL,
+					PRIMARY KEY (wsp_id)
+				) ENGINE=InnoDB COMMENT=' . $this->db->addQuotes( $this->scopeOwner ) );
+			}
+			if ( $this->publicationStorage() !== 'owned' ) {
+				throw new RuntimeException( 'Scoped publication installation mismatch' );
+			}
+			$this->commit();
+			return [ 'status' => 'installed', 'reason' => null ];
+		}
+		if ( $action !== 'scope-rollback' ) {
+			throw new InvalidArgumentException( 'Invalid scoped publication action' );
+		}
+		if ( $status === 'owned' ) {
+			$this->ddl( 'DROP TABLE ' . Publication::TABLE );
+		}
+		if ( $this->publicationStorage() !== 'absent' ) {
+			throw new RuntimeException( 'Scoped publication rollback incomplete' );
+		}
+		$this->commit();
+		return [ 'status' => 'removed', 'reason' => null ];
 	}
 
 	private function commit(): void {
@@ -140,7 +221,8 @@ final class ArgumentGraphDependencyObservationInstallation {
 		if ( $keys !== self::KEYS[$key] ) {
 			return false;
 		}
-		$triggers = Capture::triggerRows( $this->db, [ self::TABLES[$key] ] );
+		$table = $key === 'scope' ? Publication::TABLE : self::TABLES[$key];
+		$triggers = Capture::triggerRows( $this->db, [ $table ] );
 		if ( $triggers ) {
 			if ( Capture::storageState( $this->db, $this->sealOwner ) !== 'owned' ) {
 				return false;
@@ -276,7 +358,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 	public function runLocked( string $action, int $limit = 50, bool $periodicStep = false,
 		bool $automaticSeal = false ): array {
 		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
-			'seal-install', 'seal-audit', 'seal-rollback' ], true ) ||
+			'seal-install', 'seal-audit', 'seal-rollback', 'scope-install', 'scope-rollback' ], true ) ||
 			$limit < 1 || $limit > 100 || $this->db->trxLevel() || ( $periodicStep && $action !== 'step' ) ||
 			( $automaticSeal && $action !== 'seal-audit' ) ) {
 			throw new InvalidArgumentException( 'Invalid dependency observation action or transaction' );
@@ -285,7 +367,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 		$started = hrtime( true );
 		$status = $action === 'status' ? $this->inventory() : $this->safeInventory();
 		$this->commit();
-		if ( in_array( $action, [ 'install', 'rollback', 'seal-install', 'seal-rollback' ], true ) ) {
+		if ( in_array( $action, [ 'install', 'rollback', 'seal-install', 'seal-rollback', 'scope-install', 'scope-rollback' ], true ) ) {
 			$this->base->configure();
 		}
 		if ( $action === 'install' ) {
@@ -320,6 +402,9 @@ final class ArgumentGraphDependencyObservationInstallation {
 				$this->commit();
 			}
 		} elseif ( $action === 'rollback' ) {
+			if ( $this->publicationStorage() !== 'absent' ) {
+				throw new RuntimeException( 'Remove scoped publication before observation rollback' );
+			}
 			if ( Capture::storageState( $this->db ) !== 'absent' ) {
 				throw new RuntimeException( 'Remove dependency seal before observation rollback' );
 			}
@@ -342,7 +427,15 @@ final class ArgumentGraphDependencyObservationInstallation {
 			case 'seal-audit':
 				$detail = $this->seal->auditAndSeal( $automaticSeal );
 				break;
+			case 'scope-install':
+			case 'scope-rollback':
+				$detail = $this->scopeLifecycle( $action );
+				break;
 			case 'seal-rollback':
+				if ( $this->publicationStorage() !== 'absent' ) {
+					throw new RuntimeException( 'Remove scoped publication before dependency seal rollback' );
+				}
+				$this->commit();
 				$detail = $this->seal->rollback( $this->ddl( ... ), $this->commit( ... ) );
 				break;
 			case 'start':
@@ -395,6 +488,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 			!ArgumentGraphDependencyIndex::generationMatches( $this->db ) ) ) {
 			$detail = [ 'status' => 'unavailable', 'reason' => 'comparison-superseded', 'authoritative' => false ];
 		}
+		$status['scope_storage'] = $this->publicationStorage();
 		if ( $status['ready'] ) {
 			$status['seal'] = $this->seal->status();
 			$status['generation_matches_observed'] = ArgumentGraphDependencyIndex::generationMatches( $this->db );

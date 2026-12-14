@@ -2,21 +2,30 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
+use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
- * Private fixture transport for an independently prepared local navigation
- * proof. Never a production publisher, permission decision or cache stamp.
- * The singleton is written only by the trusted CLI reference producer.
+ * Short-lived private transport for independently prepared navigation.
+ * Only the separately reviewed, sealed publication can be consumed by
+ * HTTP. The older unsealed format remains a private CLI fixture.
  * Loading is not authority: every consuming statement binds the exact
  * bytes, nonce, deadline, complete dirty set, baseline and generation.
  */
 final class GraphScopedNavigationProof {
 	public const TABLE = 'wd_lab_graph_scope_publication';
+	public const CONFIG = 'WikidebatesNativeGraphScopedReadContract';
 	public const MAX_AGE = 30;
 	private const MAX_BYTES = 262144;
 	private const MAX_TOKENS = 100;
 	private const MAX_IMPACT = 10000;
+
+	/** Separate opt-in tied to the exact independently reviewed reader. */
+	public static function enabledForContract( string $contract ): bool {
+		$services = MediaWikiServices::getInstance();
+		return $services->getMainConfig()->get( self::CONFIG ) === $contract &&
+			GraphReadReview::configuredContract( $services->getContentLanguage()->getCode() ) === $contract;
+	}
 
 	private static function validId( mixed $id ): bool {
 		return is_int( $id ) && $id > 0 && $id <= 4294967295;
@@ -26,6 +35,12 @@ final class GraphScopedNavigationProof {
 	public static function payload( array $witness ): ?string {
 		unset( $witness['publication'] );
 		$keys = [ 'epoch', 'contract', 'baseline_until', 'valid_until', 'entries', 'impact' ];
+		if ( array_key_exists( 'index_seal', $witness ) ) {
+			$keys[] = 'index_seal';
+			if ( !self::validIndexSeal( $witness['index_seal'] ) ) {
+				return null;
+			}
+		}
 		$continued = array_key_exists( 'continuation', $witness );
 		if ( $continued ) {
 			$keys[] = 'continuation';
@@ -91,6 +106,122 @@ final class GraphScopedNavigationProof {
 	}
 
 	/**
+	 * A distinct sealed publication carries the exact dependency proof
+	 * rather than trusting a generation marker alone. Only private
+	 * audited planner metadata may populate these bounded fields.
+	 */
+	private static function validIndexSeal( mixed $seal ): bool {
+		if ( !is_array( $seal ) || array_keys( $seal ) !== [ 'revision', 'rows', 'binding', 'physical', 'triggers' ] ||
+			!is_int( $seal['revision'] ) || $seal['revision'] < 1 || $seal['revision'] >= PHP_INT_MAX ||
+			!is_int( $seal['rows'] ) || $seal['rows'] < 0 || $seal['rows'] > 300000 ||
+			!is_string( $seal['binding'] ) || !preg_match( '/^[0-9a-f]{64}$/D', $seal['binding'] ) ||
+			!is_array( $seal['physical'] ) || !is_array( $seal['triggers'] ) ) {
+			return false;
+		}
+		$tables = [ ...array_values( GraphDependencyMutationGuard::WATCHED ), GraphDependencyMutationGuard::TABLE ];
+		sort( $tables, SORT_STRING );
+		if ( array_keys( $seal['physical'] ) !== $tables ) {
+			return false;
+		}
+		foreach ( $seal['physical'] as $identity ) {
+			if ( !is_array( $identity ) || array_keys( $identity ) !== [ 'table_id', 'space_id' ] ||
+				!is_string( $identity['table_id'] ) || !preg_match( '/^[1-9][0-9]{0,19}$/D', $identity['table_id'] ) ||
+				!is_string( $identity['space_id'] ) || !preg_match( '/^(0|[1-9][0-9]{0,19})$/D', $identity['space_id'] ) ) {
+				return false;
+			}
+		}
+		$definitions = GraphDependencyMutationGuard::definitions();
+		ksort( $definitions, SORT_STRING );
+		if ( array_keys( $seal['triggers'] ) !== array_keys( $definitions ) ) {
+			return false;
+		}
+		foreach ( $seal['triggers'] as $entry ) {
+			if ( !is_array( $entry ) || array_keys( $entry ) !== [
+				'client_charset', 'connection_collation', 'created_at', 'database_collation', 'definer', 'sql_mode',
+			] ) {
+				return false;
+			}
+			foreach ( $entry as $key => $value ) {
+				if ( !is_string( $value ) || strlen( $value ) > 2048 || str_contains( $value, "\0" ) ||
+					( $key !== 'sql_mode' && $value === '' ) ) {
+					return false;
+				}
+			}
+			if ( !preg_match( '/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?$/D',
+				$entry['created_at'] ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Same-statement revocation, including unobserved DDL. The existing
+	 * reviewed planner already requires visibility of InnoDB identities;
+	 * do not add privileges for a reader. No metadata leaves this query.
+	 * Trusted reviewed administration must still serialize schema changes
+	 * with deployment/maintenance and revoke reader authority first.
+	 */
+	private static function indexSealPredicate( IDatabase $db, int $epoch, array $seal ): string {
+		if ( $db->getType() !== 'mysql' || !self::validIndexSeal( $seal ) ) {
+			return '1=0';
+		}
+		$table = $db->tableName( GraphDependencyMutationGuard::TABLE );
+		$generation = $db->tableName( 'wd_lab_graph_dependency_generation' );
+		$revision = $seal['revision'];
+		$count = $seal['rows'];
+		$binding = $db->addQuotes( $seal['binding'] );
+		$parts = [
+			"(SELECT COUNT(*) FROM (SELECT 1 FROM $table LIMIT 2) AS wd_scope_seal_all)=1",
+			"EXISTS (SELECT 1 FROM $table WHERE wds_id=1 AND wds_revision=$revision
+				AND wds_verified_revision=$revision AND wds_epoch=$epoch AND wds_rows=$count AND wds_binding=$binding)",
+			"(SELECT COUNT(*) FROM (SELECT 1 FROM $generation LIMIT 2) AS wd_scope_gen_all)=1",
+			"EXISTS (SELECT 1 FROM $generation WHERE wdg_id=1 AND wdg_epoch=$epoch AND wdg_rows=$count)",
+		];
+		$physical = [];
+		$quote = static fn ( string $value ): string => $db->addQuotes( $value );
+		foreach ( $seal['physical'] as $name => $id ) {
+			$physical[] = $db->makeList( [
+				'NAME' => $db->getDBname() . '/' . $name,
+				'TABLE_ID' => $id['table_id'], 'SPACE' => $id['space_id'],
+			], IDatabase::LIST_AND );
+		}
+		$parts[] = '(SELECT COUNT(*) FROM information_schema.INNODB_SYS_TABLES WHERE ' .
+			$db->makeList( $physical, IDatabase::LIST_OR ) . ')=' . count( $physical );
+
+		$triggers = [];
+		$definitions = GraphDependencyMutationGuard::definitions();
+		foreach ( $seal['triggers'] as $name => $entry ) {
+			$definition = $definitions[$name];
+			// Binary comparisons preserve the exact reviewed SQL and
+			// capture metadata, not case-folded collation equivalence.
+			$conditions = [
+				'TRIGGER_NAME' => $name, 'EVENT_OBJECT_TABLE' => $definition['table'],
+				'EVENT_MANIPULATION' => $definition['event'], 'ACTION_TIMING' => 'AFTER',
+				'ACTION_ORIENTATION' => 'ROW',
+				'DEFINER' => $entry['definer'], 'SQL_MODE' => $entry['sql_mode'],
+				'CHARACTER_SET_CLIENT' => $entry['client_charset'],
+				'COLLATION_CONNECTION' => $entry['connection_collation'],
+				'DATABASE_COLLATION' => $entry['database_collation'],
+			];
+			$exact = [ 'ACTION_ORDER=1', 'CREATED=' . $quote( $entry['created_at'] ),
+				'BINARY TRIM(ACTION_STATEMENT)=' . $quote( $definition['body'] ) ];
+			foreach ( $conditions as $column => $value ) {
+				$exact[] = "BINARY $column=" . $quote( $value );
+			}
+			$triggers[] = $db->makeList( $exact, IDatabase::LIST_AND );
+		}
+		$watched = implode( ',', array_map( $quote, array_keys( $seal['physical'] ) ) );
+		$names = implode( ',', array_map( $quote, array_keys( $seal['triggers'] ) ) );
+		$prefix = ' FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND ';
+		$parts[] = '(SELECT COUNT(*)' . $prefix .
+			"(EVENT_OBJECT_TABLE IN ($watched) OR TRIGGER_NAME IN ($names)))=" . count( $triggers );
+		$parts[] = '(SELECT COUNT(*)' . $prefix . '(' .
+			$db->makeList( $triggers, IDatabase::LIST_OR ) . '))=' . count( $triggers );
+		return '(' . implode( ') AND (', $parts ) . ')';
+	}
+
+	/**
 	 * Subject-free checks are private producer checks only. The traversal
 	 * always requires a publication and supplies the actual subject ID.
 	 * A bounded sentinel detects extra dirty records, including quarantine.
@@ -98,7 +229,9 @@ final class GraphScopedNavigationProof {
 	public static function predicate( IDatabase $db, ?int $subject, string $contract,
 		array $witness, int $now, bool $requirePublication ): string {
 		$payload = self::payload( $witness );
-		if ( PHP_SAPI !== 'cli' || $now < 1 || $payload === null ||
+		if ( ( PHP_SAPI !== 'cli' && ( !$requirePublication ||
+				!isset( $witness['index_seal'] ) || !self::enabledForContract( $contract ) ) ) ||
+			$now < 1 || $payload === null ||
 			$witness['contract'] !== $contract || $witness['valid_until'] <= $now ||
 			$witness['valid_until'] > $now + self::MAX_AGE ||
 			( isset( $witness['continuation'] ) && !$requirePublication ) ||
@@ -133,6 +266,9 @@ final class GraphScopedNavigationProof {
 			AND (SELECT COUNT(*) FROM $table AS wd_scope_exact WHERE ($matches))=$count
 			AND EXISTS (SELECT 1 FROM $generation WHERE wdg_id=1 AND wdg_epoch=$epoch)
 			AND NOT EXISTS (SELECT 1 FROM $build)";
+		if ( isset( $witness['index_seal'] ) ) {
+			$guard = "($guard) AND (" . self::indexSealPredicate( $db, $epoch, $witness['index_seal'] ) . ')';
+		}
 		if ( !$requirePublication ) {
 			return $guard;
 		}
@@ -150,12 +286,15 @@ final class GraphScopedNavigationProof {
 			'wsp_id' => 1, 'wsp_nonce' => $p['nonce'], 'wsp_digest' => $p['digest'],
 			'wsp_until' => $p['until'], 'wsp_payload' => $db->encodeBlob( $payload ),
 		], IDatabase::LIST_AND );
-		return "($guard) AND EXISTS (SELECT 1 FROM $publication WHERE $binding)";
+		return "($guard) AND EXISTS (SELECT 1 FROM $publication WHERE $binding)" .
+			( isset( $witness['index_seal'] ) ?
+				" AND (SELECT COUNT(*) FROM (SELECT 1 FROM $publication LIMIT 2) AS wd_scope_pub_all)=1" : '' );
 	}
 
 	/** Load exact bytes only; the later consuming statement rechecks them. */
 	public static function load( IDatabase $db, string $contract, int $now ): ?array {
-		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
+		if ( ( PHP_SAPI !== 'cli' && !self::enabledForContract( $contract ) ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			!$db->tableExists( self::TABLE, __METHOD__ ) ) {
 			return null;
 		}
@@ -176,6 +315,7 @@ final class GraphScopedNavigationProof {
 			return null;
 		}
 		if ( !is_array( $witness ) || array_key_exists( 'publication', $witness ) ||
+			( PHP_SAPI !== 'cli' && !isset( $witness['index_seal'] ) ) ||
 			self::payload( $witness ) !== $payload || $witness['contract'] !== $contract ) {
 			return null;
 		}

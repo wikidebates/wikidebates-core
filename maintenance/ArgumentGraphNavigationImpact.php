@@ -8,11 +8,10 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
- * Diagnostic only. Compute a conservative reverse-navigation impact from
- * a complete transition proposal and its OLD graph, not from old incoming
- * edges alone. This is not a certificate, a reader fence or a cache stamp.
- * No HTTP caller or production schema change. The explicit fixture
- * continuation uses the existing independently verified repair writer.
+ * Compute conservative reverse-navigation impact from a complete proposed
+ * transition and its old graph. The reviewed producer uses the existing
+ * sealed planner, exact owned publication schema and verified writer.
+ * The older exhaustive reference remains a CLI-only diagnostic.
  */
 final class ArgumentGraphNavigationImpact {
 	private const MAX_SOURCES = 100;
@@ -26,7 +25,9 @@ final class ArgumentGraphNavigationImpact {
 	private ?array $published = null;
 
 	private function __construct( private readonly IDatabase $connection, private readonly array $witness,
-		private readonly GraphRepairBatch $batch, private readonly array $sourceIds ) {
+		private readonly GraphRepairBatch $batch, private readonly array $sourceIds,
+		private readonly ?ArgumentGraphDependencyObservationInstallation $installation = null,
+		private readonly ?ArgumentGraphDependencySeal $seal = null, private readonly array $planner = [] ) {
 	}
 
 	public function __serialize(): array {
@@ -162,6 +163,24 @@ final class ArgumentGraphNavigationImpact {
 	 * The ordinary observe() API continues to return aggregates only.
 	 */
 	public static function prepareFreshnessReference( string $contract ): array {
+		return self::prepareFreshness( $contract );
+	}
+
+	/** Actual maintenance entry point, never a request-selected publisher. */
+	public static function prepareReviewed( ArgumentGraphDependencyObservationInstallation $installation ): array {
+		$contract = $installation->reviewedContract();
+		if ( PHP_SAPI !== 'cli' || !Publication::enabledForContract( $contract ) ||
+			!$installation->scopedPublicationReady() ) {
+			return self::unavailable( 'reviewed-publication-unavailable' );
+		}
+		$seal = $installation->plannerSeal();
+		$seal->resetPlan();
+		return self::prepareFreshness( $contract, $installation, $seal );
+	}
+
+	private static function prepareFreshness( string $contract,
+		?ArgumentGraphDependencyObservationInstallation $installation = null,
+		?ArgumentGraphDependencySeal $seal = null ): array {
 		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			return self::unavailable( 'invalid-observation-context' );
 		}
@@ -171,8 +190,8 @@ final class ArgumentGraphNavigationImpact {
 		}
 		$started = time();
 		$witness = $shared = null;
-		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, &$witness, &$shared ): array {
-			return self::inspectReference( $db, $contract, $witness, $shared );
+		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, &$witness, &$shared, $seal ): array {
+			return self::inspectReference( $db, $contract, $witness, $shared, $seal );
 		}, IDatabase::ATOMIC_CANCELABLE );
 		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 		if ( $result['status'] !== 'candidate' ) {
@@ -187,9 +206,14 @@ final class ArgumentGraphNavigationImpact {
 				return self::unavailable( 'uncovered-dirty-identity' );
 			}
 		}
+		if ( Publication::payload( $witness ) === null ) {
+			return self::unavailable( 'invalid-scope-payload' );
+		}
+		$planner = array_intersect_key( $shared, array_flip( [ 'planner_mode', 'planner_elapsed_us', 'planner_matched_rows' ] ) );
 		return [ 'status' => 'prepared', 'authoritative' => false,
 			'impact_count' => count( $witness['impact'] ),
-			'reference' => new self( $db, $witness, $shared['batch'], array_keys( $shared['source_reasons'] ) ) ];
+			'reference' => new self( $db, $witness, $shared['batch'], array_keys( $shared['source_reasons'] ),
+				$installation, $seal, $planner ) ];
 	}
 
 	/**
@@ -229,6 +253,18 @@ final class ArgumentGraphNavigationImpact {
 	 * the consuming SELECT even if it races this publication.
 	 */
 	public function publishFixture(): array {
+		return $this->installation === null ? $this->publish() : self::unavailable( 'fixture-only' );
+	}
+
+	public function publishReviewed(): array {
+		if ( $this->installation === null || !Publication::enabledForContract( $this->witness['contract'] ) ||
+			!$this->installation->scopedPublicationReady() ) {
+			return self::unavailable( 'reviewed-publication-unavailable' );
+		}
+		return $this->publish();
+	}
+
+	private function publish(): array {
 		$db = $this->connection;
 		if ( PHP_SAPI !== 'cli' || $db->trxLevel() ) {
 			return self::unavailable( 'fresh-publication-required' );
@@ -240,12 +276,17 @@ final class ArgumentGraphNavigationImpact {
 		}
 		$w = $this->witness;
 		$published = null;
-		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $w, &$published ): array {
+		$seal = $this->seal;
+		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $w, &$published, $seal ): array {
 			$epoch = Journal::epoch( $db, true );
 			$now = time();
 			$payload = Publication::payload( $w );
 			if ( $epoch !== $w['epoch'] || $payload === null || $w['valid_until'] <= $now ) {
 				return self::unavailable( 'superseded-preparation' );
+			}
+			if ( $seal !== null && ( !$seal->lockPlanned( $db, $epoch ) ||
+				$seal->plannedScopeWitness( $epoch ) !== $w['index_seal'] ) ) {
+				return self::unavailable( 'superseded-index-seal' );
 			}
 			$guard = Publication::predicate( $db, null, $w['contract'], $w, $now, false );
 			$matched = $db->newSelectQueryBuilder()->select( 'wagc_generation' )->from( Journal::TABLE )
@@ -287,6 +328,18 @@ final class ArgumentGraphNavigationImpact {
 	 * A refusal cannot acknowledge the unfinished batch.
 	 */
 	public function runPublishedFixture( int $chunkSize, ?callable $progress = null ): array {
+		return $this->installation === null ? $this->runPublished( $chunkSize, null, $progress ) :
+			self::unavailable( 'fixture-only' );
+	}
+
+	public function runPublishedReviewed( int $chunkSize, callable $writer, ?callable $progress = null ): array {
+		if ( $this->installation === null || $this->seal === null ) {
+			return self::unavailable( 'reviewed-publication-required' );
+		}
+		return $this->runPublished( $chunkSize, $writer, $progress );
+	}
+
+	private function runPublished( int $chunkSize, ?callable $reviewedWriter, ?callable $progress ): array {
 		$db = $this->connection;
 		if ( PHP_SAPI !== 'cli' || $db->trxLevel() || $this->published === null ) {
 			return self::unavailable( 'fresh-published-campaign-required' );
@@ -296,12 +349,18 @@ final class ArgumentGraphNavigationImpact {
 		$remaining = $this->sourceIds;
 		$next = null;
 		$nextRemaining = [];
+		$seal = $this->seal;
 		$guard = static function ( IDatabase $connection, int $before, array $ids, bool $final ) use (
-			&$current, &$remaining
+			&$current, &$remaining, $seal
 		): bool {
 			if ( $current === null || $current['epoch'] !== $before ||
 				array_slice( $remaining, 0, count( $ids ) ) !== $ids ||
 				$final !== ( count( $ids ) === count( $remaining ) ) ) {
+				return false;
+			}
+			if ( $seal !== null && ( !Publication::enabledForContract( $current['contract'] ) ||
+				!$seal->lockPlanned( $connection, $before ) ||
+				$seal->plannedScopeWitness( $before ) !== $current['index_seal'] ) ) {
 				return false;
 			}
 			$predicate = Publication::predicate( $connection, null, $current['contract'], $current, time(), true );
@@ -311,9 +370,16 @@ final class ArgumentGraphNavigationImpact {
 			return $row !== false && (int)$row === $before && $current['valid_until'] > time();
 		};
 		$synchronize = function ( IDatabase $connection, int $before, int $after, array $ids ) use (
-			&$current, &$remaining, &$next, &$nextRemaining
+			&$current, &$remaining, &$next, &$nextRemaining, $reviewedWriter, $seal
 		): void {
-			ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids );
+			if ( $reviewedWriter === null ) {
+				ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids );
+			} else {
+				// The ordinary maintenance synchronizer verifies exact
+				// rows and carries the audited seal in this transaction.
+				$reviewedWriter( $connection, $before, $after, $ids );
+			}
+			$nextSeal = $seal?->plannedScopeWitness( $after );
 			$nextRemaining = array_slice( $remaining, count( $ids ) );
 			$previous = [
 				'wsp_id' => 1, 'wsp_nonce' => $current['publication']['nonce'],
@@ -322,11 +388,15 @@ final class ArgumentGraphNavigationImpact {
 			];
 			$next = null;
 			if ( !$nextRemaining || $this->witness['valid_until'] <= time() ||
+				( $seal !== null && $nextSeal === null ) ||
 				Journal::pending( $connection, self::MAX_SOURCES + 1 ) !== $this->witness['entries'] ) {
 				$connection->delete( Publication::TABLE, $previous, __METHOD__ );
 			} else {
 				$witness = $this->witness;
 				$witness['epoch'] = $after;
+				if ( $seal !== null ) {
+					$witness['index_seal'] = $nextSeal;
+				}
 				$witness['continuation'] = [ 'origin_epoch' => $this->witness['epoch'], 'remaining' => $nextRemaining ];
 				$fields = self::publicationFields( $connection, $witness );
 				$connection->update( Publication::TABLE, $fields, $previous, __METHOD__ );
@@ -345,10 +415,25 @@ final class ArgumentGraphNavigationImpact {
 				$progress( $report );
 			}
 		};
-		return $this->batch->runPreparedReferenceCampaign( $chunkSize, $guard, $synchronize, $committed );
+		$result = $this->batch->runPreparedReferenceCampaign( $chunkSize, $guard, $synchronize, $committed );
+		if ( $reviewedWriter !== null && $current !== null ) {
+			// A refused or interrupted-by-budget campaign never leaves
+			// its own publication active until the next periodic pass.
+			// The exact nonce/bytes protect a newer publisher. A process
+			// killed before cleanup still has a bounded expiry and guards.
+			$db->delete( Publication::TABLE, [
+				'wsp_id' => 1, 'wsp_nonce' => $current['publication']['nonce'],
+				'wsp_digest' => $current['publication']['digest'],
+				'wsp_until' => $current['valid_until'],
+				'wsp_payload' => $db->encodeBlob( Publication::payload( $current ) ),
+			], __METHOD__ );
+			\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		}
+		return $result + $this->planner;
 	}
 
-	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness, ?array &$shared ): array {
+	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness, ?array &$shared,
+		?ArgumentGraphDependencySeal $seal = null ): array {
 		$witness = $shared = null;
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		require_once __DIR__ . '/ArgumentGraphScopedEvidence.php';
@@ -388,19 +473,24 @@ final class ArgumentGraphNavigationImpact {
 			}
 		}
 		if ( !ArgumentGraphDependencyIndex::generationMatches( $db ) ||
-			ArgumentGraphDependencyIndex::audit( $db )['status'] !== 'matching' ) {
+			( $seal === null && ArgumentGraphDependencyIndex::audit( $db )['status'] !== 'matching' ) ) {
 			return self::unavailable( 'index-unavailable' );
 		}
-		$shared = GraphRepairBatch::prepareCompleteReference( self::MAX_SOURCES );
+		$shared = GraphRepairBatch::prepareCompleteReference( self::MAX_SOURCES,
+			$seal === null ? null : $seal->plan( ... ) );
 		if ( $shared['status'] !== 'prepared' ) {
 			return self::unavailable( $shared['reason'] ?? $shared['status'] );
 		}
 		if ( $shared['epoch'] !== $epoch || $shared['changes'] !== $changes ) {
 			return self::unavailable( 'superseded-observation' );
 		}
-		$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
-		if ( $indexed['status'] !== 'candidate' || $indexed['sources'] !== $shared['source_reasons'] ) {
-			return self::unavailable( 'index-scope-mismatch' );
+		if ( $seal === null ) {
+			$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
+			if ( $indexed['status'] !== 'candidate' || $indexed['sources'] !== $shared['source_reasons'] ) {
+				return self::unavailable( 'index-scope-mismatch' );
+			}
+		} elseif ( ( $shared['planner_mode'] ?? null ) !== 'indexed' || $seal->plannedScopeWitness( $epoch ) === null ) {
+			return self::unavailable( 'sealed-scope-unavailable' );
 		}
 		$prepared = [];
 		$proposed = [];
@@ -458,6 +548,9 @@ final class ArgumentGraphNavigationImpact {
 			'valid_until' => min( $until, $evidence['valid_until'] ),
 			'entries' => $changes, 'impact' => $result['ids'],
 		];
+		if ( $seal !== null ) {
+			$witness['index_seal'] = $seal->plannedScopeWitness( $epoch );
+		}
 		return $result + [
 			'observed_sources' => count( $prepared ), 'observed_tokens' => count( $changes ),
 			'preverified_sources' => $evidence['sources'], 'preverified_inputs' => $evidence['inputs'],

@@ -3,6 +3,7 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -56,6 +57,7 @@ final class ArgumentGraphMaintenancePass {
 		$observationReport = null;
 		$synchronize = $observePlan = $seal = null;
 		$scopeRefusal = null;
+		$scopeEnabled = false;
 		if ( $observation !== null ) {
 			$initial = $observation->runLocked( 'status' );
 			$observationReport = [
@@ -73,10 +75,15 @@ final class ArgumentGraphMaintenancePass {
 				'indexed_repair_ms' => 0, 'fallback_repair_ms' => 0,
 				'seal' => $initial['seal'] ?? null, 'seal_audit_status' => null,
 				'seal_audit_reason' => null, 'seal_audit_elapsed_ms' => null,
+				'scope_storage' => $initial['scope_storage'], 'scope_prepared' => 0,
+				'scope_published' => 0, 'scope_refused' => 0, 'scope_guard_refusals' => 0,
+				'scope_last_reason' => null, 'scope_preparation_ms' => 0,
 			];
 			if ( $initial['ready'] ) {
 				if ( ( $initial['seal']['ready'] ?? false ) === true ) {
 					$seal = $observation->plannerSeal();
+					$scopeEnabled = $reviewedRenewal !== null && $initial['scope_storage'] === 'owned' &&
+						Publication::enabledForContract( $reviewedRenewal['contract'] );
 				}
 				$observePlan = static function ( IDatabase $connection, int $epoch, array $changes,
 					array $reference, int $scanUs ) use ( &$observationReport, &$scopeRefusal ): void {
@@ -200,9 +207,35 @@ final class ArgumentGraphMaintenancePass {
 			$commit();
 			$repairStart = hrtime( true );
 			$seal?->resetPlan();
-			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true,
-				$synchronize, $observePlan, $seal === null ? null : $seal->plan( ... ),
-				$seal === null ? null : $seal->lockPlanned( ... ) );
+			$repair = null;
+			if ( $scopeEnabled ) {
+				require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
+				$scopeStart = hrtime( true );
+				$prepared = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
+				$observationReport['scope_preparation_ms'] += round( ( hrtime( true ) - $scopeStart ) / 1e6, 3 );
+				$publication = $prepared;
+				if ( $prepared['status'] === 'prepared' ) {
+					$observationReport['scope_prepared']++;
+					$reference = $prepared['reference'];
+					$publication = $reference->publishReviewed();
+					if ( $publication['status'] === 'published' ) {
+						$observationReport['scope_published']++;
+						// No second parse or plan: the actual verified writer
+						// consumes precisely the independently checked batch.
+						$repair = $reference->runPublishedReviewed( 10, $synchronize );
+					}
+				}
+				if ( $repair === null ) {
+					$observationReport['scope_refused']++;
+					$observationReport['scope_last_reason'] = $publication['reason'] ?? $publication['status'];
+				}
+			}
+			if ( $repair === null ) {
+				$seal?->resetPlan();
+				$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true,
+					$synchronize, $observePlan, $seal === null ? null : $seal->plan( ... ),
+					$seal === null ? null : $seal->lockPlanned( ... ) );
+			}
 			if ( $seal !== null ) {
 				$firstMs = round( ( hrtime( true ) - $repairStart ) / 1e6, 3 );
 				if ( ( $repair['planner_mode'] ?? null ) === 'indexed' ) {
@@ -217,8 +250,13 @@ final class ArgumentGraphMaintenancePass {
 				// The witness changed after planning. No refused chunk was
 				// written. Replan in this SAME pass, preserving the original
 				// dirty entries and the remaining verified chunk budget.
-				if ( $repair['status'] === 'index-proof-superseded' ) {
-					$observationReport['planner_guard_refusals']++;
+				if ( in_array( $repair['status'], [ 'index-proof-superseded', 'scope-publication-unavailable' ], true ) ) {
+					if ( $repair['status'] === 'scope-publication-unavailable' ) {
+						$observationReport['scope_guard_refusals']++;
+						$scopeEnabled = false;
+					} else {
+						$observationReport['planner_guard_refusals']++;
+					}
 					$remaining = 4000 - ( $repair['committed_chunks'] ?? 0 );
 					if ( $remaining > 0 ) {
 						$first = $repair;
@@ -260,7 +298,7 @@ final class ArgumentGraphMaintenancePass {
 				continue;
 			}
 			$reason = $repair['status'];
-			if ( in_array( $reason, [ 'superseded-token', 'superseded-epoch', 'index-proof-superseded' ], true ) ||
+			if ( in_array( $reason, [ 'superseded-token', 'superseded-epoch', 'index-proof-superseded', 'scope-publication-unavailable' ], true ) ||
 				( $reason === 'unavailable-source' && in_array( $repair['reason'] ?? '',
 					[ 'changed-observation', 'source-changed-or-redirect' ], true ) ) ) {
 				$status = 'pending';

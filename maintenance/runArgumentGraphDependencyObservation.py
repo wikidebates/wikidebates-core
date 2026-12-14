@@ -74,7 +74,7 @@ def main():
 	parser.add_argument("--mode", choices=("dependency-observation", "maintain-reviewed"), required=True)
 	parser.add_argument("--confirm", required=True)
 	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "compare", "recheck", "rollback",
-		"seal-install", "seal-audit", "seal-rollback"))
+		"seal-install", "seal-audit", "seal-rollback", "scope-install", "scope-rollback"))
 	parser.add_argument("--dependency-observation-limit", type=int)
 	parser.add_argument("--maintain-dependency-observation", action="store_true")
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
@@ -280,6 +280,15 @@ def launch(args, native, mw, php, state, fds):
 						(expected != "sealed" or (seal.get("planner_current") is True and
 							type(detail.get("rows")) is int and 0 <= detail["rows"] <= ROW_LIMIT)))
 					wiki["dependency_seal_accepted"] = ok
+					blocked |= not ok
+				if args.dependency_observation_action.startswith("scope-"):
+					expected = {"scope-install": ("installed", "owned"),
+						"scope-rollback": ("removed", "absent")}[args.dependency_observation_action]
+					ok = (isinstance(detail, dict) and detail.get("status") == expected[0] and
+						observation.get("scope_storage") == expected[1] and
+						(expected[0] != "installed" or (isinstance(observation.get("seal"), dict) and
+							observation["seal"].get("ready") is True)))
+					wiki["scoped_publication_accepted"] = ok
 					blocked |= not ok
 				blocked |= bool(observation.get("conflicts"))
 		summary["status"] = "blocked" if blocked else "complete"

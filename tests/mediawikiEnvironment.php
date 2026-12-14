@@ -131,6 +131,9 @@ function wikidebatesTestConfig($settings): void {
 		...(defined('WD_TEST_GRAPH_READ_REVIEW') ? [
 			'WikidebatesNativeGraphReadReview' => WD_TEST_GRAPH_READ_REVIEW
 		] : []),
+		...(defined('WD_TEST_GRAPH_SCOPED_CONTRACT') ? [
+			'WikidebatesNativeGraphScopedReadContract' => WD_TEST_GRAPH_SCOPED_CONTRACT
+		] : []),
 		...(defined('WD_TEST_GRAPH_SMW_REVIEW') ? [
 			'WikidebatesNativeGraphCachePilotTitles' => WD_TEST_GRAPH_SMW_REVIEW['pilot_titles'],
 			'WikidebatesNativeGraphCachePilotContract' => WD_TEST_GRAPH_SMW_CONTRACT,

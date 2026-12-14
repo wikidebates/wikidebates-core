@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\DebatePHP\ParentNavigation;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Permissions\Authority;
 use MediaWiki\Title\Title;
 use Wikimedia\Rdbms\DBConnRef;
 use Wikimedia\Rdbms\IDatabase;
@@ -36,11 +37,11 @@ final class GraphParentNavigation {
 	 * The caller must not render it without the separate production contract.
 	 */
 	public static function observeCurrent( int $id, string $dbKey, int $revision, string $language,
-		string $contract, int $maxRows = 10000 ): array {
+		string $contract, int $maxRows = 10000, ?Authority $viewer = null ): array {
 		try {
 			$db = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnection(
 				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
-			return self::observeCurrentOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows );
+			return self::observeCurrentOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, $viewer );
 		} catch ( \Wikimedia\Rdbms\DBError $error ) {
 			return self::unavailable( 'database-unavailable' );
 		}
@@ -52,7 +53,7 @@ final class GraphParentNavigation {
 	 * visibility checks never silently remove one ancestor from a path.
 	 */
 	public static function observeCurrentOnPrimary( DBConnRef $db, int $id, string $dbKey, int $revision,
-		string $language, string $contract, int $maxRows = 10000 ): array {
+		string $language, string $contract, int $maxRows = 10000, ?Authority $viewer = null ): array {
 		if ( $id < 1 || $id > 4294967295 || $revision < 1 || $dbKey === '' ||
 			!in_array( $language, [ 'fr', 'en' ], true ) || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			$maxRows < 1 || $maxRows > 100000 ) {
@@ -66,6 +67,20 @@ final class GraphParentNavigation {
 			$now = time();
 			$epoch = GraphChangeJournal::epoch( $db );
 			$walk = GraphTraversal::walk( $db, $id, 'up', $maxRows, $contract, $now, false, $epoch );
+			$scope = null;
+			// Only the explicitly reviewed current-view caller supplies
+			// an authority. CLI diagnostics/readiness continue to require
+			// the ordinary global fence unless they deliberately exercise
+			// this same reviewed path with an actual reader.
+			if ( $walk['status'] !== 'candidate' && $viewer !== null &&
+				GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+				$loaded = GraphScopedNavigationProof::load( $db, $contract, time() );
+				if ( $loaded !== null && isset( $loaded['index_seal'] ) ) {
+					$scope = $loaded;
+					$epoch = $scope['epoch'];
+					$walk = GraphTraversal::walkReviewedScope( $db, $id, $contract, $scope, $maxRows );
+				}
+			}
 			$result = self::fromWalk( $walk, $id, $language );
 			if ( $result['status'] !== 'candidate' ) {
 				return $result;
@@ -80,7 +95,12 @@ final class GraphParentNavigation {
 			$services = MediaWikiServices::getInstance();
 			$permissions = $services->getPermissionManager();
 			$anonymous = $services->getUserFactory()->newAnonymous();
-			$minimum = PHP_INT_MAX;
+			$minimum = $scope === null ? PHP_INT_MAX : $scope['valid_until'];
+			// Every independent current-identity SELECT, not just the
+			// traversal, must bind the same complete publication.
+			$fence = static fn ( int $at ): string => $scope === null ?
+				GraphChangeJournal::fencePredicate( $db, $contract, $at, $epoch ) :
+				GraphScopedNavigationProof::predicate( $db, $id, $contract, $scope, $at, true );
 			$witness = [];
 			foreach ( array_chunk( array_keys( $walk['nodes'] ), 500 ) as $ids ) {
 				$seen = [];
@@ -98,7 +118,7 @@ final class GraphParentNavigation {
 						'p.page_latest=g.wagp_revision', 'p.page_title=g.wagp_title',
 						'p.page_touched=g.wagp_touched', 'p.page_latest>0',
 						'g.wagp_valid_until>' . $db->addQuotes( time() ),
-						GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch ),
+						$fence( time() ),
 					] )->caller( __METHOD__ )->fetchResultSet();
 				foreach ( $rows as $row ) {
 					$page = (int)$row->wagp_page;
@@ -110,7 +130,8 @@ final class GraphParentNavigation {
 						return self::unavailable( 'subject-changed' );
 					}
 					$title = Title::makeTitle( NS_MAIN, $row->wagp_title );
-					if ( !$title->canExist() || !$permissions->userCan( 'read', $anonymous, $title ) ) {
+					if ( !$title->canExist() || !$permissions->userCan( 'read', $anonymous, $title ) ||
+						( $scope !== null && !$viewer->authorizeRead( 'read', $title ) ) ) {
 						return self::unavailable( 'permission-unavailable' );
 					}
 					$seen[$page] = true;
@@ -129,13 +150,16 @@ final class GraphParentNavigation {
 			if ( $db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) || $minimum <= $now ) {
 				return self::unavailable( 'expired-or-snapshot-changed' );
 			}
-			$predicate = GraphChangeJournal::fencePredicate( $db, $contract, $now, $epoch );
-			$deadline = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
+			$control = $db->newSelectQueryBuilder()
+				->select( [ 'wagc_generation', 'wagc_valid_until' ] )
 				->from( GraphChangeJournal::TABLE )->where( [
-					'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $predicate,
-				] )->caller( __METHOD__ )->fetchField();
-			$until = min( $minimum, (int)$deadline );
-			if ( $deadline === false || $until <= time() ) {
+					'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $fence( $now ),
+				] )->caller( __METHOD__ )->fetchRow();
+			if ( !$control || (int)$control->wagc_generation !== $epoch || $db->trxLevel() ) {
+				return self::unavailable( 'superseded-observation' );
+			}
+			$until = min( $minimum, $scope === null ? (int)$control->wagc_valid_until : $scope['valid_until'] );
+			if ( $until <= time() ) {
 				return self::unavailable( 'superseded-observation' );
 			}
 			return $result + [ 'repair_epoch' => $epoch,
@@ -145,7 +169,7 @@ final class GraphParentNavigation {
 					'page_id' => $id, 'title' => $dbKey, 'revision' => $revision,
 					'epoch' => $epoch, 'contract' => $contract, 'valid_until' => $until,
 				],
-			];
+			] + ( $scope === null ? [] : [ 'scoped' => true ] );
 		} catch ( \Wikimedia\Rdbms\DBError $error ) {
 			// A disconnected or missing graph must never become empty parents.
 			// No caller transaction is modified on this isolated read path.
