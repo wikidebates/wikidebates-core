@@ -126,8 +126,57 @@ final class ReviewedCacheCoverage {
 		} finally { fclose($lock); }
 	}
 
+	/**
+	 * Classify an ALREADY admitted immutable entry, never grant admission.
+	 * The caller must have used the real Store and native proof reader.
+	 * An absent field is not evidence of independence. A retained-HTML
+	 * fragment binds its historical ParserOutput deadline in its descriptor
+	 * instead, and must not be mistaken for an ordinary V3 without separation.
+	 */
+	public static function admittedDurability(array $entry, bool $global, int $now): string {
+		if (!is_int($entry['created'] ?? null) || !is_int($entry['expires'] ?? null) ||
+			$entry['created'] < 1 || $entry['created'] > $now || $entry['expires'] <= $now) {
+			return 'unclassified';
+		}
+		if (!array_key_exists('retention', $entry)) { return 'strict-only'; }
+		$version = $entry['retention']['version'] ?? null;
+		if (in_array($version, [1, 2], true)) { return 'legacy-seal'; }
+		if ($version !== 3 || !$global) { return 'unclassified'; }
+		if (array_key_exists('publication_source_expires', $entry)) {
+			$source = FileReplayPolicy::sourceDeadline($entry);
+			if ($source === null) { return 'unclassified'; }
+			return $source <= $now ? 'independent-elapsed' : 'independent-pending';
+		}
+		$proof = $entry['metadata']['_graph_html'] ?? null;
+		if (is_array($proof) && array_key_exists('retained_html', $proof)) {
+			$original = $proof['retained_html'];
+			if (!is_array($original) || ($original['version'] ?? null) !== 1 ||
+				!is_int($original['created'] ?? null) || !is_int($original['source_expires'] ?? null) ||
+				!is_int($proof['expires'] ?? null) ||
+				$original['created'] < 1 || $original['created'] > $entry['created'] ||
+				$original['source_expires'] <= $original['created'] ||
+				$original['source_expires'] > $proof['expires'] || $entry['expires'] > $proof['expires']) {
+				return 'unclassified';
+			}
+			$source = $original['source_expires'];
+			if ($source >= $entry['expires']) { return 'v3-no-separation'; }
+			if ($source <= $entry['created']) { return 'derived-after-source'; }
+			return $source <= $now ? 'derived-elapsed' : 'derived-pending';
+		}
+		return 'v3-no-separation';
+	}
+
+	private static function durabilityForAdmitted(array $entry, Title $title, string $kind): string {
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+		$global = $epoch !== null && ($entry['retention']['security_epoch'] ?? null) === $epoch &&
+			$config->get(GraphFileRetention::CONFIG) === true && FileReplayPolicy::indirectEnabled() &&
+			LiteralFileReplayReview::forAuthenticatedEntry($config, $entry, $kind, $title->getNamespace()) === null;
+		return self::admittedDurability($entry, $global, time());
+	}
+
 	/** Observes canonical prewarm variants, not request-level cache eligibility. */
-	private static function observe(Title $title, array $page, bool $argument): array {
+	private static function observe(Title $title, array $page, bool $argument, array &$durability): array {
 		$services = MediaWikiServices::getInstance();
 		$config = $services->getMainConfig();
 		$lang = $config->get('LanguageCode');
@@ -179,6 +228,9 @@ final class ReviewedCacheCoverage {
 			$result[$name] = $state === 'candidate' ?
 				(self::invoke(GraphHtmlCache::class, 'admits', null, $entry, $title, $identity) ? 'admitted' : 'proof-refused')
 				: $state;
+			if ($result[$name] === 'admitted') {
+				$durability[$name] = self::durabilityForAdmitted($entry, $title, 'html');
+			}
 		}
 		if ($argument) {
 			// This is the exact canonical no-cookie fragment identity for the
@@ -198,8 +250,25 @@ final class ReviewedCacheCoverage {
 			$result['reading'] = $state === 'candidate' ?
 				(self::invoke(FragmentService::class, 'graphEntryAdmitted', null, $entry, true, $title, $identity, $variant) ?
 					'admitted' : 'proof-refused') : $state;
+			if ($result['reading'] === 'admitted') {
+				$durability['reading'] = self::durabilityForAdmitted($entry, $title, 'reading');
+			}
 		}
 		return $result;
+	}
+
+	/** Joint durability counts are subsets of actual all-admitted pages. */
+	public static function durableJoint(array $result, array $durability, bool $argument, bool $standard): array {
+		if (self::jointState($result, $argument, $standard) !== 'all-admitted' ||
+			count($result) !== count($durability) || array_diff_key($result, $durability)) {
+			return ['all-durable' => false, 'all-durable-source-elapsed' => false];
+		}
+		$elapsed = ['independent-elapsed', 'derived-elapsed', 'derived-after-source'];
+		$durable = [...$elapsed, 'independent-pending', 'derived-pending'];
+		return [
+			'all-durable' => array_diff($durability, $durable) === [],
+			'all-durable-source-elapsed' => array_diff($durability, $elapsed) === []
+		];
 	}
 
 	/** Classify actual paired page admission, never infer it from marginals. */
@@ -269,6 +338,8 @@ final class ReviewedCacheCoverage {
 			ksort($items, SORT_STRING);
 			$report[$group] = ['population' => $population[$group], 'selected' => count($items),
 				'checked' => 0, 'excluded_or_changed' => 0, 'variants' => [],
+				'admitted_durability' => [],
+				'durable_joint' => ['all-durable' => 0, 'all-durable-source-elapsed' => 0],
 				'joint' => ['all-admitted' => 0, 'some-admitted' => 0, 'none-admitted' => 0, 'uncertain' => 0]];
 			foreach ($items as $rank => $id) { $work[$rank] = [$group, $id]; }
 		}
@@ -288,7 +359,8 @@ final class ReviewedCacheCoverage {
 				$report[$group]['excluded_or_changed']++;
 				continue;
 			}
-			$result = self::observe($title, $page, $group === 'arguments');
+			$durability = [];
+			$result = self::observe($title, $page, $group === 'arguments', $durability);
 			if (AnonymousCacheSafety::forTitle($title) !== $page ||
 				ArgumentCategory::containsPage($db, $id, $category) !== ($group === 'arguments')) {
 				$report[$group]['excluded_or_changed']++;
@@ -296,6 +368,13 @@ final class ReviewedCacheCoverage {
 			}
 			$report[$group]['checked']++;
 			$report[$group]['joint'][self::jointState($result, $group === 'arguments', $standard)]++;
+			foreach (self::durableJoint($result, $durability, $group === 'arguments', $standard) as $state => $yes) {
+				$report[$group]['durable_joint'][$state] += (int)$yes;
+			}
+			foreach ($durability as $variant => $state) {
+				$report[$group]['admitted_durability'][$variant][$state] =
+					($report[$group]['admitted_durability'][$variant][$state] ?? 0) + 1;
+			}
 			foreach ($result as $variant => $state) {
 				$report[$group]['variants'][$variant][$state] =
 					($report[$group]['variants'][$variant][$state] ?? 0) + 1;

@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../../src/Reading/ReviewedCacheCoverage.php';
+require_once __DIR__ . '/../../src/Reading/FileReplayPolicy.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\ReviewedCacheCoverage;
 
@@ -36,6 +37,56 @@ foreach ([
 	}
 }
 echo "OK: " . count($cases) . " reviewed paired coverage classifications\n";
+
+// A native admission alone is not proof of an independent file lifetime.
+$entry = ['created' => 100, 'expires' => 1000];
+$v3 = $entry + ['retention' => ['version' => 3]];
+$separate = $v3 + ['publication_source_expires' => 200];
+$retained = static function (int $created, int $source, int $file) use ($v3): array {
+	return array_replace($v3, ['created' => $created, 'expires' => $file,
+		'metadata' => ['_graph_html' => ['expires' => 1000, 'retained_html' =>
+			['version' => 1, 'created' => 50, 'source_expires' => $source]]]]);
+};
+$durabilityCases = [
+	[$entry, true, 150, 'strict-only'],
+	[$entry + ['retention' => ['version' => 1]], true, 150, 'legacy-seal'],
+	[$entry + ['retention' => ['version' => 2]], true, 150, 'legacy-seal'],
+	[$v3, true, 150, 'v3-no-separation'],
+	[$separate, false, 150, 'unclassified'],
+	[$separate, true, 150, 'independent-pending'],
+	[$separate, true, 200, 'independent-elapsed'],
+	[$separate, true, 1000, 'unclassified'],
+	[$separate, true, 99, 'unclassified'],
+	[array_replace($separate, ['publication_source_expires' => 100]), true, 150, 'unclassified'],
+	[array_replace($separate, ['publication_source_expires' => 1000]), true, 150, 'unclassified'],
+	[$retained(100, 200, 1000), true, 150, 'derived-pending'],
+	[$retained(100, 200, 1000), true, 201, 'derived-elapsed'],
+	[$retained(300, 200, 1000), true, 301, 'derived-after-source'],
+	[$retained(100, 1000, 1000), true, 150, 'v3-no-separation'],
+	[$retained(100, 200, 150), true, 120, 'v3-no-separation'],
+	[$retained(100, 40, 1000), true, 150, 'unclassified'],
+	[$retained(100, 200, 1000), false, 201, 'unclassified'],
+];
+foreach ($durabilityCases as [$snapshot, $global, $now, $expected]) {
+	if (ReviewedCacheCoverage::admittedDurability($snapshot, $global, $now) !== $expected) {
+		throw new RuntimeException('Unexpected admitted durability classification: ' . $expected);
+	}
+}
+$durable = array_fill_keys(array_keys($standard), 'independent-elapsed');
+foreach ([
+	[$standard, $durable, true, true],
+	[$standard, array_replace($durable, ['reading' => 'derived-after-source']), true, true],
+	[$standard, array_replace($durable, ['reading' => 'derived-pending']), true, false],
+	[$standard, array_replace($durable, ['reading' => 'strict-only']), false, false],
+	[array_replace($standard, ['reading' => 'proof-refused']), $durable, false, false],
+	[$standard, array_diff_key($durable, ['reading' => true]), false, false],
+] as [$states, $proofs, $allDurable, $allElapsed]) {
+	if (ReviewedCacheCoverage::durableJoint($states, $proofs, true, true) !==
+		['all-durable' => $allDurable, 'all-durable-source-elapsed' => $allElapsed]) {
+		throw new RuntimeException('Joint durability must be derived from admitted paired variants');
+	}
+}
+echo "OK: " . count($durabilityCases) . " admitted durability classifications and 6 joint cases\n";
 
 // The production guard must remain explicit and fail closed. Detect an
 // overlooked pin before the coordinated Farm integration starts. Never
