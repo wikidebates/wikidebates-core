@@ -327,6 +327,31 @@ $db->delete( $table, $orphan, __METHOD__ );
 $commit();
 same( $baselineAudit, ArgumentGraphDependencyIndex::audit( $db, 1 ), 'Exact row set restored' );
 $commit();
+// Exceed one 5,000-row batch without exceeding a single-source limit.
+// The independent audit must split and count every row, not truncate.
+$denseIds = [ 4294967294, 4294967295 ];
+foreach ( $denseIds as $denseId ) {
+	for ( $offset = 0; $offset < 2600; $offset += 100 ) {
+		$chunk = [];
+		for ( $i = $offset; $i < $offset + 100; $i++ ) {
+			$chunk[] = [ 'wdi_source' => $denseId, 'wdi_namespace' => NS_MAIN,
+				'wdi_title' => 'DenseAudit' . $i, 'wdi_page' => 0, 'wdi_reason' => 'target' ];
+		}
+		$db->insert( $table, $chunk, __METHOD__ );
+	}
+}
+$commit();
+$denseAudit = ArgumentGraphDependencyIndex::audit( $db );
+same( 'different', $denseAudit['status'], 'Dense multi-source batch is split rather than truncated' );
+same( $baselineAudit['expected'], $denseAudit['expected'], 'Dense audit independent count unchanged' );
+same( $baselineAudit['actual'] + 5200, $denseAudit['actual'], 'Every dense physical row counted' );
+same( 0, $denseAudit['missing'], 'Dense split loses no expected rows' );
+same( 5200, $denseAudit['extra'], 'Dense split credits extras exactly once' );
+$commit();
+$db->delete( $table, [ 'wdi_source' => $denseIds ], __METHOD__ );
+$commit();
+same( $baselineAudit, ArgumentGraphDependencyIndex::audit( $db ), 'Dense fixture removed completely' );
+$commit();
 $db->delete( $table, $row, __METHOD__ );
 $commit();
 same( 'index-unavailable', $observe()['reason'], 'Full independent audit catches missing dependency' );
