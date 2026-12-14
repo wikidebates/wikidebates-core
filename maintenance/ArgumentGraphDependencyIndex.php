@@ -203,10 +203,10 @@ final class ArgumentGraphDependencyIndex {
 	}
 
 	/**
-	 * Called only by the experimental batch path, after graph writes and
-	 * exact journal acknowledgements but BEFORE their owning commit.
-	 * Sources are supplied by the actual prepared batch, never by a
-	 * subsequent dirty-journal scan. No parsing or full scan here.
+	 * Called only by explicit experimental direct writers or batches,
+	 * after graph writes and any exact journal acknowledgements but
+	 * BEFORE their owning commit. Sources come from the actual writes,
+	 * never a subsequent dirty-journal scan. No parsing or full scan.
 	 * Throw on refusal: the enclosing transaction must roll back ALL
 	 * graph changes, acknowledgements, index rows and generation.
 	 */

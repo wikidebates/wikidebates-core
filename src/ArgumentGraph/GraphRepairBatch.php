@@ -158,10 +158,15 @@ final class GraphRepairBatch {
 	 * successful repair and all its acknowledgements.
 	 */
 	public function applyWithExperimentalIndex( callable $synchronize ): array {
+		return $this->applyIndexedChunk( true, $synchronize );
+	}
+
+	private function applyIndexedChunk( bool $final, callable $synchronize,
+		bool $verify = false, bool $deferTerminalStates = false ): array {
 		$db = GraphStore::database();
-		return $db->doAtomicSection( __METHOD__, function () use ( $db, $synchronize ): array {
-			$result = $this->apply();
-			if ( $result['status'] !== 'reconciled-candidates' ) {
+		return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $synchronize, $verify, $deferTerminalStates ): array {
+			$result = $this->applyChunk( $final, null, $verify, $deferTerminalStates );
+			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				return $result;
 			}
 			$synchronize( $db, $this->epoch, $result['epoch'], array_column( $this->prepared, 'id' ) );
@@ -419,10 +424,14 @@ final class GraphRepairBatch {
 	 * is independently committed. A failure/interruption retains all dirty
 	 * entries and earlier candidate repairs; a retry builds a fresh scope.
 	 * No persisted resume cursor or external certification is trusted.
+	 * The optional laboratory synchronizer covers each actual committed
+	 * chunk separately, including the final exact acknowledgements. It
+	 * does not authorize consuming a partially repaired old baseline.
 	 */
 	public static function runCampaign( int $identityLimit = 25, int $chunkSize = 25,
 		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null,
-		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false ): array {
+		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false,
+		?callable $experimentalIndex = null ): array {
 		self::validateBounds( $identityLimit, $chunkSize );
 		if ( $deferTerminalStates && !$verify ) {
 			throw new \InvalidArgumentException( 'Terminal deferral requires verified migration repair' );
@@ -469,7 +478,9 @@ final class GraphRepairBatch {
 			}
 			$final = $offset + count( $source['prepared'] ) === $total;
 			$chunk = new self( $epoch, $changes, $source['prepared'] );
-			$result = $chunk->applyChunk( $final, null, $verify, $deferTerminalStates );
+			$result = $experimentalIndex === null ?
+				$chunk->applyChunk( $final, null, $verify, $deferTerminalStates ) :
+				$chunk->applyIndexedChunk( $final, $experimentalIndex, $verify, $deferTerminalStates );
 			$commit();
 			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				return [ 'status' => $result['status'] ] + $counts;

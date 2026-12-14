@@ -425,3 +425,20 @@ hook, reader, checkpoint or cache admission is changed. Multi-chunk
 maintenance, direct stage/discard, expiry-only writes, recovery and an
 online generation backfill still require a unified reviewed contract
 before any production use.
+
+### Direct writers and interrupted multi-chunk maintenance
+
+The explicit lab synchronization argument now reaches the common
+GraphStore replacement/exclusion transaction boundary, including the
+direct prepared and cache-only staging APIs. Ordinary callers still
+pass nothing. The same indexed chunk wrapper handles the bounded repair
+and every committed campaign chunk, with acknowledgements only in the
+final chunk. It never uses an index generation as a graph certificate.
+
+Real FR/EN fixtures now exercise the direct prepared writer, partial
+campaign commit and journal-based restart, failure after a second
+chunk's index writes, and superseded tokens between committed indexed
+chunks. Every committed chunk is independently compared with the
+complete normalized dependency rows. Partial graph states remain
+ineligible for old-baseline scoped reads; matching index generations
+alone do not change that rule.

@@ -317,6 +317,20 @@ check( $indexSourceRows() > 0, 'Restored source indexed again' );
 $checkIndexCount();
 $commit();
 
+// The direct maintenance path uses the same shadow synchronization
+// without acknowledging an editorial token or issuing a checkpoint.
+$direct = GraphStore::preparePage( $parentId, true, true );
+$commit();
+$directBefore = $epoch();
+$commit();
+same( 'unchanged-edges', GraphStore::applyPrepared( $direct, $syncIndex ), 'Direct prepared writer synchronizes index' );
+$commit();
+same( $directBefore + 1, $epoch(), 'Direct writer advances real repair epoch' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Direct writer advances index generation too' );
+$checkIndexCount();
+same( [], Journal::pending( $db ), 'Direct writer acknowledges no token' );
+$commit();
+
 // A later dirty token can supersede a prepared scope without changing the
 // actual source revision. Force the conflict at acknowledgement, after the
 // graph writes and at least one earlier acknowledgement.
@@ -420,6 +434,108 @@ same( 'reconciled-candidates', $campaign()['status'], 'Fresh campaign restarts f
 same( 7, $fanoutCount( 'missing' ), 'Every shared source now reflects changed template' );
 same( [], Journal::pending( $db ), 'Only completed campaign drains original tokens' );
 $commit();
+
+// The ordinary campaigns above deliberately invalidated the previous
+// lab generation. Build a fresh SMALL fixture index, never reuse the
+// stale generation. This is not a production online backfill.
+$db->delete( ArgumentGraphDependencyIndex::TABLE, '*', __METHOD__ );
+$db->delete( ArgumentGraphDependencyIndex::GENERATION, '*', __METHOD__ );
+$commit();
+ArgumentGraphDependencyIndex::initializeFixture( $db );
+$commit();
+$indexedCampaign = static fn ( int $maxChunks = 100, ?callable $progress = null,
+	?callable $synchronize = null ): array =>
+	GraphRepairBatch::runCampaign( 100, 3, true, $maxChunks, $progress,
+		false, false, false, $synchronize ?? $syncIndex );
+$checkCommittedIndex = static function () use ( $db, $checkIndexCount, $commit ): void {
+	check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Every committed chunk has matching index generation' );
+	$checkIndexCount();
+	$commit();
+};
+$save( $list, $oldList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+$partial = $indexedCampaign( 1, static function ( array $report ) use ( $checkCommittedIndex ): void {
+	$checkCommittedIndex();
+	same( 0, $report['acknowledged'], 'Partial indexed chunk keeps all tokens' );
+} );
+same( 'incomplete-campaign', $partial['status'], 'Indexed campaign stops at its chunk budget' );
+same( 1, $partial['committed_chunks'], 'Indexed partial commit counted' );
+$resolved = $fanoutCount( 'argument' );
+check( $resolved > 0 && $resolved < 7, 'Actual indexed campaign is partially repaired' );
+$checkCommittedIndex();
+check( Journal::pending( $db ) !== [], 'Partial indexed graph still has dirty work' );
+$commit();
+same( 'reconciled-candidates', $indexedCampaign( 100,
+	static function ( array $report ) use ( $checkCommittedIndex ): void {
+		$checkCommittedIndex();
+	} )['status'], 'Indexed campaign resumes from journal' );
+same( 7, $fanoutCount( 'argument' ), 'All real indexed sources repaired' );
+$checkCommittedIndex();
+same( [], Journal::pending( $db ), 'Only final indexed chunk acknowledges' );
+$commit();
+
+// A failing second chunk may not undo the committed first chunk, or
+// leave an index/graph split, or acknowledge the remaining dirty token.
+$listRevision = $save( $list, $newList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+$indexCalls = 0;
+try {
+	$indexedCampaign( 100, null, static function ( IDatabase $connection, int $from, int $to,
+		array $sources ) use ( $syncIndex, &$indexCalls ): void {
+		$syncIndex( $connection, $from, $to, $sources );
+		if ( ++$indexCalls === 2 ) {
+			throw new RuntimeException( 'fixture-index-second-chunk-failure' );
+		}
+	} );
+	throw new RuntimeException( 'Expected second indexed chunk failure' );
+} catch ( RuntimeException $error ) {
+	same( 'fixture-index-second-chunk-failure', $error->getMessage(), 'Second indexed chunk error propagated' );
+}
+$commit();
+same( 2, $indexCalls, 'Two real chunks attempted' );
+$resolved = $fanoutCount( 'missing' );
+check( $resolved > 0 && $resolved < 7, 'Only earlier indexed chunk remains committed' );
+$checkCommittedIndex();
+check( Journal::pending( $db ) !== [], 'Failed indexed chunk retains original dirty token' );
+$commit();
+same( 'reconciled-candidates', $indexedCampaign()['status'], 'Indexed campaign recovers after failure' );
+same( 7, $fanoutCount( 'missing' ), 'All sources ultimately repaired' );
+$checkCommittedIndex();
+
+// Same dirty identity gets a new token after a committed indexed chunk.
+$listRevision = $save( $list, $oldList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+$changedIdentity = $identity( $list, $listRevision->getPageId() );
+$lateIndexed = $indexedCampaign( 100, static function ( array $report ) use (
+	$checkCommittedIndex, $record, $changedIdentity
+): void {
+	$checkCommittedIndex();
+	if ( $report['committed_chunks'] === 1 ) {
+		$record( [ $changedIdentity ] );
+	}
+} );
+same( 'superseded-token', $lateIndexed['status'], 'Indexed campaign stops on superseded token' );
+same( 1, $lateIndexed['committed_chunks'], 'Exactly one indexed chunk committed' );
+same( 0, $lateIndexed['acknowledged'], 'New token not acknowledged' );
+$checkCommittedIndex();
+same( 'reconciled-candidates', $indexedCampaign()['status'], 'Indexed campaign repairs newest token' );
+same( 7, $fanoutCount( 'argument' ), 'All indexed relations restored' );
+$checkCommittedIndex();
+echo 'WD_DEPENDENCY_INDEX_CHUNKS=PASS ' . $language . ' ' . $db->getType() . "\n";
+// Restore the earlier baseline for the remaining ordinary-path tests.
+$save( $list, $newList );
+foreach ( $fanout as $id ) {
+	$cold( $id );
+}
+same( 'reconciled-candidates', $indexedCampaign()['status'], 'Restore ordinary test baseline' );
+same( 7, $fanoutCount( 'missing' ), 'Missing-target baseline restored' );
+$checkCommittedIndex();
 
 // Replacing one token between committed chunks must stop the old campaign,
 // without rolling back earlier committed repairs or erasing the new token.
