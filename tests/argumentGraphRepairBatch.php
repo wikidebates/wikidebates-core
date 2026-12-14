@@ -288,6 +288,19 @@ same( null, $loadScope(), 'No publication before the private producer runs' );
 if ( $scopePrimary ) {
 	same( 'publication-unavailable', $publishedCurrent()['reason'], 'Published reader has no caller fallback' );
 }
+// Even a same-epoch incomplete shadow index cannot prepare a published
+// witness. Restore exactly the removed disposable observation afterwards.
+$dependencyKey = [
+	'wdi_source' => $scopeParentId, 'wdi_namespace' => NS_MAIN, 'wdi_title' => '',
+	'wdi_page' => $scopeChildId, 'wdi_reason' => 'resolved-child',
+];
+$db->delete( ArgumentGraphDependencyIndex::TABLE, $dependencyKey, __METHOD__ );
+same( 1, $db->affectedRows(), 'Remove one actual resolved-child dependency from the fixture index' );
+$commit();
+same( 'index-unavailable', $prepareScope()['reason'], 'Independent audit rejects incomplete same-epoch index' );
+same( null, $loadScope(), 'Incomplete index has no publication' );
+$db->insert( ArgumentGraphDependencyIndex::TABLE, $dependencyKey, __METHOD__ );
+$commit();
 $preparedScope = $prepareScope();
 same( 'published', $publishScope( $preparedScope )['status'], 'Private scope publication commits' );
 $firstPublished = $loadScope();
@@ -299,9 +312,10 @@ if ( $scopePrimary ) {
 	$navigation = $publishedCurrent();
 	same( 'candidate', $navigation['status'], 'Published reader finds exact current navigation without caller proof' );
 	same( (array)$cleanNavigation['navigation'], (array)$navigation['navigation'], 'Published six lists match clean baseline' );
-	check( $navigation['scoped_diagnostic'] && !$navigation['authoritative'] &&
-		!isset( $navigation['cache_stamp'], $navigation['cache_witness'], $navigation['fence_matched'] ),
-		'Published diagnostic cannot authorize cache reuse' );
+	check( $navigation['scoped_diagnostic'] && !$navigation['authoritative'], 'Published diagnostic is not authoritative' );
+	foreach ( [ 'cache_stamp', 'cache_witness', 'fence_matched' ] as $key ) {
+		check( !array_key_exists( $key, $navigation ), 'Published diagnostic never emits ' . $key );
+	}
 }
 
 // Changing the witness contents without changing the publication identity
@@ -309,6 +323,15 @@ if ( $scopePrimary ) {
 $forged = $firstPublished;
 $forged['impact'][] = $scopeParentId;
 same( 'unavailable', $scopedWalk( $scopeChildId, $forged )['status'], 'Altered payload rejected' );
+// A falsified exclusion set that would make an affected subject look
+// independent must also fail the publication binding, not only the
+// conservative closure check. Leave the actual dirty IDs present.
+$forged = $firstPublished;
+$dirtyIds = array_column( $forged['entries'], 'page' );
+if ( !in_array( $parentId, $dirtyIds, true ) ) {
+	$forged['impact'] = array_values( array_diff( $forged['impact'], [ $parentId ] ) );
+	same( 'unavailable', $scopedWalk( $parentId, $forged )['status'], 'Omitted affected source cannot use published identity' );
+}
 $forged = $firstPublished;
 $forged['publication']['nonce'] = str_repeat( 'a', 32 );
 same( 'unavailable', $scopedWalk( $scopeChildId, $forged )['status'], 'Forged publication identity rejected' );
@@ -440,6 +463,10 @@ $commit();
 $result = $plan['batch']->applyWithExperimentalIndex( $syncIndex );
 $commit();
 same( 'reconciled-candidates', $result['status'], 'Same valid batch can retry after rollback' );
+same( null, $loadScope(), 'Committed graph repair retires the old published witness' );
+if ( $scopePrimary ) {
+	same( 'publication-unavailable', $publishedCurrent()['reason'], 'Published reader cannot reuse scope after repair' );
+}
 same( 'argument', $edge()->wage_resolution, 'Committed edge resolved' );
 same( [], Journal::pending( $db ), 'Committed acknowledgements drained queue' );
 check( !$fence(), 'No certification even with empty queue' );

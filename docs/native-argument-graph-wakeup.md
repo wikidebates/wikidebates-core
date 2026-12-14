@@ -575,3 +575,8 @@ not authentication against arbitrary database writes. A stale primary
 snapshot is not current. No HTTP, cache, migration or production worker
 is enabled; integration with a maintained production generation, actual
 worker scheduling, cache admission and exceptional recovery remain open.
+
+The publication fixture additionally removes one necessary index row at the
+same epoch and checks that the independent full audit prevents preparation.
+It checks each forbidden cache marker separately and refuses the old
+publication after the real repair commits and revokes its baseline.
