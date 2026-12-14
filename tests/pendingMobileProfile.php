@@ -29,7 +29,11 @@ define('WD_TEST_GRAPH_READ_REVIEW', [
 	],
 ]);
 require __DIR__ . '/mediawikiEnvironment.php';
-require_once dirname(__DIR__) . '/maintenance/inspectPendingMobileProfile.php';
+// Load only the class: MaintenanceRunner::shouldExecute() otherwise
+// treats a chain of top-level requires as a new CLI entry point.
+(static function (): void {
+	require_once dirname(__DIR__) . '/maintenance/inspectPendingMobileProfile.php';
+})();
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\MediaWikiServices;
