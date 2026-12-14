@@ -109,7 +109,8 @@ final class ArgumentGraphScopedPublication {
 	 * token, generation, publication or deadline closes the experiment.
 	 * No persisted resume of a partially applied batch is authorized.
 	 */
-	public function runFixtureCampaign( IDatabase $db, int $chunkSize, ?callable $progress = null ): array {
+	public function runFixtureCampaign( IDatabase $db, int $chunkSize, ?callable $progress = null,
+		?callable $afterPublicationWrite = null ): array {
 		if ( PHP_SAPI !== 'cli' || $db->trxLevel() ) {
 			return self::unavailable( 'fresh-cli-campaign-required' );
 		}
@@ -132,7 +133,7 @@ final class ArgumentGraphScopedPublication {
 				Publication::load( $connection, $this->witness['contract'], time() ) === $current;
 		};
 		$synchronize = function ( IDatabase $connection, int $before, int $after, array $ids ) use (
-			&$current, &$remaining, &$next, &$nextRemaining
+			&$current, &$remaining, &$next, &$nextRemaining, $afterPublicationWrite
 		): void {
 			ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids );
 			$nextRemaining = array_slice( $remaining, count( $ids ) );
@@ -161,6 +162,11 @@ final class ArgumentGraphScopedPublication {
 			}
 			if ( $connection->affectedRows() !== 1 ) {
 				throw new RuntimeException( 'scope-publication-write-conflict' );
+			}
+			// Explicit disposable fault-injection seam, not a hook.
+			// No callback may commit or publish any other authority.
+			if ( $afterPublicationWrite !== null ) {
+				$afterPublicationWrite( $connection, $before, $after, $ids );
 			}
 		};
 		$committed = static function ( array $report ) use (

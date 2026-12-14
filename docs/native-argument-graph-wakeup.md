@@ -641,3 +641,23 @@ index, unchanged independent parent navigation, full exclusion set,
 old publication invalidation, original lifetime, unchanged global
 closure, and final local publication retirement after every commit.
 SQLite uses the real CTE and MariaDB also the current-primary reader.
+
+### Interruption and rollback of a continued scope
+
+The real prepared-campaign fixture now tests a replacement token, an
+additional dirty identity and an injected interruption immediately after
+the first committed chunk. Exact journal equality closes the local
+reader on either new token, including same-cardinality replacement. A
+plain interruption leaves only the last committed scope, with its
+original expiry; the original in-memory batch cannot start again from
+the partially repaired baseline. Ordinary fresh indexed reconciliation
+can repair the remaining journal without a scope publication or
+persistent cursor, but does not publish a global certificate.
+
+A separate explicit lab-only fault seam throws after the actual scope
+row update or deletion of the second chunk, before its owning commit.
+It tests rollback of graph rows/epoch, index, exact acknowledgements
+and the publication together while retaining the first commit. This is
+not an application hook or a production recovery protocol. The
+disposable fixtures restore the ordinary clean graph through existing
+repair before continuing, without granting HTTP/cache authority.

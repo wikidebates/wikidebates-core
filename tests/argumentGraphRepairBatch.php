@@ -552,6 +552,155 @@ same( null, $loadScope(), 'No local publication after final repair' );
 echo 'WD_SCOPED_NAVIGATION_CHUNKS=PASS ' . $language . ' ' . $db->getType() .
 	' partials=' . $partials . "\n";
 
+// Exercise adverse boundaries with real source revisions. Ordinary
+// repair must still be able to recover after the optional publication
+// path stops. No incomplete in-memory cursor is trusted after restart.
+$beginFaultScope = static function ( string $name ) use (
+	$publish, $save, $target, $config, $cold, $childId, $parentId, $prepareScope, $publishScope, $loadScope
+): array {
+	$publish();
+	$save( $target, '{{' . $config['argumentTemplate'] . "}}\n<!-- scoped fault " . $name . " -->" );
+	$cold( $childId );
+	$cold( $parentId );
+	$prepared = $prepareScope();
+	same( 'prepared', $prepared['status'], 'Prepare fault scenario ' . $name );
+	check( $prepared['prepared_sources'] >= 2, 'Fault scenario requires multiple actual sources' );
+	same( 'published', $publishScope( $prepared )['status'], 'Publish fault scenario ' . $name );
+	check( is_array( $loadScope() ), 'Initial publication visible' );
+	return $prepared;
+};
+$recoverFaultScope = static function () use (
+	$db, $commit, $syncIndex, $checkIndexCount, $fence, $loadScope, $edge
+): void {
+	// Fresh ordinary planning does not require the old publication or
+	// an in-memory cursor. It cannot certify coverage by itself.
+	$recovered = GraphRepairBatch::runCampaign( 100, 1, true, 100, null, true, false, false, $syncIndex );
+	same( 'reconciled-candidates', $recovered['status'], 'Fresh ordinary indexed campaign recovers unfinished work' );
+	same( [], Journal::pending( $db ), 'Recovery acknowledges current exact tokens' );
+	check( !$fence(), 'Recovery alone never certifies global coverage' );
+	check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Recovered generation matches' );
+	$checkIndexCount();
+	same( 'argument', $edge()->wage_resolution, 'Actual referenced relation recovered' );
+	$commit();
+	same( null, $loadScope(), 'Old local publication cannot survive ordinary recovery' );
+};
+
+foreach ( [ 'replacement', 'additional', 'interrupt' ] as $fault ) {
+	$prepared = $beginFaultScope( $fault );
+	$before = $epoch();
+	$entries = Journal::pending( $db );
+	$commit();
+	$partialEpoch = null;
+	$partial = null;
+	$currentEntries = null;
+	$committed = 0;
+	try {
+		$result = $prepared['publication']->runFixtureCampaign( $db, 1, static function ( array $report ) use (
+			$fault, &$partialEpoch, &$partial, &$currentEntries, &$committed, $db, $commit, $record,
+			$identity, $scopeParentTitle, $scopeParentId, $loadScope, $scopedWalk, $scopeChildId,
+			$entries, $checkIndexCount, $scopePrimary, $publishedCurrent
+		): void {
+			$committed = $report['committed_chunks'];
+			same( 1, $committed, 'Only the first chunk may commit before interruption or token conflict' );
+			same( 0, $report['acknowledged'], 'No token acknowledged before final chunk' );
+			$partial = $loadScope();
+			check( is_array( $partial ) && isset( $partial['continuation'] ), 'First continuation published' );
+			$partialEpoch = $partial['epoch'];
+			same( 'candidate', $scopedWalk( $scopeChildId, $partial )['status'], 'Independent read available at commit boundary' );
+			$checkIndexCount();
+			$commit();
+			if ( $fault === 'interrupt' ) {
+				throw new RuntimeException( 'fixture-scoped-campaign-interrupted' );
+			}
+			$record( [ $fault === 'replacement' ? $entries[0] :
+				$identity( $scopeParentTitle, $scopeParentId ) ] );
+			$currentEntries = Journal::pending( $db );
+			$commit();
+			check( $currentEntries !== $entries, 'Exact journal set changed between committed chunks' );
+			same( count( $entries ) + ( $fault === 'additional' ? 1 : 0 ), count( $currentEntries ),
+				'New identity versus same-identity replacement' );
+			same( null, $loadScope(), 'New token immediately closes published reader' );
+			same( 'unavailable', $scopedWalk( $scopeChildId, $partial )['status'], 'Cached witness cannot bypass new token' );
+			if ( $scopePrimary ) {
+				same( 'publication-unavailable', $publishedCurrent()['reason'], 'Fresh primary refuses superseded continuation' );
+			}
+		} );
+		check( $fault !== 'interrupt', 'Interruption must actually throw' );
+		same( 'scope-publication-unavailable', $result['status'], 'Next chunk refuses superseded publication' );
+		same( 1, $result['committed_chunks'], 'Earlier transaction remains committed' );
+		same( 0, $result['acknowledged'], 'Superseded campaign acknowledges nothing' );
+	} catch ( RuntimeException $error ) {
+		same( 'interrupt', $fault, 'Unexpected failure is not an interruption test' );
+		same( 'fixture-scoped-campaign-interrupted', $error->getMessage(), 'Injected interruption propagated' );
+		$currentEntries = $entries;
+	}
+	$commit();
+	same( 1, $committed, 'Exactly one real commit before fault' );
+	check( $partialEpoch > $before, 'Actual first graph write remains committed' );
+	same( $partialEpoch, $epoch(), 'No second graph write after fault' );
+	same( $currentEntries, Journal::pending( $db ), 'Every current dirty token retained exactly' );
+	$checkIndexCount();
+	$commit();
+	if ( $fault === 'interrupt' ) {
+		// The committed continuation may still be read until it expires,
+		// but the original producer cannot restart from its old baseline.
+		same( $partial, $loadScope(), 'Last committed local witness intact after interruption' );
+		same( null, Publication::load( $db, $contract, $partial['publication']['until'] ),
+			'Interrupted local witness closes at original expiry' );
+		$commit();
+		same( 'unavailable', $prepared['publication']->runFixtureCampaign( $db, 1 )['status'],
+			'Original in-memory campaign cannot restart from partial baseline' );
+	}
+	$recoverFaultScope();
+}
+echo 'WD_SCOPED_NAVIGATION_INTERRUPTION=PASS ' . $language . ' ' . $db->getType() . "\n";
+
+// Fail after the publication update of the SECOND chunk, inside the
+// actual repair transaction. The first graph/index/publication commit
+// remains; the second graph/index/acknowledgements/publication rolls back.
+$prepared = $beginFaultScope( 'publication-rollback' );
+$committedScope = null;
+$committedEpoch = null;
+$committedEntries = null;
+$attempts = 0;
+try {
+	$prepared['publication']->runFixtureCampaign( $db, 1,
+		static function ( array $report ) use (
+			&$committedScope, &$committedEpoch, &$committedEntries, $db, $commit, $loadScope
+		): void {
+			same( 1, $report['committed_chunks'], 'Only the first chunk committed' );
+			$committedScope = $loadScope();
+			check( is_array( $committedScope ), 'First committed publication available' );
+			$committedEpoch = $committedScope['epoch'];
+			$committedEntries = Journal::pending( $db );
+			$commit();
+		},
+		static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( &$attempts ): void {
+			check( $connection->trxLevel() > 0 && $after > $before, 'Fault injected inside actual graph transaction' );
+			if ( ++$attempts === 2 ) {
+				throw new RuntimeException( 'fixture-scoped-publication-rollback' );
+			}
+		}
+	);
+	throw new RuntimeException( 'Expected continued publication failure was not raised' );
+} catch ( RuntimeException $error ) {
+	same( 'fixture-scoped-publication-rollback', $error->getMessage(), 'Post-publication-write failure propagated' );
+}
+$commit();
+same( 2, $attempts, 'Both real chunk writes attempted' );
+same( $committedEpoch, $epoch(), 'Second graph epoch rolled back' );
+same( $committedEntries, Journal::pending( $db ), 'Final or partial token changes rolled back' );
+check( ArgumentGraphDependencyIndex::generationMatches( $db ), 'Second index generation rolled back' );
+$checkIndexCount();
+$commit();
+same( $committedScope, $loadScope(), 'Exact prior publication restored by transaction rollback' );
+same( 'candidate', $scopedWalk( $scopeChildId, $committedScope )['status'], 'Independent observation restored after rollback' );
+if ( $scopePrimary ) {
+	same( 'candidate', $publishedCurrent()['status'], 'Actual primary reader sees only committed publication' );
+}
+$recoverFaultScope();
+echo 'WD_SCOPED_NAVIGATION_ROLLBACK=PASS ' . $language . ' ' . $db->getType() . "\n";
+
 // Replace then restore the actual parent relation. Index synchronization
 // must remove obsolete rows, not just append new ones.
 $originalSource = '{{' . $config['argumentTemplate'] . '|fixture=' .
