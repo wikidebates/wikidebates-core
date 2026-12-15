@@ -126,6 +126,18 @@ final class InterlanguageCurrentProjectionRender {
 		InterlanguageReplayFence::release($handles);
 	}
 
+	// Resource ownership is exclusive to this request-local instance.
+	private function __clone() {
+	}
+
+	public function __serialize(): array {
+		throw new \LogicException('A render scope cannot be serialized');
+	}
+
+	public function __unserialize(array $data): void {
+		throw new \LogicException('A render scope cannot be unserialized');
+	}
+
 	public function __destruct() {
 		$this->close();
 	}
