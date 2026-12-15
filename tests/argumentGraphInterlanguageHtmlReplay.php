@@ -1,0 +1,221 @@
+<?php
+
+namespace MediaWiki\Title {
+	class Title {
+		public function getNamespace(): int { return 0; }
+		public function canExist(): bool { return true; }
+		public function isExternal(): bool { return false; }
+		public function getFragment(): string { return ''; }
+		public function getDBkey(): string { return 'Peer'; }
+		public function getText(): string { return 'Peer'; }
+	}
+}
+namespace MediaWiki\Extension\MinervaFileCache {
+	class Store {
+		public const INDIRECT_GENERATION_VERSION = 1;
+		public const SOURCE_VISIBILITY_GUARD_VERSION = 1;
+		public ?array $entry = null;
+		public bool $generation = true;
+		public int $reads = 0;
+		public function readInterlanguageCandidate($page, $variant, $identity): ?array {
+			$this->reads++;
+			return $this->entry;
+		}
+		public function withInterlanguageGeneration($page, $generation, $handoff): bool {
+			return $this->generation && $handoff() === true;
+		}
+	}
+	class Hooks { public static function invalidateTitle(): void {} }
+}
+namespace MediaWiki\Extension\Wikidebates\ArgumentGraph {
+	class GraphReadReview {
+		public static bool $epoch = true;
+		public static function configuredContract($lang): string { return str_repeat('c', 64); }
+		public static function currentEpochMatches($contract, $epoch, $until): bool { return self::$epoch; }
+	}
+	class GraphRenderCache {
+		public static bool $admit = true;
+		public static function enabled(): bool { return true; }
+		public static function admits(...$args): bool { return self::$admit; }
+	}
+}
+namespace MediaWiki\Extension\Wikidebates\Reading {
+	class GraphHtmlCache { public const CONFIG = 'html'; }
+	class GraphFileRetention { public const CONFIG = 'retention'; }
+	class FileTransclusionWitness {
+		public static bool $public = true;
+		public static function valid($sources): bool { return $sources === []; }
+		public static function stillPublic($sources): bool { return self::$public && self::valid($sources); }
+	}
+}
+namespace MediaWiki\WikiMap {
+	class WikiMap { public static function getCurrentWikiId(): string { return 'enWiki'; } }
+}
+namespace MediaWiki {
+	class MediaWikiServices {
+		public static array $settings = [];
+		public static function getInstance(): self { return new self(); }
+		public function getMainConfig(): self { return $this; }
+		public function get($key): mixed { return self::$settings[$key] ?? null; }
+	}
+}
+namespace {
+	use MediaWiki\Extension\MinervaFileCache\Store;
+	use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+	use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+	use MediaWiki\Extension\Wikidebates\Reading\FileSecurityFence as Local;
+	use MediaWiki\Extension\Wikidebates\Reading\InterlanguageReplayFence as Pair;
+	use MediaWiki\Extension\Wikidebates\Reading\InterlanguageHtmlEnvelope as Envelope;
+	use MediaWiki\Extension\Wikidebates\Reading\InterlanguageHtmlReplay as Replay;
+	use MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy as Policy;
+	use MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness;
+	use MediaWiki\MediaWikiServices as Services;
+	use MediaWiki\Title\Title;
+
+	define('NS_MAIN', 0);
+	class NativeGuard {
+		public const WIKIDEBATES_INTERLANGUAGE_VISIBILITY_GUARD_VERSION = 1;
+		public const WIKIDEBATES_SOURCE_HISTORY_GUARD_VERSION = 1;
+	}
+	foreach (['RevDelList', 'MediaWiki\\Page\\DeletePage', 'MediaWiki\\Page\\MovePage',
+		'MediaWiki\\Page\\MergeHistory'] as $name) { class_alias(NativeGuard::class, $name); }
+	class InterlanguagePrivatePairTransport {
+		public static ?array $source = null;
+		public static int $calls = 0;
+		public static function observe($socket, $pair, $id, $title, $key): ?array {
+			self::$calls++;
+			return self::$source;
+		}
+	}
+	class InterlanguageDirectPairObservation {
+		public static bool $admit = true;
+		public static function dependent($source, $title): ?array {
+			return self::$admit ? ['wiki' => 'enWiki', 'pageid' => 12, 'revision' => 34,
+				'namespace' => 0, 'title' => 'Peer', 'source' => $source] : null;
+		}
+	}
+	foreach (['FileSecurityFence', 'InterlanguageReplayFence', 'FileReplayPolicy',
+		'FileReplayIdentity', 'FilePublicationSeal', 'InterlanguageHtmlEnvelope',
+		'InterlanguageHtmlReplay'] as $file) {
+		require_once __DIR__ . '/../src/Reading/' . $file . '.php';
+	}
+	function checkReplay(bool $ok, string $message): void {
+		if (!$ok) { throw new RuntimeException($message); }
+	}
+	$root = sys_get_temp_dir() . '/wd-ill-replay-' . bin2hex(random_bytes(8));
+	mkdir($root, 0700);
+	try {
+		$epochs = ['frWiki' => str_repeat('a', 64), 'enWiki' => str_repeat('b', 64)];
+		$localEpoch = str_repeat('d', 64);
+		foreach ($epochs as $wiki => $epoch) {
+			checkReplay(Local::rotate($root, Pair::marker($wiki), null, $epoch), 'Pair marker');
+		}
+		checkReplay(Local::rotate($root, 'enWiki', null, $localEpoch), 'Local marker');
+		$secret = random_bytes(32);
+		$key = random_bytes(32);
+		file_put_contents($root . '/key', $key);
+		chmod($root . '/key', 0600);
+		$review = ['version' => 1, 'source_wiki' => 'frWiki', 'source_language' => 'fr',
+			'dependent_wiki' => 'enWiki', 'dependent_language' => 'en',
+			'socket' => $root . '/socket', 'key_path' => $root . '/key'];
+		Services::$settings = [
+			Replay::CONFIG => $review, Pair::CONFIG => ['version' => 1, 'directory' => $root, 'epochs' => $epochs],
+			Policy::CONFIG => ['security_epoch' => $localEpoch, 'legacy_sources' => []],
+			Policy::INDIRECT_CONFIG => $localEpoch, 'html' => true, 'retention' => true,
+			'SecretKey' => $secret, 'LanguageCode' => 'en', 'MinervaFileCacheDirectory' => $root,
+			'MinervaFileCacheEpoch' => 'file', 'CacheEpoch' => 'core',
+		];
+		$identity = ['format' => Envelope::FORMAT, 'pageid' => 12, 'revision' => 34, 'touched' => '20261215010000',
+			'epoch' => 'file', 'coreEpoch' => 'core', 'contract' => str_repeat('c', 64), 'skin' => 'vector'];
+		$source = ['version' => 1, 'wiki' => 'frWiki', 'language' => 'fr', 'pageid' => 8, 'revision' => 9,
+			'title' => 'Source', 'peer_language' => 'en', 'peer_title' => 'Peer'];
+		InterlanguagePrivatePairTransport::$source = $source;
+		$pair = InterlanguageDirectPairObservation::dependent($source, new Title());
+		$body = '<html>Original bytes</html>';
+		$stamp = ['namespace' => 0, 'title' => 'Peer', 'revision' => 34, 'reason' => 'page-view',
+			'version' => 2, 'contract' => $identity['contract'], 'epoch' => null, 'valid_until' => null,
+			'nodes' => [], 'recent_sample' => null];
+		$unsigned = ['generation' => str_repeat('e', 32), 'identity' => $identity, 'created' => time(),
+			'expires' => time() + 120, 'variant' => 'exact', 'body' => $body, 'headers' => [],
+			'reviewed_proof' => Envelope::proof($body, $stamp, Envelope::binding($pair, $epochs))];
+		$sign = static fn(array $entry): array => $entry + [
+			'retention' => Envelope::createSeal($entry, 'enWiki', 'Peer', 'exact', $secret, $localEpoch, [])
+		];
+		$store = new Store();
+		$saved = $sign($unsigned);
+		$store->entry = $saved;
+		$seen = 0;
+		$handoff = static function (array $entry) use (&$seen, $saved, $root, $epochs, $localEpoch): void {
+			checkReplay($entry === $saved, 'Original bytes and metadata only');
+			foreach ($epochs as $wiki => $epoch) {
+				checkReplay(!Local::withdraw($root, Pair::marker($wiki), $epoch), 'Both pair leases held at handoff');
+			}
+			checkReplay(!Local::withdraw($root, 'enWiki', $localEpoch), 'Local lease held at handoff');
+			$seen++;
+		};
+		$consume = static fn() => Replay::consume($store, new Title(), $identity, 'exact', $handoff);
+		$reject = static function (string $why) use ($consume, &$seen): void {
+			checkReplay(!$consume() && $seen === 1, $why);
+		};
+		Services::$settings[Replay::CONFIG] = false;
+		checkReplay(!$consume() && $store->reads === 0, 'Disabled default never reads');
+		Services::$settings[Replay::CONFIG] = $review;
+		checkReplay($consume() && $seen === 1 && InterlanguagePrivatePairTransport::$calls === 1 &&
+			$store->entry === $saved, 'Exact original handed off with one transport exchange');
+		$store->entry = null;
+		$reject('Missing original');
+		$store->entry = array_replace($saved, ['body' => 'tampered']);
+		$calls = InterlanguagePrivatePairTransport::$calls;
+		$reject('Tampered file');
+		checkReplay(InterlanguagePrivatePairTransport::$calls === $calls, 'No source call before MAC verification');
+		$store->entry = $saved;
+		InterlanguagePrivatePairTransport::$source = array_replace($source, ['revision' => 10]);
+		$reject('Source revision drift');
+		InterlanguagePrivatePairTransport::$source = $source;
+		InterlanguageDirectPairObservation::$admit = false;
+		$reject('Dependent observation denied');
+		InterlanguageDirectPairObservation::$admit = true;
+		FileTransclusionWitness::$public = false;
+		$reject('Historical source revoked');
+		FileTransclusionWitness::$public = true;
+		GraphRenderCache::$admit = false;
+		$reject('Graph veto');
+		GraphRenderCache::$admit = true;
+		$store->generation = false;
+		$reject('Generation changed after observation');
+		$store->generation = true;
+		$graph = $unsigned;
+		$graph['reviewed_proof']['stamp']['epoch'] = 7;
+		$graph['reviewed_proof']['stamp']['valid_until'] = $unsigned['expires'];
+		$graph['reviewed_proof']['stamp']['nodes'] = [['id' => 12, 'title' => 'Peer', 'revision' => 34]];
+		$store->entry = $sign($graph);
+		GraphReadReview::$epoch = false;
+		$reject('Original graph epoch unavailable');
+		GraphReadReview::$epoch = true;
+		$store->entry = $saved;
+		chmod($root . '/key', 0644);
+		$reject('Public transport key refused');
+		chmod($root . '/key', 0600);
+		Services::$settings[Policy::INDIRECT_CONFIG] = false;
+		$reject('Missing independent all-source review');
+		Services::$settings[Policy::INDIRECT_CONFIG] = $localEpoch;
+		try {
+			Replay::consume($store, new Title(), $identity, 'exact', static function (): never {
+				throw new LogicException('disposable handoff exception');
+			});
+			throw new RuntimeException('Handoff exception was swallowed');
+		} catch (LogicException $error) {
+			checkReplay($error->getMessage() === 'disposable handoff exception', 'No fallback after handoff begins');
+		}
+		checkReplay(Local::withdraw($root, Pair::marker('frWiki'), $epochs['frWiki']),
+			'Pair locks released on exception');
+		$reject('Revoked source marker');
+		checkReplay(Local::withdraw($root, 'enWiki', $localEpoch), 'Local lock released on exception');
+		echo "INTERLANGUAGE_STRICT_FILE_HANDOFF=PASS\n";
+	} finally {
+		foreach (scandir($root) as $name) {
+			if ($name !== '.' && $name !== '..') { unlink($root . '/' . $name); }
+		}
+		rmdir($root);
+	}
+}

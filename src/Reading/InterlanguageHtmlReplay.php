@@ -1,0 +1,204 @@
+<?php
+
+namespace MediaWiki\Extension\Wikidebates\Reading;
+
+use MediaWiki\Extension\MinervaFileCache\Store;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Title\Title;
+use MediaWiki\WikiMap\WikiMap;
+
+/**
+ * Strict file-only admission and synchronous handoff of the isolated
+ * positive direct-pair representation. No hooks or active HTTP caller
+ * in this increment. A trusted Article cache boundary must establish
+ * native eligibility, exact current request identity/profile and
+ * response transport before invoking this method. Its handoff must
+ * only emit the already reviewed headers/body, never query SQL, render,
+ * call another Store operation or retain the entry for later emission.
+ *
+ * The local and bilateral visibility locks span all observations and
+ * the handoff. The short page generation lock is acquired LAST; no
+ * network or SQL occurs under it. A failure before handoff is a miss;
+ * an exception after handoff begins propagates, never allows fallback.
+ */
+final class InterlanguageHtmlReplay {
+	public const CONFIG = 'WikidebatesInterlanguageHtmlReplay';
+
+	private static function transportKey(string $path): ?string {
+		if ($path === '' || $path[0] !== '/' || realpath($path) !== $path) {
+			return null;
+		}
+		$parent = dirname($path);
+		clearstatcache(true, $parent);
+		clearstatcache(true, $path);
+		$directory = @lstat($parent);
+		$before = @lstat($path);
+		if ($parent === '/' || realpath($parent) !== $parent || !is_array($directory) ||
+			($directory['mode'] & 0170000) !== 0040000 || ($directory['mode'] & 0077) !== 0 ||
+			!is_array($before) || ($before['mode'] & 0170000) !== 0100000 ||
+			($before['mode'] & 0077) !== 0 || $before['nlink'] !== 1 || $before['size'] !== 32) {
+			return null;
+		}
+		$handle = @fopen($path, 'rb');
+		if (!$handle) { return null; }
+		try {
+			$opened = fstat($handle);
+			$key = stream_get_contents($handle, 33);
+			clearstatcache(true, $path);
+			$after = @lstat($path);
+			if (!is_array($opened) || !is_array($after)) { return null; }
+			foreach (['dev', 'ino', 'mode', 'nlink', 'uid', 'gid', 'size', 'mtime', 'ctime'] as $field) {
+				if ($before[$field] !== $opened[$field] || $before[$field] !== $after[$field]) {
+					return null;
+				}
+			}
+			return is_string($key) && strlen($key) === 32 ? $key : null;
+		} finally { fclose($handle); }
+	}
+
+	/** Exact local runtime plus independently configured pair only. */
+	private static function pair($config): ?array {
+		$review = $config->get(self::CONFIG);
+		$fence = $config->get(InterlanguageReplayFence::CONFIG);
+		if (!is_array($review) || count($review) !== 7 || ($review['version'] ?? null) !== 1 ||
+			!is_array($fence) || !is_array($fence['epochs'] ?? null)) {
+			return null;
+		}
+		foreach (['source_wiki', 'source_language', 'dependent_wiki', 'dependent_language', 'socket', 'key_path'] as $field) {
+			if (!is_string($review[$field] ?? null) || $review[$field] === '') { return null; }
+		}
+		$source = $review['source_wiki'];
+		$dependent = $review['dependent_wiki'];
+		if ($source === $dependent || WikiMap::getCurrentWikiId() !== $dependent ||
+			$config->get('LanguageCode') !== $review['dependent_language'] ||
+			$review['source_language'] === $review['dependent_language'] ||
+			!isset($fence['epochs'][$source], $fence['epochs'][$dependent])) {
+			return null;
+		}
+		return [
+			'review' => $review, 'epochs' => $fence['epochs'],
+			'pair' => [
+				'source_wiki' => $source, 'source_language' => $review['source_language'],
+				'source_epoch' => $fence['epochs'][$source],
+				'dependent_wiki' => $dependent, 'dependent_language' => $review['dependent_language'],
+				'dependent_epoch' => $fence['epochs'][$dependent],
+			],
+		];
+	}
+
+	private static function currentContract($config, array $identity): bool {
+		return GraphRenderCache::enabled() &&
+			$config->get(GraphHtmlCache::CONFIG) === true &&
+			$config->get(GraphFileRetention::CONFIG) === true &&
+			FileReplayPolicy::indirectEnabled() &&
+			$identity['epoch'] === (string)$config->get('MinervaFileCacheEpoch') &&
+			$identity['coreEpoch'] === $config->get('CacheEpoch') &&
+			$identity['contract'] === GraphReadReview::configuredContract($config->get('LanguageCode'));
+	}
+
+	private static function exactGraph(array $entry, array $identity): bool {
+		$stamp = $entry['reviewed_proof']['stamp'];
+		$epoch = $stamp['epoch'];
+		$until = $stamp['valid_until'];
+		// This first strict reader supports neither dynamic recent samples
+		// nor cross-epoch reverse proofs nor independent file deadlines.
+		return $entry['expires'] > time() && $stamp['recent_sample'] === null &&
+			($epoch === null
+				? $until === null && $stamp['nodes'] === []
+				: is_int($epoch) && $epoch > 0 && is_int($until) &&
+					$entry['expires'] <= $until && $until > time() &&
+					GraphReadReview::currentEpochMatches($identity['contract'], $epoch, $until));
+	}
+
+	/**
+	 * The identity/variant come from the already reviewed native request
+	 * boundary, not the disk candidate. The same trusted configured Store
+	 * must be used for native invalidations and publication. A real shared
+	 * local security marker is mandatory, not the legacy true sentinel.
+	 */
+	public static function consume(Store $store, Title $title, array $identity, string $variant,
+		callable $handoff): bool {
+		$pairLease = null;
+		$localLease = false;
+		$started = false;
+		try {
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$context = self::pair($config);
+			if ($context === null || !InterlanguageHtmlEnvelope::validIdentity($identity) ||
+				$variant === '' || $title->getNamespace() !== NS_MAIN || !$title->canExist() ||
+				$title->isExternal() || $title->getFragment() !== '' ||
+				!self::currentContract($config, $identity) ||
+				!method_exists($store, 'readInterlanguageCandidate') ||
+				!method_exists($store, 'withInterlanguageGeneration') ||
+				!class_exists(\InterlanguagePrivatePairTransport::class) ||
+				!class_exists(\InterlanguageDirectPairObservation::class)) {
+				return false;
+			}
+			$pair = $context['pair'];
+			$wiki = $pair['dependent_wiki'];
+			$page = $title->getDBkey();
+			$localEpoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+			$secret = $config->get('SecretKey');
+			if ($localEpoch === null || !is_string($secret) || strlen($secret) < 32) { return false; }
+			$pairLease = InterlanguageReplayFence::acquireForPair($config, $pair['source_wiki'], $wiki);
+			if ($pairLease === null) { return false; }
+			$localLease = FileSecurityFence::acquireForConfig($config);
+			if (!is_resource($localLease)) { return false; }
+
+			$entry = $store->readInterlanguageCandidate($page, $variant, $identity);
+			if ($entry === null || !InterlanguageHtmlEnvelope::verifies(
+				$entry, $identity, $wiki, $page, $variant, $secret, $localEpoch
+			) || !self::exactGraph($entry, $identity)) {
+				return false;
+			}
+			// Only the authenticated original binding can select the source
+			// page ID. The destination socket, wiki, language, key and
+			// security epochs always come from local trusted configuration.
+			$binding = $entry['reviewed_proof']['interlanguage'];
+			$source = $binding['source'];
+			if ($source['wiki'] !== $pair['source_wiki'] || $source['language'] !== $pair['source_language'] ||
+				$source['peer_language'] !== $pair['dependent_language'] ||
+				$source['peer_title'] !== $title->getText() || $source['epoch'] !== $pair['source_epoch'] ||
+				$binding['dependent']['epoch'] !== $pair['dependent_epoch']) {
+				return false;
+			}
+			$key = self::transportKey($context['review']['key_path']);
+			if ($key === null || hash_equals($secret, $key)) { return false; }
+			$observed = \InterlanguagePrivatePairTransport::observe(
+				$context['review']['socket'], $pair, $source['pageid'], $title->getText(), $key
+			);
+			unset($key);
+			if ($observed === null ||
+				!FileTransclusionWitness::stillPublic($entry['retention']['transclusions']) ||
+				!GraphRenderCache::admits($entry['reviewed_proof']['stamp'], $title,
+					$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')) {
+				return false;
+			}
+			$currentPair = \InterlanguageDirectPairObservation::dependent($observed, $title);
+			if ($currentPair === null ||
+				!InterlanguageHtmlEnvelope::matchesObservation($entry, $currentPair, $context['epochs']) ||
+				self::pair($config) !== $context || !self::currentContract($config, $identity) ||
+				FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== $localEpoch ||
+				!self::exactGraph($entry, $identity)) {
+				return false;
+			}
+			// No second decompression, parser, DOM, graph traversal or
+			// transport call during this final generation lock.
+			return $store->withInterlanguageGeneration($page, $entry['generation'],
+				static function () use ($entry, $handoff, &$started): bool {
+					if ($entry['expires'] <= time()) { return false; }
+					$started = true;
+					$handoff($entry);
+					return true;
+				});
+		} catch (\Throwable $error) {
+			if ($started) { throw $error; }
+			return false;
+		} finally {
+			FileSecurityFence::release($localLease);
+			if ($pairLease !== null) { InterlanguageReplayFence::release($pairLease); }
+		}
+	}
+}

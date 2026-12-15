@@ -1358,6 +1358,10 @@
 		"WikidebatesNativeGraphHtmlProfileReview": {
 			"value": false,
 			"description": "Independent finite anonymous HTML request-cohort approval bound to the current reviewed graph contract and renderer environment. Disabled by default; unknown requests retain exact variants."
+		},
+		"WikidebatesInterlanguageHtmlReplay": {
+			"value": false,
+			"description": "Disabled by default. Independently reviewed private direct-pair transport descriptor for the strict isolated interlanguage file handoff. Requires exact pair and local visibility approvals; no automatic serving hook."
 		}
 	},
 	"manifest_version": 2,
