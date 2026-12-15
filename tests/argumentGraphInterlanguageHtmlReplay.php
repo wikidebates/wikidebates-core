@@ -18,6 +18,7 @@ namespace MediaWiki\Extension\MinervaFileCache {
 		public ?array $entry = null;
 		public bool $generation = true;
 		public int $reads = 0;
+		public bool $inHandoff = false;
 		public function readInterlanguageCandidate($page, $variant, $identity): ?array {
 			$this->reads++;
 			return $this->entry;
@@ -30,8 +31,11 @@ namespace MediaWiki\Extension\MinervaFileCache {
 				'generation' => $this->observedGeneration ?? $this->entry['generation']];
 		}
 		public function withInterlanguageGeneration($page, $generation, $handoff, $retained = null): bool {
-			return $this->generation && ($this->observedGeneration === null || $generation === $this->observedGeneration) &&
-				$retained === $this->retained && $handoff() === true;
+			if (!$this->generation || ($this->observedGeneration !== null && $generation !== $this->observedGeneration) ||
+				$retained !== $this->retained) { return false; }
+			$this->inHandoff = true;
+			try { return $handoff() === true; }
+			finally { $this->inHandoff = false; }
 		}
 	}
 	class Hooks { public static function invalidateTitle(): void {} }
@@ -267,6 +271,77 @@ namespace {
 		InterlanguagePrivatePairTransport::$source = array_replace($source, ['revision' => 10]);
 		checkReplay(!$durableConsume() && $durableEmits === 1, 'Durable never relaxes foreign revision');
 		InterlanguagePrivatePairTransport::$source = $source;
+
+		// New derivative scope uses the real admission and visibility locks,
+		// but must not run extraction or a second native observation under
+		// the short HTML Store lock. No successful scope without commit.
+		$sourceReads = $store->reads;
+		$transportCalls = InterlanguagePrivatePairTransport::$calls;
+		$checks = GraphFileRetention::$checks;
+		$profileChecks = 0;
+		$profileReady = static function () use (&$profileChecks): bool { $profileChecks++; return true; };
+		$derivations = 0;
+		$commits = 0;
+		$realCommit = static function () use ($store, $root, $epochs, $localEpoch, &$commits): bool {
+			checkReplay($store->inHandoff, 'Short HTML generation lock spans commit');
+			foreach ($epochs as $wiki => $epoch) {
+				checkReplay(!Local::withdraw($root, Pair::marker($wiki), $epoch), 'Pair locks held during commit');
+			}
+			checkReplay(!Local::withdraw($root, 'enWiki', $localEpoch), 'Local lock held during commit');
+			$commits++;
+			return true;
+		};
+		$derive = static function (array $entry, callable $scope) use ($store, $durable, $root, $epochs,
+			$localEpoch, $realCommit, &$derivations): void {
+			checkReplay($entry === $durable && !$store->inHandoff, 'Extraction receives original outside Store lock');
+			foreach ($epochs as $wiki => $epoch) {
+				checkReplay(!Local::withdraw($root, Pair::marker($wiki), $epoch), 'Pair locks held during extraction');
+			}
+			checkReplay(!Local::withdraw($root, 'enWiki', $localEpoch), 'Local lock held during extraction');
+			$derivations++;
+			checkReplay($scope($realCommit) && !$scope($realCommit), 'Exactly one synchronous commit');
+		};
+		$withSource = static fn(callable $derive, ?callable $profile = null): bool =>
+			Replay::withDurableSource($store, new Title(), $touched, 'exact', $profile ?? $profileReady, $derive);
+		checkReplay($withSource($derive) && $derivations === 1 && $commits === 1 &&
+			$store->reads === $sourceReads + 1 && InterlanguagePrivatePairTransport::$calls === $transportCalls + 2 &&
+			GraphFileRetention::$checks === $checks + 2 && $profileChecks === 2,
+			'One original read, two live pair/source/profile checks, one commit');
+		checkReplay(!$withSource(static fn() => true) && $commits === 1, 'No scope success without commit');
+		$escaped = null;
+		checkReplay(!$withSource(static function (array $entry, callable $scope) use (&$escaped): void {
+			$escaped = $scope;
+		}) && !$escaped($realCommit) && $commits === 1, 'No deferred scope outside visibility leases');
+		foreach (['foreign', 'history', 'profile', 'generation'] as $veto) {
+			$profileOk = true;
+			$profile = static function () use (&$profileOk): bool { return $profileOk; };
+			checkReplay(!$withSource(static function (array $entry, callable $scope) use ($veto, $source,
+				$store, $realCommit, &$profileOk): void {
+				switch ($veto) {
+					case 'foreign':
+						InterlanguagePrivatePairTransport::$source = array_replace($source, ['revision' => 10]);
+						break;
+					case 'history':
+						GraphFileRetention::$durableAdmit = false;
+						break;
+					case 'profile':
+						$profileOk = false;
+						break;
+					case 'generation':
+						$store->generation = false;
+						break;
+				}
+				checkReplay(!$scope($realCommit), 'Final source veto ' . $veto);
+			}, $profile) && $commits === 1, 'No publication across ' . $veto . ' drift');
+			InterlanguagePrivatePairTransport::$source = $source;
+			GraphFileRetention::$durableAdmit = true;
+			$store->generation = true;
+		}
+		$store->entry = $saved;
+		checkReplay(!Replay::withDurableSource($store, new Title(), $identity, 'exact', $profileReady, $derive) &&
+			$derivations === 1, 'Strict original never enters derivation scope');
+		$store->entry = $durable;
+		echo "INTERLANGUAGE_DURABLE_SOURCE_SCOPE=PASS\n";
 		$store->retained = str_repeat('0', 32);
 		checkReplay(!$durableConsume() && $durableEmits === 1, 'Hard generation refusal at handoff');
 		$store->retained = null;

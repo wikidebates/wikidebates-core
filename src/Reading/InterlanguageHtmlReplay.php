@@ -143,6 +143,46 @@ final class InterlanguageHtmlReplay {
 					GraphReadReview::currentEpochMatches($identity['contract'], $epoch, $until));
 	}
 
+	/** Reuse the native live observations; the caller owns both visibility leases. */
+	private static function observesAdmittedSource($config, array $context, array $entry, Title $title,
+		array $identity, string $localEpoch, string $secret, bool $durable): bool {
+		$pair = $context['pair'];
+		// Only the authenticated original binding can select the source
+		// page ID. The destination socket, wiki, language, key and
+		// security epochs always come from local trusted configuration.
+		$binding = $entry['reviewed_proof']['interlanguage'];
+		$source = $binding['source'];
+		if ($source['wiki'] !== $pair['source_wiki'] || $source['language'] !== $pair['source_language'] ||
+			$source['peer_language'] !== $pair['dependent_language'] ||
+			$source['peer_title'] !== $title->getText() || $source['epoch'] !== $pair['source_epoch'] ||
+			$binding['dependent']['epoch'] !== $pair['dependent_epoch']) {
+			return false;
+		}
+		$key = self::transportKey($context['review']['key_path']);
+		if ($key === null || hash_equals($secret, $key)) { return false; }
+		$observed = \InterlanguagePrivatePairTransport::observe(
+			$context['review']['socket'], $pair, $source['pageid'], $title->getText(), $key
+		);
+		unset($key);
+		if ($observed === null || (!$durable &&
+			(!FileTransclusionWitness::stillPublic($entry['retention']['transclusions']) ||
+				!GraphRenderCache::admits($entry['reviewed_proof']['stamp'], $title,
+					$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')))) {
+			return false;
+		}
+		$currentPair = \InterlanguageDirectPairObservation::dependent($observed, $title);
+		if ($currentPair === null ||
+			!InterlanguageHtmlEnvelope::matchesObservation($entry, $currentPair, $context['epochs']) ||
+			self::pair($config) !== $context || !self::currentContract($config, $identity) ||
+			FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== $localEpoch ||
+			($durable ? (!self::durableEnabled($config) ||
+				!GraphFileRetention::admitsAuthenticatedInterlanguage($entry, $title, $identity)) :
+				!self::exactGraph($entry, $identity))) {
+			return false;
+		}
+		return true;
+	}
+
 	/**
 	 * The identity/variant come from the already reviewed native request
 	 * boundary, not the disk candidate. The same trusted configured Store
@@ -151,6 +191,25 @@ final class InterlanguageHtmlReplay {
 	 */
 	public static function consume(Store $store, Title $title, array $identity, string $variant,
 		callable $handoff, ?callable $ready = null, ?callable $profileReady = null): bool {
+		return self::runAdmission($store, $title, $identity, $variant, $handoff, $ready, $profileReady, null);
+	}
+
+	/**
+	 * New Reading derivative ONLY. The trusted caller already selected the
+	 * canonical public HTML profile. The callback may extract and prepare
+	 * private bytes under the visibility leases, NOT emit a response.
+	 * It must use the provided one-shot commit scope to publish them.
+	 * A second live admission follows extraction, before the short HTML
+	 * generation lock. The inner commit may only perform the prepared
+	 * nonblocking Reading Store CAS (HTML -> Reading lock order).
+	 */
+	public static function withDurableSource(Store $store, Title $title, array $identity, string $variant,
+		callable $profileReady, callable $derive): bool {
+		return self::runAdmission($store, $title, $identity, $variant, null, null, $profileReady, $derive);
+	}
+
+	private static function runAdmission(Store $store, Title $title, array $identity, string $variant,
+		?callable $handoff, ?callable $ready, ?callable $profileReady, ?callable $derive): bool {
 		$pairLease = null;
 		$localLease = false;
 		$started = false;
@@ -179,6 +238,7 @@ final class InterlanguageHtmlReplay {
 			if (!is_resource($localLease)) { return false; }
 
 			$allowDurable = self::durableEnabled($config) && method_exists($store, 'readInterlanguageSnapshot');
+			if ($derive !== null && !$allowDurable) { return false; }
 			$snapshot = $allowDurable ? $store->readInterlanguageSnapshot($page, $variant, $identity, true) : null;
 			$entry = $allowDurable ? ($snapshot['entry'] ?? null) :
 				$store->readInterlanguageCandidate($page, $variant, $identity);
@@ -189,43 +249,39 @@ final class InterlanguageHtmlReplay {
 			}
 			$durable = InterlanguageHtmlEnvelope::durable($entry);
 			$generation = $allowDurable ? ($snapshot['generation'] ?? null) : $entry['generation'];
-			if (!is_string($generation) || (!$durable && !self::exactGraph($entry, $identity))) {
+			if (!is_string($generation) || (!$durable && ($derive !== null || !self::exactGraph($entry, $identity)))) {
 				return false;
 			}
-			// Only the authenticated original binding can select the source
-			// page ID. The destination socket, wiki, language, key and
-			// security epochs always come from local trusted configuration.
-			$binding = $entry['reviewed_proof']['interlanguage'];
-			$source = $binding['source'];
-			if ($source['wiki'] !== $pair['source_wiki'] || $source['language'] !== $pair['source_language'] ||
-				$source['peer_language'] !== $pair['dependent_language'] ||
-				$source['peer_title'] !== $title->getText() || $source['epoch'] !== $pair['source_epoch'] ||
-				$binding['dependent']['epoch'] !== $pair['dependent_epoch']) {
-				return false;
-			}
-			$key = self::transportKey($context['review']['key_path']);
-			if ($key === null || hash_equals($secret, $key)) { return false; }
-			$observed = \InterlanguagePrivatePairTransport::observe(
-				$context['review']['socket'], $pair, $source['pageid'], $title->getText(), $key
-			);
-			unset($key);
-			if ($observed === null || (!$durable &&
-				(!FileTransclusionWitness::stillPublic($entry['retention']['transclusions']) ||
-					!GraphRenderCache::admits($entry['reviewed_proof']['stamp'], $title,
-						$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')))) {
-				return false;
-			}
-			$currentPair = \InterlanguageDirectPairObservation::dependent($observed, $title);
-			if ($currentPair === null ||
-				!InterlanguageHtmlEnvelope::matchesObservation($entry, $currentPair, $context['epochs']) ||
-				self::pair($config) !== $context || !self::currentContract($config, $identity) ||
-				FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== $localEpoch ||
-				($durable ? (!self::durableEnabled($config) ||
-					!GraphFileRetention::admitsAuthenticatedInterlanguage($entry, $title, $identity)) :
-					!self::exactGraph($entry, $identity))) {
+			if (!self::observesAdmittedSource($config, $context, $entry, $title, $identity, $localEpoch, $secret, $durable)) {
 				return false;
 			}
 			if ($profileReady !== null && $profileReady() !== true) { return false; }
+			if ($derive !== null) {
+				$active = true;
+				$used = false;
+				$committed = false;
+				$commitScope = static function (callable $commit) use ($store, $config, $context, $entry, $title,
+					$identity, $localEpoch, $secret, $profileReady, $page, $generation,
+					&$active, &$used, &$committed, &$started): bool {
+					if (!$active || $used) { return false; }
+					$used = true;
+					if ($entry['expires'] <= time() || $config->get('SecretKey') !== $secret ||
+						!self::observesAdmittedSource($config, $context, $entry, $title,
+							$identity, $localEpoch, $secret, true) ||
+						$profileReady() !== true) { return false; }
+					$committed = $store->withInterlanguageGeneration($page, $generation,
+						static function () use ($entry, $commit, &$started): bool {
+							if ($entry['expires'] <= time()) { return false; }
+							$started = true;
+							return $commit() === true;
+						}, $entry['retained_generation']);
+					return $committed;
+				};
+				try {
+					$derive($entry, $commitScope);
+					return $committed;
+				} finally { $active = false; }
+			}
 			// No second decompression, parser, DOM, graph traversal or
 			// transport call during this final generation lock.
 			$emit = static function () use ($entry, $handoff, $ready, &$started): bool {
