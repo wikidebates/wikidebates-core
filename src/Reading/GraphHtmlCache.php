@@ -161,13 +161,14 @@ final class GraphHtmlCache {
 		return $proof['stamp'];
 	}
 
-	private static function admits(?array $entry, $title, array $identity, bool $retain = true): bool {
+	private static function admits(?array $entry, $title, array $identity, bool $retain = true,
+		?callable $consume = null): bool {
 		if (!$entry || !is_int($entry['expires'] ?? null) || $entry['expires'] <= time()) {
 			return false;
 		}
 		return is_string($entry['variant'] ?? null) &&
 			GraphFileRetention::fileAdmitted($entry, self::stampForEntry($entry), $title, $identity,
-				'page-view', 'html', $entry['variant'], $retain);
+				'page-view', 'html', $entry['variant'], $retain, $consume);
 	}
 
 	/** Only actual replay callers, never a strict derivation/publication source. */
@@ -548,7 +549,7 @@ final class GraphHtmlCache {
 		$context = $article->getContext();
 		$out = $context->getOutput();
 		$fill = false;
-		$interlanguageEmissionStarted = false;
+		$emissionStarted = false;
 		try {
 			if (!self::supported($out) || headers_sent()) { return false; }
 			// A diagnostic MISS must mean a published file, not just an
@@ -639,8 +640,8 @@ final class GraphHtmlCache {
 					InterlanguageHtmlReplay::profileAllowed($config, $skin, $profile) &&
 					self::sameProfile($context, $out, $title, $skin, $contract, $exact, $profile, $identity);
 				$hit = InterlanguageHtmlReplay::consume($store, $title, $pairIdentity, $pairVariant,
-					static function (array $entry) use ($out, $context, &$interlanguageEmissionStarted): void {
-						$interlanguageEmissionStarted = true;
+					static function (array $entry) use ($out, $context, &$emissionStarted): void {
+						$emissionStarted = true;
 						$out->forcePrivateCacheResponse();
 						foreach ($entry['headers'] as $name => $values) {
 							foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
@@ -667,18 +668,25 @@ final class GraphHtmlCache {
 			// Old strict-only ordinary files lack an authenticated foreign
 			// manifest. Do not let them shadow an opted-in positive writer.
 			$ordinaryEligible = !$pairIsolation || ($entry['retention']['version'] ?? null) === 3;
-			if ($ordinaryEligible && ($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
-				$out->forcePrivateCacheResponse();
-				foreach ($entry['headers'] as $name => $values) {
-					foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
-				}
-				header_remove('ETag');
-				header_remove('Last-Modified');
-				header('Cache-Control: private, no-store, max-age=0');
-				header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
-				self::diagnostic($context, 'HIT');
-				$out->disable();
-				echo $entry['body'];
+			if ($ordinaryEligible && ($entry['variant'] ?? null) === $lookup &&
+				self::admits($entry, $title, $identity, true, static function () use (
+					$entry, $out, $context, &$emissionStarted
+				): void {
+					// Keep the same live security lease until the ordinary
+					// response is handed off; never retry after emission starts.
+					$emissionStarted = true;
+					$out->forcePrivateCacheResponse();
+					foreach ($entry['headers'] as $name => $values) {
+						foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
+					}
+					header_remove('ETag');
+					header_remove('Last-Modified');
+					header('Cache-Control: private, no-store, max-age=0');
+					header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+					self::diagnostic($context, 'HIT');
+					$out->disable();
+					echo $entry['body'];
+				})) {
 				return true;
 			}
 			if ($ordinaryEligible && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
@@ -828,7 +836,7 @@ final class GraphHtmlCache {
 		} catch (\Throwable $error) {
 			// Once any output mutation starts, do not report a miss and
 			// render another response after the attempted handoff.
-			if ($interlanguageEmissionStarted) { throw $error; }
+			if ($emissionStarted) { throw $error; }
 			if (self::candidate($out)) { unset(self::$candidates[$out]); }
 			FragmentService::log($error);
 			self::bypass($context, 'storage-error');

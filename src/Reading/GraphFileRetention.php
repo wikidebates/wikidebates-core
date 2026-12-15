@@ -136,15 +136,42 @@ final class GraphFileRetention {
 	 * The store has already validated identity, generation, TTL and variant.
 	 * Legacy unsealed files can only use the original strict admission.
 	 * A present but invalid seal is never treated as an unsealed legacy file.
+	 *
+	 * An actual HTML consumer may supply the synchronous output callback.
+	 * Keep the existing security fence held through that callback, not just
+	 * through the admission predicate. Observation/derivation callers omit
+	 * it and retain the original boolean contract. This is not a new
+	 * authorization for any source or mutation outside the existing fence.
+	 * Callback exceptions must propagate, never turn partially emitted
+	 * output into a cache miss followed by a second response.
 	 */
 	public static function fileAdmitted( array $entry, mixed $stamp, Title $title, array $identity,
-		string $reason, string $kind, string $variant, bool $retain = true ): bool {
+		string $reason, string $kind, string $variant, bool $retain = true,
+		?callable $consume = null ): bool {
 		$fence = false;
 		try {
-			$services = MediaWikiServices::getInstance();
-			$config = $services->getMainConfig();
-			$fence = FileSecurityFence::acquireForConfig($config);
-			if ($fence === false) { return false; }
+			try {
+				$services = MediaWikiServices::getInstance();
+				$config = $services->getMainConfig();
+				$fence = FileSecurityFence::acquireForConfig($config);
+				if ($fence === false || !self::checkAdmission($entry, $stamp, $title, $identity,
+					$reason, $kind, $variant, $retain, $services, $config)) {
+					return false;
+				}
+			} catch ( \Throwable $error ) {
+				return false;
+			}
+			if ($consume !== null) {
+				$consume();
+			}
+			return true;
+		} finally { FileSecurityFence::release($fence); }
+	}
+
+	/** The caller owns the live fence throughout admission and consumption. */
+	private static function checkAdmission( array $entry, mixed $stamp, Title $title, array $identity,
+		string $reason, string $kind, string $variant, bool $retain, $services, $config ): bool {
+		try {
 			$original = $entry['identity'] ?? null;
 			if ( !is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
 				!is_array( $original ) || self::entryStamp( $entry, $kind ) !== $stamp ) {
@@ -210,7 +237,7 @@ final class GraphFileRetention {
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
 			return false;
-		} finally { FileSecurityFence::release($fence); }
+		}
 	}
 
 	/**
