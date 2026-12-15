@@ -1366,6 +1366,10 @@
 		"WikidebatesInterlanguageHtmlPublication": {
 			"value": false,
 			"description": "Disabled by default. Allow an exact-profile anonymous Article miss to publish a new original positive direct-pair file under the independently reviewed private transport and both visibility fences. No independent deadline, standard-profile or Reading approval."
+		},
+		"WikidebatesInterlanguageDurableFileReplay": {
+			"value": false,
+			"description": "Disabled by default. Separate explicit review of all local and foreign sources for direct-pair durable files, equal to the current local security epoch. Requires the ordinary global indirect and independent-deadline approvals, exact transport review, live pair leases and durable Store companion. Never promotes an old strict envelope."
 		}
 	},
 	"manifest_version": 2,

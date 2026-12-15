@@ -106,7 +106,20 @@ final class InterlanguageHtmlEnvelope {
 		return ['stamp' => $stamp, 'body_sha256' => hash('sha256', $body), 'interlanguage' => $binding];
 	}
 
-	private static function shape(array $entry, string $wiki, string $page, string $variant): bool {
+	/** Explicit original durable seal marker, never inferred from policy alone. */
+	public static function durable(array $entry): bool {
+		return array_key_exists('retained_generation', $entry);
+	}
+
+	/** Same deployed contract/epochs/skin/revision; only indirect touched may differ. */
+	public static function identityMatches(mixed $original, array $identity, bool $durable): bool {
+		return self::validIdentity($original) && self::validIdentity($identity) &&
+			($durable ? array_replace($original, ['touched' => $identity['touched']]) === $identity :
+				$original === $identity);
+	}
+
+	private static function shape(array $entry, string $wiki, string $page, string $variant,
+		bool $allowDurable = false): bool {
 		$identity = $entry['identity'] ?? null;
 		$proof = $entry['reviewed_proof'] ?? null;
 		$body = $entry['body'] ?? null;
@@ -117,10 +130,12 @@ final class InterlanguageHtmlEnvelope {
 			!is_int($entry['created'] ?? null) || $entry['created'] < 1 ||
 			!is_int($entry['expires'] ?? null) || $entry['expires'] <= max(time(), $entry['created']) ||
 			($entry['variant'] ?? null) !== $variant || $variant === '' || !is_array($entry['headers'] ?? null) ||
-			// First increment deliberately retains exact generation and the
-			// original strict source deadline; no independent expiry approval.
-			array_key_exists('publication_source_expires', $entry) ||
-			array_key_exists('retained_generation', $entry)) {
+			(self::durable($entry) && (!$allowDurable || !is_string($entry['retained_generation']) ||
+				!preg_match('/\A[a-f0-9]{32}\z/D', $entry['retained_generation']))) ||
+			(array_key_exists('publication_source_expires', $entry) &&
+				(!self::durable($entry) || !is_int($entry['publication_source_expires']) ||
+					$entry['publication_source_expires'] <= $entry['created'] ||
+					$entry['publication_source_expires'] >= $entry['expires']))) {
 			return false;
 		}
 		$d = $proof['interlanguage']['dependent'];
@@ -147,9 +162,11 @@ final class InterlanguageHtmlEnvelope {
 
 	/** New atomic candidate ONLY; the caller must already have proven provenance. */
 	public static function createSeal(array $entry, string $wiki, string $page, string $variant,
-		mixed $secret, string $localEpoch, array $sources): ?array {
+		mixed $secret, string $localEpoch, array $sources, bool $durable = false): ?array {
 		$key = self::key($secret);
-		if ($key === null || !self::hex($localEpoch) || !self::shape($entry, $wiki, $page, $variant)) {
+		if ($key === null || !self::hex($localEpoch) || self::durable($entry) !== $durable ||
+			!self::shape($entry, $wiki, $page, $variant, $durable) ||
+			($entry['publication_source_expires'] ?? $entry['expires']) <= time()) {
 			return null;
 		}
 		// Existing V3 serializer authenticates all the original fields. The
@@ -159,11 +176,12 @@ final class InterlanguageHtmlEnvelope {
 
 	/** Exact candidate integrity only; no fallback, migration or HIT authority. */
 	public static function verifies(array $entry, array $identity, string $wiki, string $page,
-		string $variant, mixed $secret, string $localEpoch): bool {
+		string $variant, mixed $secret, string $localEpoch, bool $allowDurable = false): bool {
 		$key = self::key($secret);
 		$seal = $entry['retention'] ?? null;
 		return $key !== null && self::hex($localEpoch) &&
-			($entry['identity'] ?? null) === $identity && self::shape($entry, $wiki, $page, $variant) &&
+			self::identityMatches($entry['identity'] ?? null, $identity, $allowDurable && self::durable($entry)) &&
+			self::shape($entry, $wiki, $page, $variant, $allowDurable) &&
 			is_array($seal) && ($seal['version'] ?? null) === 3 && ($seal['security_epoch'] ?? null) === $localEpoch &&
 			FilePublicationSeal::verifies($entry, 'html', $wiki, $page, $variant, $key);
 	}

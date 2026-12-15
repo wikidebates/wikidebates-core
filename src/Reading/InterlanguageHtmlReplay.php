@@ -25,6 +25,16 @@ use MediaWiki\WikiMap\WikiMap;
  */
 final class InterlanguageHtmlReplay {
 	public const CONFIG = 'WikidebatesInterlanguageHtmlReplay';
+	public const DURABLE_CONFIG = 'WikidebatesInterlanguageDurableFileReplay';
+
+	/** Separate review of this foreign-bearing renderer, not inferred from ordinary V3. */
+	public static function durableEnabled($config): bool {
+		$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+		return $epoch !== null && $config->get(self::DURABLE_CONFIG) === $epoch &&
+			FileReplayPolicy::independentDeadlineEnabled() &&
+			defined(Store::class . '::INTERLANGUAGE_DURABLE_VERSION') &&
+			constant(Store::class . '::INTERLANGUAGE_DURABLE_VERSION') === 1;
+	}
 
 	public static function transportKey(string $path): ?string {
 		if ($path === '' || $path[0] !== '/' || realpath($path) !== $path) {
@@ -154,10 +164,18 @@ final class InterlanguageHtmlReplay {
 			$localLease = FileSecurityFence::acquireForConfig($config);
 			if (!is_resource($localLease)) { return false; }
 
-			$entry = $store->readInterlanguageCandidate($page, $variant, $identity);
+			$allowDurable = self::durableEnabled($config) && method_exists($store, 'readInterlanguageSnapshot');
+			$snapshot = $allowDurable ? $store->readInterlanguageSnapshot($page, $variant, $identity, true) : null;
+			$entry = $allowDurable ? ($snapshot['entry'] ?? null) :
+				$store->readInterlanguageCandidate($page, $variant, $identity);
 			if ($entry === null || !InterlanguageHtmlEnvelope::verifies(
-				$entry, $identity, $wiki, $page, $variant, $secret, $localEpoch
-			) || !self::exactGraph($entry, $identity)) {
+				$entry, $identity, $wiki, $page, $variant, $secret, $localEpoch, $allowDurable
+			)) {
+				return false;
+			}
+			$durable = InterlanguageHtmlEnvelope::durable($entry);
+			$generation = $allowDurable ? ($snapshot['generation'] ?? null) : $entry['generation'];
+			if (!is_string($generation) || (!$durable && !self::exactGraph($entry, $identity))) {
 				return false;
 			}
 			// Only the authenticated original binding can select the source
@@ -177,10 +195,10 @@ final class InterlanguageHtmlReplay {
 				$context['review']['socket'], $pair, $source['pageid'], $title->getText(), $key
 			);
 			unset($key);
-			if ($observed === null ||
-				!FileTransclusionWitness::stillPublic($entry['retention']['transclusions']) ||
-				!GraphRenderCache::admits($entry['reviewed_proof']['stamp'], $title,
-					$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')) {
+			if ($observed === null || (!$durable &&
+				(!FileTransclusionWitness::stillPublic($entry['retention']['transclusions']) ||
+					!GraphRenderCache::admits($entry['reviewed_proof']['stamp'], $title,
+						$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')))) {
 				return false;
 			}
 			$currentPair = \InterlanguageDirectPairObservation::dependent($observed, $title);
@@ -188,19 +206,22 @@ final class InterlanguageHtmlReplay {
 				!InterlanguageHtmlEnvelope::matchesObservation($entry, $currentPair, $context['epochs']) ||
 				self::pair($config) !== $context || !self::currentContract($config, $identity) ||
 				FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== $localEpoch ||
-				!self::exactGraph($entry, $identity)) {
+				($durable ? (!self::durableEnabled($config) ||
+					!GraphFileRetention::admitsAuthenticatedInterlanguage($entry, $title, $identity)) :
+					!self::exactGraph($entry, $identity))) {
 				return false;
 			}
 			// No second decompression, parser, DOM, graph traversal or
 			// transport call during this final generation lock.
-			return $store->withInterlanguageGeneration($page, $entry['generation'],
-				static function () use ($entry, $handoff, $ready, &$started): bool {
+			$emit = static function () use ($entry, $handoff, $ready, &$started): bool {
 					if ($entry['expires'] <= time() || ($ready !== null && $ready() !== true) ||
 						$entry['expires'] <= time()) { return false; }
 					$started = true;
 					$handoff($entry);
 					return true;
-				});
+				};
+			return $durable ? $store->withInterlanguageGeneration($page, $generation, $emit,
+				$entry['retained_generation']) : $store->withInterlanguageGeneration($page, $generation, $emit);
 		} catch (\Throwable $error) {
 			if ($started) { throw $error; }
 			return false;

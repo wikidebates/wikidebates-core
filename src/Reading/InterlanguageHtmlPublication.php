@@ -29,7 +29,7 @@ final class InterlanguageHtmlPublication {
 	private function __construct(private readonly OutputPage $out, private readonly array $identity,
 		private readonly array $context, private readonly array $observation,
 		private readonly string $localEpoch, private readonly string $secret,
-		private readonly string $key, private readonly array $urls,
+		private readonly string $key, private readonly array $urls, private readonly bool $durable,
 		private array $pairLease, private mixed $localLease) {
 	}
 
@@ -129,7 +129,7 @@ final class InterlanguageHtmlPublication {
 			$urls = self::urls($observation);
 			if ($urls === null) { return null; }
 			$scope = new self($out, $identity, $context, $observation, $localEpoch, $secret, $key,
-				$urls, $pairLease, $localLease);
+				$urls, InterlanguageHtmlReplay::durableEnabled($config), $pairLease, $localLease);
 			$pairLease = null;
 			$localLease = false;
 			$scope->render = InterlanguageCurrentProjectionRender::begin($out, $observation);
@@ -158,6 +158,7 @@ final class InterlanguageHtmlPublication {
 		return !$this->closed && self::enabled($config) &&
 			InterlanguageHtmlReplay::pair($config) === $this->context &&
 			InterlanguageHtmlReplay::currentContract($config, $identity) &&
+			InterlanguageHtmlReplay::durableEnabled($config) === $this->durable &&
 			FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) === $this->localEpoch &&
 			$config->get('SecretKey') === $this->secret &&
 			$public !== null && $public['pageId'] === $identity['pageid'] &&
@@ -194,17 +195,19 @@ final class InterlanguageHtmlPublication {
 			// Preserve a still-valid authenticated original with the same pair.
 			// A genuinely new source revision may publish new original bytes.
 			// Temporary failures never reach this write.
-			$original = $store->readInterlanguageCandidate($page, $variant, $identity);
+			$original = $this->durable
+				? ($store->readInterlanguageSnapshot($page, $variant, $identity, true)['entry'] ?? null)
+				: $store->readInterlanguageCandidate($page, $variant, $identity);
 			if ($original !== null && InterlanguageHtmlEnvelope::verifies($original, $identity,
-				$pair['dependent_wiki'], $page, $variant, $this->secret, $this->localEpoch) &&
+				$pair['dependent_wiki'], $page, $variant, $this->secret, $this->localEpoch, $this->durable) &&
 				InterlanguageHtmlEnvelope::matchesObservation($original, $this->observation, $this->context['epochs'])) {
 				return false;
 			}
 			$seal = fn(array $entry): ?array => $this->current($candidate) ?
 				InterlanguageHtmlEnvelope::createSeal($entry, $pair['dependent_wiki'], $page, $variant,
-					$this->secret, $this->localEpoch, $candidate['local_sources']) : null;
+					$this->secret, $this->localEpoch, $candidate['local_sources'], $this->durable) : null;
 			return $store->publishInterlanguageCandidate($page, $variant, $identity, $snapshot['generation'],
-				$html, $headers, $candidate['source_expires'], $snapshot['fresh'], $proof, $seal);
+				$html, $headers, $candidate['source_expires'], $snapshot['fresh'], $proof, $seal, $this->durable);
 		} catch (\Throwable $error) {
 			return false;
 		}

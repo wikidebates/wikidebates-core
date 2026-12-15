@@ -101,3 +101,32 @@ $wrong = $entry;
 $wrong['publication_source_expires'] = time() + 5;
 checkEnvelope($sign($wrong) === null, 'Independent deadline not yet approved');
 echo "INTERLANGUAGE_HTML_ENVELOPE=PASS\n";
+
+// Durable publication requires an explicit original marker and fresh
+// source deadline. The domain and every original field remain MAC-bound.
+$durable = array_replace($entry, ['expires' => time() + 1800,
+	'publication_source_expires' => time() + 300, 'retained_generation' => $entry['generation']]);
+$durableSeal = Envelope::createSeal($durable, $wiki, $page, $variant, $secret, $localEpoch, $sources, true);
+checkEnvelope(is_array($durableSeal) && $sign($durable) === null, 'Explicit durable creation only');
+$durable += ['retention' => $durableSeal];
+$touch = array_replace($identity, ['touched' => '20261215020000']);
+$verifyDurable = static fn(array $candidate, ?array $current = null): bool =>
+	Envelope::verifies($candidate, $current ?? $touch, $wiki, $page, $variant, $secret, $localEpoch, true);
+checkEnvelope($verifyDurable($durable) && !$verify($durable) && !$verifyDurable($saved),
+	'Opt-in durable subject across touch; no strict promotion');
+foreach (['retained_generation' => str_repeat('f', 32), 'publication_source_expires' => time() + 10,
+	'expires' => $durable['expires'] + 1] as $field => $value) {
+	checkEnvelope(!$verifyDurable(array_replace($durable, [$field => $value])), 'Original durable MAC binds ' . $field);
+}
+foreach (['revision' => 35, 'skin' => 'minerva', 'epoch' => 'other',
+	'coreEpoch' => 'other', 'contract' => str_repeat('f', 64)] as $field => $value) {
+	checkEnvelope(!$verifyDurable($durable, array_replace($touch, [$field => $value])),
+		'No durable transition of ' . $field);
+}
+$expiredSource = array_replace($entry, ['created' => time() - 60, 'expires' => time() + 1800,
+	'publication_source_expires' => time() - 30, 'retained_generation' => $entry['generation']]);
+checkEnvelope(Envelope::createSeal($expiredSource, $wiki, $page, $variant, $secret, $localEpoch, $sources, true) === null,
+	'No signing expired source');
+checkEnvelope(Envelope::createSeal($durable, $wiki, $page, $variant, $secret, $localEpoch, $sources, true) === null,
+	'No re-signing durable bytes');
+echo "INTERLANGUAGE_DURABLE_ENVELOPE=PASS\n";

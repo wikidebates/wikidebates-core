@@ -13,6 +13,7 @@ namespace MediaWiki\Title {
 namespace MediaWiki\Extension\MinervaFileCache {
 	class Store {
 		public const INDIRECT_GENERATION_VERSION = 1;
+		public const INTERLANGUAGE_DURABLE_VERSION = 1;
 		public const SOURCE_VISIBILITY_GUARD_VERSION = 1;
 		public ?array $entry = null;
 		public bool $generation = true;
@@ -21,8 +22,16 @@ namespace MediaWiki\Extension\MinervaFileCache {
 			$this->reads++;
 			return $this->entry;
 		}
-		public function withInterlanguageGeneration($page, $generation, $handoff): bool {
-			return $this->generation && $handoff() === true;
+		public ?string $observedGeneration = null;
+		public ?string $retained = null;
+		public function readInterlanguageSnapshot($page, $variant, $identity, $durable): ?array {
+			$this->reads++;
+			return $this->entry === null ? null : ['entry' => $this->entry,
+				'generation' => $this->observedGeneration ?? $this->entry['generation']];
+		}
+		public function withInterlanguageGeneration($page, $generation, $handoff, $retained = null): bool {
+			return $this->generation && ($this->observedGeneration === null || $generation === $this->observedGeneration) &&
+				$retained === $this->retained && $handoff() === true;
 		}
 	}
 	class Hooks { public static function invalidateTitle(): void {} }
@@ -41,7 +50,15 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph {
 }
 namespace MediaWiki\Extension\Wikidebates\Reading {
 	class GraphHtmlCache { public const CONFIG = 'html'; }
-	class GraphFileRetention { public const CONFIG = 'retention'; }
+	class GraphFileRetention {
+		public const CONFIG = 'retention';
+		public static bool $durableAdmit = true;
+		public static int $checks = 0;
+		public static function admitsAuthenticatedInterlanguage(...$args): bool {
+			self::$checks++;
+			return self::$durableAdmit;
+		}
+	}
 	class FileTransclusionWitness {
 		public static bool $public = true;
 		public static function valid($sources): bool { return $sources === []; }
@@ -69,6 +86,7 @@ namespace {
 	use MediaWiki\Extension\Wikidebates\Reading\InterlanguageHtmlReplay as Replay;
 	use MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy as Policy;
 	use MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness;
+	use MediaWiki\Extension\Wikidebates\Reading\GraphFileRetention;
 	use MediaWiki\MediaWikiServices as Services;
 	use MediaWiki\Title\Title;
 
@@ -202,6 +220,43 @@ namespace {
 		Services::$settings[Policy::INDIRECT_CONFIG] = false;
 		$reject('Missing independent all-source review');
 		Services::$settings[Policy::INDIRECT_CONFIG] = $localEpoch;
+
+		$durableUnsigned = array_replace($unsigned, ['expires' => time() + 1800,
+			'publication_source_expires' => time() + 90, 'retained_generation' => $unsigned['generation']]);
+		$durable = $durableUnsigned + ['retention' => Envelope::createSeal(
+			$durableUnsigned, 'enWiki', 'Peer', 'exact', $secret, $localEpoch, [], true)];
+		$store->entry = $durable;
+		$reject('No durable approval by default');
+		Services::$settings[Replay::DURABLE_CONFIG] = $localEpoch;
+		$reject('Ordinary independent deadline approval also mandatory');
+		Services::$settings[Policy::DEADLINE_CONFIG] = $localEpoch;
+		$store->observedGeneration = str_repeat('f', 32);
+		$store->retained = $unsigned['generation'];
+		$touched = array_replace($identity, ['touched' => '20261215020000']);
+		$durableEmits = 0;
+		$durableHandoff = static function (array $entry) use ($durable, &$durableEmits): void {
+			checkReplay($entry === $durable, 'No relabel or re-sign on durable HIT');
+			$durableEmits++;
+		};
+		$durableConsume = static fn(): bool => Replay::consume($store, new Title(), $touched, 'exact', $durableHandoff);
+		GraphRenderCache::$admit = false;
+		checkReplay($durableConsume() && $durableEmits === 1 && GraphFileRetention::$checks === 1,
+			'Use approved historical predicate instead of fresh graph proof, both generations held');
+		GraphFileRetention::$durableAdmit = false;
+		checkReplay(!$durableConsume() && $durableEmits === 1, 'Historical source or graph veto retained');
+		GraphFileRetention::$durableAdmit = true;
+		InterlanguagePrivatePairTransport::$source = array_replace($source, ['revision' => 10]);
+		checkReplay(!$durableConsume() && $durableEmits === 1, 'Durable never relaxes foreign revision');
+		InterlanguagePrivatePairTransport::$source = $source;
+		$store->retained = str_repeat('0', 32);
+		checkReplay(!$durableConsume() && $durableEmits === 1, 'Hard generation refusal at handoff');
+		$store->retained = null;
+		$store->observedGeneration = null;
+		$store->entry = $saved;
+		checkReplay(!$durableConsume(), 'Strict predecessor not promoted across touched');
+		GraphRenderCache::$admit = true;
+		Services::$settings[Replay::DURABLE_CONFIG] = false;
+		echo "INTERLANGUAGE_DURABLE_HANDOFF=PASS\n";
 		try {
 			Replay::consume($store, new Title(), $identity, 'exact', static function (): never {
 				throw new LogicException('disposable handoff exception');

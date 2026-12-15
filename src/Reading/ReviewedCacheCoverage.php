@@ -27,13 +27,14 @@ final class ReviewedCacheCoverage {
 		// Ordinary validators remain exact; no interlanguage coverage yet.
 		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
 			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88',
-			'3c30abcec399bd37b0c0d02fe74b752af077a66e', 'c859dd16cedf82f458a3a1b8b18c84cd079c4f6a'],
+			'3c30abcec399bd37b0c0d02fe74b752af077a66e', 'c859dd16cedf82f458a3a1b8b18c84cd079c4f6a',
+			'7e8cd8f7cda276379ac611c521e0858c9cb5dec4'],
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
 		GraphHtmlCache::class => '3e94f97af3904b718e36514b938cdc597219ebc0',
 		GraphHtmlProfile::class => '988ab059746de06a18d48026fe175d1ef0efe105',
-		GraphFileRetention::class => 'c69676bb79fc73dd4789ec0bf0113cdcb80a0bc5',
+		GraphFileRetention::class => '9ca594cc9a53154b481776e199c01effdd4681ad',
 		FragmentService::class => 'd4cf04436d2943dead6d316691502cf4b5e145be',
 		RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
 		FragmentStore::class => '4340257cac0f127905f0ad1ff4f790c1d739d2a4',
@@ -83,6 +84,7 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][3], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][4], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][5], $blobs[FileHooks::class][2]],
+			[$blobs[HtmlStore::class][6], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}
