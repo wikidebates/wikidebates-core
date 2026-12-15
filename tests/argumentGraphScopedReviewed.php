@@ -616,6 +616,66 @@ try {
 		$identityAdmin->query( "GRANT SELECT ON $identityView TO '$identityUser'@'localhost'" );
 		$identityAdmin->close();
 	}
+
+	// Real graph gate + native reviewed migration on the same restricted
+	// disposable MariaDB fixture. No synthetic health success callback,
+	// no production checkpoint or write entrypoint is introduced.
+	$refresh = static function () use ( $db, $owner, $contract, $commit, $observation, $language, $checkpoint ): void {
+		$result = ArgumentGraphMaintenancePass::run( $db, 2, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $result['status'], 'Actual migration fixture repair' );
+		same( [], Journal::pending( $db ), 'Actual worker acknowledges exact tokens' );
+		$commit();
+		$checkpoint();
+	};
+	$target = $independentTitle->getText();
+	$label = $config['childDisplayTitleParam'];
+	$oldText = '{{Argument|justifications={{Justification|page=' . $target . '|' . $label . '=' . $target . '}}}}';
+	$newText = '{{Argument|justifications={{Justification|page=' . $target . '}}}}';
+	$seed = $save( $independentParentTitle, $oldText );
+	$cold( $seed->getPageId() );
+	$cold( $independent->getPageId() );
+	$refresh();
+	$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+	$writer = new \MediaWiki\Extension\Wikidebates\ArgumentTargetMaintenance( $context, false, true );
+	$cursor = $seed->getPageId() - 1;
+	$preview = $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 );
+	same( 1, $preview['candidate_removals'], 'Exact direct label eligible in certified graph' );
+	$gate = new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki );
+	check( !$gate( 'after', $seed->getPageId(), $seed->getId() ), 'Unbound after observation refused' );
+	check( !( new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki ) )(
+		'before', $seed->getPageId(), $seed->getId() + 1 ), 'Wrong source revision refused' );
+	$events = [];
+	$result = $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1, $preview['review_sha256'],
+		$gate, static function ( array $event ) use ( &$events ): void { $events[] = $event; } );
+	same( 'post-save-health-refused', $result['status'], 'A committed migration waits for a new certified graph' );
+	same( 1, $result['saved'], 'Committed edit counted' );
+	same( $cursor, $result['resume_after'], 'No advancement before graph repair and proof' );
+	same( [ 'attempt', 'result' ], array_column( $events, 'type' ), 'Exact committed edit receipt' );
+	$newRevision = $events[1]['new_revision'];
+	check( $newRevision > $seed->getId(), 'Real native revision advanced' );
+	$revision = $services->getRevisionLookup()->getRevisionById( $newRevision, IDBAccessObject::READ_LATEST );
+	same( $seed->getId(), $revision->getParentId(), 'Exact native predecessor' );
+	same( $newText, $revision->getContent( SlotRecord::MAIN )->getText(), 'Exact omitted label, no other edit' );
+	$commit();
+	check( Journal::pending( $db ) !== [], 'Native capture must record the title-only edit' );
+	$commit();
+	$cold( $seed->getPageId() );
+	$cold( $independent->getPageId() );
+	$refresh();
+	check( $gate( 'after', $seed->getPageId(), $newRevision ), 'Fresh independently witnessed graph is equivalent: ' . $gate->lastStatus() );
+	same( 'after-verified', $gate->lastStatus(), 'Actual post-edit proof completed' );
+	same( 'candidate', $read()['status'], 'Unchanged child has complete current parent navigation' );
+	$commit();
+	same( 0, $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 )['candidate_removals'], 'Clean source has no residual candidate' );
+	same( 'review-mismatch', $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1,
+		$preview['review_sha256'], $gate, static function (): void { throw new RuntimeException( 'Replay attempted a write' ); } )['status'],
+		'No duplicate revision after recovery' );
+	$commit();
+	echo "WD_REDUNDANT_TITLE_NATIVE_GRAPH_GATE=PASS $language mysql\n";
+
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );
 	$observation->runLocked( 'rollback' );
