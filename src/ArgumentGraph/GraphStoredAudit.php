@@ -740,15 +740,22 @@ final class GraphStoredAudit {
 	 * the report is NOT a durable permission to publish a checkpoint.
 	 * An epoch change, dirty queue or incomplete scan prevents a clean report.
 	 * This fence is conditional on complete capture, not established here.
+	 * Explicit quarantine observation instead binds the complete bounded dirty
+	 * set across the same audit, never reports a clean journal or authorizes
+	 * acknowledgement. It releases all locks before returning like clean mode.
 	 */
 	public static function run( string $language, int $limit = 100000, int $batchSize = 100,
-		?callable $progress = null, bool $literal = false, bool $fresh = false, bool $context = false ): array {
+		?callable $progress = null, bool $literal = false, bool $fresh = false, bool $context = false,
+		bool $quarantine = false ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $limit < 1 ||
 			$batchSize < 1 || $batchSize > 100 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit bounds' );
 		}
 		if ( $context && ( !$fresh || !$literal ) ) {
 			throw new \InvalidArgumentException( 'Context-bound audit requires fresh and literal evidence' );
+		}
+		if ( $quarantine && ( PHP_SAPI !== 'cli' || !$context || !$literal || !$fresh || $limit > 100000 ) ) {
+			throw new \InvalidArgumentException( 'Quarantine observation requires bounded fresh literal context-bound CLI audit' );
 		}
 		$db = GraphStore::database();
 		if ( $db->trxLevel() ) {
@@ -770,6 +777,19 @@ final class GraphStoredAudit {
 		}
 		$epoch = GraphChangeJournal::epoch( $db );
 		$dirtyStart = self::hasPending( $db );
+		$quarantineEntries = $quarantine ?
+			GraphChangeJournal::pending( $db, GraphChangeJournal::MAX_QUARANTINE_ENTRIES + 1 ) : [];
+		if ( $quarantine && ( ( $quarantineEntries[0]['namespace'] ?? null ) !== -2 ||
+			count( $quarantineEntries ) > GraphChangeJournal::MAX_QUARANTINE_ENTRIES ) ) {
+			$commit();
+			return [
+				'status' => ( $quarantineEntries[0]['namespace'] ?? null ) !== -2 ?
+					'quarantine-absent' : 'quarantine-journal-budget',
+				'journal_stable' => false, 'quarantine_tokens_stable' => false,
+				'quarantine_entries_observed' => count( $quarantineEntries ),
+				'journal_acknowledged' => 0, 'publication_authorized' => false, 'coverage_certified' => false,
+			];
+		}
 		$modelStorage = [];
 		if ( $context ) {
 			// Check all six model definitions, including unused models.
@@ -838,8 +858,11 @@ final class GraphStoredAudit {
 		if ( $context && $db->trxLevel() ) {
 			throw new \LogicException( 'Final audit boundary requires a fresh transaction' );
 		}
-		$finish = static function () use ( $db, $language, $epoch, $literal, $modelContract, $context ): array {
-			$boundary = $context ? GraphChangeJournal::lockCleanEpoch( $db, $epoch ) : 'not-requested';
+		$finish = static function () use (
+			$db, $language, $epoch, $literal, $modelContract, $context, $quarantine, $quarantineEntries
+		): array {
+			$boundary = $quarantine ? GraphChangeJournal::lockQuarantineEpoch( $db, $epoch, $quarantineEntries ) :
+				( $context ? GraphChangeJournal::lockCleanEpoch( $db, $epoch ) : 'not-requested' );
 			$structural = GraphCoverage::inspect( $db, $language, MWTimestamp::time() );
 			$endEpoch = GraphChangeJournal::epoch( $db );
 			$dirtyEnd = self::hasPending( $db );
@@ -859,8 +882,11 @@ final class GraphStoredAudit {
 		$contextStable = !$context || ( $contextEnd['status'] === 'context-observed' &&
 			$contextStart['context_sha256'] === $contextEnd['context_sha256'] );
 		$complete = $after >= $through;
-		$stable = $epoch === $endEpoch && !$dirtyStart && !$dirtyEnd &&
+		$cleanStable = $epoch === $endEpoch && !$dirtyStart && !$dirtyEnd &&
 			( !$context || $final['boundary'] === 'locked' );
+		$quarantineStable = $quarantine && $epoch === $endEpoch && $dirtyStart && $dirtyEnd &&
+			$final['boundary'] === 'quarantine-locked';
+		$stable = $quarantine ? $quarantineStable : $cleanStable;
 		$structuralGaps = array_filter( [
 			$structural['source_gap'], $structural['obsolete_state'], $structural['orphan_edge'],
 		], static fn ( ?int $value ): bool => $value !== null );
@@ -874,12 +900,18 @@ final class GraphStoredAudit {
 			$totals['issue_sources'] > 0 || $structuralGaps || $expired || ( $fresh && $freshMissing !== 0 ) ||
 				( $context && ( ( $modelStorage['agrees'] ?? 0 ) !== count( $modelContract['models'] ) ||
 					$totals['template_witnessed_sources'] !== $totals['sources'] ) ) => 'discrepancies',
-			default => 'observations-match',
+			// A quarantined audit cannot accept unwitnessed positive
+			// sources, even when the ordinary diagnostic would report
+			// matching observations. Preserve the existing clean mode.
+			$quarantine && ( !$totals['sources'] || $totals['min_valid_until'] === null ||
+				$totals['sources'] - ( $totals['literal']['agrees'] ?? 0 ) !==
+				( $totals['literal_unwitnessed_by_kind']['nonargument'] ?? 0 ) ) => 'discrepancies',
+			default => $quarantine ? 'quarantine-observations-match' : 'observations-match',
 		};
 		ksort( $totals['issues'], SORT_STRING );
 		return [
 			'status' => $status, 'complete_staged_scan' => $complete,
-			'journal_stable' => $stable, 'pending_at_start' => $dirtyStart, 'pending_at_end' => $dirtyEnd,
+			'journal_stable' => $cleanStable, 'pending_at_start' => $dirtyStart, 'pending_at_end' => $dirtyEnd,
 			'epoch_start' => $epoch, 'epoch_end' => $endEpoch,
 			'final_boundary' => $final['boundary'], 'final_boundary_ms' => $boundaryMs,
 			'structural_gaps' => [
@@ -900,7 +932,11 @@ final class GraphStoredAudit {
 			'literal_sources_without_agreement' => $literal ?
 				$totals['sources'] - ( $totals['literal']['agrees'] ?? 0 ) : null,
 			'coverage_certified' => false,
-		] + $totals;
+		] + $totals + ( $quarantine ? [
+			'quarantine_tokens_stable' => $quarantineStable,
+			'quarantine_entries_observed' => count( $quarantineEntries ),
+			'journal_acknowledged' => 0, 'publication_authorized' => false,
+		] : [] );
 	}
 }
 

@@ -1064,6 +1064,112 @@ if ( $db->getType() === 'mysql' ) {
 	same( 'superseded-epoch', $lateEpoch['final_boundary'], 'Current locked epoch differs' );
 	same( false, $lateEpoch['pending_at_end'], 'Epoch conflict detected despite empty queue' );
 
+	// Quarantine observations are explicitly distinct from clean audits.
+	// Retain the exact marker even on full agreement: a diagnostic is
+	// never a durable authorization for a later maintenance process.
+	$runQuarantine = static fn ( ?callable $progress = null, int $limit = 100000 ): array =>
+		GraphStoredAudit::run( $language, $limit, 2, $progress, true, true, true, true );
+	same( 'quarantine-absent', $runQuarantine()['status'], 'Clean journal is not a quarantined audit' );
+	$markGlobal = static function () use ( $db, $commit ): void {
+		$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+	};
+	$markGlobal();
+	$quarantineEntries = Journal::pending( $db );
+	$quarantineEpoch = Journal::epoch( $db );
+	$commit();
+	same( 'journal-not-stable', $runBound()['status'], 'Existing clean audit cannot accept quarantine' );
+	$quarantined = $runQuarantine();
+	same( 'quarantine-observations-match', $quarantined['status'],
+		'Fresh independent audit of unchanged graph under quarantine: ' . json_encode( $quarantined, JSON_THROW_ON_ERROR ) );
+	same( 'quarantine-locked', $quarantined['final_boundary'], 'Exact current dirty ranges locked' );
+	same( false, $quarantined['journal_stable'], 'Quarantine observation is never clean' );
+	same( true, $quarantined['quarantine_tokens_stable'], 'Exact global token remained stable' );
+	same( 0, $quarantined['journal_acknowledged'], 'No acknowledgement' );
+	same( false, $quarantined['publication_authorized'], 'No publication authority' );
+	same( false, $quarantined['coverage_certified'], 'No certification' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Matching audit leaves exact marker untouched' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Matching audit makes no graph write' );
+	$commit();
+	same( 'incomplete-scan', $runQuarantine( null, 1 )['status'], 'Truncated scan cannot establish agreement' );
+
+	// Equal token count and equal graph epoch do not prove stability.
+	$retokened = $runQuarantine( static function ( array $report ) use ( $sourceCount, $markGlobal ): void {
+		if ( $report['sources'] === $sourceCount ) {
+			$markGlobal();
+		}
+	} );
+	same( 'journal-not-stable', $retokened['status'], 'Retokening global marker vetoes all observed evidence' );
+	same( 'superseded-quarantine', $retokened['final_boundary'], 'Current lock detects changed global token' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Retokening does not advance repair epoch' );
+	$commit();
+	$added = $runQuarantine( static function ( array $report ) use ( $sourceCount, $record ): void {
+		if ( $report['sources'] === $sourceCount ) {
+			$record();
+		}
+	} );
+	same( 'journal-not-stable', $added['status'], 'New local identity invalidates quarantined audit' );
+	same( 'superseded-quarantine', $added['final_boundary'], 'Current lock detects extra local token' );
+	$both = $runQuarantine();
+	same( 'quarantine-observations-match', $both['status'], 'Complete stable global and local set can be observed' );
+	same( 2, $both['quarantine_entries_observed'], 'Both exact identities were included' );
+	$localRetokened = $runQuarantine( static function ( array $report ) use ( $sourceCount, $record ): void {
+		if ( $report['sources'] === $sourceCount ) {
+			$record();
+		}
+	} );
+	same( 'superseded-quarantine', $localRetokened['final_boundary'], 'Equal-count local retokening also refused' );
+
+	// The journal is still present. Use actual originating mutations
+	// on an independent connection to test replacement and insertion
+	// while the final quarantine boundary is held, not just row counts.
+	$expectedQuarantine = Journal::pending( $db );
+	$quarantineEpoch = Journal::epoch( $db );
+	$commit();
+	$lockedCases = [];
+	foreach ( [
+		'global-replacement' => "INSERT INTO page_restrictions (pr_page,pr_type,pr_level,pr_cascade,pr_expiry)
+			VALUES ($parentId,'edit','sysop',0,'infinity')",
+		'local-replacement' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=$parentId",
+		'local-insertion' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=$childId",
+	] as $kind => $sql ) {
+		$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+		try {
+			same( 'quarantine-locked', Journal::lockQuarantineEpoch( $db, $quarantineEpoch, $expectedQuarantine ),
+				'Current complete quarantine set locked' );
+			check( $conn->begin_transaction(), 'Start actual competing mutation' );
+			check( $conn->query( $sql, MYSQLI_ASYNC ) === true, 'Launch actual competing mutation' );
+			$read = [ $conn ];
+			$error = $reject = [];
+			$ready = mysqli_poll( $read, $error, $reject, 0, 300000 );
+		} finally {
+			$db->cancelAtomic( __METHOD__ );
+			$commit();
+		}
+		try {
+			if ( $ready === 0 ) {
+				$read = [ $conn ];
+				$error = $reject = [];
+				same( 1, mysqli_poll( $read, $error, $reject, 6, 0 ), 'Writer resumes after quarantine lock release' );
+			}
+			check( $conn->reap_async_query() === true, 'Actual originating mutation executes' );
+			same( 0, $ready, "New or replaced $kind token cannot commit through quarantine lock" );
+		} finally {
+			$conn->rollback();
+		}
+		same( $expectedQuarantine, Journal::pending( $db ), 'Rollback preserves exact quarantine set' );
+		$commit();
+		$lockedCases[] = $kind;
+	}
+	// The fixture cleanup is explicitly NOT a recovery implementation.
+	$drain();
+	same( 'observations-match', $runBound()['status'], 'Clean diagnostic unchanged after fixture-only cleanup' );
+	echo 'WD_GRAPH_QUARANTINE_OBSERVATION ' . json_encode( [
+		'language' => $language, 'locked_cases' => $lockedCases, 'journal_acknowledged_by_audit' => 0,
+		'publication_authorized' => false,
+	], JSON_THROW_ON_ERROR ) . "\n";
+	echo "WD_GRAPH_QUARANTINE_OBSERVATION=PASS $language mysql\n";
+
 	// Check the EXACT shared production-adapter helper, not a second
 	// raw-SQL implementation. While it holds clean empty ranges,
 	// actual source SQL (with the installed capture) cannot commit a
