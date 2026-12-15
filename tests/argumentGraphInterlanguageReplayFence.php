@@ -145,6 +145,12 @@ try {
 	checkPair(Pair::onBeforeVisibilityReduction(), 'Dependent withdrawal after release');
 	checkPair($acquire() === null, 'Dependent withdrawal also refuses source pair');
 
+	// Only the dependent marker is revoked at this point; withdraw the
+	// remaining source approval through the native hook before reset.
+	PairTestWiki::$wiki = $fr;
+	checkPair(Pair::onBeforeVisibilityReduction(), 'Withdraw remaining live source approval before fixture reset');
+	PairTestWiki::$wiki = $en;
+
 	// Keep the original native success checks above. Use fresh approvals
 	// to exercise the separate explicit configuration operation.
 	$e = str_repeat('e', 64);
