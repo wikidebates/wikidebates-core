@@ -16,6 +16,8 @@ use Wikimedia\Rdbms\IDBAccessObject;
 /** CLI-only canonicalization of literal argument relation targets. */
 final class ArgumentTargetMaintenance {
 	private const BATCH = 100;
+	// Owner-approved exact comment on both wikis; no localized section prefix.
+	private const DISPLAYED_TITLE_MIGRATION_SUMMARY = 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)';
 	private MediaWikiServices $services;
 	private array $config;
 
@@ -29,11 +31,24 @@ final class ArgumentTargetMaintenance {
 			throw new \RuntimeException( 'An explicit registered maintenance actor is required.' );
 		}
 		$this->services = MediaWikiServices::getInstance();
+		$this->assertDisplayedTitleActor();
 		$config = AutoParentLink::supportedConfig( $this->services->getContentLanguage()->getCode() );
 		if ( $config === null ) {
 			throw new \RuntimeException( 'Unsupported content language.' );
 		}
 		$this->config = $config;
+	}
+
+	/** A migration must use the existing bot account, never create or promote it. */
+	private function assertDisplayedTitleActor(): void {
+		if ( !$this->migrateDisplayedTitles ) {
+			return;
+		}
+		$actor = $this->context->getUser();
+		if ( !$actor->isRegistered() || $actor->getName() !== 'Wikirobot' ||
+			!$this->services->getPermissionManager()->userHasRight( $actor, 'bot' ) ) {
+			throw new \RuntimeException( 'Displayed-title migration requires the registered Wikirobot with bot right.' );
+		}
 	}
 
 	private function displayedTitleMode(): bool {
@@ -155,8 +170,7 @@ final class ArgumentTargetMaintenance {
 	/** Summarize the distinct canonical destinations, not the old aliases. */
 	private static function editSummary( array $plan ): string {
 		if ( ( $plan['migration'] ?? false ) === true ) {
-			return ArgumentRename::sectionedSummary( $plan['roles'],
-				wfMessage( 'wikidebates-redundant-displayed-title-migration-summary' )->inContentLanguage()->text() );
+			return self::DISPLAYED_TITLE_MIGRATION_SUMMARY;
 		}
 		$titles = [];
 		foreach ( $plan['targets'] as $chain ) {
@@ -181,6 +195,7 @@ final class ArgumentTargetMaintenance {
 	}
 
 	private function savePlan( array $plan ): array {
+		$this->assertDisplayedTitleActor();
 		$services = $this->services;
 		if ( $services->getReadOnlyMode()->isReadOnly() ) {
 			throw new \RuntimeException( 'Wiki is read-only.' );
@@ -208,6 +223,10 @@ final class ArgumentTargetMaintenance {
 			}
 			$updater->setContent( SlotRecord::MAIN, new WikitextContent( $plan['text'] ) );
 			$flags = EDIT_UPDATE | EDIT_INTERNAL;
+			if ( $this->migrateDisplayedTitles ) {
+				$this->assertDisplayedTitleActor();
+				$flags |= EDIT_FORCE_BOT;
+			}
 			$prepared = $updater->prepareUpdate( $flags );
 			$preparedContent = $prepared->getRevision()->getContent( SlotRecord::MAIN );
 			// Do not permit a native pre-save transformation of unrelated bytes.
@@ -272,6 +291,7 @@ final class ArgumentTargetMaintenance {
 			$after < 0 || $limit < 1 || $limit > 25 ) {
 			throw new \InvalidArgumentException( 'Invalid displayed-title migration mode, wiki or range.' );
 		}
+		$this->assertDisplayedTitleActor();
 		$actor = $this->context->getUser();
 		$factory = $this->services->getDBLoadBalancerFactory();
 		$ids = $this->ids( $after, $limit, true );
