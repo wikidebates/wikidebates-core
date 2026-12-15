@@ -2,6 +2,9 @@
 
 namespace MediaWiki\Extension\Wikidebates\Reading;
 
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Registration\ExtensionRegistry;
 use MediaWiki\Output\OutputPage;
 use MediaWiki\Parser\ParserOutput;
 use MediaWiki\WikiMap\WikiMap;
@@ -24,6 +27,10 @@ final class InterlanguageCurrentProjectionRender {
 	private bool $compositionAttempted = false;
 	private bool $composed = false;
 	private bool $finished = false;
+	private ?array $graphIdentity = null;
+	private ?array $graphStamp = null;
+	private int $sourceExpires = 0;
+	private bool $graphObserved = false;
 
 	private function __construct(private readonly OutputPage $out,
 		private readonly array $observation, private array $handles) {
@@ -48,6 +55,9 @@ final class InterlanguageCurrentProjectionRender {
 				$scope->close();
 				return null;
 			}
+			// Only the fully registered reviewed Core can supply a real graph
+			// candidate. The earlier projection-only path stays independent.
+			$scope->graphIdentity = $scope->currentGraphIdentity();
 			return $scope;
 		} catch (\Throwable $error) {
 			return null;
@@ -61,6 +71,49 @@ final class InterlanguageCurrentProjectionRender {
 		if ($this->handles === []) { return; }
 		if ($this->compositionAttempted) { $this->composed = false; }
 		$this->witness->observe($output);
+		if ($this->graphObserved || $this->graphIdentity === null) {
+			$this->graphStamp = null;
+			return;
+		}
+		$this->graphObserved = true;
+		try {
+			$stamp = $output->getExtensionData(GraphRenderCache::DATA_KEY);
+			if (!$output->isCacheable() || !is_array($stamp) ||
+				$output->getCacheRevisionId() !== $this->graphIdentity['revision']) {
+				return;
+			}
+			$this->graphStamp = $stamp;
+			$this->sourceExpires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
+		} catch (\Throwable $error) {
+			$this->graphStamp = null;
+		}
+	}
+
+	/** Exact current identity only, no historical/profile-transition fallback. */
+	private function currentGraphIdentity(): ?array {
+		try {
+			if (!ExtensionRegistry::getInstance()->isLoaded('Wikidebates') ||
+				!GraphRenderCache::enabled()) { return null; }
+			$config = $this->out->getConfig();
+			$title = $this->out->getTitle();
+			$public = $title === null ? null : AnonymousCacheSafety::forTitle($title);
+			$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
+			if ($public === null || $contract === null ||
+				$public['pageId'] !== $this->observation['pageid'] ||
+				$public['revisionId'] !== $this->observation['revision']) {
+				return null;
+			}
+			$identity = [
+				'format' => InterlanguageHtmlEnvelope::FORMAT,
+				'pageid' => $public['pageId'], 'revision' => $public['revisionId'],
+				'touched' => $public['touched'], 'epoch' => (string)$config->get('MinervaFileCacheEpoch'),
+				'coreEpoch' => $config->get('CacheEpoch'), 'contract' => $contract,
+				'skin' => $this->out->getContext()->getSkin()->getSkinName(),
+			];
+			return InterlanguageHtmlEnvelope::validIdentity($identity) ? $identity : null;
+		} catch (\Throwable $error) {
+			return null;
+		}
 	}
 
 	private function currentPair(): bool {
@@ -116,6 +169,46 @@ final class InterlanguageCurrentProjectionRender {
 			return null;
 		}
 		return $result + ['observation' => $this->observation];
+	}
+
+	/**
+	 * Complete actual graph-bearing or graph-independent candidate.
+	 * Uses only the stamp/deadline of the observed native ParserOutput.
+	 * No caller-supplied stamp, replacement identity, or deadline extension.
+	 * Unlike ordinary V3 replay, require the exact original live graph epoch.
+	 * Not a write/admission API: HTTP/profile, fresh authenticated foreign
+	 * observation, continuous external lease and atomic Store generation
+	 * still belong to the enclosing coordinator.
+	 */
+	public function finishGraphCandidate(string $html, string $canonical, string $peerUrl): ?array {
+		$result = $this->finish($html, $canonical, $peerUrl);
+		$identity = $this->graphIdentity;
+		$stamp = $this->graphStamp;
+		$expires = $this->sourceExpires;
+		if ($result === null || $identity === null || $stamp === null || $expires <= time()) {
+			return null;
+		}
+		try {
+			$epoch = $stamp['epoch'] ?? null;
+			$until = $stamp['valid_until'] ?? null;
+			if ($epoch !== null) {
+				if (!is_int($epoch) || !is_int($until) ||
+					!GraphReadReview::currentEpochMatches($identity['contract'], $epoch, $until)) {
+					return null;
+				}
+				$expires = min($expires, $until);
+			}
+			if ($this->currentGraphIdentity() !== $identity || !GraphRenderCache::admits(
+				$stamp, $this->out->getTitle(), $identity['pageid'], $identity['revision'],
+				$identity['touched'], 'page-view'
+			) || $this->currentGraphIdentity() !== $identity || $expires <= time() ||
+				($epoch !== null && !GraphReadReview::currentEpochMatches($identity['contract'], $epoch, $until))) {
+				return null;
+			}
+			return $result + ['identity' => $identity, 'stamp' => $stamp, 'source_expires' => $expires];
+		} catch (\Throwable $error) {
+			return null;
+		}
 	}
 
 	public function close(): void {
