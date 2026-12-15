@@ -426,6 +426,7 @@ final class GraphHtmlCache {
 		$context = $article->getContext();
 		$out = $context->getOutput();
 		$fill = false;
+		$interlanguageEmissionStarted = false;
 		try {
 			if (!self::supported($out) || headers_sent()) { return false; }
 			// A diagnostic MISS must mean a published file, not just an
@@ -490,6 +491,40 @@ final class GraphHtmlCache {
 			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
+			// Exact-profile opt-in only. Do not silently downgrade an
+			// approved or required shared profile to the experimental key.
+			// This is an actual Article eligibility boundary, not a second
+			// route, and the same Store handles native invalidation.
+			if ($profile === null && $config->get(InterlanguageHtmlReplay::CONFIG) !== false &&
+				$title->getNamespace() === NS_MAIN && $out->couldBePublicCached()) {
+				$pairIdentity = array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]);
+				$pairVariant = json_decode($exact, true, 16, JSON_THROW_ON_ERROR);
+				$pairVariant[0] = InterlanguageHtmlEnvelope::FORMAT;
+				$pairVariant = json_encode($pairVariant, JSON_THROW_ON_ERROR);
+				// Final readiness check is local only. Never invoke a SQL
+				// predicate or a Store operation under the generation lock.
+				$ready = static fn(): bool => !headers_sent() && $out->couldBePublicCached() &&
+					$out->getRedirect() === '' && $context->getOutput() === $out &&
+					self::requestVariant($context, $skin) === $exact;
+				$hit = InterlanguageHtmlReplay::consume($store, $title, $pairIdentity, $pairVariant,
+					static function (array $entry) use ($out, $context, &$interlanguageEmissionStarted): void {
+						$interlanguageEmissionStarted = true;
+						$out->forcePrivateCacheResponse();
+						foreach ($entry['headers'] as $name => $values) {
+							foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
+						}
+						header_remove('ETag');
+						header_remove('Last-Modified');
+						header('Cache-Control: private, no-store, max-age=0');
+						header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+						// Distinct until coverage/prewarm explicitly support
+						// this format. Do not claim ordinary or durable HIT.
+						self::diagnostic($context, 'HIT; source=interlanguage');
+						$out->disable();
+						echo $entry['body'];
+					}, $ready);
+				if ($hit) { return true; }
+			}
 			$snapshot = $store->readIfPresent($key, $variant, $identity);
 			$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
 			$lookup = $variant;
@@ -634,6 +669,9 @@ final class GraphHtmlCache {
 			}
 			$fill = false; // ownership transferred to the final buffer
 		} catch (\Throwable $error) {
+			// Once any output mutation starts, do not report a miss and
+			// render another response after the attempted handoff.
+			if ($interlanguageEmissionStarted) { throw $error; }
 			if (self::candidate($out)) { unset(self::$candidates[$out]); }
 			FragmentService::log($error);
 			self::bypass($context, 'storage-error');

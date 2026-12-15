@@ -119,7 +119,7 @@ final class InterlanguageHtmlReplay {
 	 * local security marker is mandatory, not the legacy true sentinel.
 	 */
 	public static function consume(Store $store, Title $title, array $identity, string $variant,
-		callable $handoff): bool {
+		callable $handoff, ?callable $ready = null): bool {
 		$pairLease = null;
 		$localLease = false;
 		$started = false;
@@ -187,8 +187,9 @@ final class InterlanguageHtmlReplay {
 			// No second decompression, parser, DOM, graph traversal or
 			// transport call during this final generation lock.
 			return $store->withInterlanguageGeneration($page, $entry['generation'],
-				static function () use ($entry, $handoff, &$started): bool {
-					if ($entry['expires'] <= time()) { return false; }
+				static function () use ($entry, $handoff, $ready, &$started): bool {
+					if ($entry['expires'] <= time() || ($ready !== null && $ready() !== true) ||
+						$entry['expires'] <= time()) { return false; }
 					$started = true;
 					$handoff($entry);
 					return true;

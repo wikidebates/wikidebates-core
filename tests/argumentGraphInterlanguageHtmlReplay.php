@@ -184,6 +184,9 @@ namespace {
 		$store->generation = false;
 		$reject('Generation changed after observation');
 		$store->generation = true;
+		checkReplay(!Replay::consume($store, new Title(), $identity, 'exact', $handoff,
+			static fn(): bool => false) && $seen === 1,
+			'Late local response veto never starts handoff');
 		$graph = $unsigned;
 		$graph['reviewed_proof']['stamp']['epoch'] = 7;
 		$graph['reviewed_proof']['stamp']['valid_until'] = $unsigned['expires'];
