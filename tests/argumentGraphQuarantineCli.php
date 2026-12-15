@@ -12,7 +12,23 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ||
 }
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
-define( 'WD_TEST_GRAPH_RESTRICTED_IDENTITY', true );
+// The original crash test continues to use the restricted account.
+// The simultaneous bilingual launcher lab uses two separate direct
+// identity databases: the existing single-wiki restricted fixture owns
+// fixed view/definer names and cannot coexist with another such fixture.
+$launcherFixture = ( $argv[2] ?? '' ) === '--launcher-fixture';
+if ( $launcherFixture ) {
+	checkLauncherFixtureEnvironment();
+} else {
+	define( 'WD_TEST_GRAPH_RESTRICTED_IDENTITY', true );
+}
+function checkLauncherFixtureEnvironment(): void {
+	if ( getenv( 'GITHUB_ACTIONS' ) !== 'true' || getenv( 'CI' ) !== 'true' ||
+		!preg_match( '~^/tmp/wikidebates-lab-[A-Za-z0-9]{8}/mariadb\.sock$~D',
+			(string)getenv( 'WD_TEST_MARIADB_SOCKET' ) ) ) {
+		throw new RuntimeException( 'Only the disposable bilingual CI fixture is allowed' );
+	}
+}
 define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
 require __DIR__ . '/mediawikiEnvironment.php';
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
@@ -70,6 +86,16 @@ foreach ( $config['types'] as $type ) {
 $child = $save( Title::newFromText( 'WD CLI child' ), '{{Argument}}' );
 $parent = $save( Title::newFromText( 'WD CLI parent' ),
 	'{{Argument|justifications={{Justification|page=WD CLI child}}}}' );
+$population = $launcherFixture ? ( $language === 'fr' ? 512 : 128 ) : 0;
+// Real native pages/revisions, not invented graph state. Distinct pairs
+// limit fanout. This is a moderate size full-path benchmark, not a
+// production-sized inventory or representative editorial distribution.
+for ( $i = 0; $i < $population; $i += 2 ) {
+	$name = 'WD CLI scale child ' . $i;
+	$save( Title::newFromText( $name ), '{{Argument}}' );
+	$save( Title::newFromText( 'WD CLI scale parent ' . $i ),
+		'{{Argument|justifications={{Justification|page=' . $name . '}}}}' );
+}
 $commit();
 
 $directory = $temporary . '/recovery-cli';
@@ -81,13 +107,28 @@ $write = static function ( string $path, array $data ): void {
 	$bytes = json_encode( $data, JSON_THROW_ON_ERROR ) . "\n";
 	check( file_put_contents( $path, $bytes ) === strlen( $bytes ) && chmod( $path, 0600 ), 'Private fixture file' );
 };
-$fixture = [ 'socket' => $testSocket, 'database' => $testDatabase, 'language' => $language ];
+$fixture = [ 'socket' => $testSocket, 'database' => $testDatabase, 'language' => $language,
+	'launcher_fixture' => $launcherFixture ];
 $write( $configPath, $fixture );
 $token = bin2hex( random_bytes( 16 ) );
 $command = [ PHP_BINARY, dirname( __DIR__ ) . '/maintenance/RunArgumentGraphCampaign.php',
 	'--conf=' . __DIR__ . '/argumentGraphQuarantineCliSettings.php',
 	'--language=' . $language, '--campaign-id=' . $token ];
 $environment = array_merge( getenv(), [ 'WD_GRAPH_QUARANTINE_CLI_CONFIG' => $configPath ] );
+$settingsPath = $directory . '/settings.php';
+if ( $launcherFixture ) {
+	$settings = "<?php\n" .
+		'putenv( ' . var_export( 'WD_GRAPH_QUARANTINE_CLI_CONFIG=' . $configPath, true ) . ");\n" .
+		'putenv( ' . var_export( 'WD_TEST_LANGUAGE=' . $language, true ) . ");\n" .
+		'require ' . var_export( __DIR__ . '/argumentGraphQuarantineCliSettings.php', true ) . ";\n";
+	check( file_put_contents( $settingsPath, $settings ) === strlen( $settings ) &&
+		chmod( $settingsPath, 0600 ), 'Private per-wiki base settings' );
+	// Use precisely the same production config wrapper and arguments as
+	// the companion when deriving the disposable fixture's own review.
+	$command[2] = '--conf=' . dirname( __DIR__ ) . '/maintenance/ArgumentGraphSettings.php';
+	$environment['WD_GRAPH_BASE_SETTINGS'] = $settingsPath;
+	$environment['WD_GRAPH_SERVER'] = '';
+}
 $sequence = 0;
 $start = static function ( array $args ) use ( $command, $environment, $directory, &$sequence ): array {
 	$log = $directory . '/run-' . ++$sequence . '.log';
@@ -163,13 +204,17 @@ $reviewed = [ ...$base, '--reviewed-maintenance-file=' . $reviewPath ];
 $maintain = [ ...$reviewed, '--mode=maintain-reviewed', '--reviewed-checkpoint-seconds=300' ];
 $initial = $run( [ ...$maintain, '--confirm=maintain-reviewed-graph' ], 'maintained' );
 same( 'checkpoint-written', $initial['reviewed_maintenance_checkpoint']['status'], 'Actual reviewed checkpoint' );
-$observe = static function ( string $action ) use ( $reviewed, $run ): array {
-	return $run( [ ...$reviewed, '--mode=dependency-observation', '--dependency-observation-action=' . $action,
-		'--confirm=dependency-observation-' . $action ], 'dependency-observation' );
+$observe = static function ( string $action ) use ( $reviewed, $run, $launcherFixture ): array {
+	$args = [ ...$reviewed, '--mode=dependency-observation', '--dependency-observation-action=' . $action,
+		'--confirm=dependency-observation-' . $action ];
+	if ( $launcherFixture && $action === 'step' ) {
+		$args[] = '--dependency-observation-limit=100';
+	}
+	return $run( $args, 'dependency-observation' );
 };
 $observe( 'install' );
 $observe( 'start' );
-for ( $i = 0; $i < 10; $i++ ) {
+for ( $i = 0; $i < ( $launcherFixture ? 40 : 10 ); $i++ ) {
 	$observed = $observe( 'step' );
 	if ( $observed['generation_matches_observed'] ) {
 		break;
@@ -197,8 +242,18 @@ same( $tokens, Journal::pending( $db ), 'Refused CLI preserves marker' );
 same( $epoch, Journal::epoch( $db ), 'Refused CLI preserves epoch' );
 $commit();
 
-// Two extra rows are derived from real dependency rows. The normal
-// graph audit agrees; only the final index delta needs to write.
+if ( $launcherFixture ) {
+	// Make one real local editorial mutation while the global quarantine
+	// is active. The launcher must run the full source repair and re-audit,
+	// not only an index correction on already matching graph bytes.
+	$save( Title::newFromText( 'WD CLI parent' ), '{{Argument}}' );
+	$tokens = Journal::pending( $db );
+	$epoch = Journal::epoch( $db );
+	$commit();
+	check( count( $tokens ) > 1, 'Real local mutation under global quarantine' );
+}
+// Two extra rows are derived from real dependency rows. In the crash
+// fixture the graph already agrees; only the final index delta writes.
 foreach ( [ $child->getPageId(), $parent->getPageId() ] as $id ) {
 	$row = (array)$db->newSelectQueryBuilder()->select( '*' )->from( ArgumentGraphDependencyIndex::TABLE )
 		->where( [ 'wdi_source' => $id ] )->orderBy( [ 'wdi_namespace', 'wdi_title', 'wdi_page', 'wdi_reason' ] )
@@ -253,6 +308,59 @@ $snapshot = static function () use ( $monitor ): string {
 	return hash_final( $hash );
 };
 $before = $snapshot();
+if ( $launcherFixture ) {
+	$blocker->close();
+	$dirtyReader->close();
+	$inventory = (int)$monitor->query( 'SELECT COUNT(*) FROM ' . GraphStore::PAGES )->fetch_row()[0];
+	$indexRows = (int)$monitor->query( 'SELECT COUNT(*) FROM ' . ArgumentGraphDependencyIndex::TABLE )->fetch_row()[0];
+	check( $inventory >= $population + 2, 'Full-path benchmark contains real staged sources' );
+	echo 'WD_GRAPH_QUARANTINE_LAUNCHER_FIXTURE ' . json_encode( [
+		'language' => $language, 'settings' => $settingsPath, 'state' => $statePath,
+		'review' => $reviewPath, 'token' => $token, 'database_sha256' => $state['database_sha256'],
+		'states' => $inventory, 'index_rows' => $indexRows, 'tokens' => count( $tokens ),
+	], JSON_THROW_ON_ERROR ) . "\n";
+	flush();
+	// The coordinator retains both independent disposable databases
+	// while it runs real bilingual preflights and one selected writer.
+	$expectedSnapshot = $before;
+	$recoveredOnce = false;
+	while ( ( $line = fgets( STDIN ) ) !== false ) {
+		$action = trim( $line );
+		if ( $action === 'recovered' ) {
+			check( !$recoveredOnce, 'One selected recovery only' );
+			same( [], Journal::pending( $db ), 'Actual companion cleared selected journal' );
+			check( Journal::epoch( $db ) >= $epoch + count( $tokens ), 'Actual companion advanced selected epoch' );
+			check( Journal::matchesFence( $db, $contract, time() ), 'Actual companion published reviewed fence' );
+			$commit();
+			// Old child relation must have disappeared after the real edit.
+			same( 0, (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( GraphStore::EDGES )
+				->where( [ 'wage_parent' => $parent->getPageId() ] )->caller( __METHOD__ )->fetchField(),
+				'Actual companion repaired edited relation' );
+			$commit();
+			$index = $db->doAtomicSection( __METHOD__, static fn () =>
+				ArgumentGraphDependencyIndex::auditForRecovery( $db ), IDatabase::ATOMIC_CANCELABLE );
+			$commit();
+			same( 'matching', $index['status'], 'Actual companion corrected exact index' );
+			check( $observe( 'status' )['seal']['planner_current'], 'Actual companion current sealed index' );
+			$expectedSnapshot = $snapshot();
+			$recoveredOnce = true;
+		} elseif ( $action === 'unchanged' ) {
+			same( $expectedSnapshot, $snapshot(), 'Non-selected or refused invocation preserves every observed byte' );
+		} elseif ( $action === 'finish' ) {
+			check( $recoveredOnce, 'Selected recovery verified before cleanup' );
+			break;
+		} else {
+			throw new RuntimeException( 'Unexpected disposable coordinator command' );
+		}
+		same( $originalState, file_get_contents( $statePath ), 'Original fixture cursor unchanged' );
+		echo "WD_GRAPH_QUARANTINE_FIXTURE_ACK $language $action\n";
+		flush();
+	}
+	check( $recoveredOnce, 'Actual launcher recovery completed' );
+	$monitor->close();
+	echo "WD_GRAPH_QUARANTINE_LAUNCHER_NATIVE=PASS $language mysql\n";
+	return;
+}
 $table = ArgumentGraphDependencyIndex::TABLE;
 $lock = 'wd-graph-' . substr( hash( 'sha256', $testDatabase ), 0, 48 );
 $process = null;

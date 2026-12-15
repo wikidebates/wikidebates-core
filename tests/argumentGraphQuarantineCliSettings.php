@@ -10,13 +10,18 @@ if ( PHP_SAPI !== 'cli' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 }
 $cfg = json_decode( file_get_contents( $fixture ), true, 32, JSON_THROW_ON_ERROR );
 $socket = getenv( 'WD_TEST_MARIADB_SOCKET' );
-$identity = getenv( 'WD_TEST_GRAPH_IDENTITY_USER' );
-$identityReview = getenv( 'WD_TEST_GRAPH_IDENTITY_REVIEW' );
+$launcherFixture = ( $cfg['launcher_fixture'] ?? false ) === true;
+if ( $launcherFixture && ( getenv( 'GITHUB_ACTIONS' ) !== 'true' || getenv( 'CI' ) !== 'true' ||
+	!preg_match( '~^/tmp/wikidebates-lab-[A-Za-z0-9]{8}/mariadb\.sock$~D', (string)$socket ) ) ) {
+	throw new RuntimeException( 'Bilingual direct identity is restricted to the disposable CI server' );
+}
+$identity = $launcherFixture ? 'root' : getenv( 'WD_TEST_GRAPH_IDENTITY_USER' );
+$identityReview = $launcherFixture ? false : getenv( 'WD_TEST_GRAPH_IDENTITY_REVIEW' );
 if ( !is_string( $socket ) || !str_starts_with( basename( dirname( $socket ) ), 'wikidebates-lab-' ) ||
 	filetype( $socket ) !== 'socket' || $cfg['socket'] !== $socket ||
 	!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
-	$identity !== 'wd_graph_' . substr( $cfg['database'], -16 ) ||
-	!is_string( $identityReview ) || !preg_match( '/^[a-f0-9]{64}$/D', $identityReview ) ||
+	( !$launcherFixture && ( $identity !== 'wd_graph_' . substr( $cfg['database'], -16 ) ||
+		!is_string( $identityReview ) || !preg_match( '/^[a-f0-9]{64}$/D', $identityReview ) ) ) ||
 	!in_array( $cfg['language'], [ 'fr', 'en' ], true ) || $cfg['language'] !== getenv( 'WD_TEST_LANGUAGE' ) ) {
 	throw new RuntimeException( 'Invalid isolated recovery CLI database or identity' );
 }
@@ -46,6 +51,18 @@ $wgUseDatabaseMessages = false;
 $wgJobRunRate = 0;
 $wgEnableParserLimitReporting = true;
 $wgWikidebatesNativeGraphReadReview = $cfg['review'] ?? false;
+if ( $launcherFixture && is_array( $wgWikidebatesNativeGraphReadReview ) ) {
+	// Bind the actual configured review file, exactly as the production
+	// companion expects; do not manufacture a matching preflight report.
+	$reviewPath = dirname( $fixture ) . '/review.json';
+	if ( realpath( $reviewPath ) !== $reviewPath || ( fileperms( $reviewPath ) & 0777 ) !== 0600 ||
+		json_decode( file_get_contents( $reviewPath ), true, 32, JSON_THROW_ON_ERROR ) !==
+			$wgWikidebatesNativeGraphReadReview ) {
+		throw new RuntimeException( 'Unexpected shared fixture review' );
+	}
+	$wgWikidebatesNativeGraphReadReview = json_decode( file_get_contents( $reviewPath ), true, 32, JSON_THROW_ON_ERROR );
+	define( 'WD_GRAPH_READ_REVIEW_SOURCE_SHA256', hash( 'sha256', $reviewPath ) );
+}
 $wgWikidebatesNativeGraphScopedReadContract = $cfg['contract'] ?? false;
 $wgWikidebatesNativeGraphDependencyIdentityReview = $identityReview;
 $wgShowExceptionDetails = true;
