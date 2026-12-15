@@ -271,10 +271,13 @@ same( $lang === 'fr' ? 'Suppression du paramètre « titre-affiché » identiq
 	'Exact owner-approved migration summary in the wiki language' );
 same( 'Wikirobot', $revision->getUser()->getName(), 'Exact revision author' );
 same( $bot->getId(), $revision->getUser()->getId(), 'Exact registered bot identity' );
-$rcBot = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
-	->select( 'rc_bot' )->from( 'recentchanges' )->where( [ 'rc_this_oldid' => $after['revision'] ] )
-	->caller( __METHOD__ )->fetchField();
-same( 1, (int)$rcBot, 'Recentchanges contains the bot-marked native revision' );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$rcFlags = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+	->select( 'rc_bot' )->from( 'recentchanges' )->where( [
+		'rc_source' => 'mw.edit', 'rc_cur_id' => $after['id'],
+		'rc_this_oldid' => $after['revision'], 'rc_last_oldid' => $changed['revision'],
+	] )->caller( __METHOD__ )->fetchFieldValues();
+same( [ 1 ], array_map( 'intval', $rcFlags ), 'Exactly one native edit recentchanges row is bot-marked' );
 echo "WD_REDUNDANT_TITLE_BOT_METADATA=PASS ($lang)\n";
 same( 'review-mismatch', $run( $review['review_sha256'], $health )['status'], 'Consumed batch cannot be replayed' );
 same( 0, $preview()['candidate_removals'], 'Residual preview is idempotent' );
