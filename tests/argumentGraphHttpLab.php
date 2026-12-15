@@ -4788,10 +4788,10 @@ PHP;
 		echo "WD_POST_RENAME_PARENT_VIEWS_HTTP=PASS\n";
 	}
 
-	/** Actual API save followed by the native browser undo, without an active observer. */
+	/** Actual API save followed by native browser undo or API rollback, without an active observer. */
 	public function nativeSaveUndoViews( string $title, string $editor, string $password,
 		string $modifiedSource, callable $inspectSaved, callable $repair, array $required,
-		array $related = [] ): void {
+		array $related = [], bool $viaRollback = false ): void {
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
 		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
@@ -4867,25 +4867,49 @@ PHP;
 		$ready( 'vector-2022' );
 		$relatedViews( false, false, 'minerva' );
 
-		$form = $this->editorialRequest( '/index.php?' . http_build_query( [
-			'title' => $title, 'action' => 'edit', 'undo' => $edit['newrevid'],
-			'undoafter' => $edit['oldrevid'], 'useskin' => 'minerva',
-		] ), $cookies );
-		same( 200, $form['status'], 'Native undo form opens' );
-		[ $action, $fields ] = self::editorialForm( $form['body'], 'editform' );
-		check( isset( $fields['wpTextbox1'], $fields['wpEditToken'] ), 'Actual undo form supplies restored text and token' );
-		$fields['wpSave'] = '1';
-		$hint = $this->moveHintStamp();
-		$undone = $this->editorialRequest( $action, $cookies, $fields );
-		check( in_array( $undone['status'], [ 302, 303 ], true ), 'Native undo saves once and redirects' );
+		if ( $viaRollback ) {
+			$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=rollback&format=json', $cookies );
+			$rollbackToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['rollbacktoken'];
+			check( is_string( $rollbackToken ) && $rollbackToken !== '', 'Real rollback token' );
+			$parameters = [
+				'action' => 'rollback', 'format' => 'json', 'title' => $title,
+				'user' => $editor, 'assert' => 'user', 'summary' => 'Disposable native relation rollback',
+			];
+			$hint = $this->moveHintStamp();
+			$refused = $this->editorialRequest( '/api.php', $cookies, $parameters + [ 'token' => 'invalid' ] );
+			same( 'badtoken', json_decode( $refused['body'], true, 512, JSON_THROW_ON_ERROR )['error']['code'] ?? null,
+				'Invalid rollback token is refused' );
+			same( $hint, $this->moveHintStamp(), 'Refused rollback does not publish an editorial hint' );
+			$result = $this->editorialRequest( '/api.php', $cookies, $parameters + [ 'token' => $rollbackToken ] );
+			$rolledBack = json_decode( $result['body'], true, 512, JSON_THROW_ON_ERROR )['rollback'] ?? [];
+			same( (int)$edit['newrevid'], (int)( $rolledBack['old_revid'] ?? 0 ), 'Real rollback reverts exact saved revision' );
+			same( (int)$edit['oldrevid'], (int)( $rolledBack['last_revid'] ?? 0 ), 'Rollback restores exact distinct-author baseline' );
+			check( (int)( $rolledBack['revid'] ?? 0 ) > (int)$edit['newrevid'], 'Rollback creates a new committed revision' );
+		} else {
+			$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'action' => 'edit', 'undo' => $edit['newrevid'],
+				'undoafter' => $edit['oldrevid'], 'useskin' => 'minerva',
+			] ), $cookies );
+			same( 200, $form['status'], 'Native undo form opens' );
+			[ $action, $fields ] = self::editorialForm( $form['body'], 'editform' );
+			check( isset( $fields['wpTextbox1'], $fields['wpEditToken'] ), 'Actual undo form supplies restored text and token' );
+			$fields['wpSave'] = '1';
+			$hint = $this->moveHintStamp();
+			$undone = $this->editorialRequest( $action, $cookies, $fields );
+			check( in_array( $undone['status'], [ 302, 303 ], true ), 'Native undo saves once and redirects' );
+		}
 		$inspectSaved( true, (int)$edit['newrevid'] );
-		check( $hint !== $this->moveHintStamp(), 'Actual native undo signals observer after commit' );
+		check( $hint !== $this->moveHintStamp(), 'Actual native reversion signals observer after commit' );
 		$pending( 'minerva' );
 		$relatedViews( true, true, 'vector-2022' );
 		$repair();
 		$ready( 'minerva' );
 		$relatedViews( true, false, 'vector-2022' );
-		echo $related ? "WD_POST_NATIVE_RELATION_UNDO_HTTP=PASS\n" : "WD_POST_NATIVE_SAVE_UNDO_HTTP=PASS\n";
+		if ( $viaRollback ) {
+			echo "WD_POST_NATIVE_RELATION_ROLLBACK_HTTP=PASS\n";
+		} else {
+			echo $related ? "WD_POST_NATIVE_RELATION_UNDO_HTTP=PASS\n" : "WD_POST_NATIVE_SAVE_UNDO_HTTP=PASS\n";
+		}
 	}
 
 	/** Ordinary existing-argument edit through a real non-VisualEditor PageForms form. */
