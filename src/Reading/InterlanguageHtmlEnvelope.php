@@ -83,7 +83,8 @@ final class InterlanguageHtmlEnvelope {
 		];
 	}
 
-	private static function validBinding(mixed $binding): bool {
+	/** Structural validation only; the caller must authenticate the containing envelope. */
+	public static function validBinding(mixed $binding): bool {
 		if (!is_array($binding) || count($binding) !== 3 || ($binding['version'] ?? null) !== 1 ||
 			!is_array($binding['source'] ?? null) || !is_array($binding['dependent'] ?? null)) {
 			return false;
@@ -139,11 +140,15 @@ final class InterlanguageHtmlEnvelope {
 			return false;
 		}
 		$d = $proof['interlanguage']['dependent'];
-		$stamp = $proof['stamp'] ?? null;
-		$version = $stamp['version'] ?? null;
 		return $d['wiki'] === $wiki && $d['title'] === $page &&
 			$d['pageid'] === $identity['pageid'] && $d['revision'] === $identity['revision'] &&
-			is_array($stamp) && in_array($version, [2, 3], true) &&
+			self::validStamp($proof['stamp'] ?? null, $identity, $page);
+	}
+
+	/** Original page-view witness shape, never admission of historical sources. */
+	public static function validStamp(mixed $stamp, array $identity, string $page): bool {
+		$version = $stamp['version'] ?? null;
+		return is_array($stamp) && in_array($version, [2, 3], true) &&
 			count($stamp) === ($version === 2 ? 10 : 11) &&
 			($stamp['namespace'] ?? null) === 0 && ($stamp['title'] ?? null) === $page &&
 			($stamp['revision'] ?? null) === $identity['revision'] &&
