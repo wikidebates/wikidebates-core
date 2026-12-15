@@ -4888,6 +4888,87 @@ PHP;
 		echo $related ? "WD_POST_NATIVE_RELATION_UNDO_HTTP=PASS\n" : "WD_POST_NATIVE_SAVE_UNDO_HTTP=PASS\n";
 	}
 
+	/** Ordinary existing-argument edit through a real non-VisualEditor PageForms form. */
+	public function pageFormsSaveViews( string $title, string $editor, string $password,
+		array $config, callable $inspectSaved, callable $repair, array $parents ): void {
+		// Load the exact production PageForms fork only for this fixture.
+		$this->setFlag( 'editorial-links', true );
+		$cookies = [];
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
+		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
+		$login = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'login', 'format' => 'json', 'lgname' => $editor, 'lgpassword' => $password, 'lgtoken' => $loginToken,
+		] );
+		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
+			'Actual PageForms editor authenticated' );
+		$meta = $this->editorialRequest( '/api.php?action=query&meta=siteinfo%7Ctokens&siprop=namespaces%7Cspecialpagealiases&format=json&formatversion=2', $cookies );
+		$data = json_decode( $meta['body'], true, 512, JSON_THROW_ON_ERROR )['query'];
+		$formNamespace = $data['namespaces'][106]['name'] ?? '';
+		check( $formNamespace !== '', 'Real PageForms namespace' );
+		$specialNamespace = $data['namespaces'][-1]['name'] ?? '';
+		$formAliases = array_values( array_filter( $data['specialpagealiases'] ?? [],
+			static fn ( array $entry ): bool => ( $entry['realname'] ?? null ) === 'FormEdit' ) );
+		$localAlias = $formAliases[0]['aliases'][0] ?? '';
+		check( $specialNamespace !== '' && count( $formAliases ) === 1 && $localAlias !== '',
+			'Real localized PageForms special page' );
+		$formSpecial = $specialNamespace . ':' . $localAlias;
+		$formName = 'WD ordinary graph edit fixture';
+		$template = $config['argumentTemplate'];
+		$source = '{{{for template|' . $template . "}}}\n{{{field|summary|input type=textarea}}}\n" .
+			"{{{end template}}}\n{{{standard input|save}}}";
+		$created = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'edit', 'format' => 'json', 'title' => $formNamespace . ':' . $formName,
+			'text' => $source, 'createonly' => 1, 'assert' => 'user', 'token' => $data['tokens']['csrftoken'],
+		] );
+		same( 'Success', json_decode( $created['body'], true, 512, JSON_THROW_ON_ERROR )['edit']['result'],
+			'Actual ordinary PageForms form is saved' );
+		foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
+			$summary = 'WD ordinary PageForms save ' . $skin;
+			// The Minerva edit button uses a Special:FormEdit subpage;
+			// also cover the explicit form/target parameter route.
+			$parameters = $skin === 'minerva' ?
+				[ 'title' => $formSpecial . '/' . $formName . '/' . $title ] :
+				[ 'title' => $formSpecial, 'form' => $formName, 'target' => $title ];
+			$path = '/index.php?' . http_build_query( $parameters + [ 'useskin' => $skin ] );
+			$form = $this->editorialRequest( $path, $cookies );
+			same( 200, $form['status'], 'Ordinary localized PageForms form opens on the existing argument: ' .
+				$skin . '; redirect=' . $form['location'] );
+			[ , $fields ] = self::editorialForm( $form['body'], 'pfForm' );
+			check( isset( $fields[$template]['summary'] ), 'Actual ordinary summary textarea exists' );
+			$fields[$template]['summary'] = $summary;
+			$fields['wpSave'] = '1';
+			$hint = $this->moveHintStamp();
+			$saved = $this->editorialRequest( $path, $cookies, $fields );
+			check( in_array( $saved['status'], [ 302, 303 ], true ), 'Real ordinary PageForms save redirects' );
+			parse_str( (string)parse_url( $saved['location'], PHP_URL_QUERY ), $query );
+			same( $title, str_replace( '_', ' ', $query['title'] ?? '' ), 'Real form redirect targets the saved argument' );
+			$inspectSaved( $summary );
+			check( $hint !== $this->moveHintStamp(), 'Ordinary form save signals the observer after commit' );
+			$viewPath = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => $skin ] );
+			// No worker is active here. A real PageForms POST must still
+			// retain the same private continuation as a native source edit.
+			$pending = $this->editorialRequest( $viewPath, $cookies );
+			same( 503, $pending['status'], 'Ordinary form first view waits for verified recovery' );
+			check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
+			$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			$repair();
+			$ready = $this->editorialRequest( $viewPath, $cookies );
+			same( 200, $ready['status'], 'Ordinary form first complete article is available' );
+			$this->content( $ready, $parents,
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			$dom = new DOMDocument();
+			check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $ready['body'], LIBXML_NONET ), 'Parse current form-save article' );
+			$xpath = new DOMXPath( $dom );
+			foreach ( $parents as $parent ) {
+				check( $xpath->query( '//div[contains(@class,"bandeau-en-tete")]//a[@title="' . $parent . '"]' )->length > 0,
+					'Actual parent navigation after ordinary form save: ' . $parent );
+			}
+		}
+		$this->setFlag( 'editorial-links', false );
+		echo "WD_POST_PAGEFORMS_SAVE_HTTP=PASS\n";
+	}
+
 	/** Real authenticated session and actual PageForms schema on the disposable wiki. */
 	public function prepareArgumentLinkEditor( string $editor, string $password, array $config ): array {
 		$this->setFlag( 'editorial-links', true );

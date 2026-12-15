@@ -1284,6 +1284,24 @@ try {
 			}, $repairForRename, [ $parentViewA, $parentViewB, $parentViewRoot ] );
 		$commit();
 
+		// Existing public argument, ordinary form (no VisualEditor or
+		// AddArgument handoff). Check both real skin views before/after repair.
+		$formBefore = $linkSnapshot( $parentViewNew );
+		check( $formBefore !== null, 'Exact ordinary form edit baseline' );
+		$formRevision = $formBefore['revision'];
+		$httpLab->pageFormsSaveViews( $parentViewNew, $editorName, $password, $config,
+			static function ( string $summary ) use ( $linkSnapshot, $parentViewNew, $formBefore,
+				&$formRevision, $db, $commit ): void {
+				$commit();
+				$current = $linkSnapshot( $parentViewNew );
+				check( $current && $current['id'] === $formBefore['id'] && $current['revision'] > $formRevision &&
+					str_contains( $current['text'], $summary ), 'Ordinary PageForms saved the actual current argument' );
+				$formRevision = $current['revision'];
+				check( Journal::pending( $db, 1 ) !== [], 'Real form save closes the journal before repair' );
+				$commit();
+			}, $repairForRename, [ $parentViewA, $parentViewB ] );
+		$commit();
+
 		// Real replacement of a direct child, then native undo. Neither
 		// the former nor the newly attached child's revision may change.
 		$relationBefore = $linkSnapshot( $parentViewA );

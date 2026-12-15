@@ -66,7 +66,7 @@ final class GraphEditorialMutation {
 	}
 
 	/**
-	 * Native article save, undo and rollback share PageSaveComplete.
+	 * Native article and PageForms saves, undo and rollback share PageSaveComplete.
 	 * The exact committed public argument and directly affected existing
 	 * children get the first-view continuation. A debate itself never
 	 * needs an argument stamp. No failed edit, CLI or unrelated session.
@@ -86,14 +86,21 @@ final class GraphEditorialMutation {
 			$request = $context->getRequest();
 			$action = $request->getVal( 'action' );
 			$actor = $context->getUser();
+			$posted = $request->getMethod() === 'POST';
+			$api = defined( 'MW_API' ) && MW_API;
 			if ( !$actor->isRegistered() || $actor->getId() !== $user->getId() ||
-				!in_array( $action, [ 'submit', 'edit', 'rollback' ], true ) ||
-				( $request->getMethod() !== 'POST' && $action !== 'rollback' ) ) {
+				( !$posted && $action !== 'rollback' ) ) {
 				return;
 			}
-			// A browser edit is bound to the exact edited article; API calls
-			// use the actual saved identity from the hook, not a title parameter.
-			if ( !( defined( 'MW_API' ) && MW_API ) && !$context->getTitle()?->equals( $title ) ) {
+			// The committed hook supplies the saved identity. PageForms can
+			// use a special-page request or a temporarily substituted article
+			// title, without the native action=submit on the original request.
+			$native = in_array( $action, [ 'submit', 'edit', 'rollback' ], true ) &&
+				( $api || $context->getTitle()?->equals( $title ) );
+			$form = !$native && !$api && $posted && !$request->getCheck( 'wkaddargument' ) &&
+				( $action === 'formedit' || $request->getCheck( 'wpSave' ) ) &&
+				self::formSaveMatches( $context, $title );
+			if ( !$native && !$form ) {
 				return;
 			}
 			$services = MediaWikiServices::getInstance();
@@ -172,12 +179,33 @@ final class GraphEditorialMutation {
 		}
 	}
 
+	/** Bind ordinary form saves to the actual committed title, never to an unrelated side effect. */
+	private static function formSaveMatches( RequestContext $context, Title $saved ): bool {
+		$title = $context->getTitle();
+		if ( $title?->equals( $saved ) ) {
+			return true;
+		}
+		if ( !$title?->isSpecial( 'FormEdit' ) ) {
+			return false;
+		}
+		$target = $context->getRequest()->getText( 'target' );
+		if ( $target === '' ) {
+			[ , $subpage ] = MediaWikiServices::getInstance()->getSpecialPageFactory()
+				->resolveAlias( $title->getDBkey() );
+			[ , $target ] = array_pad( explode( '/', $subpage ?? '', 2 ), 2, '' );
+		}
+		return $target !== '' && Title::newFromText( $target )?->equals( $saved ) === true;
+	}
+
 	private static function literalKind( $content, array $config ): ?string {
 		if ( !$content instanceof WikitextContent || $content->isRedirect() ) {
 			return null;
 		}
-		$root = TemplateSyntax::parse( $content->getText() );
-		return $root && $root['start'] === 0 &&
+		$text = $content->getText();
+		$root = TemplateSyntax::parse( $text );
+		// A form may preserve leading whitespace. This is only an
+		// editorial hint; the reader still requires its full proof.
+		return $root && trim( substr( $text, 0, $root['start'] ) ) === '' &&
 			in_array( $root['name'], [ $config['argumentTemplate'], $config['debateTemplate'] ], true ) ?
 			$root['name'] : null;
 	}
