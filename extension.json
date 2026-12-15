@@ -1370,6 +1370,10 @@
 		"WikidebatesInterlanguageDurableFileReplay": {
 			"value": false,
 			"description": "Disabled by default. Separate explicit review of all local and foreign sources for direct-pair durable files, equal to the current local security epoch. Requires the ordinary global indirect and independent-deadline approvals, exact transport review, live pair leases and durable Store companion. Never promotes an old strict envelope."
+		},
+		"WikidebatesInterlanguageSharedProfileReview": {
+			"value": false,
+			"description": "Disabled by default. Separate explicit review of positive direct-pair HTML under the existing native standard Vector and Minerva profiles. Must equal the current local security epoch and requires the global all-source review. No exact-file migration or optional-cohort promotion."
 		}
 	},
 	"manifest_version": 2,

@@ -80,14 +80,14 @@ final class GraphHtmlCache {
 		// Once opted in, a positive or otherwise foreign automatic UI
 		// cannot fall back to ordinary strict publication on any failure.
 		$firstForeign = false;
-		if ($state->pairWriter ?? false) {
+		if ($state->pairIsolation ?? false) {
 			$foreign = in_array('ext.Interlanguage', $output->getModules(), true);
 			if ($foreign) { $state->interlanguageProjection = true; }
 			if ($state->pairObserved ?? false) {
 				$state->pairPublication?->close();
 				$state->pairPublication = null;
 			} else {
-				$firstForeign = $foreign;
+				$firstForeign = $foreign && $state->pairWriter;
 			}
 			$state->pairObserved = true;
 		}
@@ -531,23 +531,31 @@ final class GraphHtmlCache {
 			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
-			$pairReader = $profile === null && $title->getNamespace() === NS_MAIN &&
+			$pairBoundary = $title->getNamespace() === NS_MAIN &&
 				$config->get(InterlanguageHtmlReplay::CONFIG) !== false;
-			$pairWriter = $pairReader && InterlanguageHtmlPublication::enabled($config) &&
+			$pairReader = $pairBoundary && InterlanguageHtmlReplay::profileAllowed($config, $skin, $profile);
+			$pairIsolation = $pairBoundary && $config->get(InterlanguageHtmlPublication::CONFIG) === true;
+			$pairWriter = $pairReader && $pairIsolation && InterlanguageHtmlPublication::enabled($config) &&
 				method_exists($store, 'publishInterlanguageCandidate');
 			$pairIdentity = $pairReader ? array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]) : null;
-			$pairVariant = $pairReader ? InterlanguageHtmlReplay::variant($exact) : null;
-			// Exact-profile opt-in only. Do not silently downgrade an
-			// approved or required shared profile to the experimental key.
-			// This is an actual Article eligibility boundary, not a second
-			// route, and the same Store handles native invalidation.
+			$pairVariant = $pairReader ? InterlanguageHtmlReplay::variant($variant) : null;
+			// Reuse only the actual selected native profile. Never alias an
+			// exact predecessor, downgrade a required standard profile,
+			// or publish foreign bytes in an ordinary format on refusal.
 			if ($pairReader && $out->couldBePublicCached()) {
 				// The writer and reader use the identical distinct variant.
 				// Final readiness check is local only. Never invoke a SQL
 				// predicate or a Store operation under the generation lock.
 				$ready = static fn(): bool => !headers_sent() && $out->couldBePublicCached() &&
 					$out->getRedirect() === '' && $context->getOutput() === $out &&
-					self::requestVariant($context, $skin) === $exact;
+					$context->getTitle()->equals($title) && $context->getSkin()->getSkinName() === $skin &&
+					self::requestVariant($context, $skin) === $exact &&
+					InterlanguageHtmlReplay::profileAllowed($config, $skin, $profile);
+				// Full profile revalidation may consult native services; do
+				// it before acquiring the short final Store generation lock.
+				$profileReady = $profile === null ? null : static fn(): bool =>
+					InterlanguageHtmlReplay::profileAllowed($config, $skin, $profile) &&
+					self::sameProfile($context, $out, $title, $skin, $contract, $exact, $profile, $identity);
 				$hit = InterlanguageHtmlReplay::consume($store, $title, $pairIdentity, $pairVariant,
 					static function (array $entry) use ($out, $context, &$interlanguageEmissionStarted): void {
 						$interlanguageEmissionStarted = true;
@@ -564,7 +572,7 @@ final class GraphHtmlCache {
 						self::diagnostic($context, 'HIT; source=interlanguage');
 						$out->disable();
 						echo $entry['body'];
-					}, $ready);
+					}, $ready, $profileReady);
 				if ($hit) { return true; }
 			}
 			$snapshot = $store->readIfPresent($key, $variant, $identity);
@@ -576,7 +584,7 @@ final class GraphHtmlCache {
 			}
 			// Old strict-only ordinary files lack an authenticated foreign
 			// manifest. Do not let them shadow an opted-in positive writer.
-			$ordinaryEligible = !$pairWriter || ($entry['retention']['version'] ?? null) === 3;
+			$ordinaryEligible = !$pairIsolation || ($entry['retention']['version'] ?? null) === 3;
 			if ($ordinaryEligible && ($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
 				$out->forcePrivateCacheResponse();
 				foreach ($entry['headers'] as $name => $values) {
@@ -602,7 +610,7 @@ final class GraphHtmlCache {
 				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
 				// Another filler may have published while we acquired its lock.
 				$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
-				if ((!$pairWriter || ($entry['retention']['version'] ?? null) === 3) &&
+				if ((!$pairIsolation || ($entry['retention']['version'] ?? null) === 3) &&
 					GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
 					return self::bypass($context, 'retained-file');
 				}
@@ -611,7 +619,8 @@ final class GraphHtmlCache {
 				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
 				'transclusions' => null, 'languageLinks' => null,
 				'classExact' => $profile === null, 'classPublication' => null,
-				'pairWriter' => $pairWriter, 'pairIdentity' => $pairIdentity, 'pairPublication' => null];
+				'pairIsolation' => $pairIsolation, 'pairWriter' => $pairWriter,
+				'pairIdentity' => $pairIdentity, 'pairPublication' => null];
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
@@ -665,7 +674,8 @@ final class GraphHtmlCache {
 						$publication = $state->pairPublication;
 						// No fallback to ordinary publication even on a late
 						// transport, seal, identity or generation refusal.
-						if ($publication !== null && $profile === null &&
+						if ($publication !== null &&
+							InterlanguageHtmlReplay::profileAllowed($context->getConfig(), $skin, $profile) &&
 							$context->getOutput() === $out && $context->getTitle()->equals($title) &&
 							$context->getSkin()->getSkinName() === $skin &&
 							self::requestVariant($context, $skin) === $exact &&

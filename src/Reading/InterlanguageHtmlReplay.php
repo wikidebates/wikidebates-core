@@ -26,6 +26,20 @@ use MediaWiki\WikiMap\WikiMap;
 final class InterlanguageHtmlReplay {
 	public const CONFIG = 'WikidebatesInterlanguageHtmlReplay';
 	public const DURABLE_CONFIG = 'WikidebatesInterlanguageDurableFileReplay';
+	public const PROFILE_CONFIG = 'WikidebatesInterlanguageSharedProfileReview';
+
+	/**
+	 * Separate approval for the complete foreign-bearing standard renderer.
+	 * The ordinary native selector supplies the already reviewed profile;
+	 * this does not select, broaden, or migrate any profile by itself.
+	 * Exact requests retain the existing isolated key.
+	 */
+	public static function profileAllowed($config, string $skin, ?string $profile): bool {
+		if ($profile === null) { return true; }
+		$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+		return $epoch !== null && $config->get(self::PROFILE_CONFIG) === $epoch &&
+			FileReplayPolicy::indirectEnabled() && GraphHtmlProfile::standardRequired($config, $skin);
+	}
 
 	/** Separate review of this foreign-bearing renderer, not inferred from ordinary V3. */
 	public static function durableEnabled($config): bool {
@@ -136,7 +150,7 @@ final class InterlanguageHtmlReplay {
 	 * local security marker is mandatory, not the legacy true sentinel.
 	 */
 	public static function consume(Store $store, Title $title, array $identity, string $variant,
-		callable $handoff, ?callable $ready = null): bool {
+		callable $handoff, ?callable $ready = null, ?callable $profileReady = null): bool {
 		$pairLease = null;
 		$localLease = false;
 		$started = false;
@@ -211,6 +225,7 @@ final class InterlanguageHtmlReplay {
 					!self::exactGraph($entry, $identity))) {
 				return false;
 			}
+			if ($profileReady !== null && $profileReady() !== true) { return false; }
 			// No second decompression, parser, DOM, graph traversal or
 			// transport call during this final generation lock.
 			$emit = static function () use ($entry, $handoff, $ready, &$started): bool {

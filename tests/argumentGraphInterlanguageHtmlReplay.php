@@ -50,6 +50,11 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph {
 }
 namespace MediaWiki\Extension\Wikidebates\Reading {
 	class GraphHtmlCache { public const CONFIG = 'html'; }
+	class GraphHtmlProfile {
+		public static function standardRequired($config, string $skin): bool {
+			return $config->get('standard-' . $skin) === true;
+		}
+	}
 	class GraphFileRetention {
 		public const CONFIG = 'retention';
 		public static bool $durableAdmit = true;
@@ -178,6 +183,17 @@ namespace {
 		Services::$settings[Replay::CONFIG] = false;
 		checkReplay(!$consume() && $store->reads === 0, 'Disabled default never reads');
 		Services::$settings[Replay::CONFIG] = $review;
+		$config = Services::getInstance();
+		checkReplay(Replay::profileAllowed($config, 'vector', null) &&
+			!Replay::profileAllowed($config, 'vector', 'shared'), 'No shared pair review by default');
+		Services::$settings['standard-vector'] = true;
+		checkReplay(!Replay::profileAllowed($config, 'vector', 'shared'), 'Ordinary standard approval alone insufficient');
+		Services::$settings[Replay::PROFILE_CONFIG] = $localEpoch;
+		checkReplay(Replay::profileAllowed($config, 'vector', 'shared') &&
+			!Replay::profileAllowed($config, 'minerva', 'shared'), 'Require actual standard profile on this skin');
+		Services::$settings[Replay::PROFILE_CONFIG] = str_repeat('f', 64);
+		checkReplay(!Replay::profileAllowed($config, 'vector', 'shared'), 'Wrong shared profile security epoch');
+		Services::$settings[Replay::PROFILE_CONFIG] = false;
 		checkReplay($consume() && $seen === 1 && InterlanguagePrivatePairTransport::$calls === 1 &&
 			$store->entry === $saved, 'Exact original handed off with one transport exchange');
 		$store->entry = null;
@@ -205,6 +221,9 @@ namespace {
 		checkReplay(!Replay::consume($store, new Title(), $identity, 'exact', $handoff,
 			static fn(): bool => false) && $seen === 1,
 			'Late local response veto never starts handoff');
+		checkReplay(!Replay::consume($store, new Title(), $identity, 'exact', $handoff,
+			null, static fn(): bool => false) && $seen === 1,
+			'Late native profile veto never starts handoff');
 		$graph = $unsigned;
 		$graph['reviewed_proof']['stamp']['epoch'] = 7;
 		$graph['reviewed_proof']['stamp']['valid_until'] = $unsigned['expires'];
