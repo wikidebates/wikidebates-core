@@ -39,6 +39,19 @@ final class GraphHtmlCache {
 		return self::$candidates !== null && isset(self::$candidates[$out]);
 	}
 
+	/**
+	 * A distinct positive pair projection must never become an ordinary
+	 * strict-only HTML file as a side effect of the surrounding buffer.
+	 * Retain the native candidate and public-cache veto for the isolated
+	 * producer's own final proof; only forbid ordinary publication.
+	 * Call BEFORE changing output metadata, including on partial failure.
+	 */
+	public static function reserveInterlanguageProjection(object $out): void {
+		if (self::candidate($out)) {
+			self::$candidates[$out]->blocked = 'interlanguage-projection';
+		}
+	}
+
 	private static function supported(object $out): bool {
 		return GraphRenderCache::enabled() &&
 			MediaWikiServices::getInstance()->getMainConfig()->get(self::CONFIG) === true &&

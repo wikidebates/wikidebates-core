@@ -31,7 +31,7 @@ final class ReviewedCacheCoverage {
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-		GraphHtmlCache::class => '32f55f57f995e4a9a94f5dc6a634304f835a3d13',
+		GraphHtmlCache::class => 'a858e16c9b88f4ec226885905f1bb3471f5e8ba0',
 		GraphHtmlProfile::class => '988ab059746de06a18d48026fe175d1ef0efe105',
 		GraphFileRetention::class => 'c69676bb79fc73dd4789ec0bf0113cdcb80a0bc5',
 		FragmentService::class => 'd4cf04436d2943dead6d316691502cf4b5e145be',

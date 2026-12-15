@@ -143,6 +143,12 @@ final class InterlanguageCurrentProjectionRender {
 		try {
 			if (!$this->witness->readyForProjection() || !$this->currentPair()) { return false; }
 			$source = $this->observation['source'];
+			// A full-Core ordinary candidate may surround this scope. Its
+			// format does not authenticate the foreign pair, so even a
+			// partially composed response must not be published there.
+			if (class_exists(GraphHtmlCache::class)) {
+				GraphHtmlCache::reserveInterlanguageProjection($this->out);
+			}
 			$this->out->getMetadata()->setLanguageLinks([$source['language'] . ':' . $source['title']]);
 			$this->out->setProperty('interlanguage_pages', [$source['title'] => true]);
 			$this->composed = $this->witness->readyForProjection();
