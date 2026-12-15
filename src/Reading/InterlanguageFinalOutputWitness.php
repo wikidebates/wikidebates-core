@@ -85,8 +85,9 @@ final class InterlanguageFinalOutputWitness {
 			!isset($parts['fragment']) && preg_match('~[\x00-\x20\x7f\\\\]~', $url) === 0;
 	}
 
-	private static function tokens(string $value): array {
-		return preg_split('/[\x09-\x0d\x20,]+/', strtolower($value), -1, PREG_SPLIT_NO_EMPTY);
+	private static function tokens(string $value, bool $robots = false): array {
+		return preg_split($robots ? '/[\x09-\x0d\x20,]+/' : '/[\x09-\x0d\x20]+/',
+			strtolower($value), -1, PREG_SPLIT_NO_EMPTY);
 	}
 
 	/**
@@ -134,7 +135,7 @@ final class InterlanguageFinalOutputWitness {
 				$name = strtolower((string)$meta->getAttribute('name'));
 				if (strtolower((string)$meta->getAttribute('http-equiv')) === 'refresh' ||
 					(in_array($name, ['robots', 'googlebot', 'bingbot'], true) &&
-						array_intersect(['noindex', 'none'], self::tokens((string)$meta->getAttribute('content'))))) {
+						array_intersect(['noindex', 'none'], self::tokens((string)$meta->getAttribute('content'), true)))) {
 					return false;
 				}
 			}

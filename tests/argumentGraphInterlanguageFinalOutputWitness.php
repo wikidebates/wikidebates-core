@@ -36,6 +36,7 @@ $bad = [
 	'noindex' => $wrap($head . '<meta name="robots" content="follow, NOINDEX">'),
 	'none' => $wrap($head . '<meta name="googlebot" content="none">'),
 	'refresh' => $wrap($head . '<meta http-equiv="refresh" content="0;url=/elsewhere">'),
+	'comma-rel' => $wrap(str_replace('rel="alternate"', 'rel="alternate,"', $head)),
 	'nonalternate' => $wrap($canonical . $en . str_replace('rel="alternate"', 'rel="stylesheet"', $fr)),
 	'oversize' => $wrap($head, str_repeat('x', 8388608)),
 	'invalid-utf8' => $wrap($head, "\xff"),
