@@ -670,9 +670,15 @@ try {
 	same( $bot->getId(), $revision->getUser()->getId(), 'Exact registered bot identity' );
 	same( $language === 'fr' ? 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)' :
 		'Removal of the "displayed-title" parameter identical to the page name (wikitext simplification)', $revision->getComment()->text, 'Exact migration summary in wiki language' );
-	$rcBot = $db->newSelectQueryBuilder()->select( 'rc_bot' )->from( 'recentchanges' )
-		->where( [ 'rc_this_oldid' => $newRevision ] )->caller( __METHOD__ )->fetchField();
-	same( 1, (int)$rcBot, 'Actual native bot flag in recentchanges' );
+	// Use a fresh primary observation of the exact native edit (not a
+	// categorization row associated with the same revision).
+	$commit();
+	$rcFlags = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+		->select( 'rc_bot' )->from( 'recentchanges' )->where( [
+			'rc_source' => 'mw.edit', 'rc_cur_id' => $seed->getPageId(),
+			'rc_this_oldid' => $newRevision, 'rc_last_oldid' => $seed->getId(),
+		] )->caller( __METHOD__ )->fetchFieldValues();
+	same( [ 1 ], array_map( 'intval', $rcFlags ), 'Exactly one native edit recentchanges row is bot-marked' );
 	$commit();
 	check( Journal::pending( $db ) !== [], 'Native capture must record the title-only edit' );
 	$commit();
