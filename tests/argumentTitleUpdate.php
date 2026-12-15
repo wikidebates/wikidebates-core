@@ -166,4 +166,61 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	same( $roles, $plan['roles'], "$lang both modified roles are recorded" );
 	same( 2, $plan['changed'], "$lang both sections updated in one revision" );
 }
+// Migration is a separate, conservative operation, not a rename.
+foreach ( [ 'fr', 'en' ] as $lang ) {
+	$config = AutoParentLink::supportedConfig( $lang );
+	$p = $config['childPageParam'];
+	$l = $config['childDisplayTitleParam'];
+	$w = $config['childWarningsParam'];
+	$direct = 'Un titre direct';
+	$resolve = static fn ( string $name ): ?string => match ( $name ) {
+		$direct => $direct,
+		'Alias' => $direct,
+		default => null,
+	};
+	foreach ( $config['types'] as $map ) {
+		$prefix = '{{' . $map['parentTemplate'] . "\n|" . $map['parameter'] . "=\n";
+		$block = static fn ( string $raw ): string => '{{' . $map['template'] . $raw . '}}';
+		$eligible = $block( "\n|$p=$direct\n|$l = $direct \n|$w=Keep {{Nested}}\n" );
+		$omitted = $block( "\n|$p=$direct\n|$w=Keep {{Nested}}\n" );
+		$preserved = [
+			$block( "|$p=Alias|$l=Alias" ),
+			$block( "|$p=Missing|$l=Missing" ),
+			$block( "|$p=$direct|$l=Custom" ),
+			$block( "|$p=$direct|$l=" ),
+			$block( "|$p=$direct" ),
+			$block( "|$p=$direct|$l=$direct|$l=$direct" ),
+			$block( "|$p=$direct|$p=$direct|$l=$direct" ),
+			$block( "|$p=$direct|$l=$direct|other=preserve" ),
+			$block( "|$p=$direct|$l=$direct<!-- keep -->" ),
+			$block( "|$p=$direct|$l=''$direct''" ),
+			$block( "|$l=$direct" ),
+			$block( "|$p=$direct|$l=$direct|$w=a|$w=b" ),
+			$block( "|$p=$direct|$l=$direct\0" ),
+			'<!-- ' . $eligible . ' -->',
+			'<nowiki>' . $eligible . '</nowiki>',
+			'{{Other template|' . $p . '=' . $direct . '|' . $l . '=' . $direct . '}}',
+		];
+		$outside = "\n|other=" . $eligible . "\n}}\n" . $eligible;
+		$source = $prefix . $eligible . "\n" . implode( "\n", $preserved ) . "\n" . $eligible . $outside;
+		$expected = $prefix . $omitted . "\n" . implode( "\n", $preserved ) . "\n" . $omitted . $outside;
+		$result = ArgumentTitleUpdate::redundantDisplayedTitles( $source, $config, $resolve );
+		same( $expected, $result['text'], "$lang migration preserves every other byte" );
+		same( 2, $result['labelsChanged'], "$lang migration removes explicit equal labels only" );
+		same( 0, $result['targetsChanged'], "$lang migration never changes targets" );
+		same( 2, $result['audit']['unverifiedEqual'], "$lang alias and missing target are not proof" );
+		check( $result['audit']['ambiguousRelations'] >= 6, "$lang ambiguous relations reported" );
+		same( 0, ArgumentTitleUpdate::redundantDisplayedTitles( $result['text'], $config, $resolve )['changed'],
+			"$lang migration is idempotent" );
+		$ambiguous = $prefix . $eligible . "\n|" . $map['parameter'] . '=' . $eligible . '}}';
+		$plan = ArgumentTitleUpdate::redundantDisplayedTitles( $ambiguous, $config, $resolve );
+		same( $ambiguous, $plan['text'], "$lang duplicate relation parameter preserved" );
+		same( 1, $plan['audit']['ambiguousFields'], "$lang duplicate relation parameter reported" );
+		$dynamic = $prefix . $eligible . "{{#if:1|x}}\ntext}}";
+		$plan = ArgumentTitleUpdate::redundantDisplayedTitles( $dynamic, $config, $resolve );
+		same( $dynamic, $plan['text'], "$lang dynamic relation list preserved" );
+		same( 1, $plan['audit']['ambiguousFields'], "$lang dynamic relation list reported" );
+	}
+}
+
 echo "Argument title update: FR/EN, all four roles, literal-only and byte-preserving.\n";

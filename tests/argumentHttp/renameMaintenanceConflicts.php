@@ -123,3 +123,73 @@ foreach ( array_values( $config['types'] ) as $index => $role ) {
 		$record( $name )['text'], 'Summary change preserves the source rewrite contract' );
 }
 echo "Maintenance summaries verified for all four sections ($lang)\n";
+
+
+// Actual public revisions, targets and render output, using the same read-only
+// census entry point's service. Never save a census candidate through apply().
+$anonymous = new RequestContext();
+$anonymous->setUser( $services->getUserFactory()->newAnonymous() );
+$census = new ArgumentTargetMaintenance( $anonymous, true );
+$targets = [ 'WD title census direct', 'WD title census custom', 'WD title census redirected' ];
+foreach ( $targets as $name ) {
+	fsSave( $name, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Census target fixture}}' );
+	fsFlush();
+}
+$censusAlias = 'WD title census alias';
+fsSave( $censusAlias, '#REDIRECT [[' . $targets[2] . ']]' );
+fsFlush();
+$publicRecords = [];
+foreach ( [ ...$targets, $censusAlias ] as $name ) {
+	$publicRecords[$name] = $record( $name );
+}
+foreach ( array_values( $config['types'] ) as $index => $role ) {
+	$name = 'WD title census parent ' . $index;
+	$prefix = '{{' . $role['parentTemplate'];
+	if ( $role['parentTemplate'] === $config['argumentTemplate'] ) {
+		$prefix .= '|' . $summary . '=Census parent fixture';
+	}
+	$relation = static fn ( string $target, string $display ): string => '{{' . $role['template'] .
+		"\n|page=$target\n|$label=$display\n}}";
+	$equal = $relation( $targets[0], $targets[0] );
+	$source = $prefix . "\n|" . $role['parameter'] . "=\n" . $equal . "\n" .
+		$relation( $targets[1], 'Contextual title' ) . "\n" .
+		$relation( $censusAlias, $censusAlias ) . "\n}}";
+	fsSave( $name, $source );
+	fsFlush();
+	$before = $record( $name );
+	$plan = $census->plan( $before['id'] );
+	$expected = str_replace( "|$label=" . $targets[0] . "\n", '', $before['text'] );
+	check( $plan && $plan['count'] === 1, 'Public census verifies exactly one direct equal relation' );
+	same( $expected, $plan['text'], 'Census preserves the custom and explicit alias labels' );
+	same( 1, $plan['audit']['unverifiedEqual'], 'Explicit equal alias is not authorized by equality' );
+	same( $before['revision'], $plan['revision'], 'Candidate is tied to actual parent revision' );
+	same( hash( 'sha256', $before['text'] ), $plan['old_hash'], 'Candidate old source hash' );
+	same( hash( 'sha256', $expected ), $plan['new_hash'], 'Candidate new source hash' );
+	same( $publicRecords[$targets[0]]['revision'], array_values( $plan['targets'] )[0][0]['revision'],
+		'Candidate records actual direct target revision' );
+	rejects( static fn () => $census->apply( $plan ), 'Census must never write' );
+	$lockRefused = false;
+	try {
+		$census->plan( $before['id'], true );
+	} catch ( \InvalidArgumentException ) {
+		$lockRefused = true;
+	}
+	check( $lockRefused, 'Census must not take write locks' );
+	$parse = static function ( string $text ) use ( $services, $name, $before ) {
+		$options = ParserOptions::newFromAnon();
+		$options->setTimestamp( '20261215000000' );
+		return $services->getParserFactory()->create()->parse(
+			$text, Title::newFromText( $name ), $options, true, true, $before['revision']
+		);
+	};
+	// Compare actual native parser HTML at a fixed title and revision.
+	$oldOutput = $parse( $before['text'] );
+	$newOutput = $parse( $plan['text'] );
+	same( $oldOutput->getText(), $newOutput->getText(), 'Native HTML is unchanged by the direct label omission' );
+	same( $before, $record( $name ), 'Read-only audit did not edit the page' );
+	foreach ( $publicRecords as $target => $original ) {
+		same( $original, $record( $target ), 'Read-only audit did not edit a target or alias' );
+	}
+}
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+echo "WD_REDUNDANT_TITLE_NATIVE_CENSUS=PASS ($lang)\n";
