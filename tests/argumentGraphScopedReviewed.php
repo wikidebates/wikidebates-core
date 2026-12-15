@@ -639,7 +639,14 @@ try {
 	$cold( $independent->getPageId() );
 	$refresh();
 	$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
-	$writer = new \MediaWiki\Extension\Wikidebates\ArgumentTargetMaintenance( $context, false, true );
+	// Dedicated registered bot in this disposable database only.
+	$bot = User::newSystemUser( 'Wikirobot', [ 'steal' => false ] );
+	check( $bot !== null, 'Disposable migration bot exists' );
+	$services->getUserGroupManager()->addUserToGroup( $bot, 'bot' );
+	$botContext = new RequestContext();
+	$botContext->setUser( $bot );
+	$commit();
+	$writer = new \MediaWiki\Extension\Wikidebates\ArgumentTargetMaintenance( $botContext, false, true );
 	$cursor = $seed->getPageId() - 1;
 	$preview = $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 );
 	same( 1, $preview['candidate_removals'], 'Exact direct label eligible in certified graph' );
@@ -659,6 +666,13 @@ try {
 	$revision = $services->getRevisionLookup()->getRevisionById( $newRevision, IDBAccessObject::READ_LATEST );
 	same( $seed->getId(), $revision->getParentId(), 'Exact native predecessor' );
 	same( $newText, $revision->getContent( SlotRecord::MAIN )->getText(), 'Exact omitted label, no other edit' );
+	same( 'Wikirobot', $revision->getUser()->getName(), 'Exact migration author' );
+	same( $bot->getId(), $revision->getUser()->getId(), 'Exact registered bot identity' );
+	same( 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)', $revision->getComment()->text,
+		'Exact migration summary' );
+	$rcBot = $db->newSelectQueryBuilder()->select( 'rc_bot' )->from( 'recentchanges' )
+		->where( [ 'rc_this_oldid' => $newRevision ] )->caller( __METHOD__ )->fetchField();
+	same( 1, (int)$rcBot, 'Actual native bot flag in recentchanges' );
 	$commit();
 	check( Journal::pending( $db ) !== [], 'Native capture must record the title-only edit' );
 	$commit();
