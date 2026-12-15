@@ -4788,10 +4788,11 @@ PHP;
 		echo "WD_POST_RENAME_PARENT_VIEWS_HTTP=PASS\n";
 	}
 
-	/** Actual API save followed by native browser undo or API rollback, without an active observer. */
+	/** Actual API save followed by native undo or API/Web rollback, without an active observer. */
 	public function nativeSaveUndoViews( string $title, string $editor, string $password,
 		string $modifiedSource, callable $inspectSaved, callable $repair, array $required,
-		array $related = [], bool $viaRollback = false ): void {
+		array $related = [], string $reversion = 'undo' ): void {
+		check( in_array( $reversion, [ 'undo', 'api', 'web' ], true ), 'Known native reversion route' );
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
 		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
@@ -4867,24 +4868,50 @@ PHP;
 		$ready( 'vector-2022' );
 		$relatedViews( false, false, 'minerva' );
 
-		if ( $viaRollback ) {
+		if ( $reversion !== 'undo' ) {
 			$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=rollback&format=json', $cookies );
 			$rollbackToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['rollbacktoken'];
 			check( is_string( $rollbackToken ) && $rollbackToken !== '', 'Real rollback token' );
-			$parameters = [
-				'action' => 'rollback', 'format' => 'json', 'title' => $title,
-				'user' => $editor, 'assert' => 'user', 'summary' => 'Disposable native relation rollback',
-			];
 			$hint = $this->moveHintStamp();
-			$refused = $this->editorialRequest( '/api.php', $cookies, $parameters + [ 'token' => 'invalid' ] );
-			same( 'badtoken', json_decode( $refused['body'], true, 512, JSON_THROW_ON_ERROR )['error']['code'] ?? null,
-				'Invalid rollback token is refused' );
+			if ( $reversion === 'api' ) {
+				$parameters = [
+					'action' => 'rollback', 'format' => 'json', 'title' => $title,
+					'user' => $editor, 'assert' => 'user', 'summary' => 'Disposable native relation rollback',
+				];
+				$refused = $this->editorialRequest( '/api.php', $cookies, $parameters + [ 'token' => 'invalid' ] );
+				same( 'badtoken', json_decode( $refused['body'], true, 512, JSON_THROW_ON_ERROR )['error']['code'] ?? null,
+					'Invalid API rollback token is refused' );
+			} else {
+				// Exercise the actual RollbackAction with its native salted
+				// token, not another edit API call or the undo edit form.
+				$parameters = [ 'from' => $editor, 'hidediff' => '1', 'summary' => 'Disposable Web relation rollback' ];
+				$path = '/index.php?' . http_build_query( [
+					'title' => $title, 'action' => 'rollback', 'useskin' => 'minerva',
+				] );
+				$refused = $this->editorialRequest( $path, $cookies, $parameters + [ 'token' => 'invalid' ] );
+				check( !preg_match( '/"wgRollbackSuccess"\s*:\s*true/', $refused['body'] ),
+					'Invalid Web rollback does not report success' );
+			}
 			same( $hint, $this->moveHintStamp(), 'Refused rollback does not publish an editorial hint' );
-			$result = $this->editorialRequest( '/api.php', $cookies, $parameters + [ 'token' => $rollbackToken ] );
-			$rolledBack = json_decode( $result['body'], true, 512, JSON_THROW_ON_ERROR )['rollback'] ?? [];
-			same( (int)$edit['newrevid'], (int)( $rolledBack['old_revid'] ?? 0 ), 'Real rollback reverts exact saved revision' );
-			same( (int)$edit['oldrevid'], (int)( $rolledBack['last_revid'] ?? 0 ), 'Rollback restores exact distinct-author baseline' );
-			check( (int)( $rolledBack['revid'] ?? 0 ) > (int)$edit['newrevid'], 'Rollback creates a new committed revision' );
+			$afterRefusal = $this->editorialRequest( '/api.php?' . http_build_query( [
+				'action' => 'query', 'prop' => 'revisions', 'titles' => $title,
+				'rvprop' => 'ids', 'format' => 'json', 'formatversion' => 2,
+			] ), $cookies );
+			$observed = json_decode( $afterRefusal['body'], true, 512, JSON_THROW_ON_ERROR );
+			same( (int)$edit['newrevid'], (int)( $observed['query']['pages'][0]['revisions'][0]['revid'] ?? 0 ),
+				'Refused rollback preserves the exact current revision' );
+			if ( $reversion === 'api' ) {
+				$result = $this->editorialRequest( '/api.php', $cookies, $parameters + [ 'token' => $rollbackToken ] );
+				$rolledBack = json_decode( $result['body'], true, 512, JSON_THROW_ON_ERROR )['rollback'] ?? [];
+				same( (int)$edit['newrevid'], (int)( $rolledBack['old_revid'] ?? 0 ), 'Real rollback reverts exact saved revision' );
+				same( (int)$edit['oldrevid'], (int)( $rolledBack['last_revid'] ?? 0 ), 'Rollback restores exact distinct-author baseline' );
+				check( (int)( $rolledBack['revid'] ?? 0 ) > (int)$edit['newrevid'], 'Rollback creates a new committed revision' );
+			} else {
+				$result = $this->editorialRequest( $path, $cookies, $parameters + [ 'token' => $rollbackToken ] );
+				same( 200, $result['status'], 'Native Web rollback returns its success page' );
+				check( preg_match( '/"wgRollbackSuccess"\s*:\s*true/', $result['body'] ) === 1,
+					'Native Web rollback exports its real success flag' );
+			}
 		} else {
 			$form = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $title, 'action' => 'edit', 'undo' => $edit['newrevid'],
@@ -4905,8 +4932,10 @@ PHP;
 		$repair();
 		$ready( 'minerva' );
 		$relatedViews( true, false, 'vector-2022' );
-		if ( $viaRollback ) {
+		if ( $reversion === 'api' ) {
 			echo "WD_POST_NATIVE_RELATION_ROLLBACK_HTTP=PASS\n";
+		} elseif ( $reversion === 'web' ) {
+			echo "WD_POST_NATIVE_RELATION_WEB_ROLLBACK_HTTP=PASS\n";
 		} else {
 			echo $related ? "WD_POST_NATIVE_RELATION_UNDO_HTTP=PASS\n" : "WD_POST_NATIVE_SAVE_UNDO_HTTP=PASS\n";
 		}
