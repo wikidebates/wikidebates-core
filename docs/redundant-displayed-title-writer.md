@@ -26,3 +26,22 @@ parent and target refusal, preservation of independent edits, native
 revision history, one localized technical edit, idempotence, replay and
 post-commit failure. Production use is out of scope until the real health,
 authorization, delivery and recovery adapters are reviewed and tested.
+
+## Native graph observation component
+
+The new ArgumentTitleMigrationGraphGate uses the existing configured reader
+contract, exact primary fence, current public parent revision, independent
+literal/private-parser/storage audit and actual ordered edge rows. It compares
+the entire outgoing projection (including target revisions and redirect
+traces) and the model identities before and after the edit, then independently
+rechecks the epoch on the primary. It refuses to certify an unchanged or
+regressed revision/epoch, missing evidence, pending graph or changed model.
+No repair, certificate publication or polling is introduced. If the normal
+maintenance worker has not caught up by the post-save check, stop and retain
+the committed revision receipt. A production adapter must reconcile that
+receipt before advancing; it must not repeat the write. This deliberately
+conservative pilot gate can refuse a safe edit and is not an exhaustive
+inbound-graph or HTTP cache verification. Separate cache/host health, actual
+approval and durable recovery remain required. The unit test covers only
+comparison logic; real MariaDB integration and the production pilot are
+still required. The original census dependency pins are unchanged.

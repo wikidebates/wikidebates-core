@@ -19,7 +19,8 @@ use Wikimedia\Rdbms\IDBAccessObject;
  * experiment. No parser invocation, graph writes or authority. The caller
  * supplies the exact traced batch from the private repair preparation.
  * The existing reviewed model/capture contract is still indispensable.
- * Unsupported input (including exclusions/nonliteral sources) refuses
+ * Only physically missing sources and independently verified public
+ * wikitext redirects may be excluded. All other unsupported input refuses
  * this optional observation, not ordinary durable reconciliation.
  */
 final class ArgumentGraphScopedEvidence {
@@ -32,12 +33,52 @@ final class ArgumentGraphScopedEvidence {
 	}
 
 	/**
+	 * Independently observe the exact excluded page IDs in the producer's
+	 * primary snapshot. A LEFT JOIN distinguishes physical absence from a
+	 * page with a missing or hidden current revision. Do not fetch content
+	 * for any nonpublic row. The subsequent public/storage witness proves
+	 * redirect text, not just page_is_redirect.
+	 * @param array<int,string> $expected
+	 */
+	private static function excludedRows( IDatabase $db, array $expected ): ?array {
+		if ( !$expected ) {
+			return [];
+		}
+		$rows = [];
+		foreach ( $db->newSelectQueryBuilder()->select( [
+			'page_id', 'page_namespace', 'page_title', 'page_latest',
+			'page_touched', 'page_is_redirect', 'page_content_model', 'rev_deleted',
+		] )->from( 'page' )->leftJoin( 'revision', null, 'rev_id=page_latest AND rev_page=page_id' )
+			->where( [ 'page_id' => array_keys( $expected ) ] )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$id = (int)$row->page_id;
+			if ( ( $expected[$id] ?? null ) !== 'redirect-source' || isset( $rows[$id] ) ||
+				(int)$row->page_namespace !== NS_MAIN || (int)$row->page_is_redirect !== 1 ||
+				$row->page_content_model !== 'wikitext' || (int)$row->page_latest < 1 ||
+				!isset( $row->rev_deleted ) || (int)$row->rev_deleted !== 0 ) {
+				return null;
+			}
+			$rows[$id] = [
+				'title' => (string)$row->page_title, 'revision' => (int)$row->page_latest,
+				'touched' => (string)$row->page_touched,
+			];
+		}
+		foreach ( $expected as $id => $status ) {
+			if ( $status === 'redirect-source' && !isset( $rows[$id] ) ) {
+				return null;
+			}
+		}
+		ksort( $rows, SORT_NUMERIC );
+		return $rows;
+	}
+
+	/**
 	 * Reconstruct the literal ordered relation lists and their complete
 	 * redirect/terminal resolutions without using GraphCandidate's target
 	 * classifier. Verify every public input with the independent primary
 	 * slot/content/blob witness, including exact traced parser hashes.
-	 * This intentionally supports only positive literal sources and
-	 * literal/redirect/missing targets; it is not a full parser evaluator.
+	 * This intentionally supports only positive literal sources, proven
+	 * physical absence/public redirect exclusions, and literal/redirect/
+	 * missing targets; it is not a full parser evaluator.
 	 */
 	public static function inspect( IDatabase $db, array $prepared, string $language ): array {
 		if ( PHP_SAPI !== 'cli' || !$prepared || count( $prepared ) > 100 ) {
@@ -47,7 +88,7 @@ final class ArgumentGraphScopedEvidence {
 		if ( $models['status'] !== 'compatible-models' ) {
 			return self::unavailable( 'models' );
 		}
-		$titles = $hashes = $candidates = $targets = [];
+		$titles = $hashes = $candidates = $targets = $excluded = $seen = [];
 		$edges = 0;
 		$validUntil = PHP_INT_MAX;
 		$remember = static function ( Title $title ) use ( &$titles ): ?string {
@@ -67,7 +108,18 @@ final class ArgumentGraphScopedEvidence {
 			$hashes[$key][$model['sha256']] = true;
 		}
 		foreach ( $prepared as $source ) {
+			$id = $source['id'] ?? null;
+			if ( !is_int( $id ) || $id < 1 || $id > 4294967295 || isset( $seen[$id] ) ) {
+				return self::unavailable( 'unsupported-source' );
+			}
+			$seen[$id] = true;
 			$candidate = $source['candidate'] ?? null;
+			if ( array_key_exists( 'candidate', $source ) && $candidate === null &&
+				( $source['origin'] ?? null ) === 'none' &&
+				in_array( $source['status'] ?? null, [ 'missing-source', 'redirect-source' ], true ) ) {
+				$excluded[$id] = $source['status'];
+				continue;
+			}
 			if ( !$candidate instanceof GraphCandidate || $candidate->language !== $language ||
 				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ||
 				( $source['origin'] ?? null ) !== 'private-projection' ||
@@ -109,7 +161,29 @@ final class ArgumentGraphScopedEvidence {
 				$targets[$name] = $target;
 			}
 		}
+		$excludedRows = self::excludedRows( $db, $excluded );
+		if ( $excludedRows === null ) {
+			return self::unavailable( 'excluded-source-changed' );
+		}
+		$redirectNames = [];
+		foreach ( $excludedRows as $id => $row ) {
+			$title = Title::makeTitle( NS_MAIN, $row['title'] );
+			$key = $remember( $title );
+			if ( $key === null || $title->getDBkey() !== $row['title'] ) {
+				return self::unavailable( 'redirect-source-title' );
+			}
+			$redirectNames[$id] = $key;
+		}
 		$current = AnonymousCacheSafety::forTitles( $titles );
+		foreach ( $excludedRows as $id => $row ) {
+			$entry = $current[$redirectNames[$id]] ?? [];
+			$identity = $entry['identity'] ?? [];
+			if ( ( $entry['status'] ?? null ) !== 'public' || ( $identity['pageId'] ?? null ) !== $id ||
+				( $identity['revisionId'] ?? null ) !== $row['revision'] ||
+				( $identity['touched'] ?? null ) !== $row['touched'] ) {
+				return self::unavailable( 'redirect-source-not-public' );
+			}
+		}
 		foreach ( $models['models'] as $name => $model ) {
 			$key = NS_TEMPLATE . ':' . str_replace( ' ', '_', $name );
 			if ( ( $current[$key]['identity'] ?? null ) !== $model['identity'] ) {
@@ -176,6 +250,17 @@ final class ArgumentGraphScopedEvidence {
 			$hashes[$name][hash( 'sha256', $text )] = true;
 			return $contents[$name] = $value;
 		};
+		// Use the very same bounded content/slot/blob witness as for
+		// positive inputs. A redirect flag or cached redirect target alone
+		// cannot establish that the source has no native outgoing edges.
+		foreach ( $redirectNames as $name ) {
+			$value = $content( $name );
+			$target = $value && $value->isRedirect() ? $value->getRedirectTarget() : null;
+			if ( !$target || $target->getNamespace() !== NS_MAIN || $target->isExternal() ||
+				$target->getFragment() !== '' || !$target->canExist() ) {
+				return self::unavailable( 'redirect-source-content' );
+			}
+		}
 		$terminal = [];
 		$resolved = [];
 		$resolve = static function ( string $key ) use (
@@ -269,10 +354,11 @@ final class ArgumentGraphScopedEvidence {
 			return self::unavailable( 'storage-mismatch' );
 		}
 		if ( $validUntil <= time() || AnonymousCacheSafety::forTitles( $titles ) !== $current ||
+			self::excludedRows( $db, $excluded ) !== $excludedRows ||
 			GraphLiteralEvidence::inspectModels( $language ) !== $models ) {
 			return self::unavailable( 'superseded' );
 		}
-		return [ 'status' => 'verified', 'sources' => count( $candidates ), 'inputs' => count( $public ),
+		return [ 'status' => 'verified', 'sources' => count( $seen ), 'inputs' => count( $public ),
 			'edges' => $edges, 'valid_until' => $validUntil, 'authoritative' => false ];
 	}
 }
