@@ -195,11 +195,17 @@ final class InterlanguageHtmlPublication {
 			// Preserve a still-valid authenticated original with the same pair.
 			// A genuinely new source revision may publish new original bytes.
 			// Temporary failures never reach this write.
-			$original = $this->durable
+			// Preservation is not replay permission. Even during a temporary
+			// durable-policy shutdown, do not overwrite a still-authentic
+			// original of this exact subject and source pair with strict bytes.
+			$inspectDurable = defined(Store::class . '::INTERLANGUAGE_DURABLE_VERSION') &&
+				constant(Store::class . '::INTERLANGUAGE_DURABLE_VERSION') === 1 &&
+				method_exists($store, 'readInterlanguageSnapshot');
+			$original = $inspectDurable
 				? ($store->readInterlanguageSnapshot($page, $variant, $identity, true)['entry'] ?? null)
 				: $store->readInterlanguageCandidate($page, $variant, $identity);
 			if ($original !== null && InterlanguageHtmlEnvelope::verifies($original, $identity,
-				$pair['dependent_wiki'], $page, $variant, $this->secret, $this->localEpoch, $this->durable) &&
+				$pair['dependent_wiki'], $page, $variant, $this->secret, $this->localEpoch, $inspectDurable) &&
 				InterlanguageHtmlEnvelope::matchesObservation($original, $this->observation, $this->context['epochs'])) {
 				return false;
 			}
