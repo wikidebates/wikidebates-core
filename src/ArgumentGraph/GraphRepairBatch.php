@@ -520,6 +520,139 @@ final class GraphRepairBatch {
 	}
 
 	/**
+	 * Private CLI recovery experiment: one bounded selective batch, based
+	 * only on an exhaustive fresh in-process audit. Never accepts an exported
+	 * report or caller-supplied source IDs, never clears the quarantine, and
+	 * never publishes an index seal or checkpoint. Caller must hold the
+	 * installation maintenance lock. A later independent audit is required.
+	 */
+	public static function repairQuarantine( string $language, int $inventoryLimit, int $repairLimit = 10,
+		?callable $progress = null ): array {
+		$db = GraphStore::database();
+		$services = MediaWikiServices::getInstance();
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() ||
+			!in_array( $language, [ 'fr', 'en' ], true ) ||
+			$services->getContentLanguage()->getCode() !== $language ||
+			$inventoryLimit < 1 || $inventoryLimit > 100000 || $repairLimit < 1 || $repairLimit > 10 ) {
+			throw new \InvalidArgumentException( 'Expected a fresh bounded private quarantine repair' );
+		}
+		$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		$empty = [
+			'processed_sources' => 0, 'acknowledged' => 0, 'coverage_certified' => false,
+			'publication_authorized' => false,
+		];
+		if ( !GraphStore::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
+			$commit();
+			return [ 'status' => 'not-installed' ] + $empty;
+		}
+		$epoch = GraphChangeJournal::epoch( $db );
+		$entries = GraphChangeJournal::pending( $db, GraphChangeJournal::MAX_QUARANTINE_ENTRIES + 1 );
+		$commit();
+		if ( ( $entries[0]['namespace'] ?? null ) !== -2 ) {
+			return [ 'status' => 'quarantine-absent' ] + $empty;
+		}
+		if ( count( $entries ) > GraphChangeJournal::MAX_QUARANTINE_ENTRIES ) {
+			return [ 'status' => 'quarantine-journal-budget' ] + $empty;
+		}
+		$audit = GraphStoredAudit::run( $language, $inventoryLimit, 10, $progress, true, true, true, true );
+		if ( !in_array( $audit['status'], [ 'quarantine-observations-match', 'discrepancies' ], true ) ) {
+			return [ 'status' => $audit['status'] ] + $empty;
+		}
+		if ( $audit['epoch_start'] !== $epoch || $audit['epoch_end'] !== $epoch ||
+			!$audit['quarantine_tokens_stable'] || !$audit['quarantine_inventory_complete'] ||
+			$audit['quarantine_entries_observed'] !== count( $entries ) ||
+			!$audit['context_stable'] || !$audit['model_contract_stable'] ||
+			( $audit['model_storage']['agrees'] ?? 0 ) !== 6 ) {
+			return [ 'status' => 'unverified-quarantine-audit' ] + $empty;
+		}
+		$ids = $audit['quarantine_issue_source_sample'];
+		if ( $audit['quarantine_issue_sample_truncated'] || count( $ids ) > $repairLimit ) {
+			return [ 'status' => 'quarantine-repair-budget' ] + $empty;
+		}
+		if ( $audit['status'] === 'discrepancies' && ( !$ids || count( $ids ) !== $audit['issue_sources'] ) ) {
+			return [ 'status' => 'unattributed-discrepancies' ] + $empty;
+		}
+		// Prepare every affected source before any writer lock. No public
+		// visibility failure may be reinterpreted as physical absence.
+		$prepared = [];
+		$excluded = [];
+		if ( $ids ) {
+			$plan = self::prepareSources( $ids, true, true, true );
+			$commit();
+			if ( $plan['status'] !== 'prepared' ) {
+				return [ 'status' => 'unavailable-source' ] + $empty;
+			}
+			$prepared = $plan['prepared'];
+			foreach ( $prepared as $source ) {
+				if ( $source['candidate'] === null ) {
+					if ( !in_array( $source['status'], [ 'missing-source', 'redirect-source' ], true ) ) {
+						return [ 'status' => 'unverified-exclusion' ] + $empty;
+					}
+					$excluded[$source['id']] = $source['status'];
+				}
+			}
+		}
+		$batch = new self( $epoch, $entries, $prepared );
+		if ( $batch->hasUnavailablePublicInput() ) {
+			return [ 'status' => 'unavailable-public-input' ] + $empty;
+		}
+		// The audit released its locks. Reacquire the ORIGINAL full dirty
+		// set, not just its count or the repair epoch. Verify runtime/model
+		// evidence and the inventory bound again before the first write.
+		$checkContext = static function () use ( $db, $audit, $language ): bool {
+			$context = GraphValidationContext::inspect( $db );
+			$models = GraphLiteralEvidence::inspectModels( $language );
+			if ( $context['status'] !== 'context-observed' ||
+				$context['context_sha256'] !== $audit['context_start']['context_sha256'] ||
+				$models['status'] !== 'compatible-models' ||
+				hash( 'sha256', serialize( $models ) ) !== $audit['model_contract_sha256'] ) {
+				return false;
+			}
+			$inputs = array_map( static fn ( array $model ): array =>
+				[ 'status' => 'public', 'identity' => $model['identity'] ], $models['models'] );
+			return array_count_values( GraphInputEvidence::inspect( $db, $inputs ) ) === [ 'agrees' => 6 ];
+		};
+		try {
+			$result = $db->doAtomicSection( __METHOD__, static function () use (
+				$db, $epoch, $entries, $audit, $batch, $ids, $excluded, $checkContext, $empty
+			): array {
+				$boundary = GraphChangeJournal::lockQuarantineEpoch( $db, $epoch, $entries );
+				if ( $boundary !== 'quarantine-locked' ) {
+					return [ 'status' => $boundary ] + $empty;
+				}
+				if ( !$checkContext() ||
+					GraphInventory::upperBound( $db, true ) !== $audit['quarantine_inventory_through'] ) {
+					return [ 'status' => 'superseded-quarantine-evidence' ] + $empty;
+				}
+				if ( !$ids ) {
+					return [ 'status' => 'quarantine-no-repair-needed', 'epoch' => $epoch ] + $empty;
+				}
+				// Reuse the ordinary verified writer with final=false:
+				// no acknowledgement even on a completely successful batch.
+				// Strict terminal checks; no migration-only deferral.
+				$staged = $batch->applyChunk( false, null, true );
+				if ( $staged['status'] !== 'staged-chunk' ) {
+					throw new GraphRepairAbort( $staged['status'] );
+				}
+				if ( !self::excludedSourcesMatch( $db, $excluded ) || !$checkContext() ||
+					GraphChangeJournal::lockQuarantineEpoch( $db, $staged['epoch'], $entries ) !== 'quarantine-locked' ) {
+					throw new GraphRepairAbort( 'unverified-quarantine-repair' );
+				}
+				return [ 'status' => 'quarantine-candidates-repaired', 'epoch' => $staged['epoch'],
+					'processed_sources' => $staged['sources'], 'writes' => $staged['writes'],
+					'verified' => $staged['verified'], 'verified_exclusions' => $staged['verified_exclusions'],
+				] + $empty;
+			}, IDatabase::ATOMIC_CANCELABLE );
+		} catch ( GraphPreparedComparisonFailure $e ) {
+			$result = [ 'status' => 'unverified-quarantine-repair' ] + $empty;
+		} catch ( GraphRepairAbort $e ) {
+			$result = [ 'status' => $e->getMessage() ] + $empty;
+		}
+		$commit();
+		return $result;
+	}
+
+	/**
 	 * Large local scope, bounded memory and lock duration. Owns the primary
 	 * commit boundaries, so MUST run in a dedicated maintenance process
 	 * starting outside any transaction. No arbitrary caller writes/locks

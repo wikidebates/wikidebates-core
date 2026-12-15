@@ -1141,6 +1141,47 @@ if ( $db->getType() === 'mysql' ) {
 		'Only fixture cleanup restores matching observations; global marker still retained' );
 	echo "WD_GRAPH_QUARANTINE_INVENTORY=PASS $language mysql\n";
 
+	// Exercise the real selective writer. No-op audits must leave every
+	// staged byte and the epoch intact; a truncated audit cannot write.
+	$repair = static fn ( int $limit = 10, ?callable $progress = null, int $inventory = 100000 ): array =>
+		GraphRepairBatch::repairQuarantine( $language, $inventory, $limit, $progress );
+	$healthyParent = $state( $parentId );
+	$healthyChild = $state( $childId );
+	$noop = $repair();
+	same( 'quarantine-no-repair-needed', $noop['status'], 'Matching full audit requires no rewrites' );
+	same( 0, $noop['processed_sources'], 'No matching source rewritten' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Matching recovery leaves repair epoch alone' );
+	$commit();
+	same( 'incomplete-scan', $repair( 10, null, 1 )['status'], 'Partial inventory cannot write' );
+	$db->delete( GraphStore::PAGES, [ 'wagp_page' => $plainId ], __METHOD__ );
+	$db->insert( GraphStore::EDGES, [
+		array_replace( $direct, [ 'wage_parent' => $aliasId ] ),
+		array_replace( $direct, [ 'wage_parent' => $orphanId ] ),
+	], __METHOD__ );
+	$commit();
+	$refused = $repair( 2 );
+	same( 'quarantine-repair-budget', $refused['status'], 'All divergences must fit the bounded batch' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Refused batch leaves epoch untouched' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Refused batch leaves marker untouched' );
+	$commit();
+	$repaired = $repair();
+	same( 'quarantine-candidates-repaired', $repaired['status'], 'Selective verified repair: ' .
+		json_encode( $repaired, JSON_THROW_ON_ERROR ) );
+	same( 3, $repaired['processed_sources'], 'Only the three damaged identities rewritten' );
+	same( 1, $repaired['verified'], 'Missing public state reconstructed and independently verified' );
+	same( 2, $repaired['verified_exclusions'], 'Both excluded orphan sources verified' );
+	same( 0, $repaired['acknowledged'], 'Selective repair never acknowledges a marker' );
+	same( false, $repaired['publication_authorized'], 'Repair alone cannot publish' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Exact quarantine retained after real repair' );
+	$quarantineEpoch = Journal::epoch( $db );
+	same( $repaired['epoch'], $quarantineEpoch, 'Result identifies the committed repair epoch' );
+	$commit();
+	same( $healthyParent, $state( $parentId ), 'Concordant parent state byte-for-byte unchanged' );
+	same( $healthyChild, $state( $childId ), 'Concordant child state byte-for-byte unchanged' );
+	same( 'quarantine-observations-match', $runQuarantine()['status'],
+		'Fresh full audit agrees after actual selective repair, without clearing quarantine' );
+	echo "WD_GRAPH_QUARANTINE_SELECTIVE_REPAIR=PASS $language mysql\n";
+
 	// Equal token count and equal graph epoch do not prove stability.
 	$retokened = $runQuarantine( static function ( array $report ) use ( $sourceCount, $markGlobal ): void {
 		if ( $report['sources'] === $sourceCount ) {
