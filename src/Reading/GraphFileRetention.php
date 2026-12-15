@@ -304,6 +304,77 @@ final class GraphFileRetention {
 			GraphReadReview::configuredContract( $language ) === $contract;
 	}
 
+	/**
+	 * Already authenticated interlanguage V3 only, with the fresh positive
+	 * foreign pair and both visibility fences checked by its caller.
+	 * Reuse the ordinary historical source/subject predicates, without
+	 * passing the distinct foreign envelope through ordinary admission.
+	 * No recent samples, deployment/contract migration or new signing.
+	 */
+	public static function admitsAuthenticatedInterlanguage(array $entry, Title $title, array $identity): bool {
+		try {
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$original = $entry['identity'] ?? null;
+			$stamp = $entry['reviewed_proof']['stamp'] ?? null;
+			$sources = $entry['retention']['transclusions'] ?? null;
+			$deadline = FileReplayPolicy::sourceDeadline($entry);
+			if (!InterlanguageHtmlReplay::durableEnabled($config) ||
+				!InterlanguageHtmlReplay::currentContract($config, $identity) ||
+				!InterlanguageHtmlEnvelope::durable($entry) ||
+				!InterlanguageHtmlEnvelope::identityMatches($original, $identity, true) ||
+				($entry['retention']['version'] ?? null) !== 3 ||
+				!FileTransclusionWitness::valid($sources) || !is_array($stamp) ||
+				$deadline === null || $deadline <= $entry['created'] || $entry['expires'] <= time()) {
+				return false;
+			}
+			return self::admitsInterlanguageHistory($stamp, $title, $identity, $sources, $deadline);
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	/** Already authenticated Reading descriptor, not a reconstructed HTML envelope. */
+	public static function admitsAuthenticatedInterlanguageReading(array $entry, Title $title, array $identity,
+		array $sourceCurrent): bool {
+		try {
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$descriptor = $entry['metadata']['_interlanguage_html'] ?? null;
+			$sources = $entry['retention']['transclusions'] ?? null;
+			if (!InterlanguageReadingReplay::enabled($config) ||
+				!InterlanguageHtmlReplay::currentContract($config, $sourceCurrent) ||
+				!InterlanguageReadingEnvelope::validIdentity($identity) ||
+				!is_array($descriptor) ||
+				!InterlanguageHtmlEnvelope::identityMatches($descriptor['identity'] ?? null, $sourceCurrent, true) ||
+				InterlanguageReadingEnvelope::originalIdentity($identity, $descriptor['identity']) !== $entry['identity'] ||
+				($entry['retention']['version'] ?? null) !== 3 || !FileTransclusionWitness::valid($sources) ||
+				!is_array($descriptor['stamp'] ?? null) || !is_int($descriptor['source_expires'] ?? null) ||
+				$descriptor['source_expires'] <= $descriptor['created'] ||
+				$entry['expires'] > $descriptor['file_expires'] || $entry['expires'] <= time()) {
+				return false;
+			}
+			return self::admitsInterlanguageHistory($descriptor['stamp'], $title, $sourceCurrent, $sources,
+				$descriptor['source_expires']);
+		} catch (\Throwable $error) { return false; }
+	}
+
+	/** Same historical predicates for the two already authenticated representations. */
+	private static function admitsInterlanguageHistory(array $stamp, Title $title, array $identity,
+		array $sources, int $deadline): bool {
+		$id = $identity['pageid'];
+		$revision = $identity['revision'];
+		$touched = $identity['touched'];
+		if (self::neutralStamp($stamp, 'page-view')) {
+			return self::admitsSourceSubject($stamp, $title, $id, $revision, $touched,
+				'page-view', null, null, $sources, true);
+		}
+		// The strict publication already checked this closed reverse
+		// witness while the original source deadline was live.
+		return ($stamp['version'] ?? null) === GraphRenderCache::REVERSE_PROOF_VERSION &&
+			is_int($stamp['valid_until'] ?? null) && $deadline <= $stamp['valid_until'] &&
+			self::admitsStamp($stamp, $title, $id, $revision, $touched,
+				'page-view', null, $sources, true);
+	}
+
 	/** Existing file replay ONLY; not valid as a new render/source proof. */
 	private static function admitsStamp( mixed $stamp, Title $title, int $id, int $revision,
 		string $touched, string $reason, ?string $publicationContract = null, ?array $sources = null, bool $durable = false ): bool {

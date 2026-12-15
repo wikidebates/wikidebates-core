@@ -115,6 +115,18 @@ class FragmentService {
 		return $metadata + ['html' => $html, 'source' => 'fragment-cache'];
 	}
 
+	/** Only new derivatives may run the normal Reading extraction and enhancement. */
+	public static function extractInterlanguageBody(string $body, string $language): string {
+		$html = FragmentExtractor::fromReviewedPage($body);
+		if ($html === '' || str_contains($html, 'data-pf-info-pending')) { return ''; }
+		return StaticTooltipMarkup::enhance(self::enhancePageFormsHelp($html), $language);
+	}
+
+	/** Non-mutating first lookup of the dedicated representation. */
+	public static function existingInterlanguageStore(): ?FragmentStore {
+		return self::openStore(false);
+	}
+
 	public static function store(): FragmentStore {
 		return self::openStore(true);
 	}
