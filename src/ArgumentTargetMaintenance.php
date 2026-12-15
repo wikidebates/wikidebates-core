@@ -19,7 +19,7 @@ final class ArgumentTargetMaintenance {
 	private array $config;
 
 	public function __construct( private IContextSource $context, private bool $auditDisplayedTitles = false ) {
-		if ( PHP_SAPI !== 'cli' || !$context->getUser()->isRegistered() ) {
+		if ( PHP_SAPI !== 'cli' || ( !$auditDisplayedTitles && !$context->getUser()->isRegistered() ) ) {
 			throw new \RuntimeException( 'An explicit registered maintenance actor is required.' );
 		}
 		$this->services = MediaWikiServices::getInstance();
@@ -55,7 +55,7 @@ final class ArgumentTargetMaintenance {
 		return $title->getNamespace() === NS_MAIN &&
 			$permissions->userCan( 'read', $this->services->getUserFactory()->newAnonymous(), $title ) &&
 			$permissions->userCan( 'read', $actor, $title ) &&
-			$permissions->userCan( 'edit', $actor, $title );
+			( $this->auditDisplayedTitles || $permissions->userCan( 'edit', $actor, $title ) );
 	}
 
 	/** Read a plan; when locking, hold every rewritten alias and its target
@@ -63,6 +63,9 @@ final class ArgumentTargetMaintenance {
 	 * to identify a relation.
 	 */
 	public function plan( int $id, bool $locking = false ): ?array {
+		if ( $this->auditDisplayedTitles && $locking ) {
+			throw new \InvalidArgumentException( 'Displayed-title census does not acquire write locks.' );
+		}
 		$page = $this->services->getWikiPageFactory()->newFromID( $id, IDBAccessObject::READ_LATEST );
 		if ( !$page || $page->isRedirect() || !$this->allowed( $page->getTitle() ) ) {
 			return null;

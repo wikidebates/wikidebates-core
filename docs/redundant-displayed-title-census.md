@@ -6,14 +6,17 @@ revision-bound maintenance reader. It scans main-namespace nonredirect pages
 in ascending page ID order, not a backlink shortlist.
 
 Use the installed MediaWiki 1.43 maintenance entry point for the selected wiki,
-with an existing registered maintenance actor and the exact wiki ID:
+with the exact wiki ID. The default reader is anonymous; an optional registered
+reader may be supplied. The audit never assumes that a public page is editable.
 
 ```sh
-php maintenance/run.php extensions/Wikidebates/maintenance/AuditRedundantDisplayedTitles.php --wiki frwikidebates --expected-wiki frwikidebates --actor 'EXISTING_ACCOUNT' --after 0 --limit 100
+php maintenance/run.php extensions/Wikidebates/maintenance/AuditRedundantDisplayedTitles.php --wiki frwikidebates --expected-wiki frwikidebates --summary-only --after 0 --limit 100
 ```
 
 Use the equivalent EN wiki ID. Do not copy the command into a different
 installation or bypass the site's normal maintenance authorization.
+`--summary-only` emits one aggregate JSON object, without page names, hashes or
+individual target records. Omit it for an operator's per-page review.
 Continue from the returned `after` cursor until `end_reached`. A full last
 batch requires one more call. The results are an observation across multiple
 revisions, not a sealed snapshot or authorization to write.
