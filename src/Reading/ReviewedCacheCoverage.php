@@ -22,10 +22,12 @@ final class ReviewedCacheCoverage {
 	private const REVIEWED_BLOBS = [
 		GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 		GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-		// Only the two exact released/reviewed companion pairs. The
-		// intermediate lab Store versions are not deployment candidates.
+		// Only explicitly reviewed companion pairs; the last Store adds a
+		// separate interlanguage candidate format, not a coverage reader.
+		// Intermediate lab versions remain unsupported.
 		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
-			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88'],
+			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88',
+			'3c30abcec399bd37b0c0d02fe74b752af077a66e'],
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
@@ -79,6 +81,7 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][2], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][3], $blobs[FileHooks::class][2]],
+			[$blobs[HtmlStore::class][4], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}
