@@ -54,25 +54,54 @@ final class ArgumentTitleUpdate {
 		} );
 	}
 
+	/** Explicit migration preview. The resolver must prove an existing public,
+	 * direct canonical Argument; never infer a target or rewrite a link.
+	 */
+	public static function redundantDisplayedTitles( string $text, array $config, callable $resolve ): array {
+		return self::rewrite( $text, $config, static function ( string $page, string $label ) use ( $resolve ): ?array {
+			return ArgumentDisplayedTitlePolicy::isRedundantLiteral( $page, $label, $page ) &&
+				$resolve( $page ) === $page ?
+				[ 'page' => $page, 'label' => $label, 'customized' => false ] : null;
+		}, true );
+	}
+
 	private static function emptyPlan( string $text ): array {
 		return [ 'text' => $text, 'changed' => 0, 'customized' => 0, 'roles' => [],
 			'labelsChanged' => 0, 'targetsChanged' => 0 ];
 	}
 
-	private static function rewrite( string $text, array $config, callable $transform ): array {
+	private static function rewrite( string $text, array $config, callable $transform, bool $omitDisplayedTitle = false ): array {
 		$result = self::emptyPlan( $text );
+		if ( $omitDisplayedTitle ) {
+			$result['audit'] = [ 'root' => 'unparsed', 'ambiguousFields' => 0,
+				'ambiguousRelations' => 0, 'unverifiedEqual' => 0, 'distinctOrAbsent' => 0 ];
+		}
 		$root = TemplateSyntax::parse( $text );
 		if ( $root === null || $root['start'] !== 0 ) {
+			return $result;
+		}
+		if ( $omitDisplayedTitle && !in_array( $root['name'],
+			[ $config['argumentTemplate'], $config['debateTemplate'] ], true ) ) {
+			$result['audit']['root'] = 'outside';
 			return $result;
 		}
 		$parts = $root['parts'];
 		$fields = self::fields( $parts );
 		if ( $fields === null ) {
+			if ( $omitDisplayedTitle ) {
+				$result['audit']['root'] = 'ambiguous';
+			}
 			return $result;
+		}
+		if ( $omitDisplayedTitle ) {
+			$result['audit']['root'] = 'inspected';
 		}
 		foreach ( $config['types'] as $role => $map ) {
 			$indexes = $fields[$map['parameter']] ?? [];
 			if ( $root['name'] !== $map['parentTemplate'] || count( $indexes ) !== 1 ) {
+				if ( $omitDisplayedTitle && $root['name'] === $map['parentTemplate'] && count( $indexes ) > 1 ) {
+					$result['audit']['ambiguousFields']++;
+				}
 				continue;
 			}
 			$index = array_key_first( $indexes );
@@ -81,6 +110,9 @@ final class ArgumentTitleUpdate {
 			$value = substr( $part, $eq + 1 );
 			$children = TemplateSyntax::literalTemplates( $value );
 			if ( $children === null ) {
+				if ( $omitDisplayedTitle ) {
+					$result['audit']['ambiguousFields']++;
+				}
 				continue;
 			}
 			$changedBefore = $result['changed'];
@@ -90,38 +122,65 @@ final class ArgumentTitleUpdate {
 			$cursor = 0;
 			foreach ( $children as $child ) {
 				if ( $child['name'] !== $map['template'] ) {
+					if ( $omitDisplayedTitle ) {
+						$result['audit']['ambiguousRelations']++;
+					}
 					continue;
 				}
 				$childParts = $child['parts'];
 				$childFields = self::fields( $childParts );
-				if ( $childFields === null ) {
+				if ( $childFields === null || ( $omitDisplayedTitle &&
+					( array_diff( array_keys( $childFields ),
+						[ $config['childPageParam'], $config['childDisplayTitleParam'], $config['childWarningsParam'] ] ) ||
+						array_filter( $childFields, static fn ( array $values ): bool => count( $values ) !== 1 ) ) ) ) {
+					if ( $omitDisplayedTitle ) {
+						$result['audit']['ambiguousRelations']++;
+					}
 					continue;
 				}
 				$pages = $childFields[$config['childPageParam']] ?? [];
 				$labels = $childFields[$config['childDisplayTitleParam']] ?? [];
 				if ( count( $pages ) !== 1 || count( $labels ) > 1 ) {
+					if ( $omitDisplayedTitle ) {
+						$result['audit']['ambiguousRelations']++;
+					}
 					continue;
 				}
 				$pageIndex = array_key_first( $pages );
-				$page = trim( substr( $childParts[$pageIndex], $pages[$pageIndex] + 1 ) );
+				$rawPage = substr( $childParts[$pageIndex], $pages[$pageIndex] + 1 );
+				$page = $omitDisplayedTitle ? trim( $rawPage, " \t\r\n" ) : trim( $rawPage );
 				if ( $page === '' || !self::safeLabel( $page ) ) {
+					if ( $omitDisplayedTitle ) {
+						$result['audit']['ambiguousRelations']++;
+					}
 					continue;
 				}
 				$labelIndex = array_key_first( $labels );
-				$label = $labelIndex === null ? '' :
-					trim( substr( $childParts[$labelIndex], $labels[$labelIndex] + 1 ) );
+				$rawLabel = $labelIndex === null ? '' : substr( $childParts[$labelIndex], $labels[$labelIndex] + 1 );
+				$label = $omitDisplayedTitle ? trim( $rawLabel, " \t\r\n" ) : trim( $rawLabel );
+				if ( $omitDisplayedTitle && ( $labelIndex === null || $label !== $page ) ) {
+					$result['audit']['distinctOrAbsent']++;
+					continue;
+				}
 				$replacement = $transform( $page, $label );
 				if ( $replacement === null ) {
+					if ( $omitDisplayedTitle ) {
+						$result['audit']['unverifiedEqual']++;
+					}
 					continue;
 				}
 				$result['customized'] += (int)$replacement['customized'];
-				$changeLabel = $labelIndex !== null && $replacement['label'] !== $label;
+				$changeLabel = $labelIndex !== null && ( $omitDisplayedTitle || $replacement['label'] !== $label );
 				$changeTarget = $replacement['page'] !== $page;
 				if ( !$changeLabel && !$changeTarget ) {
 					continue;
 				}
 				if ( $changeLabel ) {
-					$childParts[$labelIndex] = self::replaceValue( $childParts[$labelIndex], $labels[$labelIndex], $replacement['label'] );
+					if ( $omitDisplayedTitle ) {
+						unset( $childParts[$labelIndex] );
+					} else {
+						$childParts[$labelIndex] = self::replaceValue( $childParts[$labelIndex], $labels[$labelIndex], $replacement['label'] );
+					}
 					$result['labelsChanged']++;
 				}
 				if ( $changeTarget ) {

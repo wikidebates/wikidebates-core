@@ -18,7 +18,7 @@ final class ArgumentTargetMaintenance {
 	private MediaWikiServices $services;
 	private array $config;
 
-	public function __construct( private IContextSource $context ) {
+	public function __construct( private IContextSource $context, private bool $auditDisplayedTitles = false ) {
 		if ( PHP_SAPI !== 'cli' || !$context->getUser()->isRegistered() ) {
 			throw new \RuntimeException( 'An explicit registered maintenance actor is required.' );
 		}
@@ -83,11 +83,24 @@ final class ArgumentTargetMaintenance {
 			if ( !$alias ) {
 				return null;
 			}
+			if ( $this->auditDisplayedTitles && $alias->getText() !== $name ) {
+				return null;
+			}
 			$key = $alias->getDBkey();
 			if ( array_key_exists( $key, $resolved ) ) {
 				return $resolved[$key];
 			}
 			$resolved[$key] = null;
+			if ( $this->auditDisplayedTitles ) {
+				$trace = [];
+				$item = ArgumentCandidates::resolveArgument( $this->context, $alias, $this->config, $flags, $trace );
+				if ( $item['status'] !== 'argument' || count( $trace ) !== 1 ||
+					$item['title']->getText() !== $name || $item['revision']->getPageId() === $id ) {
+					return null;
+				}
+				$targets[$key] = $trace;
+				return $resolved[$key] = $name;
+			}
 			// Only actual redirect pages, not spelling variants of direct links.
 			$isRedirect = $db->newSelectQueryBuilder()->select( 'page_is_redirect' )->from( 'page' )
 				->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $key ] )
@@ -105,8 +118,10 @@ final class ArgumentTargetMaintenance {
 			return $resolved[$key] = $item['title']->getText();
 		};
 		$source = $content->getText();
-		$rewrite = ArgumentTitleUpdate::canonicalTargets( $source, $this->config, $resolve );
-		if ( !$rewrite['changed'] ) {
+		$rewrite = $this->auditDisplayedTitles ?
+			ArgumentTitleUpdate::redundantDisplayedTitles( $source, $this->config, $resolve ) :
+			ArgumentTitleUpdate::canonicalTargets( $source, $this->config, $resolve );
+		if ( !$rewrite['changed'] && !$this->auditDisplayedTitles ) {
 			return null;
 		}
 		ksort( $targets );
@@ -117,10 +132,10 @@ final class ArgumentTargetMaintenance {
 			'old_hash' => hash( 'sha256', $source ),
 			'new_hash' => hash( 'sha256', $rewrite['text'] ),
 			'text' => $rewrite['text'],
-			'count' => $rewrite['targetsChanged'],
+			'count' => $this->auditDisplayedTitles ? $rewrite['labelsChanged'] : $rewrite['targetsChanged'],
 			'roles' => $rewrite['roles'],
 			'targets' => $targets,
-		];
+		] + ( $this->auditDisplayedTitles ? [ 'audit' => $rewrite['audit'] ] : [] );
 	}
 
 	/** Summarize the distinct canonical destinations, not the old aliases. */
@@ -141,6 +156,9 @@ final class ArgumentTargetMaintenance {
 
 	/** One independent native CAS edit. Never merge a stale plan. */
 	public function apply( array $plan ): array {
+		if ( $this->auditDisplayedTitles || isset( $plan['audit'] ) ) {
+			throw new \RuntimeException( 'Displayed-title census is read-only.' );
+		}
 		$services = $this->services;
 		if ( $services->getReadOnlyMode()->isReadOnly() ) {
 			throw new \RuntimeException( 'Wiki is read-only.' );
@@ -226,7 +244,14 @@ final class ArgumentTargetMaintenance {
 		if ( $after < 0 || $limit < 0 ) {
 			throw new \InvalidArgumentException( 'Invalid cursor or limit.' );
 		}
+		if ( $this->auditDisplayedTitles && ( $write || !$allPages || $limit < 1 || $limit > 1000 ) ) {
+			throw new \InvalidArgumentException( 'Displayed-title census requires a bounded read-only full-page scan.' );
+		}
 		$stats = [ 'scanned' => 0, 'eligible' => 0, 'saved' => 0, 'skipped' => 0, 'targets' => 0, 'after' => $after ];
+		if ( $this->auditDisplayedTitles ) {
+			$stats['audit'] = [ 'unavailable' => 0, 'roots' => [], 'ambiguousFields' => 0,
+				'ambiguousRelations' => 0, 'unverifiedEqual' => 0, 'distinctOrAbsent' => 0 ];
+		}
 		$factory = $this->services->getDBLoadBalancerFactory();
 		while ( !$limit || $stats['scanned'] < $limit ) {
 			$size = $limit ? min( self::BATCH, $limit - $stats['scanned'] ) : self::BATCH;
@@ -242,7 +267,26 @@ final class ArgumentTargetMaintenance {
 				$stats['scanned']++;
 				$stats['after'] = $id;
 				if ( $plan === null ) {
+					if ( $this->auditDisplayedTitles ) {
+						$stats['audit']['unavailable']++;
+					}
 					continue;
+				}
+				if ( $this->auditDisplayedTitles ) {
+					$root = $plan['audit']['root'];
+					$stats['audit']['roots'][$root] = ( $stats['audit']['roots'][$root] ?? 0 ) + 1;
+					foreach ( [ 'ambiguousFields', 'ambiguousRelations', 'unverifiedEqual', 'distinctOrAbsent' ] as $key ) {
+						$stats['audit'][$key] += $plan['audit'][$key];
+					}
+					if ( $plan['count'] === 0 ) {
+						if ( $root === 'ambiguous' || $root === 'unparsed' || $plan['audit']['ambiguousFields'] ||
+							$plan['audit']['ambiguousRelations'] || $plan['audit']['unverifiedEqual'] ) {
+							$event = $plan;
+							unset( $event['text'] );
+							$report( [ 'type' => 'review' ] + $event );
+						}
+						continue;
+					}
 				}
 				$stats['eligible']++;
 				$stats['targets'] += $plan['count'];
