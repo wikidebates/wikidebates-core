@@ -56,6 +56,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -143,6 +144,32 @@ $redirectSource = $save( $redirectSourceTitle,
 $missingChild = $save( $missingChildTitle, '{{Argument}}' );
 $missingSource = $save( $missingSourceTitle,
 	'{{Argument|justifications={{Justification|page=WD reviewed missing child}}}}' );
+$historyOldChild = $save( Title::newFromText( 'WD reviewed history old child' ), '{{Argument}}' );
+$historyNewChild = $save( Title::newFromText( 'WD reviewed history new child' ), '{{Argument}}' );
+$historySourceTitle = Title::newFromText( 'WD reviewed history source' );
+$historyDestinationTitle = Title::newFromText( 'WD reviewed history destination' );
+$import = static function ( Title $title, string $timestamp, string $text )
+	use ( $services, $user, $commit ): RevisionRecord {
+	$revision = new WikiRevision();
+	$revision->setTitle( $title );
+	$revision->setTimestamp( $timestamp );
+	$revision->setUsername( $user->getName() );
+	$revision->setComment( 'Graph history recovery fixture' );
+	$revision->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	check( $services->getWikiRevisionOldRevisionImporterNoUpdates()->import( $revision ), 'Actual fixture import' );
+	$commit();
+	$current = $services->getRevisionLookup()->getRevisionByTitle(
+		Title::makeTitle( $title->getNamespace(), $title->getDBkey() ), 0, IDBAccessObject::READ_LATEST
+	);
+	check( $current instanceof RevisionRecord, 'Imported current revision exists' );
+	return $current;
+};
+$historyFirst = $import( $historySourceTitle, '20010101000000', '{{Argument|text=Earlier historical text}}' );
+$historyLatest = $import( $historySourceTitle, '20010103000000',
+	'{{Argument|justifications={{Justification|page=WD reviewed history old child}}}}' );
+$historyDestination = $import( $historyDestinationTitle, '20010102000000', '{{Argument|text=Destination retained}}' );
+same( $historyFirst->getPageId(), $historyLatest->getPageId(), 'Historical and current source share page' );
+check( $historyFirst->getId() !== $historyLatest->getId(), 'Historical source is not current' );
 same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['status'], 'Reviewed literal models' );
 $commit();
 $owner = new GraphInstallation( $db, $token );
@@ -153,7 +180,8 @@ try {
 	$owner->configure();
 	$installed = $owner->install();
 	foreach ( [ $child, $parent, $independent, $independentParent,
-		$redirectChild, $redirectSource, $missingChild, $missingSource ] as $revision ) {
+		$redirectChild, $redirectSource, $missingChild, $missingSource,
+		$historyOldChild, $historyNewChild, $historyLatest, $historyDestination ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -695,6 +723,122 @@ try {
 		$identityAdmin->query( "GRANT SELECT ON $identityView TO '$identityUser'@'localhost'" );
 		$identityAdmin->close();
 	}
+	// Actual partial history merge, then an editorial relation change
+	// while the exceptional global marker is still pending. No synthetic
+	// Journal::invalidateAll call is used to establish this quarantine.
+	$historySourceId = $historyLatest->getPageId();
+	$historyDestinationId = $historyDestination->getPageId();
+	$children = static function ( int $parentId ) use ( $db, $commit ): array {
+		$ids = array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wage_child' )
+			->from( GraphStore::EDGES )->where( [ 'wage_parent' => $parentId ] )
+			->orderBy( [ 'wage_type', 'wage_position' ] )->caller( __METHOD__ )->fetchFieldValues() );
+		$commit();
+		return $ids;
+	};
+	same( [ $historyOldChild->getPageId() ], $children( $historySourceId ), 'Original current source relation' );
+	same( [], $children( $historyDestinationId ), 'Destination initially has no relation' );
+	same( [], Journal::pending( $db ), 'Actual merge starts from clean graph' );
+	$commit();
+	$merge = $services->getMergeHistoryFactory()->newMergeHistory(
+		Title::makeTitle( NS_MAIN, $historySourceTitle->getDBkey() ),
+		Title::makeTitle( NS_MAIN, $historyDestinationTitle->getDBkey() ), '20010101000000' );
+	check( $merge->merge( $user, 'Graph partial history recovery fixture' )->isOK(), 'Actual partial history merge' );
+	same( 1, $merge->getMergedRevisionCount(), 'Only earlier revision reassigned' );
+	$flush();
+	same( $historyDestinationId, (int)$db->newSelectQueryBuilder()->select( 'rev_page' )->from( 'revision' )
+		->where( [ 'rev_id' => $historyFirst->getId() ] )->caller( __METHOD__ )->fetchField(),
+		'Historical revision really transferred' );
+	same( $historyLatest->getId(), (int)$db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
+		->where( [ 'page_id' => $historySourceId ] )->caller( __METHOD__ )->fetchField(),
+		'Merge preserves current source revision' );
+	same( $historyDestination->getId(), (int)$db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
+		->where( [ 'page_id' => $historyDestinationId ] )->caller( __METHOD__ )->fetchField(),
+		'Merge preserves destination current revision' );
+	$mergeTokens = Journal::pending( $db );
+	same( -2, $mergeTokens[0]['namespace'] ?? null, 'Actual history reassignment quarantines graph' );
+	$commit();
+	same( 'unavailable', $read()['status'], 'Global history quarantine closes independent reader' );
+	$commit();
+	$editedHistory = $save( Title::makeTitle( NS_MAIN, $historySourceTitle->getDBkey() ),
+		'{{Argument|justifications={{Justification|page=WD reviewed history new child}}}}' );
+	same( $historySourceId, $editedHistory->getPageId(), 'Current editorial edit retains source page' );
+	$cold( $historySourceId );
+	$cold( $historyDestinationId );
+	$cold( $historyOldChild->getPageId() );
+	$cold( $historyNewChild->getPageId() );
+	$mergeTokens = Journal::pending( $db );
+	same( -2, $mergeTokens[0]['namespace'] ?? null, 'Current edit cannot clear exceptional marker' );
+	check( count( $mergeTokens ) > 1, 'Actual local edit recorded alongside global marker' );
+	$commit();
+	same( 'discrepancies', $recover()['reason'], 'Final publication refuses old relation state' );
+	same( $mergeTokens, Journal::pending( $db ), 'Refused publication leaves actual capture intact' );
+	$commit();
+	$healthy = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $independentParent->getPageId() ] )->caller( __METHOD__ )->fetchRow();
+	$commit();
+	$began = hrtime( true );
+	$repairedHistory = GraphRepairBatch::repairQuarantine( $language, 100000 );
+	same( 'quarantine-candidates-repaired', $repairedHistory['status'], 'Selective repair of actual history and edit: ' .
+		json_encode( $repairedHistory, JSON_THROW_ON_ERROR ) );
+	same( $mergeTokens, Journal::pending( $db ), 'Repair retains exact global and local history tokens' );
+	$repairEpoch = Journal::epoch( $db );
+	$commit();
+	same( [ $historyNewChild->getPageId() ], $children( $historySourceId ), 'New current relation staged' );
+	same( [], $children( $historyDestinationId ), 'Historical transfer does not create destination current relation' );
+	same( $healthy, (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $independentParent->getPageId() ] )->caller( __METHOD__ )->fetchRow(),
+		'Unrelated staged state remains byte-for-byte unchanged' );
+	$commit();
+
+	// Simulate a cancelled invocation after the repair committed, but
+	// before publication. No report/cursor is reused by the next attempt.
+	// This is an interruption boundary, not a process-kill experiment.
+	try {
+		$recover( 100000, static function ( array $report ): void {
+			throw new RuntimeException( 'fixture-recovery-interrupted' );
+		} );
+		throw new LogicException( 'Expected fixture interruption' );
+	} catch ( RuntimeException $error ) {
+		same( 'fixture-recovery-interrupted', $error->getMessage(), 'Only deliberate interruption caught' );
+	}
+	same( $mergeTokens, Journal::pending( $db ), 'Interrupted invocation preserves all exact tokens' );
+	same( $repairEpoch, Journal::epoch( $db ), 'Interrupted audit does not advance repair epoch' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'No publication across interruption' );
+	$commit();
+	same( 'quarantine-no-repair-needed', GraphRepairBatch::repairQuarantine( $language, 100000 )['status'],
+		'Fresh retry does not rewrite matching states' );
+	$reopened = new ArgumentGraphDependencyObservationInstallation( $db, $token,
+		$installed['database_sha256'], $contract );
+	$recoveredHistory = $reopened->plannerSeal()->publishRecoveredQuarantine( $language, 100000, 300,
+		static fn () => $owner->verifyInstalled( $contract ) );
+	same( 'quarantine-recovered', $recoveredHistory['status'], 'Fresh history recovery after interruption: ' .
+		json_encode( $recoveredHistory, JSON_THROW_ON_ERROR ) );
+	same( count( $mergeTokens ), $recoveredHistory['acknowledged'], 'Exact original global and local tokens acknowledged' );
+	same( [], Journal::pending( $db ), 'Actual history recovery commits clean journal' );
+	same( $repairEpoch + count( $mergeTokens ), Journal::epoch( $db ), 'Fresh publication binds acknowledgement epoch' );
+	$commit();
+	check( $reopened->runLocked( 'status' )['seal']['planner_current'], 'Actual index recertified after history recovery' );
+	same( 'candidate', $read()['status'], 'Independent reader restored after history recovery' );
+	$commit();
+	$oldHtml = $render( Title::newFromText( 'WD reviewed history old child' ), $historyOldChild->getId() )->getText();
+	$newHtml = $render( Title::newFromText( 'WD reviewed history new child' ), $historyNewChild->getId() )->getText();
+	$hasHistoryParent = static fn ( string $html ): bool =>
+		str_contains( $html, $historySourceTitle->getPrefixedText() ) ||
+		str_contains( $html, $historySourceTitle->getDBkey() );
+	check( !$hasHistoryParent( $oldHtml ) && !str_contains( $oldHtml, 'wk-graph-navigation-unavailable' ),
+		'First native rendering of old child does not show obsolete relation' );
+	check( $hasHistoryParent( $newHtml ) && !str_contains( $newHtml, 'wk-graph-navigation-unavailable' ),
+		'First native rendering of new child shows current relation' );
+	$commit();
+	echo 'WD_GRAPH_QUARANTINE_HISTORY_RECOVERY ' . json_encode( [
+		'language' => $language, 'tokens' => count( $mergeTokens ),
+		'processed_sources' => $repairedHistory['processed_sources'],
+		'repair_and_retry_ms' => round( ( hrtime( true ) - $began ) / 1e6, 3 ),
+		'state_boundary_ms' => $recoveredHistory['state_boundary_ms'],
+		'interrupted_before_publication' => true, 'http' => false,
+	], JSON_THROW_ON_ERROR ) . "\n";
+	echo "WD_GRAPH_QUARANTINE_HISTORY_RECOVERY=PASS $language mysql\n";
+
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );
 	$observation->runLocked( 'rollback' );
