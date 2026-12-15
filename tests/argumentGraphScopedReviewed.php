@@ -668,8 +668,8 @@ try {
 	same( $newText, $revision->getContent( SlotRecord::MAIN )->getText(), 'Exact omitted label, no other edit' );
 	same( 'Wikirobot', $revision->getUser()->getName(), 'Exact migration author' );
 	same( $bot->getId(), $revision->getUser()->getId(), 'Exact registered bot identity' );
-	same( 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)', $revision->getComment()->text,
-		'Exact migration summary' );
+	same( $language === 'fr' ? 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)' :
+		'Removal of the "displayed-title" parameter identical to the page name (wikitext simplification)', $revision->getComment()->text, 'Exact migration summary in wiki language' );
 	$rcBot = $db->newSelectQueryBuilder()->select( 'rc_bot' )->from( 'recentchanges' )
 		->where( [ 'rc_this_oldid' => $newRevision ] )->caller( __METHOD__ )->fetchField();
 	same( 1, (int)$rcBot, 'Actual native bot flag in recentchanges' );
