@@ -1361,7 +1361,11 @@
 		},
 		"WikidebatesInterlanguageHtmlReplay": {
 			"value": false,
-			"description": "Disabled by default. Independently reviewed private direct-pair transport descriptor for the strict isolated interlanguage file handoff. Requires exact pair and local visibility approvals; no automatic serving hook."
+			"description": "Disabled by default. Independently reviewed private direct-pair transport descriptor for the strict isolated interlanguage file handoff. Requires exact pair and local visibility approvals."
+		},
+		"WikidebatesInterlanguageHtmlPublication": {
+			"value": false,
+			"description": "Disabled by default. Allow an exact-profile anonymous Article miss to publish a new original positive direct-pair file under the independently reviewed private transport and both visibility fences. No independent deadline, standard-profile or Reading approval."
 		}
 	},
 	"manifest_version": 2,

@@ -77,6 +77,18 @@ final class GraphHtmlCache {
 	public static function observeOutput(object $out, object $output): void {
 		if (!self::candidate($out)) { return; }
 		$state = self::$candidates[$out];
+		// Once opted in, a positive or otherwise foreign automatic UI
+		// cannot fall back to ordinary strict publication on any failure.
+		if ($state->pairWriter ?? false) {
+			if ($state->seen || ($state->pairObserved ?? false)) {
+				$state->pairPublication?->close();
+				$state->pairPublication = null;
+			} elseif (in_array('ext.Interlanguage', $output->getModules(), true)) {
+				$state->interlanguageProjection = true;
+				$state->pairPublication = InterlanguageHtmlPublication::begin($out, $output, $state->pairIdentity);
+			}
+			$state->pairObserved = true;
+		}
 		$proof = $output->getExtensionData(GraphRenderCache::DATA_KEY);
 		$reason = match (true) {
 			!$output->isCacheable() => 'parser-expiry',
@@ -113,6 +125,16 @@ final class GraphHtmlCache {
 		$state->stamp = $proof;
 		$expires = (int)wfTimestamp(TS_UNIX, $output->getCacheTime()) + $output->getCacheExpiry();
 		$state->expires = min($state->expires, $expires);
+	}
+
+	/** Compose only the one actual selected native output, before skin/SEO. */
+	public static function composeInterlanguage(object $out): void {
+		if (!self::candidate($out)) { return; }
+		$state = self::$candidates[$out];
+		if (($state->pairPublication ?? null) !== null && !$state->pairPublication->compose()) {
+			$state->pairPublication->close();
+			$state->pairPublication = null;
+		}
 	}
 
 	public static function completeOutput(object $out): void {
@@ -504,16 +526,18 @@ final class GraphHtmlCache {
 			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
+			$pairWriter = $profile === null && $title->getNamespace() === NS_MAIN &&
+				InterlanguageHtmlPublication::enabled($config) &&
+				method_exists($store, 'publishInterlanguageCandidate');
+			$pairIdentity = array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]);
+			$pairVariant = InterlanguageHtmlReplay::variant($exact);
 			// Exact-profile opt-in only. Do not silently downgrade an
 			// approved or required shared profile to the experimental key.
 			// This is an actual Article eligibility boundary, not a second
 			// route, and the same Store handles native invalidation.
 			if ($profile === null && $config->get(InterlanguageHtmlReplay::CONFIG) !== false &&
 				$title->getNamespace() === NS_MAIN && $out->couldBePublicCached()) {
-				$pairIdentity = array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]);
-				$pairVariant = json_decode($exact, true, 16, JSON_THROW_ON_ERROR);
-				$pairVariant[0] = InterlanguageHtmlEnvelope::FORMAT;
-				$pairVariant = json_encode($pairVariant, JSON_THROW_ON_ERROR);
+				// The writer and reader use the identical distinct variant.
 				// Final readiness check is local only. Never invoke a SQL
 				// predicate or a Store operation under the generation lock.
 				$ready = static fn(): bool => !headers_sent() && $out->couldBePublicCached() &&
@@ -545,7 +569,10 @@ final class GraphHtmlCache {
 				$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
 				$lookup = $entry['variant'] ?? $variant;
 			}
-			if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
+			// Old strict-only ordinary files lack an authenticated foreign
+			// manifest. Do not let them shadow an opted-in positive writer.
+			$ordinaryEligible = !$pairWriter || ($entry['retention']['version'] ?? null) === 3;
+			if ($ordinaryEligible && ($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
 				$out->forcePrivateCacheResponse();
 				foreach ($entry['headers'] as $name => $values) {
 					foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
@@ -559,7 +586,7 @@ final class GraphHtmlCache {
 				echo $entry['body'];
 				return true;
 			}
-			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
+			if ($ordinaryEligible && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
 				// A temporary refusal is a fresh ordinary view, not a fill.
 				return self::bypass($context, 'retained-file');
 			}
@@ -570,21 +597,23 @@ final class GraphHtmlCache {
 				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
 				// Another filler may have published while we acquired its lock.
 				$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
-				if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
+				if ((!$pairWriter || ($entry['retention']['version'] ?? null) === 3) &&
+					GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
 					return self::bypass($context, 'retained-file');
 				}
 			}
 			$state = (object)['page' => $key, 'identity' => $identity, 'seen' => false, 'stamp' => null,
 				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
 				'transclusions' => null, 'languageLinks' => null,
-				'classExact' => $profile === null, 'classPublication' => null];
+				'classExact' => $profile === null, 'classPublication' => null,
+				'pairWriter' => $pairWriter, 'pairIdentity' => $pairIdentity, 'pairPublication' => null];
 			self::$candidates ??= new \WeakMap();
 			self::$candidates[$out] = $state;
 			$out->forcePrivateCacheResponse();
 			$capturedFill = $fill;
 			$started = ob_start(static function ($html, $phase) use (
 				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill,
-				$profile, $exact, $contract
+				$profile, $exact, $contract, $pairVariant
 			) {
 				try {
 					if (!($phase & PHP_OUTPUT_HANDLER_FINAL)) {
@@ -603,7 +632,8 @@ final class GraphHtmlCache {
 						http_response_code() !== 200 => 'http-status',
 						$out->getRedirect() !== '' => 'redirect',
 						!$out->couldBePublicCached() => 'not-public',
-						($state->interlanguageProjection ?? false) => 'interlanguage-projection',
+						($state->interlanguageProjection ?? false) &&
+							$state->pairPublication === null => 'interlanguage-projection',
 						default => null,
 					};
 					if ($reason !== null) {
@@ -624,6 +654,21 @@ final class GraphHtmlCache {
 							'header-x-response-substitute', 'header-x-database-lagged'], true)
 							? $reason : 'response-header';
 						self::bypass($context, $reason);
+						return $html;
+					}
+					if ($state->interlanguageProjection ?? false) {
+						$publication = $state->pairPublication;
+						// No fallback to ordinary publication even on a late
+						// transport, seal, identity or generation refusal.
+						if ($publication !== null && $profile === null &&
+							$context->getOutput() === $out && $context->getTitle()->equals($title) &&
+							$context->getSkin()->getSkinName() === $skin &&
+							self::requestVariant($context, $skin) === $exact &&
+							$publication->publish($store, $key, $pairVariant, $snapshot, $html, $headers)) {
+							self::diagnostic($context, 'MISS; source=interlanguage');
+						} else {
+							self::bypass($context, 'interlanguage-publication');
+						}
 						return $html;
 					}
 					if (!GraphRenderCache::admits($state->stamp, $title,
@@ -671,6 +716,7 @@ final class GraphHtmlCache {
 					FragmentService::log($error);
 				} finally {
 					if ($phase & PHP_OUTPUT_HANDLER_FINAL) {
+						$state->pairPublication?->close();
 						unset(self::$candidates[$out]);
 						if (is_resource($capturedFill)) { fclose($capturedFill); }
 					}

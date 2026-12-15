@@ -26,7 +26,7 @@ use MediaWiki\WikiMap\WikiMap;
 final class InterlanguageHtmlReplay {
 	public const CONFIG = 'WikidebatesInterlanguageHtmlReplay';
 
-	private static function transportKey(string $path): ?string {
+	public static function transportKey(string $path): ?string {
 		if ($path === '' || $path[0] !== '/' || realpath($path) !== $path) {
 			return null;
 		}
@@ -59,7 +59,7 @@ final class InterlanguageHtmlReplay {
 	}
 
 	/** Exact local runtime plus independently configured pair only. */
-	private static function pair($config): ?array {
+	public static function pair($config): ?array {
 		$review = $config->get(self::CONFIG);
 		$fence = $config->get(InterlanguageReplayFence::CONFIG);
 		if (!is_array($review) || count($review) !== 7 || ($review['version'] ?? null) !== 1 ||
@@ -88,7 +88,7 @@ final class InterlanguageHtmlReplay {
 		];
 	}
 
-	private static function currentContract($config, array $identity): bool {
+	public static function currentContract($config, array $identity): bool {
 		return GraphRenderCache::enabled() &&
 			$config->get(GraphHtmlCache::CONFIG) === true &&
 			$config->get(GraphFileRetention::CONFIG) === true &&
@@ -96,6 +96,13 @@ final class InterlanguageHtmlReplay {
 			$identity['epoch'] === (string)$config->get('MinervaFileCacheEpoch') &&
 			$identity['coreEpoch'] === $config->get('CacheEpoch') &&
 			$identity['contract'] === GraphReadReview::configuredContract($config->get('LanguageCode'));
+	}
+
+	/** Exact native request key, with only the storage format domain replaced. */
+	public static function variant(string $exact): string {
+		$parts = json_decode($exact, true, 16, JSON_THROW_ON_ERROR);
+		$parts[0] = InterlanguageHtmlEnvelope::FORMAT;
+		return json_encode($parts, JSON_THROW_ON_ERROR);
 	}
 
 	private static function exactGraph(array $entry, array $identity): bool {

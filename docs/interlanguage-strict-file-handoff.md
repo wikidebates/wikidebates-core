@@ -35,3 +35,7 @@ observer/transport and Store doubles. The companion Store tests real page
 generation locking. Native HTTP integration with actual FPM, response
 vetoes, exact request profile, publication, revocations and measurements
 is still required before activation. No claim of durable coverage yet.
+
+## Native publication companion
+
+The separate publication flag defaults to false. The same Article candidate and native final buffer now support a new original positive direct-pair publication on an exact-profile MISS. Discovery reuses the bounded native mapping selector; it is not absence or source authority. The first and final authenticated source exchanges run while both pair leases and the real local security lease are retained. The final body, actual original ParserOutput graph stamp, local sources and strict deadline are checked before the existing atomic generation CAS. A successful write has a distinct MISS diagnostic; failures do not publish ordinary copies. Old strict-only ordinary MAIN entries do not shadow the opted-in exact-profile writer; review existing sealed entries and deployment migration separately. No hook is added to the parser producer, no intermediate file or CLI process, no extension of original deadlines. The actual native HTTP integration and durable policy remain separate gates.
