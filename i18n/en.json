@@ -483,6 +483,7 @@
 	"wikidebates-addargument-self": "An argument cannot be added to itself.",
 	"updateargumenttitles": "Update displayed argument titles",
 	"wikidebates-argument-target-maintenance-summary": "{{PLURAL:$1|Page renamed|Pages renamed}}: $2",
+	"wikidebates-redundant-displayed-title-migration-summary": "Remove redundant relation display titles",
 	"wikidebates-argument-target-maintenance-summary-title": "“$1”",
 	"wikidebates-rename-title-heading": "Rename the displayed title in parent pages",
 	"wikidebates-rename-title-intro": "You can also rename the displayed title in the {{PLURAL:$1|page|pages}} below:",

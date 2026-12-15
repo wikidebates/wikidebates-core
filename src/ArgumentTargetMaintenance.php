@@ -10,6 +10,7 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
+use MediaWiki\WikiMap\WikiMap;
 use Wikimedia\Rdbms\IDBAccessObject;
 
 /** CLI-only canonicalization of literal argument relation targets. */
@@ -18,7 +19,12 @@ final class ArgumentTargetMaintenance {
 	private MediaWikiServices $services;
 	private array $config;
 
-	public function __construct( private IContextSource $context, private bool $auditDisplayedTitles = false ) {
+	public function __construct( private IContextSource $context, private bool $auditDisplayedTitles = false,
+		private bool $migrateDisplayedTitles = false
+	) {
+		if ( $auditDisplayedTitles && $migrateDisplayedTitles ) {
+			throw new \InvalidArgumentException( 'Audit and migration modes are mutually exclusive.' );
+		}
 		if ( PHP_SAPI !== 'cli' || ( !$auditDisplayedTitles && !$context->getUser()->isRegistered() ) ) {
 			throw new \RuntimeException( 'An explicit registered maintenance actor is required.' );
 		}
@@ -28,6 +34,10 @@ final class ArgumentTargetMaintenance {
 			throw new \RuntimeException( 'Unsupported content language.' );
 		}
 		$this->config = $config;
+	}
+
+	private function displayedTitleMode(): bool {
+		return $this->auditDisplayedTitles || $this->migrateDisplayedTitles;
 	}
 
 	/**
@@ -86,7 +96,7 @@ final class ArgumentTargetMaintenance {
 			if ( !$alias ) {
 				return null;
 			}
-			if ( $this->auditDisplayedTitles && $alias->getText() !== $name ) {
+			if ( $this->displayedTitleMode() && $alias->getText() !== $name ) {
 				return null;
 			}
 			$key = $alias->getDBkey();
@@ -94,7 +104,7 @@ final class ArgumentTargetMaintenance {
 				return $resolved[$key];
 			}
 			$resolved[$key] = null;
-			if ( $this->auditDisplayedTitles ) {
+			if ( $this->displayedTitleMode() ) {
 				$trace = [];
 				$item = ArgumentCandidates::resolveArgument( $this->context, $alias, $this->config, $flags, $trace );
 				if ( $item['status'] !== 'argument' || count( $trace ) !== 1 ||
@@ -121,10 +131,10 @@ final class ArgumentTargetMaintenance {
 			return $resolved[$key] = $item['title']->getText();
 		};
 		$source = $content->getText();
-		$rewrite = $this->auditDisplayedTitles ?
+		$rewrite = $this->displayedTitleMode() ?
 			ArgumentTitleUpdate::redundantDisplayedTitles( $source, $this->config, $resolve ) :
 			ArgumentTitleUpdate::canonicalTargets( $source, $this->config, $resolve );
-		if ( !$rewrite['changed'] && !$this->auditDisplayedTitles ) {
+		if ( !$rewrite['changed'] && !$this->displayedTitleMode() ) {
 			return null;
 		}
 		ksort( $targets );
@@ -135,14 +145,19 @@ final class ArgumentTargetMaintenance {
 			'old_hash' => hash( 'sha256', $source ),
 			'new_hash' => hash( 'sha256', $rewrite['text'] ),
 			'text' => $rewrite['text'],
-			'count' => $this->auditDisplayedTitles ? $rewrite['labelsChanged'] : $rewrite['targetsChanged'],
+			'count' => $this->displayedTitleMode() ? $rewrite['labelsChanged'] : $rewrite['targetsChanged'],
 			'roles' => $rewrite['roles'],
 			'targets' => $targets,
-		] + ( $this->auditDisplayedTitles ? [ 'audit' => $rewrite['audit'] ] : [] );
+		] + ( $this->displayedTitleMode() ? [ 'audit' => $rewrite['audit'],
+			'migration' => $this->migrateDisplayedTitles ] : [] );
 	}
 
 	/** Summarize the distinct canonical destinations, not the old aliases. */
 	private static function editSummary( array $plan ): string {
+		if ( ( $plan['migration'] ?? false ) === true ) {
+			return ArgumentRename::sectionedSummary( $plan['roles'],
+				wfMessage( 'wikidebates-redundant-displayed-title-migration-summary' )->inContentLanguage()->text() );
+		}
 		$titles = [];
 		foreach ( $plan['targets'] as $chain ) {
 			$child = end( $chain );
@@ -159,9 +174,13 @@ final class ArgumentTargetMaintenance {
 
 	/** One independent native CAS edit. Never merge a stale plan. */
 	public function apply( array $plan ): array {
-		if ( $this->auditDisplayedTitles || isset( $plan['audit'] ) ) {
-			throw new \RuntimeException( 'Displayed-title census is read-only.' );
+		if ( $this->displayedTitleMode() || isset( $plan['audit'] ) || isset( $plan['migration'] ) ) {
+			throw new \RuntimeException( 'Displayed-title plans require the separately reviewed migration path.' );
 		}
+		return $this->savePlan( $plan );
+	}
+
+	private function savePlan( array $plan ): array {
 		$services = $this->services;
 		if ( $services->getReadOnlyMode()->isReadOnly() ) {
 			throw new \RuntimeException( 'Wiki is read-only.' );
@@ -242,8 +261,121 @@ final class ArgumentTargetMaintenance {
 		return [ 'status' => 'saved', 'new_revision' => $newRevision ];
 	}
 
+	/**
+	 * The caller must be a reviewed maintenance adapter. This stage does not
+	 * expose a production write command, authorization or an MCP operation.
+	 * The batch fingerprint binds the actual public revision evidence and
+	 * editable actor, not a caller-supplied list of source edits.
+	 */
+	private function displayedTitleBatch( string $wiki, int $after, int $limit ): array {
+		if ( !$this->migrateDisplayedTitles || $wiki !== WikiMap::getCurrentWikiId() ||
+			$after < 0 || $limit < 1 || $limit > 25 ) {
+			throw new \InvalidArgumentException( 'Invalid displayed-title migration mode, wiki or range.' );
+		}
+		$actor = $this->context->getUser();
+		$factory = $this->services->getDBLoadBalancerFactory();
+		$ids = $this->ids( $after, $limit, true );
+		$factory->commitPrimaryChanges( __METHOD__ );
+		$plans = [];
+		$observed = [];
+		$bytes = 0;
+		foreach ( $ids as $id ) {
+			Title::clearCaches();
+			$plan = $this->plan( $id );
+			$factory->commitPrimaryChanges( __METHOD__ );
+			if ( $plan === null ) {
+				$observed[] = [ 'id' => $id, 'status' => 'unavailable-or-not-editable' ];
+				continue;
+			}
+			$event = $plan;
+			unset( $event['text'] );
+			$observed[] = $event;
+			if ( $plan['count'] > 0 ) {
+				$bytes += strlen( $plan['text'] );
+				if ( $bytes > 8 * 1024 * 1024 ) {
+					throw new \RuntimeException( 'Displayed-title batch exceeds its source byte budget.' );
+				}
+				$plans[] = $plan;
+			}
+		}
+		$review = [
+			'contract' => 'wikidebates-redundant-displayed-titles-v1',
+			'wiki' => $wiki,
+			'actor' => [ 'id' => $actor->getId(), 'name' => $actor->getName() ],
+			'start_after' => $after,
+			'limit' => $limit,
+			'scanned' => count( $ids ),
+			'next_after' => $ids ? end( $ids ) : $after,
+			'end_reached' => count( $ids ) < $limit,
+			'eligible' => count( $plans ),
+			'candidate_removals' => array_sum( array_column( $plans, 'count' ) ),
+			'pages' => $observed,
+		];
+		$review['review_sha256'] = hash( 'sha256', json_encode( $review, JSON_THROW_ON_ERROR |
+			JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+		return [ $review, $plans ];
+	}
+
+	public function previewDisplayedTitleBatch( string $wiki, int $after, int $limit ): array {
+		return $this->displayedTitleBatch( $wiki, $after, $limit )[0];
+	}
+
+	/**
+	 * An independently authorized adapter must supply a real fresh health
+	 * gate; a matching digest by itself is not authorization. The current
+	 * integration uses a disposable lab, not a production adapter.
+	 * Stop after the first stale plan, refusal or health regression.
+	 */
+	public function executeReviewedDisplayedTitleBatch( string $wiki, int $after, int $limit,
+		string $approvedDigest, callable $verifyHealth, callable $report
+	): array {
+		if ( !preg_match( '/\A[a-f0-9]{64}\z/D', $approvedDigest ) ) {
+			throw new \InvalidArgumentException( 'Invalid reviewed batch digest.' );
+		}
+		[ $review, $plans ] = $this->displayedTitleBatch( $wiki, $after, $limit );
+		$result = [ 'status' => 'review-mismatch', 'saved' => 0, 'removals' => 0,
+			'resume_after' => $after, 'review_sha256' => $review['review_sha256'] ];
+		if ( !hash_equals( $review['review_sha256'], $approvedDigest ) ) {
+			return $result;
+		}
+		foreach ( $plans as $plan ) {
+			if ( $verifyHealth( 'before', $plan['id'], $plan['revision'] ) !== true ) {
+				$result['status'] = 'health-refused';
+				return $result;
+			}
+			// Publish the precise intent before attempting the native CAS.
+			$report( [ 'type' => 'attempt', 'id' => $plan['id'], 'revision' => $plan['revision'],
+				'old_hash' => $plan['old_hash'], 'new_hash' => $plan['new_hash'],
+				'review_sha256' => $approvedDigest ] );
+			$saved = $this->savePlan( $plan );
+			$report( [ 'type' => 'result', 'id' => $plan['id'] ] + $saved );
+			if ( in_array( $saved['status'], [ 'saved', 'saved_refresh_error' ], true ) ) {
+				$result['saved']++;
+				$result['removals'] += $plan['count'];
+			}
+			if ( $saved['status'] !== 'saved' ) {
+				// Do not advance past a failed or committed-but-unverified
+				// page. The receipt is needed before a fresh preview.
+				$result['status'] = $saved['status'];
+				return $result;
+			}
+			if ( $verifyHealth( 'after', $plan['id'], $saved['new_revision'] ) !== true ) {
+				$result['status'] = 'post-save-health-refused';
+				return $result;
+			}
+			$result['resume_after'] = $plan['id'];
+		}
+		$result['status'] = 'complete';
+		$result['resume_after'] = $review['next_after'];
+		$result['end_reached'] = $review['end_reached'];
+		return $result;
+	}
+
 	/** Dry-run by default, bounded batches, one edit per parent. */
 	public function run( bool $write, int $after, int $limit, bool $allPages, callable $report ): array {
+		if ( $this->migrateDisplayedTitles ) {
+			throw new \RuntimeException( 'Use the explicit reviewed migration batch path.' );
+		}
 		if ( $after < 0 || $limit < 0 ) {
 			throw new \InvalidArgumentException( 'Invalid cursor or limit.' );
 		}
