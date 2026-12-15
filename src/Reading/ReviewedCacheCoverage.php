@@ -63,10 +63,16 @@ final class ReviewedCacheCoverage {
 		\InterlanguageDirectPairObservation::class => 'efee2b228025d4858b10afde1d7ff4f3d29c79a7',
 		\InterlanguagePrivatePairTransport::class => 'c2fc0f005f8ae69956726d7dbd425520d91cec14',
 		\InterlanguageNativeMappingWitness::class => 'ff1f71ee95e44b769d3b94d289af30a63b42f194',
-		\InterlanguageNativeWitnessStore::class => '83754193909d57b275cf6e40048e868f3c4841de',
 		\InterlanguageExtension::class => 'd7f8bb7d8e54992b534bc7cbb2a1933195141243',
 		\InterlanguageAuthenticatedPairObservation::class => 'fb9e038b7be1134fca081e76dd1c384ae4469738',
 		\MediaWiki\Api\ApiMain::class => 'b6e5433713c1e006d972b77a68cfbfc03d976426',
+	];
+
+	// The central register is not autoloaded in the dependent runtime.
+	// Pin the corresponding installed package file without importing
+	// the source-only class. This is NOT a remote runtime attestation.
+	private const PAIR_SOURCE_PACKAGE_BLOBS = [
+		'InterlanguageNativeWitnessStore.php' => '83754193909d57b275cf6e40048e868f3c4841de',
 	];
 
 	private static function invoke(string $class, string $method, ?object $object, ...$args): mixed {
@@ -99,6 +105,21 @@ final class ReviewedCacheCoverage {
 				throw new \RuntimeException('Unsupported installed coverage validator: ' . $class);
 			}
 			$observed[$class] = $actual;
+		}
+		if ($config->get(InterlanguageHtmlReplay::CONFIG) !== false) {
+			$extensionFile = (new \ReflectionClass(\InterlanguageExtension::class))->getFileName();
+			if (!is_string($extensionFile)) {
+				throw new \RuntimeException('Unavailable installed Interlanguage package');
+			}
+			$directory = dirname($extensionFile);
+			foreach (self::PAIR_SOURCE_PACKAGE_BLOBS as $relative => $hash) {
+				$file = $directory . '/' . $relative;
+				$bytes = is_file($file) && !is_link($file) ? file_get_contents($file) : false;
+				$actual = is_string($bytes) ? sha1('blob ' . strlen($bytes) . "\0" . $bytes) : null;
+				if ($actual !== $hash) {
+					throw new \RuntimeException('Unsupported installed Interlanguage source package file: ' . $relative);
+				}
+			}
 		}
 		$pair = [$observed[HtmlStore::class], $observed[FileHooks::class]];
 		if (!in_array($pair, [
