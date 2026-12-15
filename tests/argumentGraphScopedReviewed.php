@@ -286,6 +286,19 @@ try {
 	$recover = static fn ( int $limit = 100000, ?callable $progress = null ): array =>
 		$observation->plannerSeal()->publishRecoveredQuarantine( $language, $limit, 300,
 			static fn () => $owner->verifyInstalled( $contract ), $progress );
+	$runRecovery = static fn ( ArgumentGraphDependencyObservationInstallation $owned, int $limit = 100000 ): array =>
+		ArgumentGraphMaintenancePass::recoverQuarantine( $db, $language, $contract, $limit, 300, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {}, $owned );
+	$commit();
+	$cleanEpoch = Journal::epoch( $db );
+	$commit();
+	$noQuarantine = $runRecovery( $observation );
+	same( 'blocked', $noQuarantine['status'], 'Explicit recovery never runs ordinary maintenance' );
+	same( 'quarantine-absent', $noQuarantine['reason'], 'Requires actual global marker' );
+	same( $cleanEpoch, Journal::epoch( $db ), 'Clean checkpoint not renewed or revoked by refused invocation' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Clean reader untouched' );
+	$commit();
 	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
 	$commit();
 	$quarantineEntries = Journal::pending( $db );
@@ -294,6 +307,9 @@ try {
 	same( 'unavailable', $read()['status'], 'Global quarantine closes even the independent reader' );
 	$commit();
 	same( 'incomplete-scan', $recover( 1 )['reason'], 'Partial source inventory cannot publish' );
+	$boundedPass = $runRecovery( $observation, 1 );
+	same( 'blocked', $boundedPass['status'], 'Bounded one-shot refuses incomplete inventory' );
+	same( 'incomplete-scan', $boundedPass['reason'], 'No compact fallback or automatic retry' );
 	same( $quarantineEntries, Journal::pending( $db ), 'Refused publication leaves exact tokens' );
 	$commit();
 	$changed = false;
@@ -895,10 +911,14 @@ try {
 		'Fresh retry does not rewrite matching states' );
 	$reopened = new ArgumentGraphDependencyObservationInstallation( $db, $token,
 		$installed['database_sha256'], $contract );
-	$recoveredHistory = $reopened->plannerSeal()->publishRecoveredQuarantine( $language, 100000, 300,
-		static fn () => $owner->verifyInstalled( $contract ) );
+	$recoveredPass = $runRecovery( $reopened );
+	same( 'processed', $recoveredPass['status'], 'Actual reviewed one-shot recovers after interruption: ' .
+		json_encode( $recoveredPass, JSON_THROW_ON_ERROR ) );
+	same( 0, $recoveredPass['processed_sources'], 'Resumption never rewrites matching graph' );
+	$recoveredHistory = $recoveredPass['quarantine_publication'];
 	same( 'quarantine-recovered', $recoveredHistory['status'], 'Fresh history recovery after interruption: ' .
 		json_encode( $recoveredHistory, JSON_THROW_ON_ERROR ) );
+	echo "WD_GRAPH_QUARANTINE_REVIEWED_PASS=PASS $language mysql\n";
 	same( count( $mergeTokens ), $recoveredHistory['acknowledged'], 'Exact original global and local tokens acknowledged' );
 	same( [], Journal::pending( $db ), 'Actual history recovery commits clean journal' );
 	same( $repairEpoch + count( $mergeTokens ), Journal::epoch( $db ), 'Fresh publication binds acknowledgement epoch' );

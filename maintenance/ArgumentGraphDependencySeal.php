@@ -556,8 +556,8 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/**
-	 * Explicit private final recovery; not an installed CLI action or an
-	 * automatic worker. The caller holds the native installation lock and
+	 * Explicit private final recovery; never a periodic worker default.
+	 * The caller holds the native installation lock and
 	 * supplies the existing reviewed runtime/deployment guard (which may
 	 * commit, so it is invoked only outside the publication transaction).
 	 *
@@ -728,10 +728,26 @@ final class ArgumentGraphDependencySeal {
 		$commit();
 		if ( $result['checkpoint_written'] ) {
 			try {
-				$guard();
+				// Exact tokens were acknowledged. A changed runtime must
+				// restore quarantine rather than just revoke a checkpoint.
+				$guard( true );
 				$installation->verifyInstalled( $this->contract );
 				$commit();
 			} catch ( Throwable $error ) {
+				MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+				$current = $installation->verifyInstalled( $this->contract );
+				$commit();
+				foreach ( [ 'database_sha256', 'schema_sha256', 'capture' ] as $key ) {
+					if ( $installed[$key] !== $current[$key] ) {
+						throw $error;
+					}
+				}
+				$db->doAtomicSection( __METHOD__, static function () use ( $db ): void {
+					$pending = Journal::pending( $db, 1 );
+					if ( ( $pending[0]['namespace'] ?? null ) !== -2 ) {
+						Journal::invalidateAll( $db );
+					}
+				}, IDatabase::ATOMIC_CANCELABLE );
 				$commit();
 				ArgumentGraphCheckpointCycle::revoke( $db, $this->contract );
 				$commit();
