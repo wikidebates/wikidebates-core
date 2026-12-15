@@ -497,8 +497,15 @@ final class ArgumentGraphNavigationImpact {
 		foreach ( $shared['prepared'] as $source ) {
 			$id = $source['id'];
 			$candidate = $source['candidate'];
-			// A missing/deleted/hidden/redirect source is not equivalent
-			// to an independently verified positive literal source.
+			// Only these two bounded exclusions can be independently
+			// witnessed below. Their old descendants still belong to the
+			// impact, even though their proposed outgoing list is empty.
+			if ( $candidate === null && in_array( $source['status'],
+				[ 'missing-source', 'redirect-source' ], true ) ) {
+				$prepared[] = $source;
+				$proposed[$id] = [];
+				continue;
+			}
 			if ( !$candidate instanceof GraphCandidate ) {
 				return self::unavailable( 'unsupported-source' );
 			}
