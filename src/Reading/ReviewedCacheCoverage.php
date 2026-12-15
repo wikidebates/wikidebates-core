@@ -24,7 +24,7 @@ final class ReviewedCacheCoverage {
 		GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
 		// Only explicitly reviewed Store/Hooks pairs. The last two
 		// Stores add isolated interlanguage candidate and handoff APIs.
-		// Ordinary validators remain exact; no interlanguage coverage yet.
+		// Ordinary validators remain exact; pair admission has its own pins.
 		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
 			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88',
 			'3c30abcec399bd37b0c0d02fe74b752af077a66e', 'c859dd16cedf82f458a3a1b8b18c84cd079c4f6a',
@@ -50,6 +50,23 @@ final class ReviewedCacheCoverage {
 		AnonymousCacheSafety::class => 'aabbd675829cd63e32fa96fb117a4851c8b09b68',
 		ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
 		GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
+		InterlanguageHtmlReplay::class => 'f3ce18e5c18e3886df200b21cf7362c6700ef874',
+		InterlanguageHtmlEnvelope::class => '9ac8b924e24ba928044e81ee8ce12a0183db9434',
+		InterlanguageReadingReplay::class => 'd9d9434a4fb8252c247bdde6d8eeecb354e6d6aa',
+		InterlanguageReadingEnvelope::class => 'af507e3a3789bc15cf170b4bd49da2417aa5e03c',
+		InterlanguageReplayFence::class => 'a658ab9af928c161f4d9ca059adec49a3b30ea3c',
+		InterlanguageHtmlPublication::class => '4501711d4149ed1d15e68cf3e37bf918262d8dda',
+		ApiReadingFragment::class => '11041a13325f3d1a137f56e591d5d3773ae95fec',
+	];
+
+	private const PAIR_EXTERNAL_BLOBS = [
+		\InterlanguageDirectPairObservation::class => 'efee2b228025d4858b10afde1d7ff4f3d29c79a7',
+		\InterlanguagePrivatePairTransport::class => 'c2fc0f005f8ae69956726d7dbd425520d91cec14',
+		\InterlanguageNativeMappingWitness::class => 'ff1f71ee95e44b769d3b94d289af30a63b42f194',
+		\InterlanguageNativeWitnessStore::class => '83754193909d57b275cf6e40048e868f3c4841de',
+		\InterlanguageExtension::class => 'd7f8bb7d8e54992b534bc7cbb2a1933195141243',
+		\InterlanguageAuthenticatedPairObservation::class => 'fb9e038b7be1134fca081e76dd1c384ae4469738',
+		\MediaWiki\Api\ApiMain::class => 'b6e5433713c1e006d972b77a68cfbfc03d976426',
 	];
 
 	private static function invoke(string $class, string $method, ?object $object, ...$args): mixed {
@@ -59,6 +76,14 @@ final class ReviewedCacheCoverage {
 	/** Refuse an unreviewed change to any directly reused validator. */
 	public static function verifyRelease(): void {
 		$blobs = self::REVIEWED_BLOBS;
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		if ($config->get(InterlanguageHtmlReplay::CONFIG) !== false) {
+			$external = self::PAIR_EXTERNAL_BLOBS;
+			if ($config->get(InterlanguageReadingReplay::CONFIG) === false) {
+				unset($external[\MediaWiki\Api\ApiMain::class]);
+			}
+			$blobs += $external;
+		}
 		if (GraphHtmlProfile::standardMobileEnabled(MediaWikiServices::getInstance()->getMainConfig())) {
 			$blobs[MobileProfile::class] = '3d2fdcb37092d8c34feceb1d12e9019e3587c78e';
 		}
@@ -149,11 +174,19 @@ final class ReviewedCacheCoverage {
 		if (in_array($version, [1, 2], true)) { return 'legacy-seal'; }
 		if ($version !== 3 || !$global) { return 'unclassified'; }
 		if (array_key_exists('publication_source_expires', $entry)) {
+			if (array_key_exists('_interlanguage_html', (array)($entry['metadata'] ?? []))) { return 'unclassified'; }
 			$source = FileReplayPolicy::sourceDeadline($entry);
 			if ($source === null) { return 'unclassified'; }
 			return $source <= $now ? 'independent-elapsed' : 'independent-pending';
 		}
 		$proof = $entry['metadata']['_graph_html'] ?? null;
+		$pair = $entry['metadata']['_interlanguage_html'] ?? null;
+		if (array_key_exists('_interlanguage_html', (array)($entry['metadata'] ?? []))) {
+			if (($entry['identity']['format'] ?? null) !== InterlanguageReadingEnvelope::FORMAT ||
+				$proof !== null || !is_array($pair) ||
+				array_key_exists('publication_source_expires', $entry)) { return 'unclassified'; }
+			$proof = ['expires' => $pair['file_expires'] ?? null, 'retained_html' => $pair];
+		}
 		if (is_array($proof) && array_key_exists('retained_html', $proof)) {
 			$original = $proof['retained_html'];
 			if (!is_array($original) || ($original['version'] ?? null) !== 1 ||
@@ -179,6 +212,36 @@ final class ReviewedCacheCoverage {
 			$config->get(GraphFileRetention::CONFIG) === true && FileReplayPolicy::indirectEnabled() &&
 			LiteralFileReplayReview::forAuthenticatedEntry($config, $entry, $kind, $title->getNamespace()) === null;
 		return self::admittedDurability($entry, $global, time());
+	}
+
+	/**
+	 * Native positive-pair admission before the ordinary candidate, just
+	 * as Article does. Only a fixed classification escapes the handoff.
+	 * An existing file that cannot be admitted is conservatively uncertain:
+	 * the native reader does not distinguish contention from proof refusal.
+	 */
+	private static function observePairHtml(HtmlStore $store, $config, Title $title, array $identity,
+		string $exact, ?string $profile): array {
+		if ($config->get(InterlanguageHtmlReplay::CONFIG) === false) { return ['state' => 'disabled']; }
+		$pairIdentity = array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]);
+		$variant = InterlanguageHtmlReplay::variant($profile ?? $exact);
+		$dir = self::invoke(HtmlStore::class, 'pageDirectory', $store, $title->getDBkey(), false);
+		$path = self::invoke(HtmlStore::class, 'variantPath', null, $dir, $variant, $pairIdentity);
+		clearstatcache(true, $path);
+		if (!is_file($path)) { return ['state' => 'missing']; }
+		$skin = $identity['skin'];
+		$profileReady = static fn(): bool =>
+			InterlanguageHtmlReplay::profileAllowed($config, $skin, $profile) &&
+			(!GraphHtmlProfile::standardRequired($config, $skin) || $profile !== null) &&
+			GraphHtmlProfile::forPrewarm($config, $title, $skin, $identity['contract'], $exact, $identity) === $profile;
+		if (!$profileReady()) { return ['state' => 'unavailable']; }
+		$observation = ['state' => 'unavailable'];
+		$hit = InterlanguageHtmlReplay::consume($store, $title, $pairIdentity, $variant,
+			static function (array $entry) use (&$observation): void {
+				$observation = ['state' => 'admitted', 'durability' =>
+					self::admittedDurability($entry, InterlanguageHtmlEnvelope::durable($entry), time())];
+			}, null, $profileReady);
+		return $hit ? $observation : ['state' => 'unavailable'];
 	}
 
 	/** Observes canonical prewarm variants, not request-level cache eligibility. */
@@ -219,6 +282,12 @@ final class ReviewedCacheCoverage {
 				$result[$name] = 'unavailable';
 				continue;
 			}
+			$pairObservation = self::observePairHtml($html, $config, $title, $identity, $variant, $profile);
+			if ($pairObservation['state'] === 'admitted') {
+				$result[$name] = 'admitted';
+				$durability[$name] = $pairObservation['durability'];
+				continue;
+			}
 			$variant = $profile ?? $variant;
 			[$state, $entry] = self::snapshot($html, $key, $variant, $identity);
 			if (in_array($state, ['missing', 'invalid'], true)) {
@@ -231,14 +300,33 @@ final class ReviewedCacheCoverage {
 					}
 				}
 			}
+			$pairIsolation = $config->get(InterlanguageHtmlReplay::CONFIG) !== false &&
+				$config->get(InterlanguageHtmlPublication::CONFIG) === true;
 			$result[$name] = $state === 'candidate' ?
-				(self::invoke(GraphHtmlCache::class, 'admits', null, $entry, $title, $identity) ? 'admitted' : 'proof-refused')
+				((!$pairIsolation || ($entry['retention']['version'] ?? null) === 3) &&
+					self::invoke(GraphHtmlCache::class, 'admits', null, $entry, $title, $identity) ? 'admitted' : 'proof-refused')
 				: $state;
+			if ($result[$name] !== 'admitted' && $pairObservation['state'] === 'unavailable') {
+				$result[$name] = 'unavailable';
+			}
 			if ($result[$name] === 'admitted') {
 				$durability[$name] = self::durabilityForAdmitted($entry, $title, 'html');
 			}
 		}
 		if ($argument) {
+			// A genuine native Reading HIT precedes the ordinary reader.
+			// Observe the same pair candidate, never prepare or render it.
+			$context = new \MediaWiki\Context\RequestContext();
+			$context->setUser($services->getUserFactory()->newAnonymous());
+			$context->setLanguage($services->getContentLanguage());
+			$context->setTitle($title);
+			$context->setRequest(new \MediaWiki\Request\FauxRequest());
+			$pairObservation = InterlanguageReadingReplay::observeExisting($context, $title);
+			if ($pairObservation['state'] === 'admitted') {
+				$result['reading'] = 'admitted';
+				$durability['reading'] = $pairObservation['durability'];
+				return $result;
+			}
 			// This is the exact canonical no-cookie fragment identity for the
 			// pinned FragmentService, not a call to its generating read().
 			$parts = parse_url($server);
@@ -258,6 +346,8 @@ final class ReviewedCacheCoverage {
 					'admitted' : 'proof-refused') : $state;
 			if ($result['reading'] === 'admitted') {
 				$durability['reading'] = self::durabilityForAdmitted($entry, $title, 'reading');
+			} elseif ($pairObservation['state'] === 'unavailable') {
+				$result['reading'] = 'unavailable';
 			}
 		}
 		return $result;

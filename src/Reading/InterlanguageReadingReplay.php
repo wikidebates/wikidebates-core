@@ -143,6 +143,11 @@ final class InterlanguageReadingReplay {
 				return $store->withInterlanguageGeneration($page, $snapshot['generation'], $entry['retained_generation'],
 					static function () use ($entry, $source, &$preparation): bool {
 						if ($entry['expires'] <= time()) { return false; }
+						if ($source === 'observe') {
+							$preparation = ['state' => 'admitted',
+								'durability' => ReviewedCacheCoverage::admittedDurability($entry, true, time())];
+							return true;
+						}
 						$preparation = ['status' => $source === 'created' ? 'created' : 'already-valid',
 							'source' => $source === 'created' ?
 								($entry['metadata']['_interlanguage_html']['identity']['skin'] === 'minerva' ?
@@ -249,6 +254,40 @@ final class InterlanguageReadingReplay {
 			'created');
 	}
 
+
+	/**
+	 * Passive CLI observation of an existing candidate only. No warming,
+	 * no source HTML lookup, no result bytes, no write. A refusal may be
+	 * contention or temporary unavailability and must not imply corruption.
+	 */
+	public static function observeExisting(IContextSource $context, Title $title): array {
+		try {
+			$config = $context->getConfig();
+			if (PHP_SAPI !== 'cli' || !self::enabled($config)) { return ['state' => 'disabled']; }
+			if ($title->getNamespace() !== NS_MAIN || !$title->canExist() || $title->isExternal() ||
+				$title->getFragment() !== '' || $title->isRedirect() ||
+				$context->getUser()->isRegistered() || $context->getRequest()->getHeader('Cookie') ||
+				$context->getRequest()->getHeader('Authorization') ||
+				$context->getLanguage()->getCode() !== $config->get('LanguageCode')) {
+				return ['state' => 'unavailable'];
+			}
+			$identityNow = static fn(): ?array => self::publicIdentity($config, $title);
+			$identity = $identityNow();
+			if ($identity === null || !InterlanguageReadingEnvelope::validIdentity($identity)) {
+				return ['state' => 'unavailable'];
+			}
+			$store = FragmentService::existingInterlanguageStore();
+			if ($store === null) { return ['state' => 'missing']; }
+			$variant = self::variant($config);
+			$dir = (new \ReflectionMethod(FragmentStore::class, 'pageDirectory'))->invoke($store, $title->getDBkey(), false);
+			$path = $dir . '/' . hash('sha256', $variant) . '.interlanguage.cache';
+			clearstatcache(true, $path);
+			if (!is_file($path)) { return ['state' => 'missing']; }
+			$observation = null;
+			return self::consume($store, $context, $title, $identity, $variant, $identityNow,
+				null, null, 'observe', $observation) ? $observation : ['state' => 'unavailable'];
+		} catch (\Throwable $error) { return ['state' => 'unavailable']; }
+	}
 
 	/** Called by the actual CLI WarmFragmentsJob, never a renderer or API request. */
 	public static function prepare(IContextSource $context, Title $title): ?array {
