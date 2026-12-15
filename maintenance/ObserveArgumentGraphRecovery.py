@@ -141,7 +141,42 @@ BLOCK_REASONS = (
 	"unsupported-isolation", "expired-during-assessment",
 	"foreign-or-inconsistent-checkpoint", "superseded-after-publication",
 )
-SCOPE_REASONS = ("unsupported-source", "no-current-baseline")
+# Exact fixed codes from NavigationImpact, ScopedEvidence, RepairScope,
+# RepairBatch and Candidate. Unknown/forwarded dynamic codes stay 'other'.
+SCOPE_REASONS = (
+	"ambiguous-source", "changed-observation", "changed-projection", "dependency-changed", "edge-budget",
+	"empty", "expired-or-impacted-subject", "expired-or-unsafe-parser-output", "expired-preparation",
+	"fixture-only", "fresh-cli-reference-required", "fresh-preparation-required",
+	"fresh-publication-required", "fresh-published-campaign-required",
+	"fresh-subject-observation-required", "full-audit-required", "global-change", "graph-unavailable",
+	"index-scope-mismatch", "index-unavailable", "invalid-change", "invalid-dependencies",
+	"invalid-observation-context", "invalid-old-edge", "invalid-projection", "invalid-scope-payload",
+	"invalid-source-title", "invalid-target-observation", "invalid-title", "invalid-transition",
+	"journal-budget", "missing", "missing-source", "no-current-baseline", "no-current-parser-output",
+	"no-dirty-scope", "node-budget", "nonlocal-change", "not-current-wikitext", "not-installed",
+	"not-public", "old-edges-unavailable", "outside-main", "parser-limit", "projection-error",
+	"projection-unavailable", "publication-table-unavailable", "redirect", "redirect-source",
+	"reviewed-publication-required", "reviewed-publication-unavailable", "row-budget",
+	"scope-evidence-baseline-terminal-mismatch", "scope-evidence-dependency-changed",
+	"scope-evidence-edge-budget", "scope-evidence-excluded-source-changed", "scope-evidence-invalid-trace",
+	"scope-evidence-literal-or-resolution-mismatch", "scope-evidence-literal-source",
+	"scope-evidence-model-changed", "scope-evidence-models", "scope-evidence-name-budget",
+	"scope-evidence-proposed-terminal-mismatch", "scope-evidence-redirect-source-content",
+	"scope-evidence-redirect-source-not-public", "scope-evidence-redirect-source-title",
+	"scope-evidence-source-budget", "scope-evidence-source-changed", "scope-evidence-source-trace",
+	"scope-evidence-storage-mismatch", "scope-evidence-superseded", "scope-evidence-target-changed",
+	"scope-evidence-target-trace", "scope-evidence-trace-input-mismatch",
+	"scope-evidence-unsupported-resolution", "scope-evidence-unsupported-source",
+	"sealed-index-unavailable", "sealed-scope-unavailable", "source-budget", "source-changed-or-redirect",
+	"state-budget", "superseded-index-seal", "superseded-observation", "superseded-or-unavailable-subject",
+	"superseded-preparation", "target-unavailable", "template-evidence-",
+	"template-evidence-source-conflict", "transition-budget", "unavailable-source",
+	"uncovered-dirty-identity", "unsupported-language", "unsupported-source", "unverified",
+	"unverified-no-call",
+)
+COVERAGE_CHECKS = ("expired", "source-gap", "obsolete-state", "orphan-edge",
+	"unresolved-edges", "terminal-coverage")
+TERMINAL_STATUSES = ("observations-match", "discrepancies", "state-budget", "edge-budget")
 DEPENDENCY_COUNTS = ("scope_prepared", "scope_published", "scope_refused",
 	"scope_guard_refusals", "planner_indexed", "planner_fallback", "planner_guard_refusals")
 METRICS = ("slot_ms", "maintenance_ms", "repair_ms", "assessment_ms",
@@ -177,6 +212,31 @@ def optional_count(row, key):
 		return counts(row[key])
 	except (ValueError, KeyError, TypeError):
 		return None
+
+
+def coverage_checks(seal):
+	"""Only presence/count predicates, never source IDs or raw observations.
+
+	Several checks may fail in one assessment. Missing/malformed evidence
+	is unknown, not zero. Do not assign a cause to an unrelated refusal.
+	"""
+	if seal.get("status") != "blocked" or seal.get("reason") != "coverage-or-expiry":
+		return {}, None
+	result = {}
+	expired = optional_count(seal.get("expiry"), "expired")
+	unresolved = optional_count(seal, "unresolved_sample_count")
+	result["expired"] = None if expired is None else expired > 0
+	result["unresolved-edges"] = None if unresolved is None else unresolved > 0
+	structural = seal.get("structural_gaps")
+	for key in ("source_gap", "obsolete_state", "orphan_edge"):
+		value = structural.get(key) if type(structural) is dict and key in structural else False
+		result[key.replace("_", "-")] = (False if value is None else True
+			if type(value) is int and value > 0 else None)
+	terminal = seal.get("terminal_coverage")
+	status = terminal.get("status") if type(terminal) is dict else None
+	status = status if status in TERMINAL_STATUSES else "unknown"
+	result["terminal-coverage"] = None if status == "unknown" else status != "observations-match"
+	return result, status
 
 
 def details_for_wiki(fd, summary, lang):
@@ -230,10 +290,12 @@ def details_for_wiki(fd, summary, lang):
 	for name in ("scope_preparation_ms", "indexed_repair_ms", "fallback_repair_ms", "seal_audit_elapsed_ms"):
 		metrics[name] = optional_metric(dependency, name)
 	reason = seal.get("reason")
+	coverage, terminal_status = coverage_checks(seal)
 	scope_reason = dependency.get("scope_last_reason") if type(dependency) is dict else None
 	return {"state": state, "initial_pending": optional_count(event, "pending_count_before_observed"),
 		"final_pending": optional_count(event, "pending_count_after_observed"),
-		"reason": reason if reason in BLOCK_REASONS else "other" if state == "blocked" else None,
+		"reason": (reason if reason in BLOCK_REASONS else "other") if state == "blocked" else None,
+		"coverage_checks": coverage, "terminal_status": terminal_status,
 		"scope_reason": scope_reason if scope_reason in SCOPE_REASONS else
 			"other" if scope_reason is not None else None,
 		"metrics": metrics,
@@ -266,6 +328,15 @@ def summarize_details(rows):
 			}
 	result["blocked_reasons"] = histogram([row.get("reason") for row in rows], BLOCK_REASONS + ("other",))
 	result["scope_last_reasons"] = histogram([row.get("scope_reason") for row in rows], SCOPE_REASONS + ("other",))
+	coverage = [row for row in rows if row.get("reason") == "coverage-or-expiry"]
+	result["coverage_or_expiry"] = {"samples": len(coverage),
+		"checks": {name: {
+			"failed": sum(row["coverage_checks"].get(name) is True for row in coverage),
+			"clear": sum(row["coverage_checks"].get(name) is False for row in coverage),
+			"unknown": sum(row["coverage_checks"].get(name) is None for row in coverage),
+		} for name in COVERAGE_CHECKS},
+		"terminal_status": histogram([row.get("terminal_status") for row in coverage],
+			TERMINAL_STATUSES + ("unknown",))}
 	return result
 
 

@@ -359,3 +359,10 @@ observation adapter must use its fixed private directory, owner identity,
 resource limits and deployment binding; never forward a client path.
 There is no new scheduled collector, authority, writer or production
 endpoint.
+
+The details mode distinguishes known native scope refusal codes from unknown
+codes. For `coverage-or-expiry`, it counts the six native failing predicates
+separately, with clear/failed/unknown sample counts and allowlisted terminal
+coverage states. Multiple checks can fail together; no page IDs, titles or
+raw coverage samples are exposed. These are reported causes, not a proof
+of the duration of a reader outage.

@@ -92,6 +92,45 @@ class RecoveryTimingsTest(unittest.TestCase):
 			self.assertEqual(before, {p: p.read_bytes() for p in root.glob("*/*")})
 			self.assertEqual(M["observations"](root)[2], 1)
 
+	def test_native_refusal_codes_and_coverage_subcauses(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			for i, scope_reason in enumerate(("scope-evidence-model-changed", "superseded-index-seal",
+					"journal-budget", "sealed-index-unavailable", "NEVER-EXPOSE")):
+				folder = root / ("20261209T12000" + str(i) + "Z-abcdef")
+				folder.mkdir(mode=0o700)
+				write(folder / "summary.json", {"mode": "maintain-reviewed", "status": "blocked"})
+				seal = {"status": "blocked", "reason": "coverage-or-expiry", "checkpoint_written": False}
+				if i == 0:
+					seal.update({"expiry": {"expired": 2}, "structural_gaps": {
+						"source_gap": 123456789, "obsolete_state": None, "orphan_edge": None},
+						"unresolved_sample_count": 1, "terminal_coverage": {"status": "edge-budget",
+							"private_id": 123456789}})
+				elif i == 1:
+					seal.update({"expiry": {"expired": 0}, "structural_gaps": {"source_gap": None},
+						"unresolved_sample_count": 0, "terminal_coverage": {"status": "observations-match"}})
+				elif i == 2:
+					seal["reason"] = "superseded-epoch"
+				write(folder / "fr-maintain-reviewed.jsonl", {"event": "maintained", "status": "blocked",
+					"pending_count_before_observed": 1, "pending_count_after_observed": 0,
+					"reviewed_maintenance_checkpoint": seal,
+					"dependency_observation": {"scope_refused": 1, "scope_last_reason": scope_reason}})
+			report = M["diagnostic_observations"](root)
+			fr = report["wikis"]["fr"]
+			for reason in ("scope-evidence-model-changed", "superseded-index-seal", "journal-budget",
+					"sealed-index-unavailable", "other"):
+				self.assertEqual(fr["scope_last_reasons"][reason], 1)
+			self.assertEqual(fr["blocked_reasons"]["coverage-or-expiry"], 4)
+			details = fr["coverage_or_expiry"]
+			self.assertEqual(details["samples"], 4)
+			for key in ("expired", "source-gap", "unresolved-edges", "terminal-coverage"):
+				self.assertEqual(details["checks"][key], {"failed": 1, "clear": 1, "unknown": 2})
+			self.assertEqual(details["checks"]["orphan-edge"], {"failed": 0, "clear": 1, "unknown": 3})
+			self.assertEqual(details["terminal_status"]["edge-budget"], 1)
+			self.assertEqual(details["terminal_status"]["unknown"], 2)
+			self.assertNotIn("123456789", json.dumps(report))
+			self.assertNotIn("NEVER-EXPOSE", json.dumps(report))
+
 	def test_details_distinguish_incomplete_missing_and_unreadable(self):
 		with tempfile.TemporaryDirectory() as directory:
 			root = Path(directory)
