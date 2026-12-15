@@ -387,7 +387,9 @@ try {
 			// A constraint violation must occur specifically at the
 			// checkpoint write, never at an earlier audit/index step.
 			$sqlRefused = (int)$error->errno === 4025 &&
-				$error->fname === Journal::class . '::storeCheckpoint' &&
+				( $error->fname === Journal::class . '::storeCheckpoint' ||
+					preg_match( '/^\{closure:' . preg_quote( Journal::class, '/' ) .
+						'::storeCheckpoint\(\):[1-9][0-9]*\}$/D', $error->fname ) === 1 ) &&
 				str_contains( $error->getMessage(), $fault );
 			if ( !$sqlRefused ) {
 				throw $error;
