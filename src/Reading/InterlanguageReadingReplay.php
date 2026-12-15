@@ -48,6 +48,10 @@ final class InterlanguageReadingReplay {
 			preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control')) ||
 			$services->getTalkPageNotificationManager()->userHasNewMessages($context->getUser()) ||
 			!$context->getAuthority()->authorizeRead('read', $title)) { return null; }
+		return self::publicIdentity($config, $title);
+	}
+
+	private static function publicIdentity($config, Title $title): ?array {
 		$public = AnonymousCacheSafety::forTitle($title);
 		$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
 		if ($public === null || $contract === null) { return null; }
@@ -55,6 +59,22 @@ final class InterlanguageReadingReplay {
 			'revision' => $public['revisionId'], 'touched' => $public['touched'],
 			'epoch' => $config->get('WikidebatesReadingCacheEpoch'), 'coreEpoch' => $config->get('CacheEpoch'),
 			'sourceEpoch' => (string)$config->get('MinervaFileCacheEpoch'), 'graphContract' => $contract];
+	}
+
+	/** Canonical CLI scheduling context only; no fabricated external API request. */
+	private static function maintenanceIdentity(IContextSource $context, Title $title): ?array {
+		$config = $context->getConfig();
+		$request = $context->getRequest();
+		if (PHP_SAPI !== 'cli' || !ReadingHooks::$warming ||
+			!$config->get('WikidebatesReadingPrewarm') || !self::enabled($config) ||
+			$title->getNamespace() !== NS_MAIN || !$title->canExist() || $title->isExternal() ||
+			$title->getFragment() !== '' || $title->isRedirect() ||
+			$context->getUser()->isRegistered() || $request->getSession()->isPersistent() ||
+			$request->getHeader('Cookie') || $request->getHeader('Authorization') ||
+			!empty($_SERVER['REMOTE_USER']) || !empty($_SERVER['PHP_AUTH_USER']) ||
+			$context->getLanguage()->getCode() !== $config->get('LanguageCode') ||
+			!$context->getAuthority()->authorizeRead('read', $title)) { return null; }
+		return self::publicIdentity($config, $title);
 	}
 
 	private static function variant($config): string {
@@ -85,7 +105,8 @@ final class InterlanguageReadingReplay {
 	 * handler. Nothing can fall back to another response after handoff.
 	 */
 	private static function consume(FragmentStore $store, IContextSource $requestContext, Title $title,
-		array $identity, string $variant, callable $serialize, callable $handoff, string $source): bool {
+		array $identity, string $variant, callable $identityNow, ?callable $serialize, ?callable $handoff,
+		string $source, ?array &$preparation = null): bool {
 		$pairLease = null;
 		$localLease = false;
 		$started = false;
@@ -115,14 +136,28 @@ final class InterlanguageReadingReplay {
 			if ($pairNow === null || !InterlanguageReadingEnvelope::matchesObservation($entry, $pairNow, $context['epochs']) ||
 				!GraphFileRetention::admitsAuthenticatedInterlanguageReading($entry, $title, $identity, $current) ||
 				InterlanguageHtmlReplay::pair($config) !== $context || !self::enabled($config) ||
-				self::requestIdentity($requestContext, $title) !== $identity) { return false; }
+				$identityNow() !== $identity) { return false; }
+			if ($serialize === null && $handoff === null) {
+				// Scheduling evidence only. No PHP printer, no API result, no
+				// body copied out of this scope and no authority for a later HIT.
+				return $store->withInterlanguageGeneration($page, $snapshot['generation'], $entry['retained_generation'],
+					static function () use ($entry, $source, &$preparation): bool {
+						if ($entry['expires'] <= time()) { return false; }
+						$preparation = ['status' => $source === 'created' ? 'created' : 'already-valid',
+							'source' => $source === 'created' ?
+								($entry['metadata']['_interlanguage_html']['identity']['skin'] === 'minerva' ?
+									'minerva-file' : 'vector-file') : 'fragment-cache'];
+						return true;
+					});
+			}
+			if ($serialize === null || $handoff === null) { return false; }
 			$started = true;
 			$bytes = $serialize(self::result($entry, $source));
 			if (!is_string($bytes) || $bytes === '' || strlen($bytes) > 33554432 ||
 				!self::enabled($config) || $config->get('SecretKey') !== $secret ||
 				FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG)) !== $localEpoch ||
 				InterlanguageHtmlReplay::pair($config) !== $context ||
-				self::requestIdentity($requestContext, $title) !== $identity ||
+				$identityNow() !== $identity ||
 				self::profileMatches($config, $title, $identity, $descriptor) !== $current ||
 				!$store->withInterlanguageGeneration($page, $snapshot['generation'], $entry['retained_generation'],
 					static function () use ($entry, $bytes, $handoff, $config, $source): bool {
@@ -147,7 +182,8 @@ final class InterlanguageReadingReplay {
 	}
 
 	/** Actual canonical extractor and immutable fragment publication. No response bytes here. */
-	private static function derive(IContextSource $requestContext, Title $title, array $identity, string $variant): bool {
+	private static function derive(IContextSource $requestContext, Title $title, array $identity, string $variant,
+		callable $identityNow): bool {
 		$config = $requestContext->getConfig();
 		$context = InterlanguageHtmlReplay::pair($config);
 		$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
@@ -157,24 +193,25 @@ final class InterlanguageReadingReplay {
 		$page = $title->getDBkey();
 		$sources = GraphHtmlCache::interlanguageReadingSources($config, $title, $identity);
 		if (!$sources) { return false; }
-		$store = FragmentService::store();
-		$fill = $store->startFill($page);
-		if (!$fill) { return false; }
-		try {
-			$generation = $store->generation($page);
-			foreach ($sources as $sourceVariant => $current) {
-				$ready = static fn(): bool => self::enabled($config) &&
-					$config->get('SecretKey') === $secret &&
-					self::requestIdentity($requestContext, $title) === $identity &&
-					(GraphHtmlCache::interlanguageReadingSources($config, $title, $identity)[$sourceVariant] ?? null) === $current;
-				if (InterlanguageHtmlReplay::withDurableSource(FileHooks::store($config), $title, $current, $sourceVariant,
-					$ready, static function (array $source, callable $scope) use ($config, $store, $wiki, $page,
-						$identity, $variant, $generation, $sourceVariant, $current, $epoch, $secret, $title): void {
-						$descriptor = InterlanguageReadingEnvelope::sourceDescriptor($source, $current, $wiki, $page,
-							$sourceVariant, $secret, $epoch);
-						if ($descriptor === null) { return; }
-						$original = InterlanguageReadingEnvelope::originalIdentity($identity, $descriptor['identity']);
-						if ($original === null) { return; }
+		foreach ($sources as $sourceVariant => $current) {
+			$ready = static fn(): bool => self::enabled($config) &&
+				$config->get('SecretKey') === $secret && $identityNow() === $identity &&
+				(GraphHtmlCache::interlanguageReadingSources($config, $title, $identity)[$sourceVariant] ?? null) === $current;
+			if (InterlanguageHtmlReplay::withDurableSource(FileHooks::store($config), $title, $current, $sourceVariant,
+				$ready, static function (array $source, callable $scope) use ($config, $wiki, $page,
+					$identity, $variant, $sourceVariant, $current, $epoch, $secret, $title): void {
+					$descriptor = InterlanguageReadingEnvelope::sourceDescriptor($source, $current, $wiki, $page,
+						$sourceVariant, $secret, $epoch);
+					if ($descriptor === null) { return; }
+					$original = InterlanguageReadingEnvelope::originalIdentity($identity, $descriptor['identity']);
+					if ($original === null) { return; }
+					// No empty per-page directories for unrelated/unsupported
+					// subjects. The actual source is already admitted here.
+					$store = FragmentService::store();
+					$fill = $store->startFill($page);
+					if (!$fill) { return; }
+					try {
+						$generation = $store->generation($page);
 						$body = FragmentService::extractInterlanguageBody($source['body'], $config->get('LanguageCode'));
 						if ($body === '') { return; }
 						$metadata = ['title' => $title->getPrefixedText(), 'pageid' => $identity['pageid'],
@@ -182,10 +219,10 @@ final class InterlanguageReadingReplay {
 						$store->publishInterlanguageCandidate($page, $variant, $original, $generation, $body, $metadata,
 							static fn(array $entry): ?array => InterlanguageReadingEnvelope::createSeal($entry, $source,
 								$current, $sourceVariant, $wiki, $page, $variant, $secret, $epoch), $scope);
-					})) { return true; }
-			}
-			return false;
-		} finally { fclose($fill); }
+					} finally { fclose($fill); }
+				})) { return true; }
+		}
+		return false;
 	}
 
 	/**
@@ -199,15 +236,39 @@ final class InterlanguageReadingReplay {
 			$identity = $title === null ? null : self::requestIdentity($context, $title);
 			if ($identity === null || !InterlanguageReadingEnvelope::validIdentity($identity)) { return false; }
 			$variant = self::variant($context->getConfig());
+			$identityNow = static fn(): ?array => self::requestIdentity($context, $title);
 			$store = FragmentService::existingInterlanguageStore();
 		} catch (\Throwable $error) { FragmentService::log($error); return false; }
-		if ($store !== null && self::consume($store, $context, $title, $identity, $variant, $serialize, $handoff,
+		if ($store !== null && self::consume($store, $context, $title, $identity, $variant, $identityNow, $serialize, $handoff,
 			'fragment-cache')) { return true; }
 		try {
-			if (!self::derive($context, $title, $identity, $variant)) { return false; }
+			if (!self::derive($context, $title, $identity, $variant, $identityNow)) { return false; }
 			$store = FragmentService::existingInterlanguageStore();
 		} catch (\Throwable $error) { FragmentService::log($error); return false; }
-		return $store !== null && self::consume($store, $context, $title, $identity, $variant, $serialize, $handoff,
+		return $store !== null && self::consume($store, $context, $title, $identity, $variant, $identityNow, $serialize, $handoff,
 			'created');
+	}
+
+
+	/** Called by the actual CLI WarmFragmentsJob, never a renderer or API request. */
+	public static function prepare(IContextSource $context, Title $title): ?array {
+		try {
+			if (PHP_SAPI !== 'cli' || !ReadingHooks::$warming ||
+				!self::enabled($context->getConfig()) || InterlanguageHtmlReplay::pair($context->getConfig()) === null) {
+				return null;
+			}
+			$identityNow = static fn(): ?array => self::maintenanceIdentity($context, $title);
+			$identity = $identityNow();
+			if ($identity === null || !InterlanguageReadingEnvelope::validIdentity($identity)) { return null; }
+			$variant = self::variant($context->getConfig());
+			$preparation = null;
+			$store = FragmentService::existingInterlanguageStore();
+			if ($store !== null && self::consume($store, $context, $title, $identity, $variant,
+				$identityNow, null, null, 'fragment-cache', $preparation)) { return $preparation; }
+			if (!self::derive($context, $title, $identity, $variant, $identityNow)) { return null; }
+			$store = FragmentService::existingInterlanguageStore();
+			return $store !== null && self::consume($store, $context, $title, $identity, $variant,
+				$identityNow, null, null, 'created', $preparation) ? $preparation : null;
+		} catch (\Throwable $error) { FragmentService::log($error); return null; }
 	}
 }
