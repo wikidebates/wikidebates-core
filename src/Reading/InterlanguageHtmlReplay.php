@@ -143,34 +143,39 @@ final class InterlanguageHtmlReplay {
 					GraphReadReview::currentEpochMatches($identity['contract'], $epoch, $until));
 	}
 
-	/** Reuse the native live observations; the caller owns both visibility leases. */
-	private static function observesAdmittedSource($config, array $context, array $entry, Title $title,
-		array $identity, string $localEpoch, string $secret, bool $durable): bool {
+	/** Only an authenticated binding may be passed here; caller holds both visibility leases. */
+	public static function observeSourceBinding(array $context, array $binding, Title $title, string $secret): ?array {
 		$pair = $context['pair'];
 		// Only the authenticated original binding can select the source
 		// page ID. The destination socket, wiki, language, key and
 		// security epochs always come from local trusted configuration.
-		$binding = $entry['reviewed_proof']['interlanguage'];
 		$source = $binding['source'];
 		if ($source['wiki'] !== $pair['source_wiki'] || $source['language'] !== $pair['source_language'] ||
 			$source['peer_language'] !== $pair['dependent_language'] ||
 			$source['peer_title'] !== $title->getText() || $source['epoch'] !== $pair['source_epoch'] ||
 			$binding['dependent']['epoch'] !== $pair['dependent_epoch']) {
-			return false;
+			return null;
 		}
 		$key = self::transportKey($context['review']['key_path']);
-		if ($key === null || hash_equals($secret, $key)) { return false; }
+		if ($key === null || hash_equals($secret, $key)) { return null; }
 		$observed = \InterlanguagePrivatePairTransport::observe(
 			$context['review']['socket'], $pair, $source['pageid'], $title->getText(), $key
 		);
 		unset($key);
-		if ($observed === null || (!$durable &&
-			(!FileTransclusionWitness::stillPublic($entry['retention']['transclusions']) ||
-				!GraphRenderCache::admits($entry['reviewed_proof']['stamp'], $title,
-					$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view')))) {
-			return false;
+		if ($observed === null) {
+			return null;
 		}
-		$currentPair = \InterlanguageDirectPairObservation::dependent($observed, $title);
+		return $observed;
+	}
+
+	/** Reuse the native live observations; the caller owns both visibility leases. */
+	private static function observesAdmittedSource($config, array $context, array $entry, Title $title,
+		array $identity, string $localEpoch, string $secret, bool $durable): bool {
+		$observed = self::observeSourceBinding($context, $entry['reviewed_proof']['interlanguage'], $title, $secret);
+		if ($observed !== null && !$durable && (!FileTransclusionWitness::stillPublic($entry['retention']['transclusions']) ||
+			!GraphRenderCache::admits($entry['reviewed_proof']['stamp'], $title,
+				$identity['pageid'], $identity['revision'], $identity['touched'], 'page-view'))) { return false; }
+		$currentPair = $observed === null ? null : \InterlanguageDirectPairObservation::dependent($observed, $title);
 		if ($currentPair === null ||
 			!InterlanguageHtmlEnvelope::matchesObservation($entry, $currentPair, $context['epochs']) ||
 			self::pair($config) !== $context || !self::currentContract($config, $identity) ||

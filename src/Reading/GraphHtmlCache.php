@@ -248,6 +248,35 @@ final class GraphHtmlCache {
 			$host, $userAgent, $language, false], JSON_THROW_ON_ERROR);
 	}
 
+	/** Canonical public HTML candidates, not an admission or a file read. */
+	public static function interlanguageReadingSources($config, \MediaWiki\Title\Title $title, array $reading): array {
+		if (!self::supported(\MediaWiki\Context\RequestContext::getMain()->getOutput()) ||
+			!$config->get('UseFileCache') || !$config->get('MinervaFileCacheDirectory') ||
+			$title->getNamespace() !== NS_MAIN || $reading['sourceEpoch'] !== (string)$config->get('MinervaFileCacheEpoch') ||
+			$reading['coreEpoch'] !== $config->get('CacheEpoch')) { return []; }
+		$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
+		if ($contract === null || $reading['graphContract'] !== $contract) { return []; }
+		$variants = [[(string)$config->get('DefaultSkin'), VectorCacheEligibility::REVIEWED_DESKTOP_UA]];
+		if ($config->get('MinervaFileCacheEnabled') && class_exists(\MediaWiki\Extension\MinervaFileCache\Prewarm::class)) {
+			foreach (GraphHtmlProfile::mobileDevices($config, ['android', 'iphone']) as $device) {
+				$variants[] = ['minerva', \MediaWiki\Extension\MinervaFileCache\Prewarm::userAgent($device)];
+			}
+		}
+		$url = $title->getFullURL();
+		$sources = [];
+		foreach ($variants as [$skin, $ua]) {
+			$identity = self::identity($config, $contract, $skin, $reading['pageid'], $reading['revision'], $reading['touched']);
+			$exact = self::prewarmVariant($url, (string)$config->get('Server'), $config->get('LanguageCode'), $skin, $ua);
+			if ($exact === null) { continue; }
+			$profile = GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $exact, $identity);
+			if ((GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) ||
+				!InterlanguageHtmlReplay::profileAllowed($config, $skin, $profile)) { continue; }
+			$variant = InterlanguageHtmlReplay::variant($profile ?? $exact);
+			$sources[$variant] = array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]);
+		}
+		return $sources;
+	}
+
 	/**
 	 * Background scheduling only. A matching private file can avoid a
 	 * redundant GET; this never emits HTML, admits a visitor, manufactures
