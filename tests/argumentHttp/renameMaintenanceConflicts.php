@@ -193,3 +193,94 @@ foreach ( array_values( $config['types'] ) as $index => $role ) {
 }
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 echo "WD_REDUNDANT_TITLE_NATIVE_CENSUS=PASS ($lang)\n";
+
+
+// Native writer pilot; no production CLI or new authorization is exposed.
+// These callbacks are fixtures, not a graph certificate or a real health gate.
+$writer = new ArgumentTargetMaintenance( $context, false, true );
+$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+$parent = 'WD title census parent 0';
+$before = $record( $parent );
+$cursor = $before['id'] - 1;
+$preview = static fn (): array => $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 );
+$health = static fn ( string $phase, int $id, int $revision ): bool => true;
+$events = [];
+$report = static function ( array $event ) use ( &$events ): void {
+	$events[] = $event;
+};
+$run = static fn ( string $digest, callable $gate ): array =>
+	$writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1, $digest, $gate, $report );
+$review = $preview();
+same( 1, $review['candidate_removals'], 'Reviewed migration binds a single actual removal' );
+same( $before['revision'], $review['pages'][0]['revision'], 'Reviewed migration binds actual source revision' );
+same( $review, $preview(), 'Unchanged native migration preview is deterministic' );
+same( $before, $record( $parent ), 'Migration preview does not edit' );
+rejects( static fn () => $writer->apply( $writer->plan( $before['id'] ) ), 'Generic apply must not accept a migration plan' );
+rejects( static fn () => $writer->run( true, $cursor, 1, true, $report ), 'Generic maintenance cannot execute migration' );
+same( 'review-mismatch', $run( str_repeat( '0', 64 ), $health )['status'], 'Wrong review digest refuses' );
+same( 'health-refused', $run( $review['review_sha256'], static fn () => false )['status'], 'Failed health gate refuses' );
+same( [], $events, 'Rejected approval and health checks emit no write intents' );
+same( $before, $record( $parent ), 'Refused operations leave exact revision unchanged' );
+
+// A change after review cannot be adopted silently, even when the relation
+// is still textually eligible. A change after the batch revalidation must
+// also be rejected by the ordinary native CAS.
+fsSave( $parent, $before['text'] . "\n<!-- independent editorial edit -->" );
+fsFlush();
+$changed = $record( $parent );
+same( 'review-mismatch', $run( $review['review_sha256'], $health )['status'], 'Stale parent approval refused' );
+same( $changed, $record( $parent ), 'Independent edit survives refused migration' );
+$review = $preview();
+$target = $targets[0];
+$oldTarget = $record( $target );
+$race = static function ( string $phase ) use ( $target, $oldTarget ): bool {
+	if ( $phase === 'before' ) {
+		fsSave( $target, $oldTarget['text'] . "\n<!-- independent target edit -->" );
+		fsFlush();
+	}
+	return true;
+};
+$result = $run( $review['review_sha256'], $race );
+same( 'stale', $result['status'], 'Target revision race inside reviewed batch refused by native CAS' );
+same( 0, $result['saved'], 'No stale edit saved' );
+same( $changed, $record( $parent ), 'Target revision race leaves parent unchanged' );
+same( $cursor, $result['resume_after'], 'Stale edit does not advance cursor' );
+$events = [];
+$review = $preview();
+$result = $run( $review['review_sha256'], $health );
+same( 'complete', $result['status'], 'Independently reviewed native migration completed' );
+same( 1, $result['saved'], 'One actual revision saved' );
+same( 1, $result['removals'], 'Exactly one label removed' );
+$after = $record( $parent );
+same( str_replace( "|$label=$target\n", '', $changed['text'] ), $after['text'], 'Only the redundant parameter removed' );
+check( $after['revision'] !== $changed['revision'], 'Native migration produces a new revision' );
+same( [ 'attempt', 'result' ], array_column( $events, 'type' ), 'Intent and committed result reported' );
+same( $after['revision'], $events[1]['new_revision'], 'Receipt records actual new revision' );
+$revision = $lookup->getRevisionById( $after['revision'], IDBAccessObject::READ_LATEST );
+same( $changed['revision'], $revision->getParentId(), 'Original revision retained as native parent' );
+check( str_contains( $revision->getComment()->text,
+	$lang === 'fr' ? 'Suppression des titres affichés relationnels redondants' : 'Remove redundant relation display titles' ),
+	'Localized migration summary, not a renamed-page summary' );
+same( 'review-mismatch', $run( $review['review_sha256'], $health )['status'], 'Consumed batch cannot be replayed' );
+same( 0, $preview()['candidate_removals'], 'Residual preview is idempotent' );
+same( $after, $record( $parent ), 'Replay did not create an additional revision' );
+
+// A post-commit health refusal is not an uncommitted edit. Halt immediately
+// and retain a receipt, without claiming the page can be retried blindly.
+$parent = 'WD title census parent 1';
+$before = $record( $parent );
+$cursor = $before['id'] - 1;
+$review = $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 );
+$events = [];
+$result = $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1, $review['review_sha256'],
+	static fn ( string $phase ): bool => $phase === 'before', $report );
+same( 'post-save-health-refused', $result['status'], 'Post-save gate stops the batch' );
+same( 1, $result['saved'], 'Committed revision counted despite health refusal' );
+same( $cursor, $result['resume_after'], 'Unverified commit must be reconciled before advancing' );
+same( $record( $parent )['revision'], $events[1]['new_revision'], 'Committed revision receipt retained' );
+// Restore only the disposable fixture, before the independent CLI census.
+fsSave( $parent, $before['text'] );
+fsFlush();
+fsSave( 'WD title census parent 0', $changed['text'] );
+fsFlush();
+echo "WD_REDUNDANT_TITLE_NATIVE_WRITER=PASS ($lang)\n";
