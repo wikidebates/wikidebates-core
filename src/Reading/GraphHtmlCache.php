@@ -79,13 +79,15 @@ final class GraphHtmlCache {
 		$state = self::$candidates[$out];
 		// Once opted in, a positive or otherwise foreign automatic UI
 		// cannot fall back to ordinary strict publication on any failure.
+		$firstForeign = false;
 		if ($state->pairWriter ?? false) {
-			if ($state->seen || ($state->pairObserved ?? false)) {
+			$foreign = in_array('ext.Interlanguage', $output->getModules(), true);
+			if ($foreign) { $state->interlanguageProjection = true; }
+			if ($state->pairObserved ?? false) {
 				$state->pairPublication?->close();
 				$state->pairPublication = null;
-			} elseif (in_array('ext.Interlanguage', $output->getModules(), true)) {
-				$state->interlanguageProjection = true;
-				$state->pairPublication = InterlanguageHtmlPublication::begin($out, $output, $state->pairIdentity);
+			} else {
+				$firstForeign = $foreign;
 			}
 			$state->pairObserved = true;
 		}
@@ -100,6 +102,9 @@ final class GraphHtmlCache {
 		if ($reason !== null) {
 			$state->blocked = $reason;
 			return;
+		}
+		if ($firstForeign) {
+			$state->pairPublication = InterlanguageHtmlPublication::begin($out, $output, $state->pairIdentity);
 		}
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		$base = FileReplayPolicy::forSubject($config->get(FileReplayPolicy::CONFIG), $state->page, $state->identity);
@@ -526,17 +531,17 @@ final class GraphHtmlCache {
 			$variant = $profile ?? $exact;
 			$key = $title->getPrefixedDBkey();
 			$store = FileHooks::store($config);
-			$pairWriter = $profile === null && $title->getNamespace() === NS_MAIN &&
-				InterlanguageHtmlPublication::enabled($config) &&
+			$pairReader = $profile === null && $title->getNamespace() === NS_MAIN &&
+				$config->get(InterlanguageHtmlReplay::CONFIG) !== false;
+			$pairWriter = $pairReader && InterlanguageHtmlPublication::enabled($config) &&
 				method_exists($store, 'publishInterlanguageCandidate');
-			$pairIdentity = array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]);
-			$pairVariant = InterlanguageHtmlReplay::variant($exact);
+			$pairIdentity = $pairReader ? array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]) : null;
+			$pairVariant = $pairReader ? InterlanguageHtmlReplay::variant($exact) : null;
 			// Exact-profile opt-in only. Do not silently downgrade an
 			// approved or required shared profile to the experimental key.
 			// This is an actual Article eligibility boundary, not a second
 			// route, and the same Store handles native invalidation.
-			if ($profile === null && $config->get(InterlanguageHtmlReplay::CONFIG) !== false &&
-				$title->getNamespace() === NS_MAIN && $out->couldBePublicCached()) {
+			if ($pairReader && $out->couldBePublicCached()) {
 				// The writer and reader use the identical distinct variant.
 				// Final readiness check is local only. Never invoke a SQL
 				// predicate or a Store operation under the generation lock.
