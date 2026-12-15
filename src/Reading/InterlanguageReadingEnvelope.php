@@ -101,7 +101,8 @@ final class InterlanguageReadingEnvelope {
 		return true;
 	}
 
-	private static function shape(array $entry, string $wiki, string $page, string $variant): bool {
+	/** Structural storage classification only. Never authentication or admission. */
+	public static function validStorageShape(array $entry, string $wiki, string $page, string $variant): bool {
 		$identity = $entry['identity'] ?? null;
 		$metadata = $entry['metadata'] ?? null;
 		$descriptor = $metadata['_interlanguage_html'] ?? null;
@@ -132,7 +133,7 @@ final class InterlanguageReadingEnvelope {
 		$descriptor = self::sourceDescriptor($source, $sourceCurrent, $wiki, $page,
 			$sourceVariant, $secret, $localEpoch);
 		if ($key === null || !self::hex($localEpoch) || $descriptor === null ||
-			!self::shape($entry, $wiki, $page, $variant) ||
+			!self::validStorageShape($entry, $wiki, $page, $variant) ||
 			$entry['metadata']['_interlanguage_html'] !== $descriptor ||
 			!FileTransclusionWitness::valid($source['retention']['transclusions'])) {
 			return null;
@@ -147,7 +148,7 @@ final class InterlanguageReadingEnvelope {
 		$key = self::key($secret);
 		$seal = $entry['retention'] ?? null;
 		return $key !== null && self::hex($localEpoch) &&
-			self::validIdentity($current) && self::shape($entry, $wiki, $page, $variant) &&
+			self::validIdentity($current) && self::validStorageShape($entry, $wiki, $page, $variant) &&
 			array_replace($entry['identity'], ['touched' => $current['touched']]) === $current &&
 			is_array($seal) && ($seal['version'] ?? null) === 3 && ($seal['security_epoch'] ?? null) === $localEpoch &&
 			FilePublicationSeal::verifies($entry, 'reading', $wiki, $page, $variant, $key);
