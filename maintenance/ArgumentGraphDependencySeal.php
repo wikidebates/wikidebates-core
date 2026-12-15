@@ -624,7 +624,7 @@ final class ArgumentGraphDependencySeal {
 		}
 		try {
 			$result = $db->doAtomicSection( __METHOD__, function () use (
-				$db, $installation, $witness, $epoch, $entries, $audit, $language, $seconds, $blocked
+				$db, $installation, $witness, $epoch, $entries, $audit, $language, $seconds, $blocked, $inventoryLimit
 			): array {
 				$installation->assertLock();
 				$binding = $this->binding();
@@ -644,6 +644,16 @@ final class ArgumentGraphDependencySeal {
 				}
 				if ( $this->row( true ) !== $row || $this->retainedControl( $epoch, true ) !== $control ) {
 					return [ 'reason' => 'quarantine-seal-superseded' ] + $blocked;
+				}
+				// The existing dependency mutation guard watches only the
+				// dependency projection of staged page updates. The exact
+				// locked state inventory covers every remaining column,
+				// including expiry, revision, kind and edge digest.
+				$stateStart = hrtime( true );
+				$stateDigest = GraphStoredAudit::lockedQuarantineStateDigest( $db, $inventoryLimit );
+				$stateMs = round( ( hrtime( true ) - $stateStart ) / 1e6, 3 );
+				if ( $stateDigest === null || !hash_equals( $audit['quarantine_state_sha256'], $stateDigest ) ) {
+					return [ 'reason' => 'quarantine-state-superseded', 'state_boundary_ms' => $stateMs ] + $blocked;
 				}
 				$context = GraphValidationContext::inspect( $db );
 				$models = GraphLiteralEvidence::inspectModels( $language );
@@ -709,6 +719,7 @@ final class ArgumentGraphDependencySeal {
 				return [ 'status' => 'quarantine-recovered', 'reason' => null, 'epoch' => $after,
 					'checkpoint_written' => true, 'acknowledged' => count( $entries ),
 					'index_rows' => $count, 'index_recovery' => $repaired,
+					'state_boundary_ms' => $stateMs,
 					'potential_valid_until' => $published['potential_valid_until'], 'coverage_certified' => false ];
 			}, IDatabase::ATOMIC_CANCELABLE );
 		} catch ( ArgumentGraphQuarantinePublicationRefusal $error ) {

@@ -270,8 +270,9 @@ try {
 	$changed = false;
 	$race = $recover( 100000, static function ( array $report ) use ( $db, $commit, $parent, &$changed ): void {
 		if ( !$changed ) {
-			// The separate graph/index mutation trigger must veto even a
-			// direct staged-row edit that does not change the repair epoch.
+			// Expiry-only updates deliberately do NOT increment the
+			// dependency counter. The separate current state witness
+			// must catch even a harmless extension during the audit.
 			$db->update( GraphStore::PAGES, [ 'wagp_valid_until = wagp_valid_until + 1' ],
 				[ 'wagp_page' => $parent->getPageId() ], __METHOD__ );
 			$commit();
@@ -279,7 +280,7 @@ try {
 		}
 	} );
 	check( $changed, 'Actual late staged-row mutation executed' );
-	same( 'quarantine-seal-superseded', $race['reason'], 'Raw staged mutation invalidates full observation' );
+	same( 'quarantine-state-superseded', $race['reason'], 'Unwatched staged expiry change invalidates exact observation' );
 	same( $quarantineEntries, Journal::pending( $db ), 'Superseded audit retains original marker' );
 	same( $quarantineEpoch, Journal::epoch( $db ), 'Raw staged mutation did not advance graph epoch' );
 	$commit();
@@ -290,6 +291,26 @@ try {
 		->orderBy( [ 'wdi_namespace', 'wdi_title', 'wdi_page', 'wdi_reason' ] )
 		->limit( 1 )->caller( __METHOD__ )->fetchRow();
 	check( $lost !== [], 'Actual index row selected' );
+	$commit();
+	$changed = false;
+	$race = $recover( 100000, static function ( array $report ) use ( $db, $commit, $lost, &$changed ): void {
+		if ( !$changed ) {
+			// A watched mutation must veto the audit even if the exact
+			// original index bytes are restored before the final scan.
+			$db->doAtomicSection( __METHOD__, static function () use ( $db, $lost ): void {
+				$db->delete( ArgumentGraphDependencyIndex::TABLE, $lost, __METHOD__ );
+				same( 1, $db->affectedRows(), 'Delete watched dependency row' );
+				$db->insert( ArgumentGraphDependencyIndex::TABLE, $lost, __METHOD__ );
+			}, IDatabase::ATOMIC_CANCELABLE );
+			$commit();
+			$changed = true;
+		}
+	} );
+	check( $changed, 'Actual watched mutation executed' );
+	same( 'quarantine-seal-superseded', $race['reason'], 'Index counter vetoes restored bytes' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Watched mutation retains exact quarantine' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Watched index change alone leaves epoch intact' );
+	$commit();
 	$db->delete( ArgumentGraphDependencyIndex::TABLE, $lost, __METHOD__ );
 	same( 1, $db->affectedRows(), 'One dependency row removed' );
 	$commit();

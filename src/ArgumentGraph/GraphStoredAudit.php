@@ -45,10 +45,73 @@ final class GraphStoredAudit {
 			$target->getFragment() === '' && $target->canExist() ? $target->getDBkey() : null;
 	}
 
+	/** Exact staged state bytes, including columns not watched by the index seal. */
+	private static function stateDigest(): \HashContext {
+		$hash = hash_init( 'sha256' );
+		hash_update( $hash, "wikidebates-quarantine-state-v1\0" );
+		return $hash;
+	}
+
+	private static function appendState( \HashContext $hash, object $row ): void {
+		$fields = (array)$row;
+		ksort( $fields, SORT_STRING );
+		foreach ( $fields as &$value ) {
+			if ( !is_string( $value ) && !is_int( $value ) ) {
+				throw new \UnexpectedValueException( 'Unexpected staged state column type' );
+			}
+			$value = (string)$value;
+		}
+		unset( $value );
+		hash_update( $hash, serialize( $fields ) );
+	}
+
+	/**
+	 * Exceptional publication only, never on an ordinary maintenance round.
+	 * Caller holds the exact journal ranges and index mutation seal under
+	 * MariaDB RR. The index guard deliberately ignores expiry and other
+	 * nondependency columns, so its counter cannot prove this inventory.
+	 * Compare CURRENT state rows in primary-key order, retaining the row
+	 * and gap locks (including the empty final range) until publication.
+	 * Bounded memory; no parsing or editor page locks in this scan.
+	 */
+	public static function lockedQuarantineStateDigest( IDatabase $db, int $limit ): ?string {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || !$db->trxLevel() ||
+			$limit < 1 || $limit > 100000 ) {
+			throw new \InvalidArgumentException( 'Expected bounded locked quarantine state inventory' );
+		}
+		$hash = self::stateDigest();
+		$after = null;
+		$count = 0;
+		while ( true ) {
+			$query = $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+				->orderBy( 'wagp_page' )->limit( min( 500, $limit - $count + 1 ) )
+				->forUpdate()->caller( __METHOD__ );
+			if ( $after !== null ) {
+				$query->where( $db->expr( 'wagp_page', '>', $after ) );
+			}
+			$found = false;
+			foreach ( $query->fetchResultSet() as $row ) {
+				if ( ++$count > $limit ) {
+					return null;
+				}
+				$found = true;
+				$after = (int)$row->wagp_page;
+				self::appendState( $hash, $row );
+			}
+			if ( !$found ) {
+				return hash_final( $hash );
+			}
+		}
+	}
+
 	/** The caller owns a dedicated primary read transaction. No title in results. */
 	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false,
 		bool $fresh = false, bool $storage = false, ?array $prepared = null,
-		bool $deferTerminalStates = false, bool $identifyIssues = false ): array {
+		bool $deferTerminalStates = false, bool $identifyIssues = false,
+		?\HashContext $quarantineStates = null ): array {
+		if ( $quarantineStates !== null && !$identifyIssues ) {
+			throw new \InvalidArgumentException( 'State witness requires quarantine source diagnostics' );
+		}
 		if ( $identifyIssues && ( PHP_SAPI !== 'cli' || !$literal || !$fresh || !$storage ) ) {
 			throw new \InvalidArgumentException( 'Source diagnostics require fresh literal storage evidence in CLI' );
 		}
@@ -90,6 +153,12 @@ final class GraphStoredAudit {
 		foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
 			->where( [ 'wagp_page' => $ids ] )->caller( __METHOD__ )->fetchResultSet() as $row ) {
 			$states[(int)$row->wagp_page] = $row;
+		}
+		if ( $quarantineStates !== null ) {
+			ksort( $states, SORT_NUMERIC );
+			foreach ( $states as $state ) {
+				self::appendState( $quarantineStates, $state );
+			}
 		}
 		$edgeCount = 0;
 		foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
@@ -825,6 +894,7 @@ final class GraphStoredAudit {
 				->caller( __METHOD__ )->fetchField();
 		$inventoryScanned = $redirectsExcluded = 0;
 		$issueSample = [];
+		$quarantineStates = $quarantine ? self::stateDigest() : null;
 		$commit();
 		$after = 0;
 		$totals = [
@@ -857,7 +927,7 @@ final class GraphStoredAudit {
 				}
 			}
 			$result = self::inspectBatch( $ids, $language, MWTimestamp::time(), $literal, $fresh, $context,
-				null, false, $quarantine );
+				null, false, $quarantine, $quarantineStates );
 			if ( $quarantine ) {
 				// IDs are diagnostic only. A source may be unavailable, not
 				// repairable; neither this sample nor the report grants a write.
@@ -984,6 +1054,7 @@ final class GraphStoredAudit {
 			'quarantine_entries_observed' => count( $quarantineEntries ),
 			'quarantine_inventory_through' => $through,
 			'quarantine_inventory_scanned' => $inventoryScanned,
+			'quarantine_state_sha256' => hash_final( $quarantineStates ),
 			'quarantine_inventory_complete' => $complete && $final['inventoryEnd'] === $through,
 			'quarantine_redirects_excluded' => $redirectsExcluded,
 			'quarantine_issue_source_sample' => $issueSample,
