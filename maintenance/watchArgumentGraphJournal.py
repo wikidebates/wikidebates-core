@@ -37,7 +37,8 @@ def parse_hint(raw, language):
 		return "unavailable"
 
 
-def read_pair(commands, deadline, lock_fd, spawn=subprocess.Popen, clock=time.monotonic, sleep=time.sleep):
+def read_pair(commands, deadline, lock_fd, spawn=subprocess.Popen, clock=time.monotonic, sleep=time.sleep,
+		on_dirty=None):
 	"""Stop the other READ-ONLY probe promptly on a dirty or failed result."""
 	children = {}
 	files = {}
@@ -61,6 +62,10 @@ def read_pair(commands, deadline, lock_fd, spawn=subprocess.Popen, clock=time.mo
 				if status in ("unavailable", "quarantined"):
 					return status
 			if "dirty" in results.values():
+				# An already observed dirty wiki is only a scheduling hint.
+				# If both finished dirty, retain the companion's usual order.
+				if on_dirty is not None:
+					on_dirty(next(lang for lang in ("en", "fr") if results.get(lang) == "dirty"))
 				return "dirty"
 			if len(results) == len(LANGUAGES):
 				return "idle"
@@ -333,12 +338,17 @@ def observe_window(seconds, interval_ms, probe, wake=None, clock=time.monotonic,
 	return ("idle" if observed else "maintenance-busy"), batches
 
 
-def start_guarded_runner(path, cwd, guard_fd, spawn=subprocess.Popen):
+def start_guarded_runner(path, cwd, guard_fd, spawn=subprocess.Popen, preferred=None):
 	# A waiting shell retains the same open lock description even if the
 	# observer is interrupted. Do not exec the runner from this shell and
 	# do not use subprocess.run(), which can kill its child on interruption.
+	env = os.environ.copy()
+	# Do not inherit a stale hint from a previous or manually started window.
+	env.pop("WD_GRAPH_WAKE_PRIORITY", None)
+	if preferred in LANGUAGES:
+		env["WD_GRAPH_WAKE_PRIORITY"] = preferred
 	return spawn(["/bin/sh", "-c", '/bin/sh "$1"; rc=$?; exit "$rc"',
-		"graph-wakeup", str(path)], cwd=cwd, stdin=subprocess.DEVNULL,
+		"graph-wakeup", str(path)], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
 		stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(guard_fd,))
 
 
@@ -414,7 +424,15 @@ def main():
 	def runner():
 		return I["cron_runner"](subprocess.check_output(["crontab", "-l"]), state)
 
+	preferred = None
+
+	def note_dirty(language):
+		nonlocal preferred
+		preferred = language
+
 	def probe(budget, interval_ms, single=False):
+		nonlocal preferred
+		preferred = None
 		start = time.monotonic()
 		try:
 			fd = F["acquire_lock"](F["LOCK_DIR"], shared=True, wait_seconds=0)
@@ -441,7 +459,7 @@ def main():
 				if item["server"]:
 					command.extend(["--server", item["server"]])
 				commands[lang] = command, env
-			return read_pair(commands, start + budget, fd)
+			return read_pair(commands, start + budget, fd, on_dirty=note_dirty)
 		finally:
 			os.close(fd)
 
@@ -463,7 +481,7 @@ def main():
 			return not blocked() and not busy(state / "launcher.lock") and runner() == original
 
 		def invoke(guard_fd):
-			process = start_guarded_runner(original[0], mw, guard_fd)
+			process = start_guarded_runner(original[0], mw, guard_fd, preferred=preferred)
 			return "runner-returned-zero" if process.wait() == 0 else "runner-returned-nonzero"
 
 		return guarded_wakeup(state, I["acquire_wakeup_exclusion"], eligible, invoke)
