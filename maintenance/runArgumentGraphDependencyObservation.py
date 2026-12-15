@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit private observation-only companion; keep the native handoff launcher unchanged."""
+"""Private reviewed observation and maintenance companion, including explicit exceptional recovery."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -68,6 +68,28 @@ def recheck_accepted(observation):
 		(status != "auditing" or (build["phase"] == "audit" and detail["checked"] == 0)))
 
 
+def quarantine_recovery_accepted(result):
+	"""A process exit alone is not a successful exceptional publication."""
+	seal = result.get("quarantine_publication")
+	repair = result.get("quarantine_repair")
+	acknowledged = result.get("acknowledged")
+	processed = result.get("processed_sources")
+	return (isinstance(seal, dict) and isinstance(repair, dict) and
+		result.get("reviewed_maintenance_checkpoint") == seal and
+		result.get("status") == "processed" and result.get("reason") is None and
+		result.get("checkpoint_written") is True and result.get("full_validation_performed") is True and
+		result.get("journal_pending_observed") is False and result.get("global_pending_observed") is False and
+		type(result.get("pending_count_after_observed")) is int and result["pending_count_after_observed"] == 0 and
+		type(acknowledged) is int and 1 <= acknowledged <= 100 and
+		type(processed) is int and 0 <= processed <= 10 and
+		seal.get("status") == "quarantine-recovered" and seal.get("reason") is None and
+		seal.get("checkpoint_written") is True and seal.get("coverage_certified") is False and
+		type(seal.get("acknowledged")) is int and seal["acknowledged"] == acknowledged and
+		repair.get("status") in ("quarantine-no-repair-needed", "quarantine-candidates-repaired") and
+		type(repair.get("processed_sources")) is int and repair["processed_sources"] == processed and
+		repair.get("publication_authorized") is False and repair.get("coverage_certified") is False)
+
+
 def maintenance_order(maintain, preferred):
 	"""Reorder, never omit a wiki. No hint grants repair or reader authority."""
 	if maintain and preferred in LANGUAGES:
@@ -102,6 +124,12 @@ def main():
 		"seal-install", "seal-audit", "seal-rollback", "scope-install", "scope-rollback"))
 	parser.add_argument("--dependency-observation-limit", type=int)
 	parser.add_argument("--maintain-dependency-observation", action="store_true")
+	parser.add_argument("--recover-quarantine", action="store_true",
+		help="One exceptional reviewed recovery attempt; never enable in the periodic worker")
+	parser.add_argument("--quarantine-language", choices=LANGUAGES)
+	parser.add_argument("--quarantine-inventory-limit", type=int)
+	parser.add_argument("--quarantine-time-limit", type=int,
+		help="Explicit total PHP subprocess deadline in seconds, including both preflights (1-900)")
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
 	parser.add_argument("--repair-rounds", type=int)
 	parser.add_argument("--renew-limit", type=int)
@@ -115,8 +143,21 @@ def main():
 	args = parser.parse_args()
 	action = args.dependency_observation_action
 	maintain = args.mode == "maintain-reviewed"
+	recover = args.recover_quarantine
+	exceptional_options = (args.quarantine_language, args.quarantine_inventory_limit, args.quarantine_time_limit)
+	if recover:
+		if (not maintain or not args.maintain_dependency_observation or
+			any(value is None for value in exceptional_options) or
+			not 1 <= args.quarantine_inventory_limit <= 100000 or
+			not 1 <= args.quarantine_time_limit <= 900 or
+			args.reviewed_checkpoint_seconds is None or not 1 <= args.reviewed_checkpoint_seconds <= 300 or
+			any(getattr(args, name) is not None for name in ("repair_rounds", "renew_limit", "renew_before"))):
+			parser.error("Exceptional recovery requires one wiki, explicit inventory/time budgets and no ordinary repair options")
+	elif any(value is not None for value in exceptional_options):
+		parser.error("Quarantine options require explicit recovery")
 	if maintain:
-		if (not args.maintain_dependency_observation or args.confirm != "maintain-reviewed-graph-observation" or
+		if (not args.maintain_dependency_observation or args.confirm != (
+				"recover-reviewed-graph-quarantine" if recover else "maintain-reviewed-graph-observation") or
 			args.reviewed_checkpoint_seconds is None or not 1 <= args.reviewed_checkpoint_seconds <= 3600 or
 			action is not None or args.dependency_observation_limit is not None):
 			parser.error("Expected explicit positive observation maintenance")
@@ -172,10 +213,18 @@ def launch(args, native, mw, php, state, fds):
 		raise RuntimeError("Original distinct bilingual campaign required")
 	reviews = native["reviewed_inputs"](args, HERE, mw, state, plan)
 	maintain = args.mode == "maintain-reviewed"
+	recover = args.recover_quarantine
+	deadline = time.monotonic() + args.quarantine_time_limit if recover else None
+	if recover and any("reader_review_sha256" not in review for _, review in reviews.values()):
+		raise RuntimeError("Exceptional recovery requires both original reviewed reader descriptors")
 	reports_root = native["private_dir"](state / "maintenance-runs") if maintain else state
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 	reports = native["private_dir"](reports_root / stamp)
 	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
+	if recover:
+		summary["quarantine_recovery"] = {"language": args.quarantine_language,
+			"inventory_limit": args.quarantine_inventory_limit, "time_limit": args.quarantine_time_limit,
+			"attempts": 0, "automatic_retry": False}
 	# Each preflight has distinct report files. Serialize the only shared
 	# summary update while the two read-only children are running.
 	timings_lock = threading.Lock()
@@ -197,6 +246,11 @@ def launch(args, native, mw, php, state, fds):
 			if maintain:
 				command.extend(["--maintain-dependency-observation", "--reviewed-checkpoint-seconds",
 					str(args.reviewed_checkpoint_seconds)])
+				if recover:
+					if lang != args.quarantine_language:
+						raise RuntimeError("Exceptional writer is not the selected wiki")
+					command.extend(["--recover-quarantine", "--quarantine-inventory-limit",
+						str(args.quarantine_inventory_limit)])
 				for name in ("repair_rounds", "renew_limit", "renew_before"):
 					if getattr(args, name) is not None:
 						command.extend(["--" + name.replace("_", "-"), str(getattr(args, name))])
@@ -206,10 +260,25 @@ def launch(args, native, mw, php, state, fds):
 					command.extend(["--dependency-observation-limit", str(args.dependency_observation_limit)])
 		last = None
 		started = time.monotonic_ns()
+		if deadline is not None and time.monotonic() >= deadline:
+			raise subprocess.TimeoutExpired(command, args.quarantine_time_limit)
 		with (reports / (lang + "-" + mode + ".log")).open("x", encoding="utf-8") as raw, \
 			(reports / (lang + "-" + mode + ".jsonl")).open("x", encoding="utf-8") as structured:
 			process = subprocess.Popen(command, env=env, cwd=mw, stdout=subprocess.PIPE,
 				stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1, pass_fds=fds)
+			expired = threading.Event()
+			timer = None
+			if deadline is not None:
+				# The same total deadline covers BOTH preflights and the only
+				# writer, even if a PHP child produces no output at all.
+				# A kill near COMMIT has an unknown outcome; never retry or
+				# claim rollback merely because the child was interrupted.
+				def expire():
+					if process.poll() is None:
+						expired.set()
+						process.kill()
+				timer = threading.Timer(max(0, deadline - time.monotonic()), expire)
+				timer.start()
 			try:
 				for line in process.stdout:
 					raw.write(line)
@@ -233,9 +302,19 @@ def launch(args, native, mw, php, state, fds):
 					last = event
 				code = process.wait()
 			except BaseException:
-				process.terminate()
+				if recover:
+					process.kill()
+				else:
+					process.terminate()
 				process.wait()
 				raise
+			finally:
+				if timer is not None:
+					timer.cancel()
+					timer.join()
+				process.stdout.close()
+			if expired.is_set() or (deadline is not None and time.monotonic() >= deadline):
+				raise subprocess.TimeoutExpired(command, args.quarantine_time_limit)
 		expected = {"preflight": "preflight", "maintain-reviewed": "maintained",
 			"dependency-observation": "dependency-observation"}[mode]
 		if maintain:
@@ -247,7 +326,9 @@ def launch(args, native, mw, php, state, fds):
 		return last
 
 	try:
-		preferred = os.environ.get("WD_GRAPH_WAKE_PRIORITY")
+		# A wake hint may reorder the ordinary bilingual pass only.
+		# It cannot choose an exceptional target or trigger this operation.
+		preferred = None if recover else os.environ.get("WD_GRAPH_WAKE_PRIORITY")
 		started = time.monotonic_ns()
 		observations = preflight_pair(invoke, maintain, preferred)
 		if maintain:
@@ -265,16 +346,36 @@ def launch(args, native, mw, php, state, fds):
 		blocked = False
 		# Both reviewed preflights above must still pass before either
 		# maintenance subprocess starts. A stale/absent hint is harmless.
-		order = maintenance_order(maintain, preferred)
+		order = (args.quarantine_language,) if recover else maintenance_order(maintain, preferred)
+		if recover:
+			peer = next(lang for lang in LANGUAGES if lang != args.quarantine_language)
+			summary["wikis"][peer]["status"] = "preflight-only"
 		if maintain:
 			summary["maintenance_order"] = list(order)
 		for lang in order:
 			try:
+				if recover:
+					if time.monotonic() >= deadline:
+						raise subprocess.TimeoutExpired("quarantine-recovery", args.quarantine_time_limit)
+					summary["quarantine_recovery"]["attempts"] += 1
 				result = invoke(lang, args.mode)
 			except (RuntimeError, OSError, subprocess.SubprocessError) as error:
 				summary["wikis"][lang]["status"] = "stopped"
 				summary["wikis"][lang]["error_class"] = type(error).__name__
+				if recover:
+					summary["wikis"][lang]["outcome_unverified"] = True
 				blocked = True
+				continue
+			if recover:
+				ok = quarantine_recovery_accepted(result)
+				wiki = summary["wikis"][lang]
+				wiki["quarantine_recovery_accepted"] = ok
+				wiki["status"] = "quarantine-recovered" if ok else "unverified"
+				wiki["outcome_unverified"] = not ok
+				if ok:
+					wiki["acknowledged"] = result["acknowledged"]
+					wiki["processed_sources"] = result["processed_sources"]
+				blocked |= not ok
 				continue
 			observation = result.get("dependency_observation") if maintain else result
 			if (not isinstance(observation, dict) or observation.get("format") != FORMAT or

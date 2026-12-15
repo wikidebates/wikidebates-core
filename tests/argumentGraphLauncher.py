@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
@@ -52,10 +53,18 @@ if mode == 'maintain-reviewed':
 	assert option('--expected-database') == database
 	seconds = os.environ.get('FAKE_REVIEWED_SECONDS', '120')
 	assert option('--reviewed-checkpoint-seconds') == seconds
-	observe = os.environ.get('FAKE_OBSERVATION_MAINTENANCE') == '1'
+	recover = os.environ.get('FAKE_QUARANTINE_LANGUAGE')
+	observe = os.environ.get('FAKE_OBSERVATION_MAINTENANCE') == '1' or bool(recover)
 	assert ('--maintain-dependency-observation' in sys.argv) == observe
-	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else
+	assert ('--recover-quarantine' in sys.argv) == bool(recover)
+	assert option('--confirm') == ('recover-reviewed-graph-quarantine' if recover else
+		'revoke-reviewed-graph' if seconds == '0' else
 		'maintain-reviewed-graph-observation' if observe else 'maintain-reviewed-graph')
+	if recover:
+		assert language == recover
+		assert option('--quarantine-inventory-limit') == '100'
+		if os.environ.get('FAKE_QUARANTINE_TIMEOUT') == '1':
+			time.sleep(10)
 	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
 	previous = os.environ.get('FAKE_PREVIOUS_' + language.upper())
 	assert ('--previous-reviewed-maintenance-file' in sys.argv) == (previous is not None)
@@ -63,8 +72,8 @@ if mode == 'maintain-reviewed':
 		name = Path(option('--previous-reviewed-maintenance-file')).name
 		assert name == previous or (previous == 'snapshot' and name.startswith(language + '-'))
 	assert '--experimental-checkpoint-seconds' not in sys.argv
-	if seconds == '0':
-		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv
+	if seconds == '0' or recover:
+		assert '--repair-rounds' not in sys.argv and '--renew-limit' not in sys.argv and '--renew-before' not in sys.argv
 	else:
 		assert option('--repair-rounds') == '2'
 		assert option('--renew-limit') == '20'
@@ -142,6 +151,15 @@ if mode == 'maintain-reviewed':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
 		('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
+if mode == 'maintain-reviewed' and os.environ.get('FAKE_QUARANTINE_LANGUAGE'):
+	seal = dict(status='quarantine-recovered',reason=None,checkpoint_written=True,acknowledged=3,coverage_certified=False)
+	if os.environ.get('FAKE_QUARANTINE_INVALID') == '1':
+		seal['acknowledged'] = 0
+	event.update(status='processed',reason=None,checkpoint_written=True,full_validation_performed=True,
+		journal_pending_observed=False,global_pending_observed=False,pending_count_after_observed=0,
+		acknowledged=3,processed_sources=2,reviewed_maintenance_checkpoint=seal,quarantine_publication=seal,
+		quarantine_repair=dict(status='quarantine-candidates-repaired',processed_sources=2,
+			publication_authorized=False,coverage_certified=False))
 if mode == 'maintain-reviewed' and os.environ.get('FAKE_OBSERVATION_MAINTENANCE') == '1':
 	event['dependency_observation'] = dict(format='dependency-observation-v1', authoritative=False, readers_enabled=False,
 		indexed_chunks=1, generation_matches_observed=True)
@@ -658,6 +676,61 @@ with tempfile.TemporaryDirectory() as temporary:
 			assert len(observed) == 2, observed
 			assert not list(rendezvous.glob("*-writer"))
 	print("WD_GRAPH_WAKE_PREFLIGHT_SUBPROCESSES=PASS")
+	# Explicit recovery still requires BOTH preflight/review identities,
+	# but may start exactly one exceptional writer. Ignore wake priority.
+	quarantine = ("--mode", "maintain-reviewed", "--confirm", "recover-reviewed-graph-quarantine",
+		"--maintain-dependency-observation", "--recover-quarantine", "--quarantine-language", "fr",
+		"--quarantine-inventory-limit", "100", "--quarantine-time-limit", "30",
+		"--reviewed-checkpoint-seconds", "120", *review_args)
+	quarantine_extra = observation_extra | {"FAKE_QUARANTINE_LANGUAGE": "fr", "WD_GRAPH_WAKE_PRIORITY": "en"}
+	for invalid in (
+			quarantine + ("--renew-limit", "0"),
+			quarantine + ("--repair-rounds", "1"),
+			quarantine + ("--quarantine-time-limit", "901"),
+			quarantine + ("--quarantine-inventory-limit", "0"),
+			tuple(arg for arg in quarantine if arg != "--recover-quarantine"),
+			quarantine + ("--confirm", "maintain-reviewed-graph-observation")):
+		invoke(directory, *invalid, launcher=observation_launcher, extra=quarantine_extra, ok=False)
+		assert calls() == []
+	for case, extra, ok, expected in (
+			("valid", {}, True, ["en preflight", "fr preflight", "fr maintain-reviewed"]),
+			("peer-drift", {"FAKE_DRIFT": "en"}, False, ["en preflight", "fr preflight"]),
+			("wrong-receipt", {"FAKE_QUARANTINE_INVALID": "1"}, False,
+				["en preflight", "fr preflight", "fr maintain-reviewed"]),
+			("failed", {"FAKE_FAILURE": "fr maintain-reviewed"}, False,
+				["en preflight", "fr preflight", "fr maintain-reviewed"])):
+		before = set((directory / "maintenance-runs").glob("report-*.zip"))
+		invoke(directory, *quarantine, launcher=observation_launcher, extra=quarantine_extra | extra, ok=ok)
+		assert calls() == expected
+		new = set((directory / "maintenance-runs").glob("report-*.zip")) - before
+		assert len(new) == 1
+		with zipfile.ZipFile(next(iter(new))) as archive:
+			summary = json.loads(archive.read("summary.json"))
+		assert summary["quarantine_recovery"]["attempts"] == (1 if len(expected) == 3 else 0)
+		assert summary["quarantine_recovery"]["automatic_retry"] is False
+		if len(expected) == 3:
+			assert summary["wikis"]["en"]["status"] == "preflight-only"
+			assert summary["maintenance_order"] == ["fr"]
+			assert summary["wikis"]["fr"]["outcome_unverified"] is not ok
+			assert summary["status"] == ("complete" if ok else "blocked")
+		else:
+			assert summary["status"] == "stopped"
+	# A silent hung child must be terminated inside the shared total
+	# deadline. No automatic replay, no peer writer or success receipt.
+	before = set((directory / "maintenance-runs").glob("report-*.zip"))
+	started = time.monotonic()
+	invoke(directory, *quarantine, "--quarantine-time-limit", "2", launcher=observation_launcher,
+		extra=quarantine_extra | {"FAKE_QUARANTINE_TIMEOUT": "1"}, ok=False)
+	assert time.monotonic() - started < 8
+	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	new = set((directory / "maintenance-runs").glob("report-*.zip")) - before
+	assert len(new) == 1
+	with zipfile.ZipFile(next(iter(new))) as archive:
+		summary = json.loads(archive.read("summary.json"))
+	assert summary["status"] == "blocked" and summary["quarantine_recovery"]["attempts"] == 1
+	assert summary["wikis"]["fr"]["error_class"] == "TimeoutExpired"
+	assert summary["wikis"]["fr"]["outcome_unverified"] is True
+	print("WD_GRAPH_QUARANTINE_LAUNCHER=PASS")
 	for lang in ("en", "fr"):
 		path = directory / (lang + "-review.json")
 		path.write_bytes(originals[path])

@@ -11,6 +11,7 @@ use Wikimedia\Rdbms\IDatabase;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -49,6 +50,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'dependency-observation-action', 'Dependency-observation only: status, install, start, step, discard, audit, compare, recheck, rollback, seal-install, seal-audit, seal-rollback, scope-install, scope-rollback', false, true );
 		$this->addOption( 'dependency-observation-limit', 'Dependency-observation step only: 1-100 sources (default 50)', false, true );
 		$this->addOption( 'maintain-dependency-observation', 'Explicit reviewed maintenance only: synchronize an installed observation index and advance one bounded build step; no reader activation' );
+		$this->addOption( 'recover-quarantine', 'Explicit one-shot reviewed reader recovery using the owned dependency seal; never a periodic default' );
+		$this->addOption( 'quarantine-inventory-limit', 'Required with recover-quarantine: complete inventory budget, 1-100000 identities', false, true );
 		$this->addOption( 'previous-reviewed-maintenance-file', 'Positive reviewed maintenance only: independently approved predecessor for a deployment handoff', false, true );
 		$this->addOption( 'reviewed-checkpoint-seconds', 'Maintain-reviewed only: 1-3600 seconds, or 0 to revoke only; not a web-reader contract', false, true );
 		$this->addOption( 'navigation-review-file', 'Navigation checkpoint only: private reviewed descriptor JSON, also retained for revocation', false, true );
@@ -211,9 +214,20 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$this->hasOption( 'previous-reviewed-maintenance-file' ) ) ) {
 			$this->fatalError( 'Observation maintenance requires positive reviewed maintenance without handoff' );
 		}
+		$recoverQuarantine = $this->hasOption( 'recover-quarantine' );
+		if ( $recoverQuarantine !== $this->hasOption( 'quarantine-inventory-limit' ) ||
+			( $recoverQuarantine && ( !$maintainObservation || $reviewedSeconds === null ||
+				$reviewedSeconds < 1 || $reviewedSeconds > 300 || $this->hasOption( 'repair-rounds' ) ||
+				$this->hasOption( 'renew-limit' ) || $this->hasOption( 'renew-before' ) ) ) ) {
+			$this->fatalError( 'Quarantine recovery requires explicit positive reviewed observation, inventory budget and no ordinary repair options' );
+		}
+		if ( $recoverQuarantine ) {
+			$this->number( 'quarantine-inventory-limit', 0, 1, 100000 );
+		}
 		if ( $reviewedSeconds !== null && $this->getOption( 'confirm' ) !==
-			( $reviewedSeconds === 0 ? 'revoke-reviewed-graph' :
-				( $maintainObservation ? 'maintain-reviewed-graph-observation' : 'maintain-reviewed-graph' ) ) ) {
+			( $recoverQuarantine ? 'recover-reviewed-graph-quarantine' :
+				( $reviewedSeconds === 0 ? 'revoke-reviewed-graph' :
+					( $maintainObservation ? 'maintain-reviewed-graph-observation' : 'maintain-reviewed-graph' ) ) ) ) {
 			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
 		}
 		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'dependency-observation' ], true ) ||
@@ -870,21 +884,33 @@ class RunArgumentGraphCampaign extends Maintenance {
 				}
 			};
 			try {
-				$result = ArgumentGraphMaintenancePass::run( $db,
-					$this->number( 'repair-rounds', 3, 1, 100 ),
-					$this->number( 'renew-limit', 50, 0, 100 ),
-					$this->number( 'renew-before', 3600, 0, 1209600 ),
-					fn () => $this->commit(), $guard,
-					fn ( string $event, array $data ) => $this->emit( $event, $data ),
-					$review !== null && $previousContract === null && $contract !== null
-						? [ 'language' => $language, 'contract' => $contract ] : null,
-					$observation );
-				if ( $contract !== null ) {
-					$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, $seconds,
-						$result, fn () => $this->commit(), $guard, $previousContract );
-					$result[$sealKey] = $seal;
-					if ( $seal['status'] === 'blocked' ) {
-						$result['status'] = 'blocked';
+				if ( $this->hasOption( 'recover-quarantine' ) ) {
+					if ( $observation === null || $review === null || $previousContract !== null ||
+						GraphReadReview::configuredContract( $language ) !== $contract ) {
+						throw new RuntimeException( 'Quarantine recovery requires the installed reviewed reader contract' );
+					}
+					$result = ArgumentGraphMaintenancePass::recoverQuarantine( $db, $language, $contract,
+						$this->number( 'quarantine-inventory-limit', 0, 1, 100000 ), $seconds,
+						fn () => $this->commit(), $guard,
+						fn ( string $event, array $data ) => $this->emit( $event, $data ), $observation );
+					$result[$sealKey] = $result['quarantine_publication'];
+				} else {
+					$result = ArgumentGraphMaintenancePass::run( $db,
+						$this->number( 'repair-rounds', 3, 1, 100 ),
+						$this->number( 'renew-limit', 50, 0, 100 ),
+						$this->number( 'renew-before', 3600, 0, 1209600 ),
+						fn () => $this->commit(), $guard,
+						fn ( string $event, array $data ) => $this->emit( $event, $data ),
+						$review !== null && $previousContract === null && $contract !== null
+							? [ 'language' => $language, 'contract' => $contract ] : null,
+						$observation );
+					if ( $contract !== null ) {
+						$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, $seconds,
+							$result, fn () => $this->commit(), $guard, $previousContract );
+						$result[$sealKey] = $seal;
+						if ( $seal['status'] === 'blocked' ) {
+							$result['status'] = 'blocked';
+						}
 					}
 				}
 			} catch ( Throwable $error ) {

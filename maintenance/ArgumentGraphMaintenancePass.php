@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use Wikimedia\Rdbms\IDatabase;
@@ -12,6 +13,79 @@ use Wikimedia\Rdbms\IDatabase;
  * No cursor reset, table/trigger DDL, checkpoint or reader authority.
  */
 final class ArgumentGraphMaintenancePass {
+	/**
+	 * Explicit one-shot exceptional pass through the SAME reviewed runner.
+	 * Never called by ordinary periodic maintenance. No loop, renewal or
+	 * compact-only fallback can acknowledge a global marker.
+	 * Publication is already the checkpoint; do not renew it afterward.
+	 */
+	public static function recoverQuarantine( IDatabase $db, string $language, string $contract,
+		int $inventoryLimit, int $seconds, callable $commit, callable $guard, callable $progress,
+		ArgumentGraphDependencyObservationInstallation $observation ): array {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || $db->trxLevel() ||
+			$inventoryLimit < 1 || $inventoryLimit > 100000 || $seconds < 1 || $seconds > 300 ||
+			$observation->reviewedContract() !== $contract ||
+			GraphReadReview::configuredContract( $language ) !== $contract ) {
+			throw new InvalidArgumentException( 'Expected explicit owned reader quarantine recovery' );
+		}
+		$started = hrtime( true );
+		$guard();
+		$commit();
+		$pending = GraphChangeJournal::pending( $db, 1 );
+		$before = self::pendingCount( $db );
+		$commit();
+		$blocked = [ 'status' => 'blocked', 'checkpoint_written' => false, 'acknowledged' => 0,
+			'coverage_certified' => false ];
+		$repair = null;
+		$publication = null;
+		if ( ( $pending[0]['namespace'] ?? null ) !== -2 ) {
+			$publication = [ 'reason' => 'quarantine-absent' ] + $blocked;
+		} else {
+			$status = $observation->runLocked( 'status' );
+			$seal = $status['seal'] ?? [];
+			if ( !$status['ready'] || $status['scope_storage'] !== 'owned' ||
+				!( $seal['ready'] ?? false ) || !( $seal['binding_available'] ?? false ) ||
+				!( $seal['retained_candidate'] ?? false ) ) {
+				$publication = [ 'reason' => 'quarantine-seal-unavailable' ] + $blocked;
+			} else {
+				$guard();
+				$commit();
+				$repair = GraphRepairBatch::repairQuarantine( $language, $inventoryLimit );
+				$guard();
+				$commit();
+				$progress( 'maintenance-quarantine-repair', $repair );
+				if ( !in_array( $repair['status'], [ 'quarantine-no-repair-needed',
+					'quarantine-candidates-repaired' ], true ) ) {
+					$publication = [ 'reason' => $repair['status'] ] + $blocked;
+				} else {
+					// Repeat the full audit; never trust a repair receipt.
+					$publication = $observation->plannerSeal()->publishRecoveredQuarantine(
+						$language, $inventoryLimit, $seconds, $guard );
+				}
+			}
+		}
+		$progress( 'maintenance-quarantine-publication', $publication );
+		$pending = GraphChangeJournal::pending( $db, 1 );
+		$after = self::pendingCount( $db );
+		$success = $publication['status'] === 'quarantine-recovered' && !$pending &&
+			GraphChangeJournal::matchesFence( $db, $contract, time() );
+		$commit();
+		return [
+			'status' => $success ? 'processed' : 'blocked',
+			'reason' => $success ? null : ( $publication['reason'] ?? 'superseded-after-publication' ),
+			'checkpoint_written' => $publication['checkpoint_written'],
+			'journal_pending_observed' => (bool)$pending,
+			'global_pending_observed' => $pending && $pending[0]['namespace'] < 0,
+			'pending_count_before_observed' => $before, 'pending_count_after_observed' => $after,
+			'acknowledged' => $publication['acknowledged'],
+			'processed_sources' => $repair['processed_sources'] ?? 0,
+			'full_validation_performed' => $publication['checkpoint_written'],
+			'coverage_certified' => false, 'quarantine_repair' => $repair,
+			'quarantine_publication' => $publication,
+			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ),
+		];
+	}
+
 	/** Earliest expiry first; no reparse or locking scan of wiki content. */
 	public static function dueIds( IDatabase $db, int $cutoff, int $limit ): array {
 		if ( $cutoff < 1 || $limit < 0 || $limit > 100 ) {

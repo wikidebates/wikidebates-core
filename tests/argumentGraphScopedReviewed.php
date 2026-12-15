@@ -56,6 +56,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -69,6 +70,7 @@ use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 use MediaWiki\User\User;
+use Wikimedia\Rdbms\DBQueryError;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\IDBAccessObject;
 
@@ -143,6 +145,32 @@ $redirectSource = $save( $redirectSourceTitle,
 $missingChild = $save( $missingChildTitle, '{{Argument}}' );
 $missingSource = $save( $missingSourceTitle,
 	'{{Argument|justifications={{Justification|page=WD reviewed missing child}}}}' );
+$historyOldChild = $save( Title::newFromText( 'WD reviewed history old child' ), '{{Argument}}' );
+$historyNewChild = $save( Title::newFromText( 'WD reviewed history new child' ), '{{Argument}}' );
+$historySourceTitle = Title::newFromText( 'WD reviewed history source' );
+$historyDestinationTitle = Title::newFromText( 'WD reviewed history destination' );
+$import = static function ( Title $title, string $timestamp, string $text )
+	use ( $services, $user, $commit ): RevisionRecord {
+	$revision = new WikiRevision();
+	$revision->setTitle( $title );
+	$revision->setTimestamp( $timestamp );
+	$revision->setUsername( $user->getName() );
+	$revision->setComment( 'Graph history recovery fixture' );
+	$revision->setContent( SlotRecord::MAIN, new WikitextContent( $text ) );
+	check( $services->getWikiRevisionOldRevisionImporterNoUpdates()->import( $revision ), 'Actual fixture import' );
+	$commit();
+	$current = $services->getRevisionLookup()->getRevisionByTitle(
+		Title::makeTitle( $title->getNamespace(), $title->getDBkey() ), 0, IDBAccessObject::READ_LATEST
+	);
+	check( $current instanceof RevisionRecord, 'Imported current revision exists' );
+	return $current;
+};
+$historyFirst = $import( $historySourceTitle, '20010101000000', '{{Argument|text=Earlier historical text}}' );
+$historyLatest = $import( $historySourceTitle, '20010103000000',
+	'{{Argument|justifications={{Justification|page=WD reviewed history old child}}}}' );
+$historyDestination = $import( $historyDestinationTitle, '20010102000000', '{{Argument|text=Destination retained}}' );
+same( $historyFirst->getPageId(), $historyLatest->getPageId(), 'Historical and current source share page' );
+check( $historyFirst->getId() !== $historyLatest->getId(), 'Historical source is not current' );
 same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['status'], 'Reviewed literal models' );
 $commit();
 $owner = new GraphInstallation( $db, $token );
@@ -153,7 +181,8 @@ try {
 	$owner->configure();
 	$installed = $owner->install();
 	foreach ( [ $child, $parent, $independent, $independentParent,
-		$redirectChild, $redirectSource, $missingChild, $missingSource ] as $revision ) {
+		$redirectChild, $redirectSource, $missingChild, $missingSource,
+		$historyOldChild, $historyNewChild, $historyLatest, $historyDestination ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -250,6 +279,224 @@ try {
 			str_contains( $html, $independentParentTitle->getDBkey() ) ) &&
 		!str_contains( $html, 'wk-graph-navigation-unavailable' );
 	same( 'candidate', $read()['status'], 'Independent clean baseline navigation' );
+
+	// Explicit private recovery on the actual owned native graph and
+	// mutation-sealed reverse index. A retained index cannot substitute
+	// for a fresh source audit, and a fresh audit cannot hide later DML.
+	$recover = static fn ( int $limit = 100000, ?callable $progress = null ): array =>
+		$observation->plannerSeal()->publishRecoveredQuarantine( $language, $limit, 300,
+			static fn () => $owner->verifyInstalled( $contract ), $progress );
+	$runRecovery = static fn ( ArgumentGraphDependencyObservationInstallation $owned, int $limit = 100000 ): array =>
+		ArgumentGraphMaintenancePass::recoverQuarantine( $db, $language, $contract, $limit, 300, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {}, $owned );
+	$commit();
+	$cleanEpoch = Journal::epoch( $db );
+	$commit();
+	$noQuarantine = $runRecovery( $observation );
+	same( 'blocked', $noQuarantine['status'], 'Explicit recovery never runs ordinary maintenance' );
+	same( 'quarantine-absent', $noQuarantine['reason'], 'Requires actual global marker' );
+	same( $cleanEpoch, Journal::epoch( $db ), 'Clean checkpoint not renewed or revoked by refused invocation' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Clean reader untouched' );
+	$commit();
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$quarantineEntries = Journal::pending( $db );
+	$quarantineEpoch = Journal::epoch( $db );
+	$commit();
+	same( 'unavailable', $read()['status'], 'Global quarantine closes even the independent reader' );
+	$commit();
+	same( 'incomplete-scan', $recover( 1 )['reason'], 'Partial source inventory cannot publish' );
+	$boundedPass = $runRecovery( $observation, 1 );
+	same( 'blocked', $boundedPass['status'], 'Bounded one-shot refuses incomplete inventory' );
+	same( 'incomplete-scan', $boundedPass['reason'], 'No compact fallback or automatic retry' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Refused publication leaves exact tokens' );
+	$commit();
+	$changed = false;
+	$race = $recover( 100000, static function ( array $report ) use ( $db, $commit, $parent, &$changed ): void {
+		if ( !$changed ) {
+			// Expiry-only updates deliberately do NOT increment the
+			// dependency counter. The separate current state witness
+			// must catch even a harmless extension during the audit.
+			$db->update( GraphStore::PAGES, [ 'wagp_valid_until = wagp_valid_until + 1' ],
+				[ 'wagp_page' => $parent->getPageId() ], __METHOD__ );
+			$commit();
+			$changed = true;
+		}
+	} );
+	check( $changed, 'Actual late staged-row mutation executed' );
+	same( 'quarantine-state-superseded', $race['reason'], 'Unwatched staged expiry change invalidates exact observation' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Superseded audit retains original marker' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Raw staged mutation did not advance graph epoch' );
+	$commit();
+	// Damage only one actual dependency row, leaving all graph states
+	// correct. The owned recovery must repair the exact bounded delta.
+	$lost = (array)$db->newSelectQueryBuilder()->select( '*' )
+		->from( ArgumentGraphDependencyIndex::TABLE )->where( [ 'wdi_source' => $parent->getPageId() ] )
+		->orderBy( [ 'wdi_namespace', 'wdi_title', 'wdi_page', 'wdi_reason' ] )
+		->limit( 1 )->caller( __METHOD__ )->fetchRow();
+	check( $lost !== [], 'Actual index row selected' );
+	$commit();
+	$changed = false;
+	$race = $recover( 100000, static function ( array $report ) use ( $db, $commit, $lost, &$changed ): void {
+		if ( !$changed ) {
+			// A watched mutation must veto the audit even if the exact
+			// original index bytes are restored before the final scan.
+			$db->doAtomicSection( __METHOD__, static function () use ( $db, $lost ): void {
+				$db->delete( ArgumentGraphDependencyIndex::TABLE, $lost, __METHOD__ );
+				same( 1, $db->affectedRows(), 'Delete watched dependency row' );
+				$db->insert( ArgumentGraphDependencyIndex::TABLE, $lost, __METHOD__ );
+			}, IDatabase::ATOMIC_CANCELABLE );
+			$commit();
+			$changed = true;
+		}
+	} );
+	check( $changed, 'Actual watched mutation executed' );
+	same( 'quarantine-seal-superseded', $race['reason'], 'Index counter vetoes restored bytes' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Watched mutation retains exact quarantine' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Watched index change alone leaves epoch intact' );
+	$commit();
+	$db->delete( ArgumentGraphDependencyIndex::TABLE, $lost, __METHOD__ );
+	same( 1, $db->affectedRows(), 'One dependency row removed' );
+	$commit();
+
+	// Disposable SQL fault, not a hook in the recovery implementation:
+	// the initial owned checkpoint is allowed, as are all intermediate
+	// unsealed states, but MariaDB itself refuses the FINAL checkpoint.
+	// This deliberately changes the fixture schema; a real reviewed
+	// installation would refuse a changed schema at its runtime guard.
+	// Observe exact bytes on a separate committed connection, including
+	// the index mutation counter, not just the recovery result.
+	$observer = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$rollbackSnapshot = static function () use ( $observer ): string {
+		$hash = hash_init( 'sha256' );
+		foreach ( [
+			Journal::TABLE => 'wagc_namespace,wagc_title,wagc_page',
+			GraphStore::PAGES => 'wagp_page',
+			GraphStore::EDGES => 'wage_parent,wage_type,wage_position',
+			ArgumentGraphDependencyIndex::TABLE => 'wdi_source,wdi_namespace,wdi_title,wdi_page,wdi_reason',
+			ArgumentGraphDependencyIndex::GENERATION => 'wdg_id',
+			ArgumentGraphDependencyIndex::BUILD => 'wdb_id',
+			\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard::TABLE => 'wds_id',
+		] as $table => $order ) {
+			$rows = $observer->query( "SELECT * FROM $table ORDER BY $order" );
+			check( $rows instanceof mysqli_result, 'Independent rollback witness' );
+			hash_update( $hash, $table . "\0" );
+			while ( $row = $rows->fetch_assoc() ) {
+				hash_update( $hash, serialize( $row ) );
+			}
+			$rows->free();
+		}
+		return hash_final( $hash );
+	};
+	$journalTable = Journal::TABLE;
+	$fault = 'wd_fixture_refuse_new_checkpoint';
+	check( $observer->query( "ALTER TABLE $journalTable ADD CONSTRAINT $fault
+		CHECK (wagc_checkpoint IS NULL OR wagc_checkpoint=$quarantineEpoch)" ) === true,
+		'Install disposable final SQL refusal' );
+	try {
+		$beforeFailure = $rollbackSnapshot();
+		$sqlRefused = false;
+		try {
+			$recover();
+		} catch ( DBQueryError $error ) {
+			// A constraint violation must occur specifically at the
+			// checkpoint write, never at an earlier audit/index step.
+			$sqlRefused = (int)$error->errno === 4025 &&
+				( $error->fname === Journal::class . '::storeCheckpoint' ||
+					preg_match( '/^\{closure:' . preg_quote( Journal::class, '/' ) .
+						'::storeCheckpoint\(\):[1-9][0-9]*\}$/D', $error->fname ) === 1 ) &&
+				str_contains( $error->getMessage(), $fault );
+			if ( !$sqlRefused ) {
+				throw $error;
+			}
+		} finally {
+			// The same failure cleanup used by the private maintenance
+			// runner, not a compensating write to any observed table.
+			$services->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+		}
+		check( $sqlRefused, 'MariaDB refused the final checkpoint after staged writes and acknowledgement' );
+		same( $beforeFailure, $rollbackSnapshot(), 'Real final SQL error rolls back all graph/index/journal/seal bytes' );
+		same( $quarantineEntries, Journal::pending( $db ), 'Exact marker survives final SQL failure' );
+		same( $quarantineEpoch, Journal::epoch( $db ), 'Epoch also rolled back' );
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Failed publication never opens reader fence' );
+		$commit();
+		echo "WD_GRAPH_QUARANTINE_FINAL_SQL_ROLLBACK=PASS $language mysql\n";
+	} finally {
+		$services->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+		check( $observer->query( "ALTER TABLE $journalTable DROP CONSTRAINT $fault" ) === true,
+			'Remove disposable SQL fault' );
+		$observer->close();
+	}
+
+	$recovered = $recover();
+	same( 'quarantine-recovered', $recovered['status'], 'Atomic owned publication: ' .
+		json_encode( $recovered, JSON_THROW_ON_ERROR ) );
+	same( 1, $recovered['acknowledged'], 'Only exact observed marker acknowledged' );
+	same( [ 'sources' => 1, 'inserted' => 1, 'deleted' => 0 ], $recovered['index_recovery'],
+		'One missing dependency repaired without rebuilding index' );
+	same( [], Journal::pending( $db ), 'Recovery commits empty journal and checkpoint together' );
+	same( $quarantineEpoch + 1, Journal::epoch( $db ), 'Only exact acknowledgement advances epoch' );
+	same( true, Journal::matchesFence( $db, $contract, time() ), 'Reviewed fence restored by actual transaction' );
+	$commit();
+	check( $observation->runLocked( 'status' )['seal']['planner_current'], 'Index seal binds new epoch' );
+	same( 'candidate', $read()['status'], 'Independent reader restored after atomic recovery' );
+	$commit();
+	echo "WD_GRAPH_QUARANTINE_ATOMIC_PUBLICATION=PASS $language mysql\n";
+
+	// A refused post-acknowledgement runtime guard must restore global
+	// quarantine, not leave a clean journal that an ordinary compact
+	// checkpoint could later accept. Deliberate guard fault only; no
+	// modification of the actual runtime or installation.
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$oldMarker = Journal::pending( $db );
+	$commit();
+	$postAck = false;
+	try {
+		ArgumentGraphMaintenancePass::recoverQuarantine( $db, $language, $contract, 100000, 300, $commit,
+			static function ( bool $acknowledged = false ) use ( $owner, $db, $contract, $commit, &$postAck ): void {
+				$owner->verifyInstalled( $contract );
+				if ( $acknowledged ) {
+					check( Journal::matchesFence( $db, $contract, time() ),
+						'Actual final transaction has committed before post-ack guard' );
+					same( [], Journal::pending( $db ), 'Actual tokens were acknowledged' );
+					$commit();
+					$postAck = true;
+					throw new RuntimeException( 'fixture-post-ack-guard-refusal' );
+				}
+			}, static function ( string $event, array $data ): void {}, $observation );
+		throw new LogicException( 'Expected deliberate post-ack refusal' );
+	} catch ( RuntimeException $error ) {
+		same( 'fixture-post-ack-guard-refusal', $error->getMessage(), 'Only deliberate post-ack failure caught' );
+	}
+	check( $postAck, 'Guard invoked with acknowledgement flag' );
+	$newMarker = Journal::pending( $db );
+	same( -2, $newMarker[0]['namespace'] ?? null, 'Failure reinstates global quarantine' );
+	check( $newMarker !== $oldMarker, 'New quarantine is not an old cleared token' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'No readable checkpoint after guard refusal' );
+	$commit();
+	same( 'unavailable', $read()['status'], 'Actual independent reader fails closed again' );
+	$commit();
+	// Force one nondependency state discrepancy. The same reviewed
+	// pass must both repair it and publish, rather than only handle
+	// an already-repaired inventory after a restart.
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => time() - 1 ],
+		[ 'wagp_page' => $parent->getPageId() ], __METHOD__ );
+	$commit();
+	$resumed = $runRecovery( $observation );
+	same( 'processed', $resumed['status'], 'Fresh reviewed pass repairs and publishes: ' .
+		json_encode( $resumed, JSON_THROW_ON_ERROR ) );
+	check( $resumed['processed_sources'] > 0, 'Actual selective writer used in same pass' );
+	same( 'quarantine-candidates-repaired', $resumed['quarantine_repair']['status'], 'Not a no-op repair' );
+	same( count( $newMarker ), $resumed['acknowledged'], 'Only newly observed exact tokens cleared' );
+	same( [], Journal::pending( $db ), 'Successful retry leaves clean journal' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Retry restores reviewed checkpoint' );
+	$commit();
+	same( 'candidate', $read()['status'], 'Independent reader restored after guard refusal and selective retry' );
+	$commit();
+	echo "WD_GRAPH_QUARANTINE_POST_ACK_GUARD=PASS $language mysql\n";
+
 	$registered = [];
 	if ( $httpEnabled ) {
 		$readerName = 'WD scoped HTTP reader';
@@ -585,8 +832,7 @@ try {
 			'first_complete_views' => true,
 		], JSON_THROW_ON_ERROR ) . "\n";
 		echo "WD_GRAPH_SCOPED_HTTP=PASS $language mysql\n";
-		$httpLab->close();
-		$httpLab = null;
+		// Keep the same HTTP/cache session for the later history recovery.
 	}
 
 	// A real ordinary repair must still work with SELECT revoked.
@@ -616,6 +862,160 @@ try {
 		$identityAdmin->query( "GRANT SELECT ON $identityView TO '$identityUser'@'localhost'" );
 		$identityAdmin->close();
 	}
+	// Actual partial history merge, then an editorial relation change
+	// while the exceptional global marker is still pending. No synthetic
+	// Journal::invalidateAll call is used to establish this quarantine.
+	$historySourceId = $historyLatest->getPageId();
+	$historyDestinationId = $historyDestination->getPageId();
+	$children = static function ( int $parentId ) use ( $db, $commit ): array {
+		$ids = array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wage_child' )
+			->from( GraphStore::EDGES )->where( [ 'wage_parent' => $parentId ] )
+			->orderBy( [ 'wage_type', 'wage_position' ] )->caller( __METHOD__ )->fetchFieldValues() );
+		$commit();
+		return $ids;
+	};
+	same( [ $historyOldChild->getPageId() ], $children( $historySourceId ), 'Original current source relation' );
+	same( [], $children( $historyDestinationId ), 'Destination initially has no relation' );
+	same( [], Journal::pending( $db ), 'Actual merge starts from clean graph' );
+	$commit();
+	if ( $httpLab !== null ) {
+		// Populate the old relation in both skins, both viewer classes
+		// and saved-page API before the actual revision reassignment.
+		$httpLab->scopedViews( 'WD reviewed history old child', $historySourceTitle->getPrefixedText(),
+			'global', $registered );
+		$httpLab->scopedViews( 'WD reviewed history new child', $historySourceTitle->getPrefixedText(),
+			'removed', $registered );
+	}
+	$merge = $services->getMergeHistoryFactory()->newMergeHistory(
+		Title::makeTitle( NS_MAIN, $historySourceTitle->getDBkey() ),
+		Title::makeTitle( NS_MAIN, $historyDestinationTitle->getDBkey() ), '20010101000000' );
+	check( $merge->merge( $user, 'Graph partial history recovery fixture' )->isOK(), 'Actual partial history merge' );
+	same( 1, $merge->getMergedRevisionCount(), 'Only earlier revision reassigned' );
+	$flush();
+	same( $historyDestinationId, (int)$db->newSelectQueryBuilder()->select( 'rev_page' )->from( 'revision' )
+		->where( [ 'rev_id' => $historyFirst->getId() ] )->caller( __METHOD__ )->fetchField(),
+		'Historical revision really transferred' );
+	same( $historyLatest->getId(), (int)$db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
+		->where( [ 'page_id' => $historySourceId ] )->caller( __METHOD__ )->fetchField(),
+		'Merge preserves current source revision' );
+	same( $historyDestination->getId(), (int)$db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
+		->where( [ 'page_id' => $historyDestinationId ] )->caller( __METHOD__ )->fetchField(),
+		'Merge preserves destination current revision' );
+	$mergeTokens = Journal::pending( $db );
+	same( -2, $mergeTokens[0]['namespace'] ?? null, 'Actual history reassignment quarantines graph' );
+	$commit();
+	same( 'unavailable', $read()['status'], 'Global history quarantine closes independent reader' );
+	$commit();
+	$editedHistory = $save( Title::makeTitle( NS_MAIN, $historySourceTitle->getDBkey() ),
+		'{{Argument|justifications={{Justification|page=WD reviewed history new child}}}}' );
+	same( $historySourceId, $editedHistory->getPageId(), 'Current editorial edit retains source page' );
+	$cold( $historySourceId );
+	$cold( $historyDestinationId );
+	$cold( $historyOldChild->getPageId() );
+	$cold( $historyNewChild->getPageId() );
+	$mergeTokens = Journal::pending( $db );
+	same( -2, $mergeTokens[0]['namespace'] ?? null, 'Current edit cannot clear exceptional marker' );
+	check( count( $mergeTokens ) > 1, 'Actual local edit recorded alongside global marker' );
+	$commit();
+	if ( $httpLab !== null ) {
+		// Neither cached old HTML nor an apparently independent page
+		// can inherit authority from a global history quarantine.
+		$httpLab->scopedViews( 'WD reviewed history old child', $historySourceTitle->getPrefixedText(),
+			'closed', $registered );
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'closed', $registered );
+	}
+	same( 'discrepancies', $recover()['reason'], 'Final publication refuses old relation state' );
+	same( $mergeTokens, Journal::pending( $db ), 'Refused publication leaves actual capture intact' );
+	$commit();
+	$healthy = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $independentParent->getPageId() ] )->caller( __METHOD__ )->fetchRow();
+	$commit();
+	$began = hrtime( true );
+	$repairedHistory = GraphRepairBatch::repairQuarantine( $language, 100000 );
+	same( 'quarantine-candidates-repaired', $repairedHistory['status'], 'Selective repair of actual history and edit: ' .
+		json_encode( $repairedHistory, JSON_THROW_ON_ERROR ) );
+	same( $mergeTokens, Journal::pending( $db ), 'Repair retains exact global and local history tokens' );
+	$repairEpoch = Journal::epoch( $db );
+	$commit();
+	same( [ $historyNewChild->getPageId() ], $children( $historySourceId ), 'New current relation staged' );
+	same( [], $children( $historyDestinationId ), 'Historical transfer does not create destination current relation' );
+	same( $healthy, (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $independentParent->getPageId() ] )->caller( __METHOD__ )->fetchRow(),
+		'Unrelated staged state remains byte-for-byte unchanged' );
+	$commit();
+
+	// Simulate a cancelled invocation after the repair committed, but
+	// before publication. No report/cursor is reused by the next attempt.
+	// This is an interruption boundary, not a process-kill experiment.
+	try {
+		$recover( 100000, static function ( array $report ): void {
+			throw new RuntimeException( 'fixture-recovery-interrupted' );
+		} );
+		throw new LogicException( 'Expected fixture interruption' );
+	} catch ( RuntimeException $error ) {
+		same( 'fixture-recovery-interrupted', $error->getMessage(), 'Only deliberate interruption caught' );
+	}
+	same( $mergeTokens, Journal::pending( $db ), 'Interrupted invocation preserves all exact tokens' );
+	same( $repairEpoch, Journal::epoch( $db ), 'Interrupted audit does not advance repair epoch' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'No publication across interruption' );
+	$commit();
+	same( 'quarantine-no-repair-needed', GraphRepairBatch::repairQuarantine( $language, 100000 )['status'],
+		'Fresh retry does not rewrite matching states' );
+	$reopened = new ArgumentGraphDependencyObservationInstallation( $db, $token,
+		$installed['database_sha256'], $contract );
+	$recoveredPass = $runRecovery( $reopened );
+	same( 'processed', $recoveredPass['status'], 'Actual reviewed one-shot recovers after interruption: ' .
+		json_encode( $recoveredPass, JSON_THROW_ON_ERROR ) );
+	same( 0, $recoveredPass['processed_sources'], 'Resumption never rewrites matching graph' );
+	$recoveredHistory = $recoveredPass['quarantine_publication'];
+	same( 'quarantine-recovered', $recoveredHistory['status'], 'Fresh history recovery after interruption: ' .
+		json_encode( $recoveredHistory, JSON_THROW_ON_ERROR ) );
+	echo "WD_GRAPH_QUARANTINE_REVIEWED_PASS=PASS $language mysql\n";
+	same( count( $mergeTokens ), $recoveredHistory['acknowledged'], 'Exact original global and local tokens acknowledged' );
+	same( [], Journal::pending( $db ), 'Actual history recovery commits clean journal' );
+	same( $repairEpoch + count( $mergeTokens ), Journal::epoch( $db ), 'Fresh publication binds acknowledgement epoch' );
+	$commit();
+	check( $reopened->runLocked( 'status' )['seal']['planner_current'], 'Actual index recertified after history recovery' );
+	same( 'candidate', $read()['status'], 'Independent reader restored after history recovery' );
+	$commit();
+	$repairAndRetryMs = round( ( hrtime( true ) - $began ) / 1e6, 3 );
+	$historyHttpMs = null;
+	if ( $httpLab !== null ) {
+		$firstViews = hrtime( true );
+		// No purge or manual cache cleanup between publication and
+		// these first real requests. Check the original warm session.
+		$httpLab->scopedViews( 'WD reviewed history old child', $historySourceTitle->getPrefixedText(),
+			'removed', $registered );
+		$httpLab->scopedViews( 'WD reviewed history new child', $historySourceTitle->getPrefixedText(),
+			'global', $registered );
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'global', $registered );
+		$historyHttpMs = round( ( hrtime( true ) - $firstViews ) / 1e6, 3 );
+		echo "WD_GRAPH_QUARANTINE_HISTORY_HTTP=PASS $language mysql\n";
+	}
+	$oldHtml = $render( Title::newFromText( 'WD reviewed history old child' ), $historyOldChild->getId() )->getText();
+	$newHtml = $render( Title::newFromText( 'WD reviewed history new child' ), $historyNewChild->getId() )->getText();
+	$hasHistoryParent = static fn ( string $html ): bool =>
+		str_contains( $html, $historySourceTitle->getPrefixedText() ) ||
+		str_contains( $html, $historySourceTitle->getDBkey() );
+	check( !$hasHistoryParent( $oldHtml ) && !str_contains( $oldHtml, 'wk-graph-navigation-unavailable' ),
+		'First native rendering of old child does not show obsolete relation' );
+	check( $hasHistoryParent( $newHtml ) && !str_contains( $newHtml, 'wk-graph-navigation-unavailable' ),
+		'First native rendering of new child shows current relation' );
+	$commit();
+	echo 'WD_GRAPH_QUARANTINE_HISTORY_RECOVERY ' . json_encode( [
+		'language' => $language, 'tokens' => count( $mergeTokens ),
+		'processed_sources' => $repairedHistory['processed_sources'],
+		'repair_and_retry_ms' => $repairAndRetryMs,
+		'state_boundary_ms' => $recoveredHistory['state_boundary_ms'],
+		'interrupted_before_publication' => true, 'http' => $historyHttpMs !== null,
+		'first_views_ms' => $historyHttpMs,
+	], JSON_THROW_ON_ERROR ) . "\n";
+	echo "WD_GRAPH_QUARANTINE_HISTORY_RECOVERY=PASS $language mysql\n";
+	$httpLab?->close();
+	$httpLab = null;
+
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );
 	$observation->runLocked( 'rollback' );
