@@ -12,6 +12,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 
 
@@ -63,6 +64,13 @@ def recheck_accepted(observation):
 		type(detail.get("checked")) is int and 0 <= detail["checked"] <= rows and
 		build.get("checked") == detail["checked"] and
 		(status != "auditing" or (build["phase"] == "audit" and detail["checked"] == 0)))
+
+
+def maintenance_order(maintain, preferred):
+	"""Reorder, never omit a wiki. No hint grants repair or reader authority."""
+	if maintain and preferred in LANGUAGES:
+		return (preferred,) + tuple(lang for lang in LANGUAGES if lang != preferred)
+	return LANGUAGES
 
 
 def main():
@@ -177,6 +185,7 @@ def launch(args, native, mw, php, state, fds):
 				if args.dependency_observation_limit is not None:
 					command.extend(["--dependency-observation-limit", str(args.dependency_observation_limit)])
 		last = None
+		started = time.monotonic_ns()
 		with (reports / (lang + "-" + mode + ".log")).open("x", encoding="utf-8") as raw, \
 			(reports / (lang + "-" + mode + ".jsonl")).open("x", encoding="utf-8") as structured:
 			process = subprocess.Popen(command, env=env, cwd=mw, stdout=subprocess.PIPE,
@@ -209,6 +218,9 @@ def launch(args, native, mw, php, state, fds):
 				raise
 		expected = {"preflight": "preflight", "maintain-reviewed": "maintained",
 			"dependency-observation": "dependency-observation"}[mode]
+		if maintain:
+			summary.setdefault("phase_elapsed_ms", {})[lang + "-" + mode] = round(
+				(time.monotonic_ns() - started) / 1000000, 3)
 		if code or not last or last.get("event") != expected:
 			raise RuntimeError(lang + " " + mode + " stopped; private report retained")
 		return last
@@ -225,7 +237,12 @@ def launch(args, native, mw, php, state, fds):
 				raise RuntimeError("Reviewed observation preflight differs: " + lang)
 			summary["wikis"][lang] = {"preflight": True}
 		blocked = False
-		for lang in LANGUAGES:
+		# Both reviewed preflights above must still pass before either
+		# maintenance subprocess starts. A stale/absent hint is harmless.
+		order = maintenance_order(maintain, os.environ.get("WD_GRAPH_WAKE_PRIORITY"))
+		if maintain:
+			summary["maintenance_order"] = list(order)
+		for lang in order:
 			try:
 				result = invoke(lang, args.mode)
 			except (RuntimeError, OSError, subprocess.SubprocessError) as error:
