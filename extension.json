@@ -55,6 +55,7 @@
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
 		"WikidebatesBeforeSourceVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\FileSecurityFence::onBeforeSourceVisibilityReduction",
+		"WikidebatesBeforeInterlanguageVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\InterlanguageReplayFence::onBeforeVisibilityReduction",
 		"ArticleRevisionVisibilitySet": [
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleRevisionVisibilitySet",
@@ -1325,6 +1326,10 @@
 		"WikidebatesNativeGraphIndependentFileDeadline": {
 			"value": false,
 			"description": "Publication-only independent file TTL for new globally reviewed V3 entries, explicitly matching the current file security epoch. Fresh original source is mandatory. Does not extend or re-sign existing files."
+		},
+		"WikidebatesInterlanguageReplayFence": {
+			"value": false,
+			"description": "Independent opt-in for a reviewed two-wiki visibility fence. False by default. Requires paired native guards, a private shared directory and distinct live approvals. Does not authorize any retained representation or serving path."
 		},
 		"WikidebatesNativeGraphIndirectFileRetention": {
 			"value": false,
