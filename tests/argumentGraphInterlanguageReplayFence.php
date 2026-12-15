@@ -50,14 +50,21 @@ try {
 	$markers = [Pair::marker($fr), Pair::marker($en)];
 	checkPair(Pair::onBeforeVisibilityReduction(), 'Disabled guard preserves ordinary administrative operation');
 	checkPair($acquire() === null && scandir($root) === ['.', '..'], 'Disabled reader creates no files');
+	$withdraw = static fn(string $wiki, string $epoch) =>
+		Pair::withdrawForConfigurationChange($config, $wiki, $epoch);
+	checkPair(!$withdraw($fr, $a) && scandir($root) === ['.', '..'],
+		'Explicit configuration withdrawal must not report success when disabled');
 	$review = [
 		'version' => 1, 'directory' => $root,
 		'epochs' => [$fr => $a, $en => $b],
 	];
 	PairTestConfig::$review = $review;
+	checkPair(!$withdraw($fr, $a) && scandir($root) === ['.', '..'],
+		'Explicit withdrawal cannot initialize missing marker');
 	checkPair(Fence::rotate($root, $markers[0], null, $a), 'Approve disposable source marker');
 	checkPair(Fence::rotate($root, $markers[1], null, $b), 'Approve disposable dependent marker');
-	checkPair(Fence::rotate($root, $fr, null, $localEpoch), 'Separate existing V3 marker');
+	checkPair(Fence::rotate($root, $fr, null, $localEpoch), 'Separate existing FR V3 marker');
+	checkPair(Fence::rotate($root, $en, null, $localEpoch), 'Separate existing EN V3 marker');
 	checkPair($acquire() === null, 'Absent fourth native capability refuses');
 	class_alias(PairTestNativeGuard::class, 'MediaWiki\\Page\\MergeHistory');
 	foreach ([
@@ -70,26 +77,35 @@ try {
 		PairTestConfig::$review = $invalid;
 		checkPair($acquire() === null && !Pair::onBeforeVisibilityReduction(),
 			'Invalid opt-in refuses instead of downgrading');
+		checkPair(!$withdraw($fr, $a), 'Malformed descriptor cannot authorize configuration change');
 	}
 	PairTestConfig::$review = $review;
 	chmod($root, 0755);
 	checkPair($acquire() === null, 'Non-private root refused');
+	checkPair(!$withdraw($fr, $a), 'Non-private root cannot authorize configuration change');
 	chmod($root, 0700);
 	checkPair(Pair::acquireForPair($config, $fr, $fr) === null &&
 		Pair::acquireForPair($config, $fr, 'unknownWiki') === null, 'Wrong pair refused');
 	PairTestWiki::$wiki = 'unknownWiki';
 	checkPair($acquire() === null && !Pair::onBeforeVisibilityReduction(), 'Wrong runtime refused');
 	PairTestWiki::$wiki = $fr;
+	checkPair(!$withdraw($en, $b) && !$withdraw($fr, $b) && !$withdraw($fr, 'revoked'),
+		'Wrong runtime or wrong expected epoch cannot withdraw');
 	// Force failure on the second sorted marker and prove the first
 	// shared lock is released; no waiting or partial lease.
 	$path = $root . '/.wd-file-security-' . hash('sha256', $markers[0]) . '.lock';
 	$exclusive = fopen($path, 'r+b');
 	checkPair(flock($exclusive, LOCK_EX | LOCK_NB), 'Hold source exclusive');
 	checkPair($acquire() === null, 'Busy second marker refuses pair');
+	checkPair(!$withdraw($fr, $a), 'Busy marker refuses explicit configuration change');
 	checkPair(Fence::withdraw($root, $markers[1], $b), 'Partial first lock released');
 	fclose($exclusive);
 	checkPair(Fence::rotate($root, $markers[1], 'revoked', $c), 'Explicit new dependent approval');
 	checkPair($acquire() === null, 'Stale dependent epoch refused');
+	PairTestWiki::$wiki = $en;
+	checkPair(!$withdraw($en, $b) && !$withdraw($en, $c),
+		'Stale runtime cannot withdraw the newly approved marker');
+	PairTestWiki::$wiki = $fr;
 	$review['epochs'][$en] = $c;
 	PairTestConfig::$review = $review;
 
@@ -101,11 +117,14 @@ try {
 	Pair::release($reverse);
 	PairTestWiki::$wiki = $en;
 	checkPair(!Pair::onBeforeVisibilityReduction(), 'Dependent mutation cannot cross pair lease');
+	checkPair(!$withdraw($en, $c), 'Dependent configuration change cannot cross pair lease');
 	PairTestWiki::$wiki = $fr;
 	checkPair(!Pair::onBeforeVisibilityReduction(), 'Source mutation cannot cross pair lease');
+	checkPair(!$withdraw($fr, $a), 'Source configuration change cannot cross pair lease');
 	Pair::release($held);
-	checkPair(Pair::onBeforeVisibilityReduction() && Pair::onBeforeVisibilityReduction(),
-		'Native withdrawal succeeds and is idempotent after release');
+	checkPair($withdraw($fr, $a) && $withdraw($fr, $a),
+		'Explicit source withdrawal succeeds and is idempotent after release');
+	checkPair(Pair::onBeforeVisibilityReduction(), 'Native hook still accepts an already revoked marker');
 	PairTestWiki::$wiki = $en;
 	checkPair($acquire() === null, 'Either revoked marker denies both runtimes');
 	$local = Fence::acquire($root, $fr, $localEpoch);
@@ -124,8 +143,16 @@ try {
 	} finally {
 		Pair::release($held);
 	}
-	checkPair(Pair::onBeforeVisibilityReduction(), 'Dependent withdrawal after release');
+	checkPair($withdraw($en, $c) && $withdraw($en, $c), 'Explicit dependent withdrawal after release');
 	checkPair($acquire() === null, 'Dependent withdrawal also refuses source pair');
+	foreach ([$fr, $en] as $wiki) {
+		$local = Fence::acquire($root, $wiki, $localEpoch);
+		checkPair(is_resource($local), 'Both independent local markers remain live');
+		Fence::release($local);
+	}
+	PairTestConfig::$review = false;
+	checkPair(!$withdraw($en, $c), 'Disabled config cannot attest a successful withdrawal');
+	echo "INTERLANGUAGE_REPLAY_CONFIGURATION_WITHDRAWAL=PASS\n";
 	echo "INTERLANGUAGE_REPLAY_FENCE=PASS\n";
 } finally {
 	foreach (glob($root . '/.*.lock') as $path) {

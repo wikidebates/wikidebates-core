@@ -27,7 +27,8 @@
 				"maintenance/rotateFileSecurityFence.php",
 				"tests/argumentGraphFileSecurityFence.php",
 				"src/Reading/InterlanguageReplayFence.php",
-				"tests/argumentGraphInterlanguageReplayFence.php"
+				"tests/argumentGraphInterlanguageReplayFence.php",
+				"maintenance/withdrawInterlanguageReplayFence.php"
 			]
 		},
 		"pull_request": {
@@ -56,7 +57,8 @@
 				"maintenance/rotateFileSecurityFence.php",
 				"tests/argumentGraphFileSecurityFence.php",
 				"src/Reading/InterlanguageReplayFence.php",
-				"tests/argumentGraphInterlanguageReplayFence.php"
+				"tests/argumentGraphInterlanguageReplayFence.php",
+				"maintenance/withdrawInterlanguageReplayFence.php"
 			]
 		}
 	},
@@ -80,7 +82,7 @@
 				},
 				{
 					"name": "Lint and verify original v1 bytes and candidate subject",
-					"run": "set -euo pipefail\nphp -l src/Reading/FilePublicationSeal.php\nphp -l src/Reading/FileReplayIdentity.php\nphp -l src/Reading/GraphFileRetention.php\nphp tests/argumentGraphFileReplayEnvelope.php\nphp -l src/Reading/FragmentStore.php\nphp tests/argumentGraphFragmentReplayCandidate.php\nphp -l src/Reading/FileReplayPolicy.php\nphp -l src/Reading/GraphHtmlCache.php\nphp -l src/Reading/FragmentService.php\nphp -l src/Reading/FileTransclusionWitness.php\nphp tests/argumentGraphFileTransclusionWitness.php\nphp -l src/Reading/LiteralArgumentFileClass.php\nphp -l maintenance/inspectLiteralArgumentFileClass.php\nphp tests/argumentGraphLiteralFileClass.php\nphp -l src/Reading/LiteralFileReplayReview.php\nphp -l src/Reading/LiteralArgumentFilePublication.php\nphp -l src/Reading/ReviewedCacheCoverage.php\nphp -l maintenance/prepareParallelCaches.php\nphp tests/argumentGraphLiteralFileReview.php\nphp -l src/Reading/LiteralArgumentSourceInventory.php\nphp -l tests/argumentGraphHttpMaintenance.php\nphp -l tests/argumentGraphHttpLab.php\nphp -l src/Reading/FileSecurityFence.php\nphp -l maintenance/rotateFileSecurityFence.php\nphp tests/argumentGraphFileSecurityFence.php\nphp -l src/Reading/InterlanguageReplayFence.php\nphp tests/argumentGraphInterlanguageReplayFence.php"
+					"run": "set -euo pipefail\nphp -l src/Reading/FilePublicationSeal.php\nphp -l src/Reading/FileReplayIdentity.php\nphp -l src/Reading/GraphFileRetention.php\nphp tests/argumentGraphFileReplayEnvelope.php\nphp -l src/Reading/FragmentStore.php\nphp tests/argumentGraphFragmentReplayCandidate.php\nphp -l src/Reading/FileReplayPolicy.php\nphp -l src/Reading/GraphHtmlCache.php\nphp -l src/Reading/FragmentService.php\nphp -l src/Reading/FileTransclusionWitness.php\nphp tests/argumentGraphFileTransclusionWitness.php\nphp -l src/Reading/LiteralArgumentFileClass.php\nphp -l maintenance/inspectLiteralArgumentFileClass.php\nphp tests/argumentGraphLiteralFileClass.php\nphp -l src/Reading/LiteralFileReplayReview.php\nphp -l src/Reading/LiteralArgumentFilePublication.php\nphp -l src/Reading/ReviewedCacheCoverage.php\nphp -l maintenance/prepareParallelCaches.php\nphp tests/argumentGraphLiteralFileReview.php\nphp -l src/Reading/LiteralArgumentSourceInventory.php\nphp -l tests/argumentGraphHttpMaintenance.php\nphp -l tests/argumentGraphHttpLab.php\nphp -l src/Reading/FileSecurityFence.php\nphp -l maintenance/rotateFileSecurityFence.php\nphp tests/argumentGraphFileSecurityFence.php\nphp -l src/Reading/InterlanguageReplayFence.php\nphp -l maintenance/withdrawInterlanguageReplayFence.php\nphp tests/argumentGraphInterlanguageReplayFence.php"
 				}
 			]
 		}

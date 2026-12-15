@@ -123,6 +123,29 @@ final class InterlanguageReplayFence {
 	}
 
 	/**
+	 * Explicit pre-configuration withdrawal from the OLD runtime.
+	 * Unlike the native hook, disabled is NOT success. The caller must
+	 * serialize configuration operations and keep approval revoked until
+	 * all affected changes, jobs, cache repairs and worker drains finish.
+	 * No path, peer marker, initialization or approval can be requested.
+	 */
+	public static function withdrawForConfigurationChange(
+		$config, string $wiki, string $expectedEpoch
+	): bool {
+		try {
+			if (PHP_SAPI !== 'cli' || !self::wiki($wiki) || WikiMap::getCurrentWikiId() !== $wiki) {
+				return false;
+			}
+			$review = self::review($config->get(self::CONFIG));
+			return $review !== null && isset($review['epochs'][$wiki]) &&
+				$review['epochs'][$wiki] === $expectedEpoch &&
+				FileSecurityFence::withdraw($review['directory'], self::marker($wiki), $expectedEpoch);
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	/**
 	 * Native administrative event only, before a protected mutation.
 	 * Disabled configurations keep their old behavior. Once explicitly
 	 * enabled, an invalid config/marker or a busy reader refuses mutation.
