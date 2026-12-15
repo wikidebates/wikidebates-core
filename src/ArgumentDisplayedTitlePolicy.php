@@ -15,6 +15,11 @@ final class ArgumentDisplayedTitlePolicy {
 			!preg_match( '/[\p{C}\x{27EC}\x{27ED}]/u', $value );
 	}
 
+	/** Shared conservative policy for verified canonical literal labels. */
+	public static function isRedundantLiteral( string $page, string $label, string $canonical ): bool {
+		return $page === $label && $page === $canonical && self::literal( $page );
+	}
+
 	private static function automatic( array $submitted, string $page, string $label ): bool {
 		$raw = $submitted[self::MARKER] ?? null;
 		if ( !is_string( $raw ) || strlen( $raw ) > 4096 ) {
@@ -96,7 +101,7 @@ final class ArgumentDisplayedTitlePolicy {
 		}
 		$canonical = $info['canonical'];
 		if ( in_array( $info['status'] ?? null, [ 'direct', 'missing' ], true ) &&
-			$page === $canonical && $label === $page ) {
+			self::isRedundantLiteral( $page, $label, $canonical ) ) {
 			return $remove;
 		}
 		// Explicit legacy aliases remain explicit, even when the label equals
