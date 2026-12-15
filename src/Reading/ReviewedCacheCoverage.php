@@ -22,14 +22,16 @@ final class ReviewedCacheCoverage {
 	private const REVIEWED_BLOBS = [
 		GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
 		GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
-		// Only the two exact released/reviewed companion pairs. The
-		// intermediate lab Store versions are not deployment candidates.
+		// Only explicitly reviewed Store/Hooks pairs. The last two
+		// Stores add isolated interlanguage candidate and handoff APIs.
+		// Ordinary validators remain exact; no interlanguage coverage yet.
 		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
-			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88'],
+			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88',
+			'3c30abcec399bd37b0c0d02fe74b752af077a66e', 'c859dd16cedf82f458a3a1b8b18c84cd079c4f6a'],
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-		GraphHtmlCache::class => '92aff4189facfef4ad66512640805ee6d134a596',
+		GraphHtmlCache::class => '32f55f57f995e4a9a94f5dc6a634304f835a3d13',
 		GraphHtmlProfile::class => '988ab059746de06a18d48026fe175d1ef0efe105',
 		GraphFileRetention::class => 'c69676bb79fc73dd4789ec0bf0113cdcb80a0bc5',
 		FragmentService::class => 'd4cf04436d2943dead6d316691502cf4b5e145be',
@@ -79,6 +81,8 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][1], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][2], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][3], $blobs[FileHooks::class][2]],
+			[$blobs[HtmlStore::class][4], $blobs[FileHooks::class][2]],
+			[$blobs[HtmlStore::class][5], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}
