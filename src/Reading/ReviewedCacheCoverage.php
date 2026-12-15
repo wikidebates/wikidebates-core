@@ -29,9 +29,11 @@ final class ReviewedCacheCoverage {
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-		GraphHtmlCache::class => '92aff4189facfef4ad66512640805ee6d134a596',
+		// #481: same admission predicate and observation-only default;
+		// hold the existing fence through the optional HTML consumer.
+		GraphHtmlCache::class => '7d06825a469e3c97b34904ca1d7a91f99b0da811',
 		GraphHtmlProfile::class => '988ab059746de06a18d48026fe175d1ef0efe105',
-		GraphFileRetention::class => 'c69676bb79fc73dd4789ec0bf0113cdcb80a0bc5',
+		GraphFileRetention::class => '673152e2daaec22a9d2520abe50429a799d7196f',
 		FragmentService::class => 'd4cf04436d2943dead6d316691502cf4b5e145be',
 		RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
 		FragmentStore::class => '4340257cac0f127905f0ad1ff4f790c1d739d2a4',
