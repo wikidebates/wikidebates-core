@@ -257,7 +257,60 @@ final class GraphHtmlCache {
 	 */
 	public static function prewarmLocalHit(\MediaWiki\Title\Title $title, int $id,
 		int $revision, string $touched, string $skin, string $url, string $userAgent): bool {
-		return self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $userAgent) !== null;
+		if (self::prewarmInterlanguageHit($title, $id, $revision, $touched, $skin, $url, $userAgent)) {
+			return true;
+		}
+		$entry = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $userAgent);
+		if ($entry === null) { return false; }
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		// Mirror the native writer's ordinary eligibility. A strict-only
+		// predecessor must not tell maintenance to skip a required fill.
+		return $title->getNamespace() !== NS_MAIN ||
+			$config->get(InterlanguageHtmlReplay::CONFIG) === false ||
+			$config->get(InterlanguageHtmlPublication::CONFIG) !== true ||
+			($entry['retention']['version'] ?? null) === 3;
+	}
+
+	/**
+	 * Canonical background admission of the distinct pair format. Return
+	 * only a boolean; never pass foreign-bearing HTML through the ordinary
+	 * prewarmEntry or Reading source contracts. No synthetic HTTP request,
+	 * file initialization, extraction, rendering, publication or output.
+	 */
+	private static function prewarmInterlanguageHit(\MediaWiki\Title\Title $title, int $id,
+		int $revision, string $touched, string $skin, string $url, string $userAgent): bool {
+		try {
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			if ($config->get(InterlanguageHtmlReplay::CONFIG) === false ||
+				$title->getNamespace() !== NS_MAIN || !$config->get('UseFileCache') ||
+				!self::supported(\MediaWiki\Context\RequestContext::getMain()->getOutput()) ||
+				!$config->get('MinervaFileCacheDirectory') ||
+				($skin === 'minerva' ? !$config->get('MinervaFileCacheEnabled') :
+					$skin !== $config->get('DefaultSkin')) ||
+				$title->getFullURL() !== $url) {
+				return false;
+			}
+			$language = $config->get('LanguageCode');
+			$contract = GraphReadReview::configuredContract($language);
+			$exact = self::prewarmVariant($url, (string)$config->get('Server'), $language, $skin, $userAgent);
+			if ($contract === null || $exact === null ||
+				!AnonymousCacheSafety::matchesView($title, $revision, $touched)) { return false; }
+			$identity = self::identity($config, $contract, $skin, $id, $revision, $touched);
+			$profile = GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $exact, $identity);
+			if ((GraphHtmlProfile::standardRequired($config, $skin) && $profile === null) ||
+				!InterlanguageHtmlReplay::profileAllowed($config, $skin, $profile)) { return false; }
+			$pairIdentity = array_replace($identity, ['format' => InterlanguageHtmlEnvelope::FORMAT]);
+			$variant = InterlanguageHtmlReplay::variant($profile ?? $exact);
+			$profileReady = static fn(): bool =>
+				InterlanguageHtmlReplay::profileAllowed($config, $skin, $profile) &&
+				(!GraphHtmlProfile::standardRequired($config, $skin) || $profile !== null) &&
+				GraphHtmlProfile::forPrewarm($config, $title, $skin, $contract, $exact, $identity) === $profile;
+			// The actual shared reader authenticates both sources and
+			// generations. A successful no-op under its final lock is
+			// sufficient scheduling evidence, not authority to serve later.
+			return InterlanguageHtmlReplay::consume(FileHooks::store($config), $title,
+				$pairIdentity, $variant, static function (array $entry): void {}, null, $profileReady);
+		} catch (\Throwable $error) { return false; }
 	}
 
 	private static function prewarmEntry(\MediaWiki\Title\Title $title, int $id,
@@ -567,8 +620,8 @@ final class GraphHtmlCache {
 						header_remove('Last-Modified');
 						header('Cache-Control: private, no-store, max-age=0');
 						header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
-						// Distinct until coverage/prewarm explicitly support
-						// this format. Do not claim ordinary or durable HIT.
+						// Distinct storage/provenance diagnostic. A response
+						// alone does not establish durable joint coverage.
 						self::diagnostic($context, 'HIT; source=interlanguage');
 						$out->disable();
 						echo $entry['body'];
