@@ -70,6 +70,7 @@ use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 use MediaWiki\User\User;
+use Wikimedia\Rdbms\DBQueryError;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\IDBAccessObject;
 
@@ -342,6 +343,74 @@ try {
 	$db->delete( ArgumentGraphDependencyIndex::TABLE, $lost, __METHOD__ );
 	same( 1, $db->affectedRows(), 'One dependency row removed' );
 	$commit();
+
+	// Disposable SQL fault, not a hook in the recovery implementation:
+	// the initial owned checkpoint is allowed, as are all intermediate
+	// unsealed states, but MariaDB itself refuses the FINAL checkpoint.
+	// This deliberately changes the fixture schema; a real reviewed
+	// installation would refuse a changed schema at its runtime guard.
+	// Observe exact bytes on a separate committed connection, including
+	// the index mutation counter, not just the recovery result.
+	$observer = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+	$rollbackSnapshot = static function () use ( $observer ): string {
+		$hash = hash_init( 'sha256' );
+		foreach ( [
+			Journal::TABLE => 'wagc_namespace,wagc_title,wagc_page',
+			GraphStore::PAGES => 'wagp_page',
+			GraphStore::EDGES => 'wage_parent,wage_type,wage_position',
+			ArgumentGraphDependencyIndex::TABLE => 'wdi_source,wdi_namespace,wdi_title,wdi_page,wdi_reason',
+			ArgumentGraphDependencyIndex::GENERATION => 'wdg_id',
+			ArgumentGraphDependencyIndex::BUILD => 'wdb_id',
+			\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard::TABLE => 'wds_id',
+		] as $table => $order ) {
+			$rows = $observer->query( "SELECT * FROM $table ORDER BY $order" );
+			check( $rows instanceof mysqli_result, 'Independent rollback witness' );
+			hash_update( $hash, $table . "\0" );
+			while ( $row = $rows->fetch_assoc() ) {
+				hash_update( $hash, serialize( $row ) );
+			}
+			$rows->free();
+		}
+		return hash_final( $hash );
+	};
+	$journalTable = Journal::TABLE;
+	$fault = 'wd_fixture_refuse_new_checkpoint';
+	check( $observer->query( "ALTER TABLE $journalTable ADD CONSTRAINT $fault
+		CHECK (wagc_checkpoint IS NULL OR wagc_checkpoint=$quarantineEpoch)" ) === true,
+		'Install disposable final SQL refusal' );
+	try {
+		$beforeFailure = $rollbackSnapshot();
+		$sqlRefused = false;
+		try {
+			$recover();
+		} catch ( DBQueryError $error ) {
+			// A constraint violation must occur specifically at the
+			// checkpoint write, never at an earlier audit/index step.
+			$sqlRefused = (int)$error->errno === 4025 &&
+				$error->fname === Journal::class . '::storeCheckpoint' &&
+				str_contains( $error->getMessage(), $fault );
+			if ( !$sqlRefused ) {
+				throw $error;
+			}
+		} finally {
+			// The same failure cleanup used by the private maintenance
+			// runner, not a compensating write to any observed table.
+			$services->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+		}
+		check( $sqlRefused, 'MariaDB refused the final checkpoint after staged writes and acknowledgement' );
+		same( $beforeFailure, $rollbackSnapshot(), 'Real final SQL error rolls back all graph/index/journal/seal bytes' );
+		same( $quarantineEntries, Journal::pending( $db ), 'Exact marker survives final SQL failure' );
+		same( $quarantineEpoch, Journal::epoch( $db ), 'Epoch also rolled back' );
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Failed publication never opens reader fence' );
+		$commit();
+		echo "WD_GRAPH_QUARANTINE_FINAL_SQL_ROLLBACK=PASS $language mysql\n";
+	} finally {
+		$services->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+		check( $observer->query( "ALTER TABLE $journalTable DROP CONSTRAINT $fault" ) === true,
+			'Remove disposable SQL fault' );
+		$observer->close();
+	}
+
 	$recovered = $recover();
 	same( 'quarantine-recovered', $recovered['status'], 'Atomic owned publication: ' .
 		json_encode( $recovered, JSON_THROW_ON_ERROR ) );
@@ -692,8 +761,7 @@ try {
 			'first_complete_views' => true,
 		], JSON_THROW_ON_ERROR ) . "\n";
 		echo "WD_GRAPH_SCOPED_HTTP=PASS $language mysql\n";
-		$httpLab->close();
-		$httpLab = null;
+		// Keep the same HTTP/cache session for the later history recovery.
 	}
 
 	// A real ordinary repair must still work with SELECT revoked.
@@ -739,6 +807,14 @@ try {
 	same( [], $children( $historyDestinationId ), 'Destination initially has no relation' );
 	same( [], Journal::pending( $db ), 'Actual merge starts from clean graph' );
 	$commit();
+	if ( $httpLab !== null ) {
+		// Populate the old relation in both skins, both viewer classes
+		// and saved-page API before the actual revision reassignment.
+		$httpLab->scopedViews( 'WD reviewed history old child', $historySourceTitle->getPrefixedText(),
+			'global', $registered );
+		$httpLab->scopedViews( 'WD reviewed history new child', $historySourceTitle->getPrefixedText(),
+			'removed', $registered );
+	}
 	$merge = $services->getMergeHistoryFactory()->newMergeHistory(
 		Title::makeTitle( NS_MAIN, $historySourceTitle->getDBkey() ),
 		Title::makeTitle( NS_MAIN, $historyDestinationTitle->getDBkey() ), '20010101000000' );
@@ -770,6 +846,14 @@ try {
 	same( -2, $mergeTokens[0]['namespace'] ?? null, 'Current edit cannot clear exceptional marker' );
 	check( count( $mergeTokens ) > 1, 'Actual local edit recorded alongside global marker' );
 	$commit();
+	if ( $httpLab !== null ) {
+		// Neither cached old HTML nor an apparently independent page
+		// can inherit authority from a global history quarantine.
+		$httpLab->scopedViews( 'WD reviewed history old child', $historySourceTitle->getPrefixedText(),
+			'closed', $registered );
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'closed', $registered );
+	}
 	same( 'discrepancies', $recover()['reason'], 'Final publication refuses old relation state' );
 	same( $mergeTokens, Journal::pending( $db ), 'Refused publication leaves actual capture intact' );
 	$commit();
@@ -820,6 +904,21 @@ try {
 	check( $reopened->runLocked( 'status' )['seal']['planner_current'], 'Actual index recertified after history recovery' );
 	same( 'candidate', $read()['status'], 'Independent reader restored after history recovery' );
 	$commit();
+	$repairAndRetryMs = round( ( hrtime( true ) - $began ) / 1e6, 3 );
+	$historyHttpMs = null;
+	if ( $httpLab !== null ) {
+		$firstViews = hrtime( true );
+		// No purge or manual cache cleanup between publication and
+		// these first real requests. Check the original warm session.
+		$httpLab->scopedViews( 'WD reviewed history old child', $historySourceTitle->getPrefixedText(),
+			'removed', $registered );
+		$httpLab->scopedViews( 'WD reviewed history new child', $historySourceTitle->getPrefixedText(),
+			'global', $registered );
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'global', $registered );
+		$historyHttpMs = round( ( hrtime( true ) - $firstViews ) / 1e6, 3 );
+		echo "WD_GRAPH_QUARANTINE_HISTORY_HTTP=PASS $language mysql\n";
+	}
 	$oldHtml = $render( Title::newFromText( 'WD reviewed history old child' ), $historyOldChild->getId() )->getText();
 	$newHtml = $render( Title::newFromText( 'WD reviewed history new child' ), $historyNewChild->getId() )->getText();
 	$hasHistoryParent = static fn ( string $html ): bool =>
@@ -833,11 +932,14 @@ try {
 	echo 'WD_GRAPH_QUARANTINE_HISTORY_RECOVERY ' . json_encode( [
 		'language' => $language, 'tokens' => count( $mergeTokens ),
 		'processed_sources' => $repairedHistory['processed_sources'],
-		'repair_and_retry_ms' => round( ( hrtime( true ) - $began ) / 1e6, 3 ),
+		'repair_and_retry_ms' => $repairAndRetryMs,
 		'state_boundary_ms' => $recoveredHistory['state_boundary_ms'],
-		'interrupted_before_publication' => true, 'http' => false,
+		'interrupted_before_publication' => true, 'http' => $historyHttpMs !== null,
+		'first_views_ms' => $historyHttpMs,
 	], JSON_THROW_ON_ERROR ) . "\n";
 	echo "WD_GRAPH_QUARANTINE_HISTORY_RECOVERY=PASS $language mysql\n";
+	$httpLab?->close();
+	$httpLab = null;
 
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );
