@@ -133,6 +133,16 @@ $parent = $save( $parentTitle, '{{Argument|justifications={{Justification|page=W
 $independent = $save( $independentTitle, '{{Argument}}' );
 $independentParent = $save( $independentParentTitle,
 	'{{Argument|justifications={{Justification|page=WD reviewed independent child}}}}' );
+$redirectChildTitle = Title::newFromText( 'WD reviewed redirect child' );
+$redirectSourceTitle = Title::newFromText( 'WD reviewed redirect source' );
+$missingChildTitle = Title::newFromText( 'WD reviewed missing child' );
+$missingSourceTitle = Title::newFromText( 'WD reviewed missing source' );
+$redirectChild = $save( $redirectChildTitle, '{{Argument}}' );
+$redirectSource = $save( $redirectSourceTitle,
+	'{{Argument|justifications={{Justification|page=WD reviewed redirect child}}}}' );
+$missingChild = $save( $missingChildTitle, '{{Argument}}' );
+$missingSource = $save( $missingSourceTitle,
+	'{{Argument|justifications={{Justification|page=WD reviewed missing child}}}}' );
 same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['status'], 'Reviewed literal models' );
 $commit();
 $owner = new GraphInstallation( $db, $token );
@@ -142,7 +152,8 @@ $failed = true;
 try {
 	$owner->configure();
 	$installed = $owner->install();
-	foreach ( [ $child, $parent, $independent, $independentParent ] as $revision ) {
+	foreach ( [ $child, $parent, $independent, $independentParent,
+		$redirectChild, $redirectSource, $missingChild, $missingSource ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -440,6 +451,98 @@ try {
 	same( [], Journal::pending( $db ), 'All exact original tokens acknowledged only by writer' );
 	$commit();
 	$checkpoint();
+
+	// A previously positive source becomes a real public wikitext
+	// redirect. Its old descendants remain affected; unrelated pages
+	// may use only the independently proved, noncacheable publication.
+	$save( $redirectSourceTitle, '#REDIRECT [[' . $redirectChildTitle->getPrefixedText() . ']]' );
+	$cold( $redirectSource->getPageId() );
+	$cold( $redirectChild->getPageId() );
+	$exclusion = GraphStore::preparePage( $redirectSource->getPageId(), true, true, true );
+	same( 'redirect-source', $exclusion['status'], 'Actual saved redirect source' );
+	$commit();
+	$denied = $redirectSourceTitle->getDBkey();
+	$deny = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
+		static function ( $title, $viewer, $action, &$result ) use ( $denied ): bool {
+			if ( $action === 'read' && !$viewer->isRegistered() && $title->getDBkey() === $denied ) {
+				$result = 'badaccess-group0';
+				return false;
+			}
+			return true;
+		} );
+	try {
+		$refused = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
+		same( 'unavailable', $refused['status'], 'A nonpublic redirect cannot establish local proof' );
+	} finally {
+		$deny = null;
+	}
+	$commit();
+	$reference = $prepare();
+	$loaded = Publication::load( $db, $contract, time() );
+	$commit();
+	check( in_array( $redirectSource->getPageId(), $loaded['impact'], true ) &&
+		in_array( $redirectChild->getPageId(), $loaded['impact'], true ),
+		'Redirect exclusion includes old source and old child' );
+	check( $read()['scoped'], 'Independent reader uses proved redirect exclusion' );
+	check( str_contains( $render( $redirectChildTitle, $redirectChild->getId() )->getText(),
+		'wk-graph-navigation-unavailable' ), 'Old child is not released before redirect repair' );
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			'scoped', $registered, $prepare );
+		$httpLab->scopedViews( $redirectChildTitle->getPrefixedText(), $redirectSourceTitle->getPrefixedText(),
+			'closed', $registered, $prepare );
+	}
+	$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+		static fn () => $owner->verifyInstalled( $contract ),
+		static function ( string $event, array $data ): void {},
+		[ 'language' => $language, 'contract' => $contract ], $observation );
+	same( 'processed', $pass['status'], 'Actual maintenance repairs public redirect exclusion' );
+	same( 1, $pass['dependency_observation']['scope_published'], 'Redirect exclusion really publishes' );
+	same( [], Journal::pending( $db ), 'Redirect repair acknowledges exact original journal' );
+	$commit();
+	$checkpoint();
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $redirectChildTitle->getPrefixedText(), $redirectSourceTitle->getPrefixedText(),
+			'removed', $registered );
+	}
+
+	// Exercise physical absence specifically, not the broader MediaWiki
+	// deletion workflow (which may correctly emit global quarantine).
+	// This isolated database page-row deletion fires the actual capture.
+	// Never infer absence from a missing revision or a hidden page.
+	$fake = [ 'id' => $missingSource->getPageId(), 'status' => 'missing-source',
+		'origin' => 'none', 'candidate' => null ];
+	$falseAbsence = $db->doAtomicSection( __METHOD__, static fn () =>
+		ArgumentGraphScopedEvidence::inspect( $db, [ $fake ], $language ), IDatabase::ATOMIC_CANCELABLE );
+	same( 'scope-evidence-excluded-source-changed', $falseAbsence['reason'],
+		'Existing page cannot be asserted physically missing' );
+	$commit();
+	$db->delete( 'page', [ 'page_id' => $missingSource->getPageId() ], __METHOD__ );
+	same( 1, $db->affectedRows(), 'Disposable page row physically absent' );
+	$commit();
+	$reference = $prepare();
+	$loaded = Publication::load( $db, $contract, time() );
+	$commit();
+	check( in_array( $missingSource->getPageId(), $loaded['impact'], true ) &&
+		in_array( $missingChild->getPageId(), $loaded['impact'], true ),
+		'Missing source exclusion includes old source and old child' );
+	check( $read()['scoped'], 'Independent reader uses proved physical absence' );
+	check( str_contains( $render( $missingChildTitle, $missingChild->getId() )->getText(),
+		'wk-graph-navigation-unavailable' ), 'Old child is not released before absence repair' );
+	$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+		static fn () => $owner->verifyInstalled( $contract ),
+		static function ( string $event, array $data ): void {},
+		[ 'language' => $language, 'contract' => $contract ], $observation );
+	same( 'processed', $pass['status'], 'Actual maintenance clears physically absent source' );
+	same( 1, $pass['dependency_observation']['scope_published'], 'Physical absence really publishes' );
+	same( [], Journal::pending( $db ), 'Absence repair acknowledges exact original journal' );
+	$commit();
+	$checkpoint();
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $missingChildTitle->getPrefixedText(), $missingSourceTitle->getPrefixedText(),
+			'removed', $registered );
+	}
+	echo "WD_GRAPH_SCOPED_EXCLUSIONS=PASS $language mysql\n";
 
 	// The production maintenance entry point itself, not just its
 	// explicit preparation API, must consume the prepared local batch.
