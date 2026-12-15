@@ -54,9 +54,9 @@ final class FileTransclusionWitness {
 	}
 
 	/** Refuse a known untracked producer, including at the final output boundary. */
-	private static function supportedModules(object $output): bool {
+	private static function supportedModules(object $output, bool $directPair = false): bool {
 		return !in_array('ext.categoryTree', $output->getModules(), true) &&
-			!in_array('ext.Interlanguage', $output->getModules(), true) &&
+			($directPair || !in_array('ext.Interlanguage', $output->getModules(), true)) &&
 			!in_array('ext.categoryTree.styles', $output->getModuleStyles(), true);
 	}
 
@@ -87,6 +87,35 @@ final class FileTransclusionWitness {
 
 	/** The exact ParserOutput that supplied the published bytes. */
 	public static function capture(ParserOutput $output): ?array {
+		return self::captureSources($output, false);
+	}
+
+	/**
+	 * LOCAL historical sources of an exact original positive direct-pair
+	 * projection only. The supplied observation is data, not authorization.
+	 * The ordinary capture and output-boundary veto remain unchanged.
+	 * Neither the foreign revision nor the final HTML/SEO, permissions,
+	 * graph proof or publication fence is established here.
+	 * No render, DB observation, output mutation or cache write.
+	 */
+	public static function captureDirectInterlanguageSources(ParserOutput $output, Title $title,
+		array $observation): ?array {
+		try {
+			if (!class_exists(\InterlanguageDirectPairObservation::class) ||
+				!method_exists(\InterlanguageDirectPairObservation::class, 'matchesOriginalProjection') ||
+				self::languageLinks($output) !== [] ||
+				!in_array('ext.Interlanguage', $output->getModules(), true) ||
+				!\InterlanguageDirectPairObservation::matchesOriginalProjection($output, $title, $observation)) {
+				return null;
+			}
+			return self::captureSources($output, true);
+		} catch (\Throwable $error) {
+			return null;
+		}
+	}
+
+	/** The exception is private and accessible only after the pair projection check. */
+	private static function captureSources(ParserOutput $output, bool $directPair): ?array {
 		try {
 			// CategoryTree can embed SQL-derived titles/categories outside
 			// the historical revision manifest. The exact MW 1.43 extension
@@ -96,7 +125,7 @@ final class FileTransclusionWitness {
 			// local revision manifest. Never infer absence from langlinks.
 			// These vetoes are not an exhaustive source inventory.
 			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== [] ||
-				!self::supportedModules($output)) {
+				!self::supportedModules($output, $directPair)) {
 				return null;
 			}
 			$dynamic = $output->getExtensionData(self::DYNAMIC_DATA);
