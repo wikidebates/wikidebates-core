@@ -7,6 +7,26 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use Wikimedia\ParamValidator\ParamValidator;
 
 class ApiReadingFragment extends ApiBase {
+	/**
+	 * Invoked only by the reviewed external native ApiMain JSON boundary,
+	 * after normal method, permission and printer setup checks. Ordinary
+	 * execute() and internal API callers remain unchanged.
+	 */
+	public function tryWikidebatesReadingReplay(callable $serialize, callable $handoff): bool {
+		if ($this->getMain()->isInternalMode() ||
+			!InterlanguageReadingReplay::enabled($this->getConfig())) { return false; }
+		$params = $this->extractRequestParams();
+		$this->getMain()->setCacheMode('private');
+		$this->getMain()->setCacheMaxAge(0);
+		return InterlanguageReadingReplay::serve($this->getContext(), $params['page'],
+			function (array $result) use ($serialize): string {
+				if (!$this->getResult()->addValue(null, $this->getModuleName(), $result)) {
+					throw new \RuntimeException('Reading result exceeds native API limit');
+				}
+				return $serialize();
+			}, $handoff);
+	}
+
 	public function execute() {
 		$params = $this->extractRequestParams();
 		$this->getMain()->setCacheMode('private');
