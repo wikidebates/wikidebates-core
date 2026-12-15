@@ -70,16 +70,32 @@ final class ArgumentGraphCheckpointAssessment {
 		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch, $previousContract );
 	}
 
+	/**
+	 * Internal continuation of the owned quarantine transaction. The caller
+	 * has independently audited all sources, locked the original journal
+	 * and mutation seal, and acknowledged those exact tokens. The outer
+	 * transaction MUST roll back if this assessment refuses publication.
+	 * An exported audit report is never an input to this primitive.
+	 */
+	public static function publishQuarantineLocked( IDatabase $db, string $language, string $contract,
+		int $expectedEpoch, int $maxSeconds, int $freshDeadline ): array {
+		if ( PHP_SAPI !== 'cli' || !$db->trxLevel() || $expectedEpoch < 1 ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $freshDeadline < 1 ) {
+			throw new InvalidArgumentException( 'Expected owned quarantine publication transaction' );
+		}
+		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch, null, $freshDeadline );
+	}
+
 	private static function check( IDatabase $db, string $language, int $maxSeconds,
-		?string $contract, ?int $expectedEpoch, ?string $previousContract ): array {
+		?string $contract, ?int $expectedEpoch, ?string $previousContract, ?int $freshDeadline = null ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $maxSeconds < 1 || $maxSeconds > 3600 ||
-			$db->trxLevel() ) {
+			( $freshDeadline === null ? (bool)$db->trxLevel() : !$db->trxLevel() ) ) {
 			throw new InvalidArgumentException( 'Expected a fresh dedicated primary and bounded assessment' );
 		}
 		$started = time();
 		$start = hrtime( true );
 		$result = $db->doAtomicSection( __METHOD__, static function () use (
-			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch, $previousContract
+			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch, $previousContract, $freshDeadline
 		): array {
 			$epoch = GraphChangeJournal::epoch( $db );
 			$pending = GraphChangeJournal::pending( $db, 1 );
@@ -129,7 +145,7 @@ final class ArgumentGraphCheckpointAssessment {
 			if ( $boundary !== 'locked' ) {
 				return [ 'status' => 'blocked', 'reason' => $boundary ] + $report;
 			}
-			$until = min( $started + $maxSeconds, $expiry['min_valid_until'] );
+			$until = min( $started + $maxSeconds, $expiry['min_valid_until'], $freshDeadline ?? PHP_INT_MAX );
 			if ( $until <= time() ) {
 				return [ 'status' => 'blocked', 'reason' => 'expired-during-assessment' ] + $report;
 			}

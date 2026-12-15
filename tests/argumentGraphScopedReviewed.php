@@ -250,6 +250,64 @@ try {
 			str_contains( $html, $independentParentTitle->getDBkey() ) ) &&
 		!str_contains( $html, 'wk-graph-navigation-unavailable' );
 	same( 'candidate', $read()['status'], 'Independent clean baseline navigation' );
+
+	// Explicit private recovery on the actual owned native graph and
+	// mutation-sealed reverse index. A retained index cannot substitute
+	// for a fresh source audit, and a fresh audit cannot hide later DML.
+	$recover = static fn ( int $limit = 100000, ?callable $progress = null ): array =>
+		$observation->plannerSeal()->publishRecoveredQuarantine( $language, $limit, 300,
+			static fn () => $owner->verifyInstalled( $contract ), $progress );
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$quarantineEntries = Journal::pending( $db );
+	$quarantineEpoch = Journal::epoch( $db );
+	$commit();
+	same( 'unavailable', $read()['status'], 'Global quarantine closes even the independent reader' );
+	$commit();
+	same( 'incomplete-scan', $recover( 1 )['reason'], 'Partial source inventory cannot publish' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Refused publication leaves exact tokens' );
+	$commit();
+	$changed = false;
+	$race = $recover( 100000, static function ( array $report ) use ( $db, $commit, $parent, &$changed ): void {
+		if ( !$changed ) {
+			// The separate graph/index mutation trigger must veto even a
+			// direct staged-row edit that does not change the repair epoch.
+			$db->update( GraphStore::PAGES, [ 'wagp_valid_until = wagp_valid_until + 1' ],
+				[ 'wagp_page' => $parent->getPageId() ], __METHOD__ );
+			$commit();
+			$changed = true;
+		}
+	} );
+	check( $changed, 'Actual late staged-row mutation executed' );
+	same( 'quarantine-seal-superseded', $race['reason'], 'Raw staged mutation invalidates full observation' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Superseded audit retains original marker' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Raw staged mutation did not advance graph epoch' );
+	$commit();
+	// Damage only one actual dependency row, leaving all graph states
+	// correct. The owned recovery must repair the exact bounded delta.
+	$lost = (array)$db->newSelectQueryBuilder()->select( '*' )
+		->from( ArgumentGraphDependencyIndex::TABLE )->where( [ 'wdi_source' => $parent->getPageId() ] )
+		->orderBy( [ 'wdi_namespace', 'wdi_title', 'wdi_page', 'wdi_reason' ] )
+		->limit( 1 )->caller( __METHOD__ )->fetchRow();
+	check( $lost !== [], 'Actual index row selected' );
+	$db->delete( ArgumentGraphDependencyIndex::TABLE, $lost, __METHOD__ );
+	same( 1, $db->affectedRows(), 'One dependency row removed' );
+	$commit();
+	$recovered = $recover();
+	same( 'quarantine-recovered', $recovered['status'], 'Atomic owned publication: ' .
+		json_encode( $recovered, JSON_THROW_ON_ERROR ) );
+	same( 1, $recovered['acknowledged'], 'Only exact observed marker acknowledged' );
+	same( [ 'sources' => 1, 'inserted' => 1, 'deleted' => 0 ], $recovered['index_recovery'],
+		'One missing dependency repaired without rebuilding index' );
+	same( [], Journal::pending( $db ), 'Recovery commits empty journal and checkpoint together' );
+	same( $quarantineEpoch + 1, Journal::epoch( $db ), 'Only exact acknowledgement advances epoch' );
+	same( true, Journal::matchesFence( $db, $contract, time() ), 'Reviewed fence restored by actual transaction' );
+	$commit();
+	check( $observation->runLocked( 'status' )['seal']['planner_current'], 'Index seal binds new epoch' );
+	same( 'candidate', $read()['status'], 'Independent reader restored after atomic recovery' );
+	$commit();
+	echo "WD_GRAPH_QUARANTINE_ATOMIC_PUBLICATION=PASS $language mysql\n";
+
 	$registered = [];
 	if ( $httpEnabled ) {
 		$readerName = 'WD scoped HTTP reader';
