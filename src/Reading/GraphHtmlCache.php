@@ -121,13 +121,14 @@ final class GraphHtmlCache {
 		return $proof['stamp'];
 	}
 
-	private static function admits(?array $entry, $title, array $identity, bool $retain = true): bool {
+	private static function admits(?array $entry, $title, array $identity, bool $retain = true,
+		?callable $consume = null): bool {
 		if (!$entry || !is_int($entry['expires'] ?? null) || $entry['expires'] <= time()) {
 			return false;
 		}
 		return is_string($entry['variant'] ?? null) &&
 			GraphFileRetention::fileAdmitted($entry, self::stampForEntry($entry), $title, $identity,
-				'page-view', 'html', $entry['variant'], $retain);
+				'page-view', 'html', $entry['variant'], $retain, $consume);
 	}
 
 	/** Only actual replay callers, never a strict derivation/publication source. */
@@ -426,6 +427,7 @@ final class GraphHtmlCache {
 		$context = $article->getContext();
 		$out = $context->getOutput();
 		$fill = false;
+		$emitting = false;
 		try {
 			if (!self::supported($out) || headers_sent()) { return false; }
 			// A diagnostic MISS must mean a published file, not just an
@@ -497,18 +499,26 @@ final class GraphHtmlCache {
 				$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
 				$lookup = $entry['variant'] ?? $variant;
 			}
-			if (($entry['variant'] ?? null) === $lookup && self::admits($entry, $title, $identity)) {
-				$out->forcePrivateCacheResponse();
-				foreach ($entry['headers'] as $name => $values) {
-					foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
-				}
-				header_remove('ETag');
-				header_remove('Last-Modified');
-				header('Cache-Control: private, no-store, max-age=0');
-				header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
-				self::diagnostic($context, 'HIT');
-				$out->disable();
-				echo $entry['body'];
+			if (($entry['variant'] ?? null) === $lookup &&
+				self::admits($entry, $title, $identity, true, static function () use (
+					$entry, $out, $context, &$emitting
+				): void {
+					// The admission fence remains held through the synchronous
+					// response handoff. Never attempt a fresh view after this
+					// point, even if a response/output handler throws.
+					$emitting = true;
+					$out->forcePrivateCacheResponse();
+					foreach ($entry['headers'] as $name => $values) {
+						foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
+					}
+					header_remove('ETag');
+					header_remove('Last-Modified');
+					header('Cache-Control: private, no-store, max-age=0');
+					header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+					self::diagnostic($context, 'HIT');
+					$out->disable();
+					echo $entry['body'];
+				})) {
 				return true;
 			}
 			if (GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
@@ -635,6 +645,7 @@ final class GraphHtmlCache {
 			$fill = false; // ownership transferred to the final buffer
 		} catch (\Throwable $error) {
 			if (self::candidate($out)) { unset(self::$candidates[$out]); }
+			if ($emitting) { throw $error; }
 			FragmentService::log($error);
 			self::bypass($context, 'storage-error');
 		} finally {

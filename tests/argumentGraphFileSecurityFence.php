@@ -87,3 +87,106 @@ try {
 	foreach (glob($root . '/.*.lock') as $path) { unlink($path); }
 	rmdir($root);
 }
+
+// Exercise the actual Core admission/HTML consumer boundary, using the
+// existing filesystem fence and an isolated strict graph predicate. No
+// replacement implementation of fileAdmitted(), and no SQL in this test.
+require_once __DIR__ . '/../src/Reading/FileReplayPolicy.php';
+require_once __DIR__ . '/../src/Reading/GraphFileRetention.php';
+require_once __DIR__ . '/../src/Reading/GraphHtmlCache.php';
+
+class FenceTestServices {
+	public static array $config = [];
+	public static function getInstance(): self { return new self(); }
+	public function getMainConfig(): self { return $this; }
+	public function get(string $key): mixed {
+		if (!array_key_exists($key, self::$config)) {
+			throw new RuntimeException('Unexpected fixture config key: ' . $key);
+		}
+		return self::$config[$key];
+	}
+}
+class FenceTestWiki {
+	public static function getCurrentWikiId(): string { return 'frwikidebates'; }
+}
+class FenceTestTitle {}
+class FenceTestGraphProof {
+	public static bool $admit = true;
+	public static int $calls = 0;
+	public static $during = null;
+	public static function admits(...$args): bool {
+		self::$calls++;
+		if (self::$during !== null) { (self::$during)(); }
+		return self::$admit;
+	}
+}
+class_alias(FenceTestServices::class, 'MediaWiki\\MediaWikiServices');
+class_alias(FenceTestWiki::class, 'MediaWiki\\WikiMap\\WikiMap');
+class_alias(FenceTestTitle::class, 'MediaWiki\\Title\\Title');
+class_alias(FenceTestGraphProof::class, 'MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphRenderCache');
+class_alias(LegacySourceGuards::class, 'MediaWiki\\Extension\\MinervaFileCache\\Store');
+class_alias(CompleteHistoryGuard::class, 'MediaWiki\\Page\\MovePage');
+class_alias(CompleteHistoryGuard::class, 'MediaWiki\\Page\\MergeHistory');
+
+$root = sys_get_temp_dir() . '/wd-file-consume-' . bin2hex(random_bytes(8));
+mkdir($root, 0700);
+try {
+	$wiki = FenceTestWiki::getCurrentWikiId();
+	$epoch = str_repeat('d', 64);
+	$next = str_repeat('e', 64);
+	FenceTestServices::$config = [
+		'MinervaFileCacheDirectory' => $root,
+		'WikidebatesNativeGraphFileReplayReview' => [
+			'security_epoch' => $epoch, 'legacy_sources' => [],
+		],
+		'WikidebatesNativeGraphIndirectFileRetention' => $epoch,
+	];
+	$identity = ['pageid' => 1, 'revision' => 2, 'touched' => '20261215010000'];
+	$stamp = ['test' => 'strict-original'];
+	$entry = [
+		'identity' => $identity, 'expires' => time() + 60,
+		'variant' => 'test-variant', 'body' => '<p>Original public bytes</p>',
+		'reviewed_proof' => ['stamp' => $stamp, 'body_sha256' => hash('sha256', '<p>Original public bytes</p>')],
+	];
+	$admit = new ReflectionMethod(
+		\MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::class, 'admits');
+	$title = new FenceTestTitle();
+	$consumeCalls = 0;
+	$consume = static function () use (&$consumeCalls, $root, $wiki, $epoch): void {
+		$consumeCalls++;
+		check(!Fence::withdraw($root, $wiki, $epoch), 'Withdrawal cannot cross admitted output handoff');
+	};
+	$invoke = static fn(?array $candidate = null, ?callable $callback = null): bool =>
+		$admit->invoke(null, $candidate, $title, $identity, true, $callback);
+	check(!$invoke($entry, $consume) && $consumeCalls === 0, 'Missing live marker refuses before consumption');
+	check(Fence::rotate($root, $wiki, null, $epoch), 'Initialize disposable approved marker');
+	check(!$invoke(null, $consume) && $consumeCalls === 0, 'Cold miss never invokes the consumer');
+	FenceTestGraphProof::$during = static function () use ($root, $wiki, $epoch): void {
+		check(!Fence::withdraw($root, $wiki, $epoch), 'Same fence held during admission predicate');
+	};
+	check($invoke($entry, $consume) && $consumeCalls === 1, 'One admitted callback under the live fence');
+	check(FenceTestGraphProof::$calls === 1, 'No duplicated graph validation');
+	check($invoke($entry) && $consumeCalls === 1, 'Existing observation-only boolean contract');
+	FenceTestGraphProof::$admit = false;
+	check(!$invoke($entry, $consume) && $consumeCalls === 1, 'Refused strict proof never invokes consumer');
+	FenceTestGraphProof::$admit = true;
+	$expired = array_replace($entry, ['expires' => time() - 1]);
+	check(!$invoke($expired, $consume) && $consumeCalls === 1, 'Expired candidate never invokes consumer');
+	$corrupt = array_replace($entry, ['body' => 'different']);
+	check(!$invoke($corrupt, $consume) && $consumeCalls === 1, 'Mismatched body stamp refused before graph validation');
+	$failure = new RuntimeException('Fixture consumer failed');
+	try {
+		$invoke($entry, static function () use ($failure): void { throw $failure; });
+		throw new LogicException('Consumer exception was swallowed');
+	} catch (RuntimeException $error) {
+		check($error === $failure, 'The original output exception propagates, not a false miss');
+	}
+	check(Fence::withdraw($root, $wiki, $epoch), 'Fence released even when consumer throws');
+	check(!$invoke($entry, $consume) && $consumeCalls === 1, 'Withdrawn approval refuses subsequent consumption');
+	check(Fence::rotate($root, $wiki, 'revoked', $next), 'Explicit new disposable approval');
+	check(!$invoke($entry, $consume), 'Old worker cannot consume after rotation');
+	echo "FILE_SECURITY_FENCE_CONSUMPTION=PASS\n";
+} finally {
+	foreach (glob($root . '/.*.lock') as $path) { unlink($path); }
+	rmdir($root);
+}
