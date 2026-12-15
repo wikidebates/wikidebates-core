@@ -197,7 +197,15 @@ echo "WD_REDUNDANT_TITLE_NATIVE_CENSUS=PASS ($lang)\n";
 
 // Native writer pilot; no production CLI or new authorization is exposed.
 // These callbacks are fixtures, not a graph certificate or a real health gate.
-$writer = new ArgumentTargetMaintenance( $context, false, true );
+rejects( static fn () => new ArgumentTargetMaintenance( $context, false, true ), 'Other actors cannot migrate' );
+// The account and group below exist only in the disposable native test database.
+$bot = \MediaWiki\User\User::newSystemUser( 'Wikirobot', [ 'steal' => false ] );
+check( $bot !== null, 'Disposable Wikirobot exists' );
+$botContext = new RequestContext();
+$botContext->setUser( $bot );
+$services->getUserGroupManager()->addUserToGroup( $bot, 'bot' );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$writer = new ArgumentTargetMaintenance( $botContext, false, true );
 $wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 $parent = 'WD title census parent 0';
 $before = $record( $parent );
@@ -258,9 +266,19 @@ same( [ 'attempt', 'result' ], array_column( $events, 'type' ), 'Intent and comm
 same( $after['revision'], $events[1]['new_revision'], 'Receipt records actual new revision' );
 $revision = $lookup->getRevisionById( $after['revision'], IDBAccessObject::READ_LATEST );
 same( $changed['revision'], $revision->getParentId(), 'Original revision retained as native parent' );
-check( str_contains( $revision->getComment()->text,
-	$lang === 'fr' ? 'Suppression des titres affichés relationnels redondants' : 'Remove redundant relation display titles' ),
-	'Localized migration summary, not a renamed-page summary' );
+same( $lang === 'fr' ? 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)' :
+	'Removal of the "displayed-title" parameter identical to the page name (wikitext simplification)', $revision->getComment()->text,
+	'Exact owner-approved migration summary in the wiki language' );
+same( 'Wikirobot', $revision->getUser()->getName(), 'Exact revision author' );
+same( $bot->getId(), $revision->getUser()->getId(), 'Exact registered bot identity' );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$rcFlags = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+	->select( 'rc_bot' )->from( 'recentchanges' )->where( [
+		'rc_source' => 'mw.edit', 'rc_cur_id' => $after['id'],
+		'rc_this_oldid' => $after['revision'], 'rc_last_oldid' => $changed['revision'],
+	] )->caller( __METHOD__ )->fetchFieldValues();
+same( [ 1 ], array_map( 'intval', $rcFlags ), 'Exactly one native edit recentchanges row is bot-marked' );
+echo "WD_REDUNDANT_TITLE_BOT_METADATA=PASS ($lang)\n";
 same( 'review-mismatch', $run( $review['review_sha256'], $health )['status'], 'Consumed batch cannot be replayed' );
 same( 0, $preview()['candidate_removals'], 'Residual preview is idempotent' );
 same( $after, $record( $parent ), 'Replay did not create an additional revision' );
