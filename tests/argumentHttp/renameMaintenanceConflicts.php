@@ -266,8 +266,9 @@ same( [ 'attempt', 'result' ], array_column( $events, 'type' ), 'Intent and comm
 same( $after['revision'], $events[1]['new_revision'], 'Receipt records actual new revision' );
 $revision = $lookup->getRevisionById( $after['revision'], IDBAccessObject::READ_LATEST );
 same( $changed['revision'], $revision->getParentId(), 'Original revision retained as native parent' );
-same( 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)', $revision->getComment()->text,
-	'Exact owner-approved migration summary in both languages' );
+same( $lang === 'fr' ? 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)' :
+	'Removal of the "displayed-title" parameter identical to the page name (wikitext simplification)', $revision->getComment()->text,
+	'Exact owner-approved migration summary in the wiki language' );
 same( 'Wikirobot', $revision->getUser()->getName(), 'Exact revision author' );
 same( $bot->getId(), $revision->getUser()->getId(), 'Exact registered bot identity' );
 $rcBot = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
