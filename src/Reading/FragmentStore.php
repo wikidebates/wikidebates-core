@@ -5,7 +5,9 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 /** Private local disk store. A page lock serializes publication and invalidation. */
 class FragmentStore {
 	public const INDIRECT_GENERATION_VERSION = 1;
+	private const INTERLANGUAGE_FORMAT = 'WikidebatesInterlanguageReading-1';
 	private string $root;
+	private string $wiki;
 	private int $ttl;
 	private int $maxBytes;
 
@@ -15,6 +17,7 @@ class FragmentStore {
 			throw new \RuntimeException('Cache directory or limits are not usable');
 		}
 		$this->root = rtrim($directory, '/') . '/' . hash('sha256', $wiki);
+		$this->wiki = $wiki;
 		$this->ttl = $ttl;
 		$this->maxBytes = $maxBytes;
 	}
@@ -206,7 +209,9 @@ class FragmentStore {
 	}
 
 	private function validatedDecodedEntry(?array $entry, string $generation, array $identity): ?array {
-		if (!$entry || !self::validSourceDeadline($entry) || ($entry['generation'] ?? null) !== $generation ||
+		if (!$entry || ($entry['identity']['format'] ?? null) === self::INTERLANGUAGE_FORMAT ||
+			array_key_exists('_interlanguage_html', (array)($entry['metadata'] ?? [])) ||
+			!self::validSourceDeadline($entry) || ($entry['generation'] ?? null) !== $generation ||
 			($entry['identity'] ?? null) !== $identity ||
 			(!is_int($entry['expires'] ?? null) || !is_int($entry['created'] ?? null) ||
 				(!self::hasPublicationDeadline($entry) && $this->ttl > 0 && $this->expiresAt($entry['created']) <= time())) ||
@@ -235,6 +240,9 @@ class FragmentStore {
 
 	public function publish(string $page, string $variant, array $identity, string $generation,
 		string $body, array $metadata, int $expires, ?callable $sealRetention = null, bool $independentDeadline = false): bool {
+		if (($identity['format'] ?? null) === self::INTERLANGUAGE_FORMAT || array_key_exists('_interlanguage_html', $metadata)) {
+			return false;
+		}
 		$created = time();
 		if (strlen($body) > $this->maxBytes || $expires <= $created) { return false; }
 		$fileExpires = $this->expiresAt($created);
@@ -287,6 +295,138 @@ class FragmentStore {
 		} finally {
 			if ($temp && is_file($temp)) { @unlink($temp); }
 			if (is_resource($lock)) { fclose($lock); }
+		}
+	}
+
+	/** Distinct suffix, but the same page lock and invalidation domain. */
+	private static function interlanguagePath(string $dir, string $variant): string {
+		return $dir . '/' . hash('sha256', $variant) . '.interlanguage.cache';
+	}
+
+	private static function validGeneration(mixed $generation): bool {
+		return is_string($generation) && preg_match('/\A[a-f0-9]{32}\z/D', $generation) === 1;
+	}
+
+	private function validInterlanguageEntry(?array $entry, string $page, string $variant): bool {
+		return $entry !== null && ($entry['identity']['format'] ?? null) === self::INTERLANGUAGE_FORMAT &&
+			self::supportedSeal($entry['retention'] ?? null) && $entry['retention']['version'] === 3 &&
+			InterlanguageReadingEnvelope::validStorageShape($entry, $this->wiki, $page, $variant);
+	}
+
+	/**
+	 * Original candidate only, never a HIT. Read no HTML source, create
+	 * nothing, and capture the live write generation under the page lock.
+	 * The caller still owes authentication, live pair/profile/permissions
+	 * and final generation checks under both visibility leases.
+	 */
+	public function readInterlanguageSnapshot(string $page, string $variant, array $identity): ?array {
+		if (!InterlanguageReadingEnvelope::validIdentity($identity) || $variant === '') { return null; }
+		$dir = $this->pageDirectory($page, false);
+		$lock = @fopen($dir . '/page.lock', 'r');
+		if (!$lock) { return null; }
+		try {
+			if (!@flock($lock, LOCK_SH | LOCK_NB)) { return null; }
+			$generation = @file_get_contents($dir . '/generation');
+			if (!self::validGeneration($generation)) { return null; }
+			$entry = $this->decode(self::interlanguagePath($dir, $variant));
+			if (!$this->validInterlanguageEntry($entry, $page, $variant) ||
+				array_replace($entry['identity'], ['touched' => $identity['touched']]) !== $identity ||
+				$entry['retained_generation'] !== $this->retainedGeneration($dir, $generation)) {
+				return null;
+			}
+			return ['entry' => $entry, 'generation' => $generation];
+		} finally { fclose($lock); }
+	}
+
+	/**
+	 * Final short handoff, after all live checks, while the caller retains
+	 * both visibility leases. No SQL, DOM, transport or other Store lock
+	 * in the callback. Its exception propagates, never authorizes fallback.
+	 */
+	public function withInterlanguageGeneration(string $page, string $generation, string $retained,
+		callable $handoff): bool {
+		if (!self::validGeneration($generation) || !self::validGeneration($retained)) { return false; }
+		$dir = $this->pageDirectory($page, false);
+		$lock = @fopen($dir . '/page.lock', 'r');
+		if (!$lock) { return false; }
+		try {
+			if (!@flock($lock, LOCK_SH | LOCK_NB) ||
+				@file_get_contents($dir . '/generation') !== $generation ||
+				$this->retainedGeneration($dir, $generation) !== $retained) { return false; }
+			return $handoff() === true;
+		} finally { fclose($lock); }
+	}
+
+	/**
+	 * New derivative only. The trusted producer owns the fill lock,
+	 * authenticates its durable HTML source, and retains both visibility
+	 * leases throughout extraction, sealing and this call. commitScope
+	 * must synchronously recheck the source admission and invoke the
+	 * supplied one-shot commit under the source Store generation fence.
+	 * Lock order is HTML then Reading; the commit takes a nonblocking
+	 * Reading page lock and performs no SQL, DOM, compression or transport.
+	 * Never call with a historical fragment or a synthetic HTML proof.
+	 */
+	public function publishInterlanguageCandidate(string $page, string $variant, array $identity,
+		string $generation, string $body, array $metadata, callable $sealRetention,
+		callable $commitScope): bool {
+		$created = time();
+		$sourceDeadline = $metadata['_interlanguage_html']['file_expires'] ?? null;
+		if (!InterlanguageReadingEnvelope::validIdentity($identity) || !self::validGeneration($generation) ||
+			$variant === '' || $body === '' || strlen($body) > $this->maxBytes ||
+			!is_int($sourceDeadline) || $sourceDeadline <= $created) { return false; }
+		$dir = $this->pageDirectory($page, false);
+		// Generation is initialized explicitly by the trusted fill caller.
+		$readLock = @fopen($dir . '/page.lock', 'r');
+		if (!$readLock) { return false; }
+		try {
+			if (!@flock($readLock, LOCK_SH | LOCK_NB) ||
+				@file_get_contents($dir . '/generation') !== $generation) { return false; }
+			$retained = $this->retainedGeneration($dir, $generation);
+		} finally { fclose($readLock); }
+		$entry = ['generation' => $generation, 'retained_generation' => $retained,
+			'identity' => $identity, 'created' => $created,
+			'expires' => min($sourceDeadline, $this->expiresAt($created)),
+			'variant' => $variant, 'body' => $body, 'metadata' => $metadata];
+		if (!InterlanguageReadingEnvelope::validStorageShape($entry, $this->wiki, $page, $variant)) { return false; }
+		$entry['retention'] = $sealRetention($entry);
+		if (!$this->validInterlanguageEntry($entry, $page, $variant)) { return false; }
+		$json = json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+		if ($json === false || strlen($json) > $this->maxBytes * 2) { return false; }
+		$payload = gzencode($json, 3);
+		if ($payload === false) { return false; }
+		$temp = @tempnam($dir, '.write-');
+		if (!$temp || dirname($temp) !== $dir) {
+			if ($temp) { @unlink($temp); }
+			return false;
+		}
+		$active = true;
+		$used = false;
+		$published = false;
+		try {
+			if (@file_put_contents($temp, $payload) !== strlen($payload) || !@chmod($temp, 0600)) { return false; }
+			if ($entry['expires'] !== PHP_INT_MAX) { @touch($temp, $entry['expires']); }
+			$commit = function () use ($dir, $page, $variant, $generation, $retained, $entry, $temp,
+				&$active, &$used, &$published): bool {
+				if (!$active || $used) { return false; }
+				$used = true;
+				$lock = @fopen($dir . '/page.lock', 'r');
+				if (!$lock) { return false; }
+				try {
+					if (!@flock($lock, LOCK_EX | LOCK_NB) ||
+						@file_get_contents($dir . '/generation') !== $generation ||
+						$this->retainedGeneration($dir, $generation) !== $retained ||
+						$entry['expires'] <= time()) { return false; }
+					$published = @rename($temp, self::interlanguagePath($dir, $variant));
+					if ($published) { @touch($dir . '/known'); }
+					return $published;
+				} finally { fclose($lock); }
+			};
+			$commitScope($commit);
+			return $published;
+		} finally {
+			$active = false;
+			if (is_file($temp)) { @unlink($temp); }
 		}
 	}
 
@@ -372,6 +512,20 @@ class FragmentStore {
 				foreach (new \FilesystemIterator($dir, \FilesystemIterator::SKIP_DOTS) as $file) {
 					if (!$file->isFile() || $file->isLink() || $file->getExtension() !== 'cache') { continue; }
 					$path = $file->getPathname();
+					// The separate representation keeps its original deadline
+					// even when the ordinary TTL changes. Never migrate its mtime.
+					if (str_ends_with($path, '.interlanguage.cache')) {
+						$pairEntry = $this->decode($path);
+						$title = $pairEntry['metadata']['title'] ?? null;
+						$variant = $pairEntry['variant'] ?? null;
+						if (!is_string($title) || !is_string($variant) ||
+							$this->pageDirectory(str_replace(' ', '_', $title), false) !== $dir ||
+							self::interlanguagePath($dir, $variant) !== $path ||
+							!$this->validInterlanguageEntry($pairEntry, str_replace(' ', '_', $title), $variant)) {
+							$count += (int)@unlink($path);
+						}
+						continue;
+					}
 					clearstatcache(true, $path);
 					$modified = @filemtime($path);
 					if (!$reviewedWhenUnlimited && $modified !== false && $modified > $now &&
