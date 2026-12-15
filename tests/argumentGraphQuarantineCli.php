@@ -213,9 +213,27 @@ $delta = $db->doAtomicSection( __METHOD__, static fn () =>
 $commit();
 same( 2, $delta['extra'], 'Exactly two extra index rows' );
 same( 0, $delta['missing'], 'No missing dependency' );
+$first = $delta['recovery']['delete'][0];
 $second = $delta['recovery']['delete'][1];
+check( $first['source'] < $second['source'], 'Fixture deletion order follows source keys' );
 $monitor = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
 $blocker = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+$dirtyReader = new mysqli( 'localhost', 'root', '', $testDatabase, 0, $testSocket );
+// Test-only dirty reads on the isolated index: prove the first DELETE
+// actually happened instead of interpreting a cached InnoDB counter.
+// The ordinary committed snapshot remains on a DIFFERENT connection.
+$dirtyReader->query( 'SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED' );
+$dirtyCount = static function ( array $row ) use ( $dirtyReader ): int {
+	$table = ArgumentGraphDependencyIndex::TABLE;
+	$stmt = $dirtyReader->prepare( "SELECT COUNT(*) FROM $table FORCE INDEX (PRIMARY)
+		WHERE wdi_source=? AND wdi_namespace=? AND wdi_title=? AND wdi_page=? AND wdi_reason=?" );
+	$stmt->execute( [ $row['source'], $row['namespace'], $row['title'], $row['page'], $row['reason'] ] );
+	$count = (int)$stmt->get_result()->fetch_row()[0];
+	$stmt->close();
+	return $count;
+};
+same( 1, $dirtyCount( $first ), 'First extra row exists before recovery' );
+same( 1, $dirtyCount( $second ), 'Second extra row exists before recovery' );
 $snapshot = static function () use ( $monitor ): string {
 	$hash = hash_init( 'sha256' );
 	foreach ( [
@@ -240,8 +258,11 @@ $lock = 'wd-graph-' . substr( hash( 'sha256', $testDatabase ), 0, 48 );
 $process = null;
 $thread = null;
 try {
+	// Lock an exact existing primary-key record only, not a preceding
+	// secondary-index gap that might prevent the first deletion.
+	$blocker->query( 'SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED' );
 	$blocker->begin_transaction();
-	$stmt = $blocker->prepare( "SELECT wdi_source FROM $table WHERE wdi_source=? AND wdi_namespace=?
+	$stmt = $blocker->prepare( "SELECT wdi_source FROM $table FORCE INDEX (PRIMARY) WHERE wdi_source=? AND wdi_namespace=?
 		AND wdi_title=? AND wdi_page=? AND wdi_reason=? FOR UPDATE" );
 	$stmt->execute( [ $second['source'], $second['namespace'], $second['title'], $second['page'], $second['reason'] ] );
 	$stmt->store_result();
@@ -251,6 +272,7 @@ try {
 	[ $process, $log ] = $start( [ ...$recovery, '--quarantine-inventory-limit=100' ] );
 	$deadline = hrtime( true ) + 20_000_000_000;
 	$partial = false;
+	$lastWitness = [];
 	do {
 		if ( !proc_get_status( $process )['running'] ) {
 			break;
@@ -258,22 +280,35 @@ try {
 		$owner = $monitor->query( "SELECT IS_USED_LOCK('$lock')" )->fetch_row()[0];
 		if ( $owner !== null ) {
 			$thread = (int)$owner;
-			$observed = $monitor->query( "SELECT t.trx_state,t.trx_rows_modified,t.trx_query,p.DB,p.USER
-				FROM information_schema.INNODB_TRX t JOIN information_schema.PROCESSLIST p
-				ON p.ID=t.trx_mysql_thread_id WHERE p.ID=$thread" )->fetch_assoc();
-			if ( $observed && $observed['DB'] === $testDatabase &&
-				$observed['USER'] === WD_TEST_GRAPH_IDENTITY_USER && $observed['trx_state'] === 'LOCK WAIT' &&
-				(int)$observed['trx_rows_modified'] >= 1 &&
-				str_contains( (string)$observed['trx_query'], 'DELETE' ) &&
-				str_contains( (string)$observed['trx_query'], $table ) ) {
+			$observed = $monitor->query( "SELECT DB AS selected_db, USER AS account, INFO AS statement_text
+				FROM information_schema.PROCESSLIST WHERE ID=$thread" )->fetch_assoc();
+			// A lock on the second row is held continuously by this
+			// fixture. Exact dirty/committed bytes plus the current DELETE
+			// on that row establish the actual interruption boundary.
+			$firstCount = $dirtyCount( $first );
+			$secondCount = $dirtyCount( $second );
+			$lastWitness = [ 'owner_observed' => (bool)$observed,
+				'database_matches' => ( $observed['selected_db'] ?? null ) === $testDatabase,
+				'account_matches' => ( $observed['account'] ?? null ) === WD_TEST_GRAPH_IDENTITY_USER,
+				'first_visible_dirty' => $firstCount, 'second_visible_dirty' => $secondCount,
+				'second_delete' => str_contains( (string)( $observed['statement_text'] ?? '' ), 'DELETE' ) &&
+					str_contains( (string)( $observed['statement_text'] ?? '' ), $table ) &&
+					str_contains( (string)( $observed['statement_text'] ?? '' ), $second['title'] ),
+			];
+			if ( $lastWitness['database_matches'] && $lastWitness['account_matches'] &&
+				$firstCount === 0 && $secondCount === 1 && $lastWitness['second_delete'] ) {
+				// The separate committed snapshot must still be identical.
+				same( $before, $snapshot(), 'First deletion is uncommitted, not a partial publication' );
 				$partial = true;
 				break;
 			}
 		}
-		usleep( 10000 );
+		usleep( 20000 );
 	} while ( hrtime( true ) < $deadline );
 	check( $partial, 'Actual CLI is blocked on second deletion after uncommitted writes: ' .
+		json_encode( $lastWitness, JSON_THROW_ON_ERROR ) . "\n" .
 		substr( file_get_contents( $log ), -4000 ) );
+	echo 'WD_GRAPH_QUARANTINE_CRASH_BOUNDARY ' . json_encode( $lastWitness, JSON_THROW_ON_ERROR ) . "\n";
 	check( proc_terminate( $process, 9 ), 'Abrupt termination of the disposable child process' );
 	proc_close( $process );
 	$process = null;
@@ -307,6 +342,7 @@ try {
 	}
 	$blocker->rollback();
 	$blocker->close();
+	$dirtyReader->close();
 }
 same( $before, $snapshot(), 'Abrupt loss rolls back every graph/index/journal/control/seal byte' );
 same( $originalState, file_get_contents( $statePath ), 'No cursor rewrite during interrupted recovery' );
