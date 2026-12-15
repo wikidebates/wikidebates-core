@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the bounded, non-authoritative graph journal observer."""
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -9,6 +10,7 @@ import time
 import unittest
 
 M = runpy.run_path(str(Path(__file__).resolve().parents[1] / "maintenance/watchArgumentGraphJournal.py"))
+C = runpy.run_path(str(Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphDependencyObservation.py"))
 
 
 def hint(language="fr", status="idle", samples=1):
@@ -490,6 +492,44 @@ class WakeupTest(unittest.TestCase):
 			with self.assertRaises(ValueError):
 				M["busy"](path)
 
+	def test_priority_never_omits_a_wiki_or_changes_explicit_observation(self):
+		for preferred, expected in (("fr", ("fr", "en")), ("en", ("en", "fr")),
+			(None, ("en", "fr")), ("FR", ("en", "fr")), ("other", ("en", "fr"))):
+			self.assertEqual(C["maintenance_order"](True, preferred), expected)
+			self.assertEqual(C["maintenance_order"](False, preferred), ("en", "fr"))
+
+	def test_guarded_shell_passes_only_current_valid_priority(self):
+		from unittest.mock import patch
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			runner = root / "runner.sh"
+			runner.write_text('printf "%s" "${WD_GRAPH_WAKE_PRIORITY-unset}" > result\n', encoding="utf-8")
+			fd = M["private_lock"](root / "guard.lock")
+			try:
+				with patch.dict(os.environ, {"WD_GRAPH_WAKE_PRIORITY": "en"}):
+					for preferred, expected in (("fr", "fr"), ("en", "en"), (None, "unset"), ("bad", "unset")):
+						process = M["start_guarded_runner"](runner, root, fd, preferred=preferred)
+						self.assertEqual(process.wait(timeout=5), 0)
+						self.assertEqual((root / "result").read_text(), expected)
+			finally:
+				os.close(fd)
+
+	def test_pair_priority_is_observed_not_inferred(self):
+		with tempfile.TemporaryFile() as lock:
+			for states, result, priority in (
+				({"fr": "dirty", "en": "idle"}, "dirty", ["fr"]),
+				({"fr": "idle", "en": "dirty"}, "dirty", ["en"]),
+				({"fr": "idle", "en": "idle"}, "idle", []),
+				({"fr": "idle", "en": "quarantined"}, "quarantined", []),
+				({"fr": "idle", "en": "unavailable"}, "unavailable", [])):
+				commands = {lang: ([sys.executable, "-c", "print(" +
+					repr(hint(language=lang, status=status).decode()) + ")"], os.environ.copy())
+					for lang, status in states.items()}
+				seen = []
+				self.assertEqual(M["read_pair"](commands, time.monotonic() + 5, lock.fileno(),
+					on_dirty=seen.append), result)
+				self.assertEqual(seen, priority)
+
 	def test_pair_ends_promptly_on_dirty(self):
 		import os
 		with tempfile.TemporaryFile() as lock:
@@ -499,7 +539,9 @@ class WakeupTest(unittest.TestCase):
 					repr(hint(status="dirty").decode()) + ")"], os.environ.copy()),
 				"en": ([sys.executable, "-c", "import time; time.sleep(30)"], os.environ.copy()),
 			}
-			self.assertEqual(M["read_pair"](commands, time.monotonic() + 5, fd), "dirty")
+			seen = []
+			self.assertEqual(M["read_pair"](commands, time.monotonic() + 5, fd, on_dirty=seen.append), "dirty")
+			self.assertEqual(seen, ["fr"])
 
 	def test_pair_requires_both_idle(self):
 		import os
