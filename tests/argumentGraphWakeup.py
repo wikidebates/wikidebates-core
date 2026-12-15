@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -497,6 +498,48 @@ class WakeupTest(unittest.TestCase):
 			(None, ("en", "fr")), ("FR", ("en", "fr")), ("other", ("en", "fr"))):
 			self.assertEqual(C["maintenance_order"](True, preferred), expected)
 			self.assertEqual(C["maintenance_order"](False, preferred), ("en", "fr"))
+
+	def test_preflights_overlap_only_for_reviewed_wake_and_join_before_return(self):
+		for preferred in ("fr", "en"):
+			with self.subTest(preferred=preferred):
+				barrier = threading.Barrier(2, timeout=5)
+				finished = []
+				def invoke(lang, mode):
+					self.assertEqual(mode, "preflight")
+					barrier.wait()
+					finished.append(lang)
+					return lang + "-checked"
+				result = C["preflight_pair"](invoke, True, preferred)
+				self.assertCountEqual(finished, ["fr", "en"])
+				self.assertEqual(result, {"fr": "fr-checked", "en": "en-checked"})
+
+	def test_preflights_keep_original_order_for_cron_and_explicit_observations(self):
+		for maintain, preferred in ((True, None), (True, "FR"), (False, "fr"), (False, "en")):
+			calls = []
+			def invoke(lang, mode):
+				calls.append((lang, mode))
+				return lang
+			result = C["preflight_pair"](invoke, maintain, preferred)
+			self.assertEqual(calls, [("en", "preflight"), ("fr", "preflight")])
+			self.assertEqual(result, {"en": "en", "fr": "fr"})
+
+	def test_parallel_preflight_failure_waits_for_peer_and_does_not_return_results(self):
+		for failed in ("fr", "en"):
+			with self.subTest(failed=failed):
+				barrier = threading.Barrier(2, timeout=5)
+				finished = []
+				def invoke(lang, mode):
+					self.assertEqual(mode, "preflight")
+					try:
+						barrier.wait()
+						if lang == failed:
+							raise RuntimeError("Preflight refused")
+						return lang
+					finally:
+						finished.append(lang)
+				with self.assertRaisesRegex(RuntimeError, "^Preflight refused$"):
+					C["preflight_pair"](invoke, True, "fr")
+				self.assertCountEqual(finished, ["fr", "en"])
 
 	def test_guarded_shell_passes_only_current_valid_priority(self):
 		from unittest.mock import patch

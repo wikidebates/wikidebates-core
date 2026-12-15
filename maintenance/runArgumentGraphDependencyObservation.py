@@ -2,6 +2,7 @@
 """Explicit private observation-only companion; keep the native handoff launcher unchanged."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import fcntl
 import json
@@ -12,6 +13,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 
@@ -71,6 +73,21 @@ def maintenance_order(maintain, preferred):
 	if maintain and preferred in LANGUAGES:
 		return (preferred,) + tuple(lang for lang in LANGUAGES if lang != preferred)
 	return LANGUAGES
+
+
+def preflight_pair(invoke, maintain, preferred):
+	"""Overlap only the two independent read-only preflights on a wake.
+
+	The existing deployment/launcher locks cover both children. Join both
+	before returning or propagating failure; never let a writer overlap
+	with either check. No extra invocation on ordinary cron or explicit
+	observation operations. No retry, new authority or omitted language.
+	"""
+	if not maintain or preferred not in LANGUAGES:
+		return {lang: invoke(lang, "preflight") for lang in LANGUAGES}
+	with ThreadPoolExecutor(max_workers=2) as pool:
+		tasks = {lang: pool.submit(invoke, lang, "preflight") for lang in LANGUAGES}
+		return {lang: tasks[lang].result() for lang in LANGUAGES}
 
 
 def main():
@@ -159,6 +176,9 @@ def launch(args, native, mw, php, state, fds):
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 	reports = native["private_dir"](reports_root / stamp)
 	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
+	# Each preflight has distinct report files. Serialize the only shared
+	# summary update while the two read-only children are running.
+	timings_lock = threading.Lock()
 
 	def invoke(lang, mode):
 		settings = config[lang]
@@ -219,14 +239,20 @@ def launch(args, native, mw, php, state, fds):
 		expected = {"preflight": "preflight", "maintain-reviewed": "maintained",
 			"dependency-observation": "dependency-observation"}[mode]
 		if maintain:
-			summary.setdefault("phase_elapsed_ms", {})[lang + "-" + mode] = round(
-				(time.monotonic_ns() - started) / 1000000, 3)
+			elapsed = round((time.monotonic_ns() - started) / 1000000, 3)
+			with timings_lock:
+				summary.setdefault("phase_elapsed_ms", {})[lang + "-" + mode] = elapsed
 		if code or not last or last.get("event") != expected:
 			raise RuntimeError(lang + " " + mode + " stopped; private report retained")
 		return last
 
 	try:
-		observations = {lang: invoke(lang, "preflight") for lang in LANGUAGES}
+		preferred = os.environ.get("WD_GRAPH_WAKE_PRIORITY")
+		started = time.monotonic_ns()
+		observations = preflight_pair(invoke, maintain, preferred)
+		if maintain:
+			summary["preflight_mode"] = "parallel" if preferred in LANGUAGES else "sequential"
+			summary["preflight_wall_ms"] = round((time.monotonic_ns() - started) / 1000000, 3)
 		for lang in LANGUAGES:
 			path, review = reviews[lang]
 			event = observations[lang]
@@ -239,7 +265,7 @@ def launch(args, native, mw, php, state, fds):
 		blocked = False
 		# Both reviewed preflights above must still pass before either
 		# maintenance subprocess starts. A stale/absent hint is harmless.
-		order = maintenance_order(maintain, os.environ.get("WD_GRAPH_WAKE_PRIORITY"))
+		order = maintenance_order(maintain, preferred)
 		if maintain:
 			summary["maintenance_order"] = list(order)
 		for lang in order:

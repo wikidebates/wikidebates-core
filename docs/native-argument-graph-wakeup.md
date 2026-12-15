@@ -311,3 +311,27 @@ then undoes the replacement, checking both unchanged child revisions and
 actual parent-banner presence/absence after independently verified repair.
 Transitive and dynamic relations, deletion-related pages and non-editor
 availability are deliberately not claimed by this bounded continuation.
+
+## Overlap only the read-only preflight on an editorial wake (#403)
+
+The companion currently runs two independent PHP installation/runtime
+preflights before starting either wiki's maintenance. Earlier production
+receipts showed a second preflight median of 272 ms in 12 FR-dirty/EN-idle
+passes; these are not browser or commit-to-readiness timings. The candidate
+uses at most two concurrent read-only preflights when the existing reviewed
+wake priority is FR or EN, under the same deployment and launcher locks.
+Each child keeps its own report. Both join and must pass all existing
+installation, database, runtime and shared-review checks before either
+writer starts. The actual repair/publication passes remain sequential,
+including the non-priority wiki. Ordinary cron with no hint and explicit
+observation actions retain their original sequential preflight. There is
+no new wake, worker, retry, deadline, write concurrency or authorization.
+
+Private successful preflight receipts include preflight_mode and
+preflight_wall_ms, separately from the individual phase_elapsed_ms values.
+Do not sum overlapping phase times to estimate elapsed wall time. Compare
+paired wake samples, memory/CPU pressure and actual save-to-first-view
+before deciding to deliver this change. Thread/barrier tests validate
+scheduling and failure joins, not production throughput or latency.
+The candidate is not a deployment authorization or a reason to redeliver
+an otherwise healthy release solely for a timing experiment.
