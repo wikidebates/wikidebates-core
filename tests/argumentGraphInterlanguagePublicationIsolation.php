@@ -18,8 +18,8 @@ $property->setValue(null, $map);
 GraphHtmlCache::reserveInterlanguageProjection(new stdClass());
 GraphHtmlCache::reserveInterlanguageProjection($out);
 GraphHtmlCache::reserveInterlanguageProjection($out);
-if ($state->blocked !== 'interlanguage-projection' || !$state->complete ||
-	!GraphHtmlCache::candidate($out) || $unrelated->blocked !== null || count($map) !== 2) {
+if (($state->interlanguageProjection ?? false) !== true || $state->blocked !== null || !$state->complete ||
+	!GraphHtmlCache::candidate($out) || $unrelated->blocked !== null || isset($unrelated->interlanguageProjection) || count($map) !== 2) {
 	throw new RuntimeException('Interlanguage scope must forbid only its own ordinary publication');
 }
 echo "INTERLANGUAGE_ORDINARY_PUBLICATION_ISOLATION=PASS\n";

@@ -48,7 +48,7 @@ final class GraphHtmlCache {
 	 */
 	public static function reserveInterlanguageProjection(object $out): void {
 		if (self::candidate($out)) {
-			self::$candidates[$out]->blocked = 'interlanguage-projection';
+			self::$candidates[$out]->interlanguageProjection = true;
 		}
 	}
 
@@ -603,6 +603,7 @@ final class GraphHtmlCache {
 						http_response_code() !== 200 => 'http-status',
 						$out->getRedirect() !== '' => 'redirect',
 						!$out->couldBePublicCached() => 'not-public',
+						($state->interlanguageProjection ?? false) => 'interlanguage-projection',
 						default => null,
 					};
 					if ($reason !== null) {
