@@ -42,34 +42,50 @@ final class InterlanguageFinalOutputWitness {
 		}
 	}
 
+	/** Read-only precondition for a separate, freshly composed projection. */
+	public function readyForProjection(): bool {
+		return !$this->finished && $this->seen && $this->sources !== null &&
+			$this->matchesEffectiveOutput();
+	}
+
+	private function matchesEffectiveOutput(): bool {
+		try {
+			$out = $this->out;
+			$pair = $this->observation;
+			$source = $pair['source'];
+			$title = $out->getTitle();
+			return $title !== null && $title->getNamespace() === NS_MAIN &&
+				$title->getDBkey() === $pair['title'] &&
+				WikiMap::getCurrentWikiId() === $pair['wiki'] &&
+				$out->getRevisionId() === $pair['revision'] &&
+				$out->isRevisionCurrent() && $out->isArticle() && $out->getRedirect() === '' &&
+				$out->getContext()->getActionName() === 'view' && $out->getContext()->getUser()->isAnon() &&
+				$out->getLanguageLinks() === [$source['language'] . ':' . $source['title']] &&
+				$out->getProperty('interlanguage_pages') === [$source['title'] => true] &&
+				in_array('ext.Interlanguage', $out->getModules(), true) &&
+				!in_array('ext.categoryTree', $out->getModules(), true) &&
+				!in_array('ext.categoryTree.styles', $out->getModuleStyles(), true) &&
+				!str_starts_with($out->getRobotPolicy(), 'noindex,');
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
 	/**
 	 * Single-use observation of the exact final body. The caller must separately
 	 * enforce final/nonpartial buffer, status, headers, profile, graph stamp,
 	 * permissions, source freshness and bilateral security fences.
 	 */
 	public function finish(string $html, string $canonical, string $peerUrl): ?array {
-		if ($this->finished) { return null; }
+		if (!$this->readyForProjection()) {
+			$this->finished = true;
+			return null;
+		}
 		$this->finished = true;
-		if (!$this->seen || $this->sources === null) { return null; }
 		try {
-			$out = $this->out;
-			$pair = $this->observation;
-			$source = $pair['source'];
-			$title = $out->getTitle();
-			if ($title === null || $title->getNamespace() !== NS_MAIN ||
-				$title->getDBkey() !== $pair['title'] ||
-				WikiMap::getCurrentWikiId() !== $pair['wiki'] ||
-				$out->getRevisionId() !== $pair['revision'] ||
-				!$out->isRevisionCurrent() || !$out->isArticle() || $out->getRedirect() !== '' ||
-				$out->getContext()->getActionName() !== 'view' || !$out->getContext()->getUser()->isAnon() ||
-				$out->getLanguageLinks() !== [$source['language'] . ':' . $source['title']] ||
-				$out->getProperty('interlanguage_pages') !== [$source['title'] => true] ||
-				!in_array('ext.Interlanguage', $out->getModules(), true) ||
-				in_array('ext.categoryTree', $out->getModules(), true) ||
-				in_array('ext.categoryTree.styles', $out->getModuleStyles(), true) ||
-				str_starts_with($out->getRobotPolicy(), 'noindex,') ||
-				!self::matchesHead($html, $source['peer_language'], $canonical,
-					$source['language'], $peerUrl)) {
+			$source = $this->observation['source'];
+			if (!self::matchesHead($html, $source['peer_language'], $canonical,
+				$source['language'], $peerUrl)) {
 				return null;
 			}
 			return ['body_sha256' => hash('sha256', $html), 'local_sources' => $this->sources];
