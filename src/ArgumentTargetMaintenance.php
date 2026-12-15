@@ -16,8 +16,11 @@ use Wikimedia\Rdbms\IDBAccessObject;
 /** CLI-only canonicalization of literal argument relation targets. */
 final class ArgumentTargetMaintenance {
 	private const BATCH = 100;
-	// Owner-approved exact comment on both wikis; no localized section prefix.
-	private const DISPLAYED_TITLE_MIGRATION_SUMMARY = 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)';
+	// Exact language-specific comments; no section prefix or count suffix.
+	private const DISPLAYED_TITLE_MIGRATION_SUMMARIES = [
+		'fr' => 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)',
+		'en' => 'Removal of the "displayed-title" parameter identical to the page name (wikitext simplification)',
+	];
 	private MediaWikiServices $services;
 	private array $config;
 
@@ -170,7 +173,9 @@ final class ArgumentTargetMaintenance {
 	/** Summarize the distinct canonical destinations, not the old aliases. */
 	private static function editSummary( array $plan ): string {
 		if ( ( $plan['migration'] ?? false ) === true ) {
-			return self::DISPLAYED_TITLE_MIGRATION_SUMMARY;
+			return self::DISPLAYED_TITLE_MIGRATION_SUMMARIES[
+				MediaWikiServices::getInstance()->getContentLanguage()->getCode()
+			] ?? throw new \RuntimeException( 'Unsupported migration summary language.' );
 		}
 		$titles = [];
 		foreach ( $plan['targets'] as $chain ) {
