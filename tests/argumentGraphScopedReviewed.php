@@ -444,6 +444,59 @@ try {
 	$commit();
 	echo "WD_GRAPH_QUARANTINE_ATOMIC_PUBLICATION=PASS $language mysql\n";
 
+	// A refused post-acknowledgement runtime guard must restore global
+	// quarantine, not leave a clean journal that an ordinary compact
+	// checkpoint could later accept. Deliberate guard fault only; no
+	// modification of the actual runtime or installation.
+	$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$oldMarker = Journal::pending( $db );
+	$commit();
+	$postAck = false;
+	try {
+		ArgumentGraphMaintenancePass::recoverQuarantine( $db, $language, $contract, 100000, 300, $commit,
+			static function ( bool $acknowledged = false ) use ( $owner, $db, $contract, $commit, &$postAck ): void {
+				$owner->verifyInstalled( $contract );
+				if ( $acknowledged ) {
+					check( Journal::matchesFence( $db, $contract, time() ),
+						'Actual final transaction has committed before post-ack guard' );
+					same( [], Journal::pending( $db ), 'Actual tokens were acknowledged' );
+					$commit();
+					$postAck = true;
+					throw new RuntimeException( 'fixture-post-ack-guard-refusal' );
+				}
+			}, static function ( string $event, array $data ): void {}, $observation );
+		throw new LogicException( 'Expected deliberate post-ack refusal' );
+	} catch ( RuntimeException $error ) {
+		same( 'fixture-post-ack-guard-refusal', $error->getMessage(), 'Only deliberate post-ack failure caught' );
+	}
+	check( $postAck, 'Guard invoked with acknowledgement flag' );
+	$newMarker = Journal::pending( $db );
+	same( -2, $newMarker[0]['namespace'] ?? null, 'Failure reinstates global quarantine' );
+	check( $newMarker !== $oldMarker, 'New quarantine is not an old cleared token' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'No readable checkpoint after guard refusal' );
+	$commit();
+	same( 'unavailable', $read()['status'], 'Actual independent reader fails closed again' );
+	$commit();
+	// Force one nondependency state discrepancy. The same reviewed
+	// pass must both repair it and publish, rather than only handle
+	// an already-repaired inventory after a restart.
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => time() - 1 ],
+		[ 'wagp_page' => $parent->getPageId() ], __METHOD__ );
+	$commit();
+	$resumed = $runRecovery( $observation );
+	same( 'processed', $resumed['status'], 'Fresh reviewed pass repairs and publishes: ' .
+		json_encode( $resumed, JSON_THROW_ON_ERROR ) );
+	check( $resumed['processed_sources'] > 0, 'Actual selective writer used in same pass' );
+	same( 'quarantine-candidates-repaired', $resumed['quarantine_repair']['status'], 'Not a no-op repair' );
+	same( count( $newMarker ), $resumed['acknowledged'], 'Only newly observed exact tokens cleared' );
+	same( [], Journal::pending( $db ), 'Successful retry leaves clean journal' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Retry restores reviewed checkpoint' );
+	$commit();
+	same( 'candidate', $read()['status'], 'Independent reader restored after guard refusal and selective retry' );
+	$commit();
+	echo "WD_GRAPH_QUARANTINE_POST_ACK_GUARD=PASS $language mysql\n";
+
 	$registered = [];
 	if ( $httpEnabled ) {
 		$readerName = 'WD scoped HTTP reader';
