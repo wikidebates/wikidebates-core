@@ -122,9 +122,8 @@ try {
 	checkPair(!Pair::onBeforeVisibilityReduction(), 'Source mutation cannot cross pair lease');
 	checkPair(!$withdraw($fr, $a), 'Source configuration change cannot cross pair lease');
 	Pair::release($held);
-	checkPair($withdraw($fr, $a) && $withdraw($fr, $a),
-		'Explicit source withdrawal succeeds and is idempotent after release');
-	checkPair(Pair::onBeforeVisibilityReduction(), 'Native hook still accepts an already revoked marker');
+	checkPair(Pair::onBeforeVisibilityReduction() && Pair::onBeforeVisibilityReduction(),
+		'Native withdrawal succeeds and is idempotent after release');
 	PairTestWiki::$wiki = $en;
 	checkPair($acquire() === null, 'Either revoked marker denies both runtimes');
 	$local = Fence::acquire($root, $fr, $localEpoch);
@@ -143,15 +142,32 @@ try {
 	} finally {
 		Pair::release($held);
 	}
-	checkPair($withdraw($en, $c) && $withdraw($en, $c), 'Explicit dependent withdrawal after release');
+	checkPair(Pair::onBeforeVisibilityReduction(), 'Dependent withdrawal after release');
 	checkPair($acquire() === null, 'Dependent withdrawal also refuses source pair');
+
+	// Keep the original native success checks above. Use fresh approvals
+	// to exercise the separate explicit configuration operation.
+	$e = str_repeat('e', 64);
+	$f = str_repeat('f', 64);
+	checkPair(Fence::rotate($root, $markers[0], 'revoked', $e), 'Fresh source approval for CLI case');
+	checkPair(Fence::rotate($root, $markers[1], 'revoked', $f), 'Fresh dependent approval for CLI case');
+	$review['epochs'] = [$fr => $e, $en => $f];
+	PairTestConfig::$review = $review;
+	$held = $acquire();
+	checkPair(is_array($held), 'Fresh pair approved before CLI case');
+	Pair::release($held);
+	checkPair($withdraw($en, $f) && $withdraw($en, $f), 'Explicit dependent withdrawal after release');
+	checkPair($acquire() === null, 'Explicit dependent withdrawal denies pair');
+	PairTestWiki::$wiki = $fr;
+	checkPair($acquire() === null, 'Explicit dependent withdrawal denies other runtime');
+	checkPair($withdraw($fr, $e) && $withdraw($fr, $e), 'Explicit source withdrawal after release');
 	foreach ([$fr, $en] as $wiki) {
 		$local = Fence::acquire($root, $wiki, $localEpoch);
 		checkPair(is_resource($local), 'Both independent local markers remain live');
 		Fence::release($local);
 	}
 	PairTestConfig::$review = false;
-	checkPair(!$withdraw($en, $c), 'Disabled config cannot attest a successful withdrawal');
+	checkPair(!$withdraw($fr, $e), 'Disabled config cannot attest a successful withdrawal');
 	echo "INTERLANGUAGE_REPLAY_CONFIGURATION_WITHDRAWAL=PASS\n";
 	echo "INTERLANGUAGE_REPLAY_FENCE=PASS\n";
 } finally {

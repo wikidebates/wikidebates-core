@@ -10,7 +10,7 @@ class WithdrawInterlanguageReplayFence extends Maintenance {
 		parent::__construct();
 		$this->addDescription('Withdraw the current wiki interlanguage replay approval before a security configuration change.');
 		$this->requireExtension('Wikidebates');
-		$this->addOption('wiki', 'Exact current wiki ID, not a peer wiki.', true, true);
+		$this->addOption('expected-wiki', 'Exact current wiki ID, not a peer wiki.', true, true);
 		$this->addOption('expected', 'Exact currently configured 64-hex interlanguage epoch.', true, true);
 		$this->addOption('confirm', 'Must be withdraw-interlanguage-replay-fence.', true, true);
 	}
@@ -21,7 +21,7 @@ class WithdrawInterlanguageReplayFence extends Maintenance {
 		}
 		if (!InterlanguageReplayFence::withdrawForConfigurationChange(
 			$this->getServiceContainer()->getMainConfig(),
-			(string)$this->getOption('wiki'), (string)$this->getOption('expected')
+			(string)$this->getOption('expected-wiki'), (string)$this->getOption('expected')
 		)) {
 			$this->fatalError('Interlanguage withdrawal not confirmed; do not proceed with the security change.');
 		}

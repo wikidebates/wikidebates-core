@@ -16,8 +16,10 @@ approval operations using the existing administrative/deployment exclusion
 mechanism, with the current reviewed configuration still installed. Use
 the normal MediaWiki maintenance entry point
 `Wikidebates:withdrawInterlanguageReplayFence` with the exact current wiki ID
-(`--wiki`), its currently configured interlanguage epoch (`--expected`)
-and `--confirm=withdraw-interlanguage-replay-fence`. This is a proposed
+(`--expected-wiki`), its currently configured interlanguage epoch (`--expected`)
+and `--confirm=withdraw-interlanguage-replay-fence`. The native MediaWiki
+`--wiki` option selects the runtime; it is not the independent expected-wiki
+assertion. This is a proposed
 future operational interface, not a production instruction for the draft.
 
 Only successful completion with
