@@ -4901,10 +4901,17 @@ PHP;
 		] );
 		same( 'Success', json_decode( $login['body'], true, 512, JSON_THROW_ON_ERROR )['login']['result'],
 			'Actual PageForms editor authenticated' );
-		$meta = $this->editorialRequest( '/api.php?action=query&meta=siteinfo%7Ctokens&siprop=namespaces&format=json&formatversion=2', $cookies );
+		$meta = $this->editorialRequest( '/api.php?action=query&meta=siteinfo%7Ctokens&siprop=namespaces%7Cspecialpagealiases&format=json&formatversion=2', $cookies );
 		$data = json_decode( $meta['body'], true, 512, JSON_THROW_ON_ERROR )['query'];
 		$formNamespace = $data['namespaces'][106]['name'] ?? '';
 		check( $formNamespace !== '', 'Real PageForms namespace' );
+		$specialNamespace = $data['namespaces'][-1]['name'] ?? '';
+		$formAliases = array_values( array_filter( $data['specialpagealiases'] ?? [],
+			static fn ( array $entry ): bool => ( $entry['realname'] ?? null ) === 'FormEdit' ) );
+		$localAlias = $formAliases[0]['aliases'][0] ?? '';
+		check( $specialNamespace !== '' && count( $formAliases ) === 1 && $localAlias !== '',
+			'Real localized PageForms special page' );
+		$formSpecial = $specialNamespace . ':' . $localAlias;
 		$formName = 'WD ordinary graph edit fixture';
 		$template = $config['argumentTemplate'];
 		$source = '{{{for template|' . $template . "}}}\n{{{field|summary|input type=textarea}}}\n" .
@@ -4920,11 +4927,12 @@ PHP;
 			// The Minerva edit button uses a Special:FormEdit subpage;
 			// also cover the explicit form/target parameter route.
 			$parameters = $skin === 'minerva' ?
-				[ 'title' => 'Special:FormEdit/' . $formName . '/' . $title ] :
-				[ 'title' => 'Special:FormEdit', 'form' => $formName, 'target' => $title ];
+				[ 'title' => $formSpecial . '/' . $formName . '/' . $title ] :
+				[ 'title' => $formSpecial, 'form' => $formName, 'target' => $title ];
 			$path = '/index.php?' . http_build_query( $parameters + [ 'useskin' => $skin ] );
 			$form = $this->editorialRequest( $path, $cookies );
-			same( 200, $form['status'], 'Ordinary PageForms form opens on the existing argument' );
+			same( 200, $form['status'], 'Ordinary localized PageForms form opens on the existing argument: ' .
+				$skin . '; redirect=' . $form['location'] );
 			[ , $fields ] = self::editorialForm( $form['body'], 'pfForm' );
 			check( isset( $fields[$template]['summary'] ), 'Actual ordinary summary textarea exists' );
 			$fields[$template]['summary'] = $summary;
