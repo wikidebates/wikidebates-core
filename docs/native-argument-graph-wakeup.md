@@ -335,3 +335,27 @@ before deciding to deliver this change. Thread/barrier tests validate
 scheduling and failure joins, not production throughput or latency.
 The candidate is not a deployment authorization or a reason to redeliver
 an otherwise healthy release solely for a timing experiment.
+
+## Diagnose blocked and incomplete maintenance receipts
+
+The existing private timing observer has an optional `--details` mode.
+Unlike the original completed-pair distributions, it retains separate
+counts for blocked/stopped summaries, unreadable reports, revocations,
+missing or incomplete per-wiki events, and successful peers of failed
+passes. A native checkpoint refusal emits a terminal maintained event
+before exiting nonzero; its allowed reason and available phase timings
+are retained even when the companion calls that child stopped. The
+output separates initially clean, dirty and unknown cohorts, including
+the number of available values for every metric. It does not expose
+arbitrary strings or raw reports. Known preflight wall times are separate
+from per-wiki slot times; they must not be added as overlapping phases.
+
+This is a read-only diagnostic over at most 48 existing private receipt
+directories, with a bounded inventory and file sizes. The legacy output
+remains the default. Old receipts do not attest exact release pins or
+cron/wakeup origin, and the diagnostic does not establish a current
+checkpoint or commit-to-first-view duration. The common authorized
+observation adapter must use its fixed private directory, owner identity,
+resource limits and deployment binding; never forward a client path.
+There is no new scheduled collector, authority, writer or production
+endpoint.

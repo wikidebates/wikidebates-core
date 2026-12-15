@@ -51,6 +51,85 @@ class RecoveryTimingsTest(unittest.TestCase):
 			path.chmod(0o644)
 			self.assertEqual(M["observations"](root)[2], 2)
 
+	def test_details_preserve_blocked_terminal_event_and_successful_peer(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			folder = root / "20261209T120000Z-abcdef"
+			folder.mkdir(mode=0o700)
+			write(folder / "summary.json", {"mode": "maintain-reviewed", "status": "blocked",
+				"maintenance_order": ["fr", "en"], "preflight_mode": "parallel", "preflight_wall_ms": 180,
+				"phase_elapsed_ms": {"fr-maintain-reviewed": 940, "en-maintain-reviewed": 300},
+				"wikis": {"fr": {"status": "stopped"}, "en": {
+					"reviewed_maintenance_checkpoint_status": "checkpoint-written"}}})
+			for lang in ("fr", "en"):
+				blocked = lang == "fr"
+				event = {"event": "maintained", "status": "blocked" if blocked else "idle",
+					"pending_count_before_observed": 1 if blocked else 0, "pending_count_after_observed": 0,
+					"elapsed_ms": 500 if blocked else 30, "private_title": "NEVER-EXPOSE",
+					"reviewed_maintenance_checkpoint": {
+						"status": "blocked" if blocked else "checkpoint-written",
+						"reason": "coverage-or-expiry" if blocked else None, "checkpoint_written": not blocked,
+						"assessment_ms": 200, "assessment_phases_ms": {"expiry": 1, "terminal": 90}},
+					"dependency_observation": {"scope_refused": 1 if blocked else 0,
+						"scope_last_reason": "NEVER-EXPOSE", "planner_fallback": 2 if blocked else 0}}
+				write(folder / (lang + "-maintain-reviewed.jsonl"), event)
+			before = {p: p.read_bytes() for p in root.glob("*/*")}
+			report = M["diagnostic_observations"](root)
+			self.assertEqual(report["summary_states"]["blocked"], 1)
+			self.assertEqual(report["maintenance_order"]["fr-first"], 1)
+			self.assertEqual(report["preflight_wall_ms"]["parallel"]["distribution"]["median"], 180)
+			fr, en = report["wikis"]["fr"], report["wikis"]["en"]
+			self.assertEqual(fr["states"]["blocked"], 1)
+			self.assertEqual(en["states"]["checkpoint-written"], 1)
+			self.assertEqual(fr["blocked_reasons"]["coverage-or-expiry"], 1)
+			self.assertEqual(fr["scope_last_reasons"]["other"], 1)
+			group = fr["groups"]["blocked-dirty"]
+			self.assertEqual(group["metrics"]["slot_ms"]["distribution"]["median"], 940)
+			self.assertEqual(group["metrics"]["terminal_ms"]["samples"], 1)
+			self.assertEqual(group["metrics"]["boundary_ms"]["samples"], 0)
+			self.assertEqual(group["counts"]["planner_fallback"], {"samples": 1, "total": 2})
+			self.assertNotIn("NEVER-EXPOSE", json.dumps(report))
+			self.assertEqual(before, {p: p.read_bytes() for p in root.glob("*/*")})
+			self.assertEqual(M["observations"](root)[2], 1)
+
+	def test_details_distinguish_incomplete_missing_and_unreadable(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			for i in range(3):
+				folder = root / ("20261209T12000" + str(i) + "Z-abcdef")
+				folder.mkdir(mode=0o700)
+				if i != 2:
+					write(folder / "summary.json", {"mode": "maintain-reviewed", "status": "stopped"})
+			folder = root / "20261209T120000Z-abcdef"
+			write(folder / "fr-maintain-reviewed.jsonl", {"event": "maintenance-repair"})
+			peer = folder / "en-maintain-reviewed.jsonl"
+			peer.symlink_to(folder / "summary.json")
+			folder = root / "20261209T120001Z-abcdef"
+			write(folder / "fr-maintain-reviewed.jsonl", {"event": "maintained", "revocation_only": True,
+				"reviewed_maintenance_checkpoint": {"status": "revoked"}})
+			report = M["diagnostic_observations"](root)
+			self.assertEqual(report["examined"], 3)
+			self.assertEqual(report["summary_states"]["unreadable"], 1)
+			self.assertEqual(report["wikis"]["fr"]["states"]["incomplete"], 1)
+			self.assertEqual(report["wikis"]["fr"]["states"]["revocation"], 1)
+			self.assertEqual(report["wikis"]["en"]["states"]["missing"], 1)
+			self.assertEqual(report["wikis"]["en"]["states"]["unreadable"], 1)
+			self.assertEqual(report["preflight_mode"]["unknown"], 2)
+
+	def test_details_refuse_duplicate_fields_and_oversized_inventory(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			folder = root / "20261209T120000Z-abcdef"
+			folder.mkdir(mode=0o700)
+			path = folder / "summary.json"
+			path.write_text('{"mode":"maintain-reviewed","status":"complete","status":"stopped"}')
+			path.chmod(0o600)
+			self.assertEqual(M["diagnostic_observations"](root)["summary_states"]["unreadable"], 1)
+			for i in range(256):
+				(root / str(i)).touch()
+			with self.assertRaisesRegex(ValueError, "inventory bound"):
+				M["diagnostic_observations"](root)
+
 
 if __name__ == "__main__":
 	unittest.main()

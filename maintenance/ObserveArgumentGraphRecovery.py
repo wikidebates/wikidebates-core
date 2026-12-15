@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Summarize bounded private maintenance receipts; no SQL or file writes."""
 import argparse
+from contextlib import contextmanager
 import datetime
 import json
 import math
@@ -20,17 +21,37 @@ def private_directory(path):
 		raise ValueError("Expected a private directory")
 
 
-def read_file(path, limit=4 * 1024 * 1024):
-	fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def read_file(path, limit=4 * 1024 * 1024, *, parent=None):
+	fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
 	with os.fdopen(fd, "rb") as file:
 		info = os.fstat(file.fileno())
 		if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 or \
 			stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= limit:
 			raise ValueError("Expected a bounded private receipt")
 		data = file.read(limit + 1)
-		if len(data) > limit:
-			raise ValueError("Receipt grew beyond bound")
+		if len(data) != info.st_size or len(data) > limit or (
+			file_identity(info) != file_identity(os.fstat(file.fileno())) or
+			file_identity(info) != file_identity(os.stat(path, dir_fd=parent, follow_symlinks=False))):
+			raise ValueError("Receipt changed during reading")
 		return data
+
+
+def file_identity(info):
+	# atime may change during an observation.
+	return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+		info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+@contextmanager
+def opened_private_directory(path, parent=None):
+	fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+	try:
+		info = os.fstat(fd)
+		if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+			raise ValueError("Expected a private directory")
+		yield fd
+	finally:
+		os.close(fd)
 
 
 def metric(value):
@@ -112,10 +133,199 @@ def aggregate(samples):
 	return groups
 
 
+# Diagnostic output is intentionally allowlisted. Never expose raw reason,
+# title, error, token, review digest, file content, or path.
+BLOCK_REASONS = (
+	"maintenance-not-clean", "superseded-epoch", "pending", "global-pending",
+	"empty-inventory", "coverage-or-expiry", "unsupported-database",
+	"unsupported-isolation", "expired-during-assessment",
+	"foreign-or-inconsistent-checkpoint", "superseded-after-publication",
+)
+SCOPE_REASONS = ("unsupported-source", "no-current-baseline")
+DEPENDENCY_COUNTS = ("scope_prepared", "scope_published", "scope_refused",
+	"scope_guard_refusals", "planner_indexed", "planner_fallback", "planner_guard_refusals")
+METRICS = ("slot_ms", "maintenance_ms", "repair_ms", "assessment_ms",
+	"expiry_ms", "structural_ms", "unresolved_ms", "terminal_ms", "boundary_ms",
+	"scope_preparation_ms", "indexed_repair_ms", "fallback_repair_ms", "seal_audit_elapsed_ms")
+
+
+def strict_json(data):
+	def object_pairs(pairs):
+		result = {}
+		for key, value in pairs:
+			if key in result:
+				raise ValueError("Duplicate receipt field")
+			result[key] = value
+		return result
+	def constant(_):
+		raise ValueError("Nonfinite receipt field")
+	result = json.loads(data, object_pairs_hook=object_pairs, parse_constant=constant)
+	if type(result) is not dict:
+		raise ValueError("Expected receipt object")
+	return result
+
+
+def optional_metric(row, key):
+	try:
+		return metric(row[key])
+	except (ValueError, KeyError, TypeError):
+		return None
+
+
+def optional_count(row, key):
+	try:
+		return counts(row[key])
+	except (ValueError, KeyError, TypeError):
+		return None
+
+
+def details_for_wiki(fd, summary, lang):
+	"""Use the terminal native event even if the child subsequently exited.
+
+	A refused checkpoint emits 'maintained' and then exits nonzero. The
+	companion records that subprocess as stopped; dropping its JSONL would
+	hide the native explanation. Neither state proves HTTP availability.
+	"""
+	try:
+		raw = read_file(lang + "-maintain-reviewed.jsonl", parent=fd)
+		rows = [strict_json(line) for line in raw.splitlines()]
+	except FileNotFoundError:
+		return {"state": "missing"}
+	except (OSError, ValueError, RecursionError):
+		return {"state": "unreadable"}
+	events = [row for row in rows if row.get("event") == "maintained"]
+	if not events:
+		return {"state": "incomplete"}
+	if len(events) != 1 or any(any(key.startswith("handoff") for key in row) for row in rows):
+		return {"state": "unreadable"}
+	event = events[0]
+	seal = event.get("reviewed_maintenance_checkpoint")
+	if type(seal) is not dict:
+		return {"state": "unreadable"}
+	if event.get("revocation_only") is True or seal.get("status") in ("absent", "revoked"):
+		return {"state": "revocation"}
+	if "handoff" in seal:
+		return {"state": "other"}
+	state = seal.get("status")
+	if state == "checkpoint-written":
+		if (event.get("status") not in ("idle", "processed") or
+			event.get("pending_count_after_observed") != 0 or seal.get("checkpoint_written") is not True):
+			return {"state": "unreadable"}
+	elif state != "blocked":
+		return {"state": "unreadable"}
+	phase = summary.get("phase_elapsed_ms")
+	assessment = seal.get("assessment_phases_ms")
+	dependency = event.get("dependency_observation")
+	metrics = {
+		"slot_ms": optional_metric(phase, lang + "-maintain-reviewed"),
+		"maintenance_ms": optional_metric(event, "elapsed_ms"),
+		"assessment_ms": optional_metric(seal, "assessment_ms"),
+		"boundary_ms": optional_metric(seal, "boundary_ms"),
+	}
+	repairs = [optional_metric(row, "repair_elapsed_ms") for row in rows if row.get("event") == "maintenance-repair"]
+	if all(value is not None for value in repairs):
+		metrics["repair_ms"] = optional_metric({"value": sum(repairs)}, "value")
+	for name in ("expiry", "structural", "unresolved", "terminal"):
+		metrics[name + "_ms"] = optional_metric(assessment, name)
+	for name in ("scope_preparation_ms", "indexed_repair_ms", "fallback_repair_ms", "seal_audit_elapsed_ms"):
+		metrics[name] = optional_metric(dependency, name)
+	reason = seal.get("reason")
+	scope_reason = dependency.get("scope_last_reason") if type(dependency) is dict else None
+	return {"state": state, "initial_pending": optional_count(event, "pending_count_before_observed"),
+		"final_pending": optional_count(event, "pending_count_after_observed"),
+		"reason": reason if reason in BLOCK_REASONS else "other" if state == "blocked" else None,
+		"scope_reason": scope_reason if scope_reason in SCOPE_REASONS else
+			"other" if scope_reason is not None else None,
+		"metrics": metrics,
+		"counts": {name: optional_count(dependency, name) for name in DEPENDENCY_COUNTS}}
+
+
+def histogram(values, choices):
+	return {choice: values.count(choice) for choice in choices}
+
+
+def measured(values):
+	present = [value for value in values if value is not None]
+	return {"samples": len(present), "distribution": distribution(present)}
+
+
+def summarize_details(rows):
+	states = ("checkpoint-written", "blocked", "revocation", "missing", "incomplete", "unreadable", "other")
+	result = {"states": histogram([row["state"] for row in rows], states), "groups": {}}
+	for state in ("checkpoint-written", "blocked"):
+		for initial in ("dirty", "clean", "unknown"):
+			group = [row for row in rows if row["state"] == state and
+				("unknown" if row["initial_pending"] is None else "dirty" if row["initial_pending"] else "clean") == initial]
+			result["groups"][state + "-" + initial] = {
+				"samples": len(group),
+				"pending_after": measured([row["final_pending"] for row in group]),
+				"metrics": {name: measured([row["metrics"].get(name) for row in group]) for name in METRICS},
+				"counts": {name: {"samples": sum(row["counts"][name] is not None for row in group),
+					"total": sum(row["counts"][name] for row in group if row["counts"][name] is not None)}
+					for name in DEPENDENCY_COUNTS},
+			}
+	result["blocked_reasons"] = histogram([row.get("reason") for row in rows], BLOCK_REASONS + ("other",))
+	result["scope_last_reasons"] = histogram([row.get("scope_reason") for row in rows], SCOPE_REASONS + ("other",))
+	return result
+
+
+def diagnostic_observations(root):
+	"""Bounded aggregate only; legacy receipt format has no exact Git pins."""
+	rows = {lang: [] for lang in LANGUAGES}
+	states, orders, modes = [], [], []
+	wall = {"parallel": [], "sequential": []}
+	with opened_private_directory(root) as directory:
+		# Normal retention is 48 folders and 48 archives. Refuse an
+		# unexpectedly large inventory instead of scanning without a cap.
+		names = []
+		with os.scandir(directory) as entries:
+			for i, entry in enumerate(entries):
+				if i >= 256:
+					raise ValueError("Receipt directory exceeds inventory bound")
+				if STAMP.fullmatch(entry.name):
+					names.append(entry.name)
+		for name in sorted(names, reverse=True)[:48]:
+			try:
+				with opened_private_directory(name, directory) as fd:
+					summary = strict_json(read_file("summary.json", 65536, parent=fd))
+					if summary.get("mode") != "maintain-reviewed" or any(key.startswith("handoff") for key in summary):
+						states.append("other")
+						continue
+					state = summary.get("status")
+					if state not in ("complete", "blocked", "stopped"):
+						raise ValueError("Unexpected summary status")
+					pair = {lang: details_for_wiki(fd, summary, lang) for lang in LANGUAGES}
+					states.append(state)
+					order = summary.get("maintenance_order")
+					orders.append("fr-first" if order == ["fr", "en"] else
+						"en-first" if order == ["en", "fr"] else "unknown")
+					mode = summary.get("preflight_mode")
+					mode = mode if mode in ("parallel", "sequential") else "unknown"
+					modes.append(mode)
+					if mode in wall:
+						wall[mode].append(optional_metric(summary, "preflight_wall_ms"))
+					for lang in LANGUAGES:
+						rows[lang].append(pair[lang])
+			except (OSError, ValueError, TypeError, RecursionError):
+				states.append("unreadable")
+	return {"type": "wd-graph-maintenance-diagnostics-v1", "examined": len(states),
+		"summary_states": histogram(states, ("complete", "blocked", "stopped", "unreadable", "other")),
+		"maintenance_order": histogram(orders, ("fr-first", "en-first", "unknown")),
+		"preflight_mode": histogram(modes, ("parallel", "sequential", "unknown")),
+		"preflight_wall_ms": {mode: measured(values) for mode, values in wall.items()},
+		"wikis": {lang: summarize_details(rows[lang]) for lang in LANGUAGES},
+		"limitations": "Historical private receipts; exact release pins and invocation origin not attested; "
+			"not commit-to-first-view latency, live readiness or authorization"}
+
+
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--directory", type=Path, required=True, help="Existing private maintenance-runs directory")
+	parser.add_argument("--details", action="store_true", help="Include blocked and incomplete passes, bounded scalar diagnostics")
 	args = parser.parse_args()
+	if args.details:
+		print(json.dumps(diagnostic_observations(args.directory), separators=(",", ":"), allow_nan=False))
+		return
 	samples, examined, excluded = observations(args.directory)
 	print(json.dumps({
 		"type": "wd-graph-maintenance-timings", "examined": examined, "excluded": excluded,
