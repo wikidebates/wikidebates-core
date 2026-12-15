@@ -1092,6 +1092,54 @@ if ( $db->getType() === 'mysql' ) {
 	same( $quarantineEpoch, Journal::epoch( $db ), 'Matching audit makes no graph write' );
 	$commit();
 	same( 'incomplete-scan', $runQuarantine( null, 1 )['status'], 'Truncated scan cannot establish agreement' );
+	same( true, $quarantined['quarantine_inventory_complete'], 'Union inventory completely scanned' );
+	same( $sourceCount, $quarantined['sources'], 'Clean redirects do not require staged source evidence' );
+	check( $quarantined['quarantine_redirects_excluded'] > 0, 'Actual redirect-only identity included in inventory budget' );
+	same( $sourceCount + $quarantined['quarantine_redirects_excluded'],
+		$quarantined['quarantine_inventory_scanned'], 'Every inventory identity counted, including excluded redirects' );
+	same( [], $quarantined['quarantine_issue_source_sample'], 'No source discrepancy in matching quarantine' );
+	same( 'incomplete-scan', $runQuarantine( null, $sourceCount )['status'],
+		'Inventory budget counts redirects, not just staged sources' );
+
+	// Fixture-only structural damage: a missing live state, a redirect
+	// with an orphan outgoing edge, and an orphan edge beyond every page.
+	// All must be identified, not merely the first structural gap.
+	$plainState = $state( $plainId );
+	$aliasId = $aliasRevision->getPageId();
+	$orphanId = 4000000001;
+	check( $orphanId > $quarantined['quarantine_inventory_through'], 'Orphan beyond original inventory bound' );
+	$db->delete( GraphStore::PAGES, [ 'wagp_page' => $plainId ], __METHOD__ );
+	$db->insert( GraphStore::EDGES, [
+		array_replace( $direct, [ 'wage_parent' => $aliasId ] ),
+		array_replace( $direct, [ 'wage_parent' => $orphanId ] ),
+	], __METHOD__ );
+	$commit();
+	try {
+		$damaged = $runQuarantine();
+		same( 'discrepancies', $damaged['status'], 'Complete quarantined inventory detects structural damage' );
+		same( true, $damaged['quarantine_inventory_complete'], 'Damaged inventory still completely examined' );
+		same( true, $damaged['quarantine_tokens_stable'], 'Exact quarantine remains, not a clean journal' );
+		same( $orphanId, $damaged['quarantine_inventory_through'], 'Orphan edge extends the inventory' );
+		$expectedIssues = [ $plainId, $aliasId, $orphanId ];
+		sort( $expectedIssues, SORT_NUMERIC );
+		same( $expectedIssues, $damaged['quarantine_issue_source_sample'],
+			'Missing live state and both orphan edge sources identified exactly' );
+		same( false, $damaged['quarantine_issue_sample_truncated'], 'All fixture issues identified within budget' );
+		same( true, $damaged['structural_gaps']['source_gap'], 'Original independent structural gate retained' );
+		same( true, $damaged['structural_gaps']['orphan_edge'], 'Orphan structural gate retained' );
+		same( 0, $damaged['journal_acknowledged'], 'Damaged audit acknowledges nothing' );
+		same( false, $damaged['publication_authorized'], 'Source IDs cannot authorize publication' );
+		same( $quarantineEntries, Journal::pending( $db ), 'Exact marker retained after damaged audit' );
+		same( $quarantineEpoch, Journal::epoch( $db ), 'Damaged audit does not advance repair epoch' );
+		$commit();
+	} finally {
+		$db->delete( GraphStore::EDGES, [ 'wage_parent' => [ $aliasId, $orphanId ] ], __METHOD__ );
+		$db->insert( GraphStore::PAGES, $plainState, __METHOD__ );
+		$commit();
+	}
+	same( 'quarantine-observations-match', $runQuarantine()['status'],
+		'Only fixture cleanup restores matching observations; global marker still retained' );
+	echo "WD_GRAPH_QUARANTINE_INVENTORY=PASS $language mysql\n";
 
 	// Equal token count and equal graph epoch do not prove stability.
 	$retokened = $runQuarantine( static function ( array $report ) use ( $sourceCount, $markGlobal ): void {
