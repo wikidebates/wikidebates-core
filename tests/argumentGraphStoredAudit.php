@@ -1103,9 +1103,13 @@ if ( $db->getType() === 'mysql' ) {
 	same( 'superseded-quarantine', $retokened['final_boundary'], 'Current lock detects changed global token' );
 	same( $quarantineEpoch, Journal::epoch( $db ), 'Retokening does not advance repair epoch' );
 	$commit();
-	$added = $runQuarantine( static function ( array $report ) use ( $sourceCount, $record ): void {
+	$recordLocal = static function () use ( $db, $identity, $commit ): void {
+		$db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ $identity ] ), IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+	};
+	$added = $runQuarantine( static function ( array $report ) use ( $sourceCount, $recordLocal ): void {
 		if ( $report['sources'] === $sourceCount ) {
-			$record();
+			$recordLocal();
 		}
 	} );
 	same( 'journal-not-stable', $added['status'], 'New local identity invalidates quarantined audit' );
@@ -1113,9 +1117,9 @@ if ( $db->getType() === 'mysql' ) {
 	$both = $runQuarantine();
 	same( 'quarantine-observations-match', $both['status'], 'Complete stable global and local set can be observed' );
 	same( 2, $both['quarantine_entries_observed'], 'Both exact identities were included' );
-	$localRetokened = $runQuarantine( static function ( array $report ) use ( $sourceCount, $record ): void {
+	$localRetokened = $runQuarantine( static function ( array $report ) use ( $sourceCount, $recordLocal ): void {
 		if ( $report['sources'] === $sourceCount ) {
-			$record();
+			$recordLocal();
 		}
 	} );
 	same( 'superseded-quarantine', $localRetokened['final_boundary'], 'Equal-count local retokening also refused' );
