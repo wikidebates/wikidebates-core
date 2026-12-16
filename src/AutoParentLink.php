@@ -9,6 +9,7 @@ use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveReadiness;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveViewGate;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -412,6 +413,21 @@ class AutoParentLink {
 				!$content instanceof TextContent ||
 				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
 				return;
+			}
+			if ( !$semantic && PHP_SAPI !== 'cli' ) {
+				// The normal save continuation intentionally excludes AddArgument.
+				// Remember the exact committed child after checking the parent link,
+				// so a slow observer cannot expose an incomplete first article.
+				try {
+					GraphMoveViewGate::rememberMany( RequestContext::getMain(), [ [
+						'title' => $child, 'id' => $childRevision->getPageId(),
+						'revision' => $childRevisionId, 'parent' => true,
+					] ] );
+				} catch ( \Throwable $error ) {
+					// The already-saved parent link must not fail with the session.
+					wfDebugLog( 'WikidebatesGraphMove',
+						'Argument link continuation unavailable: ' . get_class( $error ) );
+				}
 			}
 			if ( $semantic ) {
 				ArgumentSemanticRefresh::update( $parent );
