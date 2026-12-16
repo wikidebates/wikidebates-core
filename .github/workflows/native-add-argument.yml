@@ -255,25 +255,25 @@
 							"database": "mariadb",
 							"language": "fr",
 							"server_label": " / 11.4",
-							"image": "mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476"
+							"image": "public.ecr.aws/docker/library/mariadb:11.4"
 						},
 						{
 							"database": "mariadb",
 							"language": "en",
 							"server_label": " / 11.4",
-							"image": "mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476"
+							"image": "public.ecr.aws/docker/library/mariadb:11.4"
 						},
 						{
 							"database": "mariadb",
 							"language": "fr",
 							"server_label": " / 11.8",
-							"image": "mariadb:11.8"
+							"image": "public.ecr.aws/docker/library/mariadb:11.8"
 						},
 						{
 							"database": "mariadb",
 							"language": "en",
 							"server_label": " / 11.8",
-							"image": "mariadb:11.8"
+							"image": "public.ecr.aws/docker/library/mariadb:11.8"
 						}
 					]
 				}

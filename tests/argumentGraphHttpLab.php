@@ -5108,8 +5108,13 @@ PHP;
 				$closed = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $child, 'useskin' => $postSkin,
 				] ), $cookies );
-				same( 200, $closed['status'], 'Saved argument remains readable while graph is closed' );
-				$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [] );
+				// The successful AddArgument write now retains the exact child
+				// continuation: no unverified parents in the first editor view.
+				same( 503, $closed['status'], 'Creation or reuse waits for reviewed graph recovery' );
+				check( str_contains( $closed['cache_control'], 'no-store' ),
+					'Pending argument link continuation is private' );
+				$this->content( $closed, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+					[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 				$repair();
 			} else {
 				$parsed = parse_url( $path );
