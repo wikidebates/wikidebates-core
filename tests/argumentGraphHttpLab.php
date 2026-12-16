@@ -5105,16 +5105,25 @@ PHP;
 					check( str_contains( $trace, 'Move readiness deferred after' ) &&
 						!str_contains( $trace, 'Move readiness ready after' ), 'Stalled observer times out without false readiness' );
 				}
-				$closed = $this->editorialRequest( '/index.php?' . http_build_query( [
-					'title' => $child, 'useskin' => $postSkin,
-				] ), $cookies );
-				// The successful AddArgument write now retains the exact child
-				// continuation: no unverified parents in the first editor view.
-				same( 503, $closed['status'], 'Creation or reuse waits for reviewed graph recovery' );
-				check( str_contains( $closed['cache_control'], 'no-store' ),
-					'Pending argument link continuation is private' );
-				$this->content( $closed, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-					[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+				// Follow the real redirect before allowing repair. Reuse lands
+				// on the parent, which needs its own continuation if it is an
+				// argument. Debates have no argument-navigation stamp.
+				$pendingPaths = [];
+				if ( $selection === null || $config['types'][$role]['parentTemplate'] === $config['argumentTemplate'] ) {
+					$pendingPaths[] = $saved['location'] . '&useskin=' . urlencode( $postSkin );
+				}
+				if ( $selection !== null ) {
+					$pendingPaths[] = '/index.php?' . http_build_query( [ 'title' => $child, 'useskin' => $postSkin ] );
+				}
+				foreach ( $pendingPaths as $pendingPath ) {
+					$closed = $this->editorialRequest( $pendingPath, $cookies );
+					same( 503, $closed['status'], 'First redirected argument or reused child waits for reviewed graph recovery' );
+					check( str_contains( $closed['cache_control'], 'no-store' ),
+						'Pending argument link continuation is private' );
+					same( '2', $closed['retry_after'], 'Pending continuation retries automatically' );
+					$this->content( $closed, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+						[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+				}
 				$repair();
 			} else {
 				$parsed = parse_url( $path );

@@ -75,7 +75,7 @@ $cases = [
 	[ $beta, $roles[0], $dualDebate, false, [], [], 'vector-2022', false, 'active', null ],
 	[ $beta, $roles[1], $dualDebate, true, [], [], 'minerva', false, 'active', $roles[0] ],
 	[ $orphan, 'Justification', $dualArgument, false, [], [], 'minerva', false, 'active', null ],
-	[ $orphan, 'Objection', $dualArgument, true, [], [], 'vector-2022', false, 'active', 'Justification' ],
+	[ $orphan, 'Objection', $dualArgument, true, [], [], 'vector-2022', false, 'stalled', 'Justification' ],
 ];
 foreach ( $cases as [ $parentName, $role, $childName, $existing, $ancestors, $descendants, $skin, $retention, $observerMode, $previousRole ] ) {
 	$httpLab->setFlag( 'editorial-links-retention', $retention );
