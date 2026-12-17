@@ -6,7 +6,7 @@ require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationResults.php';
 require dirname(__DIR__, 2) . '/src/Reading/VectorCacheEligibility.php';
 require dirname(__DIR__, 2) . '/src/Reading/GraphHtmlCache.php';
-require dirname(__DIR__, 2) . '/src/Reading/GraphPreparationWindow.php';
+require dirname(__DIR__, 2) . '/src/Reading/ReconstructionGraphWindow.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCommands.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
@@ -208,7 +208,7 @@ try {
 		$reopened->current(21) === null, 'An expired delay permits real preparation and exact acknowledgement');
 
 	// A full reconstruction may acquire a new page generation, never a new contract.
-	$windowClass = \MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow::class;
+	$windowClass = \MediaWiki\Extension\Wikidebates\Reading\ReconstructionGraphWindow::class;
 	$oldFence = ['contract' => 'contract-a', 'epoch' => 7];
 	$newFence = ['contract' => 'contract-a', 'epoch' => 8];
 	$otherFence = ['contract' => 'contract-b', 'epoch' => 8];

@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
+use MediaWiki\Extension\Wikidebates\Reading\ReconstructionGraphWindow;
 use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile;
 use MediaWiki\Extension\Wikidebates\Reading\LiteralFileReplayReview;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
@@ -658,7 +659,7 @@ class PrepareParallelCaches extends Maintenance {
 						$cpuEnvelopeLost = true;
 						$journal->stop();
 						$permits = 0;
-					} elseif ($fence !== null && GraphPreparationWindow::open($fence, $rolling) === null) {
+					} elseif ($fence !== null && ReconstructionGraphWindow::open($fence, $rolling) === null) {
 						$permits = 0;
 						$graphUnavailableSince ??= $now;
 						if (!$rolling || $now - $graphUnavailableSince >= 180) {
@@ -905,7 +906,7 @@ class PrepareParallelCaches extends Maintenance {
 			$rolling = $fence !== null && isset($initial['reconstruction_cursor_before']);
 			// Each invocation of the factory pins a fresh generation for that page only.
 			$coordinator = new CachePreparationCoordinator($queue,
-				$fence === null ? null : static fn() => GraphPreparationWindow::open($fence, $rolling));
+				$fence === null ? null : static fn() => ReconstructionGraphWindow::open($fence, $rolling));
 			$failures = new ParallelBackfillFailures($queue);
 			$prepare = static fn(string $phase, int $id): array =>
 				$phase === 'reading' && !ArgumentCategory::containsPage($db, $id, $categoryKey)
@@ -933,7 +934,7 @@ class PrepareParallelCaches extends Maintenance {
 					usleep(500000);
 					continue;
 				}
-				if ($fence !== null && GraphPreparationWindow::open($fence, $rolling) === null) {
+				if ($fence !== null && ReconstructionGraphWindow::open($fence, $rolling) === null) {
 					if ($rolling) { usleep(500000); continue; }
 					$journal->stopForGraph($session);
 					return true;
@@ -964,7 +965,7 @@ class PrepareParallelCaches extends Maintenance {
 						);
 						if ($result['state'] === 'interrupted') { return true; }
 						if ($result['state'] === 'graph-deferred' ||
-							($fence !== null && GraphPreparationWindow::open($fence, $rolling) === null)) {
+							($fence !== null && ReconstructionGraphWindow::open($fence, $rolling) === null)) {
 							if ($rolling) { break; }
 							$journal->stopForGraph($session);
 							return true;
@@ -1087,7 +1088,7 @@ class PrepareParallelCaches extends Maintenance {
 					);
 					if ($result['state'] === 'interrupted') { return true; }
 					if ($result['state'] === 'graph-deferred' ||
-						($fence !== null && GraphPreparationWindow::open($fence, $rolling) === null)) {
+						($fence !== null && ReconstructionGraphWindow::open($fence, $rolling) === null)) {
 						// Re-read the same frontier in a fresh window; do not acknowledge
 						// or count the interrupted page as complete.
 						if ($rolling) { usleep(250000); break; }
@@ -1138,7 +1139,7 @@ class PrepareParallelCaches extends Maintenance {
 								$journal->failed($session, $lane, $id, 'missing-retry-revision');
 								return false;
 							}
-							if ($fence !== null && GraphPreparationWindow::open($fence, $rolling) === null) {
+							if ($fence !== null && ReconstructionGraphWindow::open($fence, $rolling) === null) {
 								if ($rolling) { break; }
 								$journal->stopForGraph($session);
 								return true;
@@ -1163,7 +1164,7 @@ class PrepareParallelCaches extends Maintenance {
 						}
 						continue;
 					}
-					if ($fence !== null && GraphPreparationWindow::open($fence, $rolling) === null) {
+					if ($fence !== null && ReconstructionGraphWindow::open($fence, $rolling) === null) {
 						if ($rolling) { break; }
 						$journal->stopForGraph($session);
 						return true;
@@ -1190,7 +1191,7 @@ class PrepareParallelCaches extends Maintenance {
 					}
 				}
 				if ($found === 0) {
-					if ($fence !== null && GraphPreparationWindow::open($fence, $rolling) === null) {
+					if ($fence !== null && ReconstructionGraphWindow::open($fence, $rolling) === null) {
 						if ($rolling) { usleep(500000); continue; }
 						$journal->stopForGraph($session);
 						return true;
@@ -1278,7 +1279,7 @@ class PrepareParallelCaches extends Maintenance {
 					$attempt--; // No actual attempt consumed.
 					continue;
 				}
-				if ($fence !== null && GraphPreparationWindow::open($fence, $rolling) === null) {
+				if ($fence !== null && ReconstructionGraphWindow::open($fence, $rolling) === null) {
 					return ['state' => 'graph-deferred', 'phases' => []];
 				}
 				$result = $prepareAttempt();
