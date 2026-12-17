@@ -259,7 +259,7 @@ final class WDGraphHttpLab {
 	 */
 	public function probeReviewedParallel(string $argument, string $healthTitle,
 		string $remainingParent, string $removedParent, callable $renew, callable $mutate,
-		callable $repair): void {
+		callable $repair, callable $mutateAgain): void {
 		$cfg = json_decode(file_get_contents($this->state . '/config.json'), true, 32, JSON_THROW_ON_ERROR);
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		same($cfg['database'], $wiki, 'Isolated CLI wiki matches the MariaDB fixture');
@@ -615,8 +615,39 @@ final class WDGraphHttpLab {
 					($peerReport['scan_processed'] ?? null) === 0,
 					'Peer coordinator actually ran against its own empty disposable database');
 
-				$journal->stop();
+				// A second real relation edit lands during a full reconstruction.
+				// Unlike the strict historical trial, the same supervisor must
+				// wait for certification and resume without resetting lanes.
+				$mutateAgain();
 				touch($release);
+				$deadline = hrtime(true) + 20000000000;
+				do {
+					$waiting = $journal->snapshot();
+					if ($waiting['desired_workers'] === 0 || !proc_get_status($children['rebuild'][0])['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $deadline);
+				check($waiting['state'] === 'running' && !$waiting['stop_requested'] &&
+					$waiting['run_id'] === $active['run_id'] && $waiting['desired_workers'] === 0,
+					'Same real reconstruction waits while the graph is dirty');
+				same($active['metrics']['deferred'], $waiting['metrics']['deferred'],
+					'Graph interruption does not consume page deferral budget');
+				$nextEpoch = $repair();
+				check($nextEpoch > $newEpoch, 'Second committed edit has a new sealed generation');
+				$newEpoch = $nextEpoch;
+				$deadline = hrtime(true) + 60000000000;
+				do {
+					$recovered = $journal->snapshot();
+					if ($recovered['metrics']['completed'] + $recovered['metrics']['skipped'] >
+						$waiting['metrics']['completed'] + $waiting['metrics']['skipped'] ||
+						!proc_get_status($children['rebuild'][0])['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $deadline);
+				check($recovered['state'] === 'running' && $recovered['run_id'] === $active['run_id'] &&
+					!$recovered['stop_requested'] &&
+					$recovered['metrics']['completed'] + $recovered['metrics']['skipped'] >
+						$waiting['metrics']['completed'] + $waiting['metrics']['skipped'],
+					'Actual same supervisor progresses after the new certified epoch');
+				$journal->stop();
 				[$rebuildExit, $rebuildLog] = $collect($children['rebuild'], 100);
 				$rebuildPaused = $journal->snapshot();
 				check($rebuildExit === 0 && $rebuildPaused['state'] === 'paused' &&

@@ -619,6 +619,14 @@ try {
 					same([], Journal::pending($db), 'Real dirty journal drained');
 					$commit();
 					return $publish();
+				},
+				static function () use ($beta, $debate, $field, $roles, $a, $commit, $db): void {
+					fsSave($beta, $debate($field($roles[1], $a)));
+					fsFlush();
+					$commit();
+					check(Journal::pending($db) !== [], 'Second real relation edit closes graph');
+					same(null, GraphPreparationWindow::capture(), 'Second dirty generation refuses preparation');
+					$commit();
 				});
 			return;
 		}
