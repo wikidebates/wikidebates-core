@@ -143,8 +143,9 @@ final class ParallelBackfillRegimeObservations {
 	/**
 	 * At most one collection per minute, across processes. Collect only
 	 * through the trusted local callback, never from stdin or a report.
-	 * A failed attempt breaks the evidence chain. A new context invalidates
-	 * earlier observations and hysteresis; current health is always checked.
+	 * A failed attempt breaks the evidence chain. A new wiki or release
+	 * signature invalidates earlier observations and hysteresis. Clean epochs
+	 * may advance between samples; each new sample still pins its own context.
 	 */
 	public function refresh(callable $context, callable $collect, callable $health, callable $clock,
 		?callable $scheduleContext = null): array {
@@ -181,7 +182,8 @@ final class ParallelBackfillRegimeObservations {
 				$row = $collect($current);
 				$now = $clock();
 				$state['last_attempt'] = $now;
-				if (is_array($row) && ParallelBackfillRegimePolicy::acceptsObservation($row, $current, $now) &&
+				if (is_array($row) && ($row['context'] ?? null) === $current &&
+					ParallelBackfillRegimePolicy::acceptsObservation($row, $current, $now) &&
 					$row['started_at'] >= ($rows === [] ? 0 : $rows[count($rows) - 1]['finished_at'] + self::INTERVAL) &&
 					!in_array($row['seed'], array_column($rows, 'seed'), true)) {
 					$rows = array_slice([...$rows, $row], -2);

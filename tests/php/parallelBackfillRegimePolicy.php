@@ -42,6 +42,15 @@ $expect = static function (array $rows, string $reason, string $regime = 'mainte
 };
 $rows = $sample();
 $expect($rows, 'large-observed-gap', 'massive');
+// Distinct completed samples may span ordinary generation changes.
+$rolling = $rows;
+$rolling[0]['context']['graph_epoch'] = 17;
+$rolling[1]['context']['graph_epoch'] = 18;
+$expect($rolling, 'large-observed-gap', 'massive');
+$expect($rolling, 'large-observed-gap', 'massive', 'maintenance',
+	array_replace($context, ['graph_epoch' => 20]));
+$rolling[0]['context']['graph_epoch'] = 19;
+$expect($rolling, 'invalid-stale-or-repeated-observation');
 $standard = $rows;
 foreach ($standard as &$row) {
 	$row['mobile_profile'] = 'standard';
@@ -81,7 +90,7 @@ $mutations = [
 	['started_at', $now - 160], ['complete', false], ['profile_aware', false], ['mode', 'parser'],
 	['context', array_replace($context, ['wiki' => 'enwikidebates'])],
 	['context', array_replace($context, ['signature' => str_repeat('b', 64)])],
-	['context', array_replace($context, ['graph_epoch' => 18])],
+	['context', array_replace($context, ['graph_epoch' => 20])],
 	['queues', ['frwikidebates' => 10]], ['queues', ['frwikidebates' => -1, 'enwikidebates' => 0]]
 ];
 foreach ($mutations as [$key, $value]) {
