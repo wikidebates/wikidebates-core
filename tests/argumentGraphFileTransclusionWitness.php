@@ -134,4 +134,20 @@ foreach ([
 	check($pair($unsupported) === null, 'No other source veto is relaxed');
 }
 echo "FILE_DIRECT_INTERLANGUAGE_LOCAL_SOURCES=PASS\n";
+// The new ordinary policy remains closed without its explicit native review.
+$additions = new ReflectionMethod(Witness::class, 'editorialLinkAdditions');
+check($additions->invoke(null, ['en:Original'], ['en:Original', 'de:Übersetzung']),
+	'Reviewed ordinary navigation may append a language link');
+check($additions->invoke(null, [], ['fr:Titre']), 'Reviewed navigation may start from an empty native list');
+foreach ([
+	[['en:Original'], ['en:Replacement']],
+	[['en:Original'], []],
+	[['en:Original'], ['de:Third', 'en:Original']],
+	[[], ['not-a-language-link']],
+	[[], ["fr:Malformed\nTitle"]],
+] as [$beforeLinks, $afterLinks]) {
+	check(!$additions->invoke(null, $beforeLinks, $afterLinks), 'Malformed or replaced native links refuse');
+}
+check(Witness::capture($pairOutput) === null, 'Without review ordinary foreign module veto is unchanged');
+echo "FILE_EDITORIAL_LANGUAGE_LINK_POLICY=PASS\n";
 echo "FILE_TRANSCLUSION_WITNESS_SCHEMA=PASS\n";
