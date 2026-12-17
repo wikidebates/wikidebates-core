@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationResults.php';
 require dirname(__DIR__, 2) . '/src/Reading/VectorCacheEligibility.php';
 require dirname(__DIR__, 2) . '/src/Reading/GraphHtmlCache.php';
+require dirname(__DIR__, 2) . '/src/Reading/ReconstructionGraphWindow.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCommands.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
@@ -206,6 +207,18 @@ try {
 		static fn(): array => ['ok' => true, 'status' => 'REUSED'], $public)['state'] === 'acknowledged' &&
 		$reopened->current(21) === null, 'An expired delay permits real preparation and exact acknowledgement');
 
+	// A full reconstruction may acquire a new page generation, never a new contract.
+	$windowClass = \MediaWiki\Extension\Wikidebates\Reading\ReconstructionGraphWindow::class;
+	$oldFence = ['contract' => 'contract-a', 'epoch' => 7];
+	$newFence = ['contract' => 'contract-a', 'epoch' => 8];
+	$otherFence = ['contract' => 'contract-b', 'epoch' => 8];
+	$check($windowClass::matchesExpected($oldFence, $oldFence, false) &&
+		!$windowClass::matchesExpected($newFence, $oldFence, false) &&
+		$windowClass::matchesExpected($newFence, $oldFence, true) &&
+		!$windowClass::matchesExpected($otherFence, $oldFence, true) &&
+		!$windowClass::matchesExpected(null, $oldFence, true),
+		'Rolling page admission accepts only a clean new generation of the original contract');
+
 	// Exercise the real queue and coordinator with a changing graph window.
 	// An unavailable seal must not mark a page prepared, or issue any GET.
 	$guardQueue = new CachePreparationQueue($root, 'reviewed-fr');
@@ -249,6 +262,10 @@ try {
 	$check($guarded->process($original, $latest, $guardPrepare, $identity)['state'] === 'acknowledged' &&
 		$guardQueue->current(11) === null && $guardCalls === CachePreparationCoordinator::PHASES,
 		'Next clean generation resumes the same record with all normal checks');
+	$guardCalls = [];
+	$check($guarded->processUnqueued(12, 100, $latest, $guardPrepare, $identity)['state'] === 'complete' &&
+		$guardCalls === CachePreparationCoordinator::PHASES,
+		'Next clean generation rechecks the interrupted historical page from its unchanged frontier');
 
 	$scanCalls = [];
 	$scanPrepare = static function (string $phase, int $id) use (&$scanCalls): array {
