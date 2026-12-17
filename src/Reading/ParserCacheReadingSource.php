@@ -14,6 +14,32 @@ use WikiPage;
  * cache lookup. Native page-view provenance stays page-view provenance.
  */
 final class ParserCacheReadingSource {
+	public const INDEPENDENT_AUTOMATIC_CONFIG = 'WikidebatesInterlanguageIndependentReadingBody';
+
+	/** Separate opt-in, bound to the local security epoch; no foreign-pair approval. */
+	public static function independentAutomaticEnabled($config): bool {
+		try {
+			$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+			return $epoch !== null && $config->get(self::INDEPENDENT_AUTOMATIC_CONFIG) === $epoch &&
+				FileReplayPolicy::independentDeadlineEnabled();
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	/** The first body proof is limited to the exact reviewed automatic producer. */
+	private static function reviewedAutomaticProducer(): bool {
+		try {
+			if (!class_exists(\InterlanguageExtension::class)) { return false; }
+			$path = (new \ReflectionClass(\InterlanguageExtension::class))->getFileName();
+			$bytes = is_string($path) ? @file_get_contents($path) : false;
+			return is_string($bytes) && hash('sha1', 'blob ' . strlen($bytes) . "\0" . $bytes) ===
+				'd7f8bb7d8e54992b534bc7cbb2a1933195141243';
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
 	public static function read(Title $title, WikiPage $page, array $identity): ?array {
 		try {
 			$services = MediaWikiServices::getInstance();
@@ -52,6 +78,13 @@ final class ParserCacheReadingSource {
 			// Do not infer sources from the current revision of any template.
 			// A request-local native cache hit also needs the exact live proof.
 			$sources = FileTransclusionWitness::capture($output);
+			$sourceVersion = 1;
+			if ($sources === null && self::independentAutomaticEnabled($config) && self::reviewedAutomaticProducer()) {
+				// Only the already eligible canonical body pipeline below can
+				// consume this new witness. No foreign title is copied.
+				$sources = FileTransclusionWitness::captureAutomaticReadingSources($output, $title);
+				if ($sources !== null) { $sourceVersion = 2; }
+			}
 			if ($expires <= time() || $sources === null ||
 				!GraphRenderCache::admits($stamp, $title, (int)$identity['pageid'],
 					(int)$identity['revision'], (string)$identity['touched'], 'page-view') ||
@@ -85,7 +118,7 @@ final class ParserCacheReadingSource {
 				// discriminator and the original ParserOutput source list.
 				'_graph_html' => [
 					'stamp' => $stamp, 'source_sha256' => hash('sha256', $output->getRawText()),
-					'expires' => $expires, 'parser_output' => ['version' => 1, 'sources' => $sources]
+					'expires' => $expires, 'parser_output' => ['version' => $sourceVersion, 'sources' => $sources]
 				],
 				'_file_transclusions' => $sources
 			];

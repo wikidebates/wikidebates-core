@@ -1371,6 +1371,10 @@
 			"value": false,
 			"description": "Disabled by default. Separate explicit review of all local and foreign sources for direct-pair durable files, equal to the current local security epoch. Requires the ordinary global indirect and independent-deadline approvals, exact transport review, live pair leases and durable Store companion. Never promotes an old strict envelope."
 		},
+		"WikidebatesInterlanguageIndependentReadingBody": {
+			"value": false,
+			"description": "Experimental independent automatic Interlanguage UI-free canonical ParserOutput Reading body. Separate approval equal to the current local security epoch; requires the ordinary independent deadline policy and a new sealed V3 publication. No HTML, magic, pair, legacy or strict-only promotion."
+		},
 		"WikidebatesInterlanguageReadingReplay": {
 			"value": false,
 			"description": "Disabled by default. Separate local security epoch approval for durable positive-pair Reading derivation and native JSON replay; requires the reviewed native API boundary and all HTML/pair approvals."

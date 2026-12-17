@@ -71,8 +71,16 @@ class FragmentService {
 		if ($parserSource) {
 			$parser = $proof['parser_output'];
 			if (count($proof) !== 5 || array_key_exists('profile', $proof) ||
-				!is_array($parser) || count($parser) !== 2 || ($parser['version'] ?? null) !== 1 ||
+				!is_array($parser) || count($parser) !== 2 || !in_array($parser['version'] ?? null, [1, 2], true) ||
 				!FileTransclusionWitness::valid($parser['sources'] ?? null)) {
+				return false;
+			}
+			// A new automatic-UI-free body has its own authenticated source
+			// discriminator. Never admit a strict-only copy or an opt-out
+			// runtime, and never reinterpret an older version-1 proof.
+			if ($parser['version'] === 2 &&
+				(!ParserCacheReadingSource::independentAutomaticEnabled(MediaWikiServices::getInstance()->getMainConfig()) ||
+					($entry !== null && ($entry['retention']['version'] ?? null) !== 3))) {
 				return false;
 			}
 			// An admitted V3 already verifies the same original sources.
@@ -370,6 +378,7 @@ class FragmentService {
 			}
 			$interactiveDerived = $interactiveFiles && isset($result['_graph_html']);
 			$parserDerived = $interactiveDerived && isset($result['_graph_html']['parser_output']);
+			$automaticParserDerived = $parserDerived && ($result['_graph_html']['parser_output']['version'] ?? null) === 2;
 			$result ??= self::render($context, $title->getPrefixedText(), $eligible ? 'vector' : $skin,
 				true, $eligible && $reviewed, FileReplayPolicy::epoch(FileReplayPolicy::forSubject(
 					$config->get(FileReplayPolicy::CONFIG), $title->getPrefixedDBkey(), $identity)) !== null);
@@ -408,7 +417,7 @@ class FragmentService {
 							$result['html'], array_diff_key($result, array_flip(['html', 'source', '_expires'])) +
 							['_static_tooltips' => 1], $result['_expires'],
 							$reviewed ? static function (array $entry) use ($title, $variant, $transclusions,
-								$classPublication, $interactiveDerived, $parserDerived, $retained, $identity): ?array {
+								$classPublication, $interactiveDerived, $parserDerived, $automaticParserDerived, $retained, $identity): ?array {
 								if ($retained !== null) {
 									$seal = $retained->seal($entry, $title, $identity, $variant);
 									if ($seal === null) { throw new \RuntimeException('Retained HTML derivation lost its original authority'); }
@@ -416,6 +425,10 @@ class FragmentService {
 								}
 								$seal = GraphFileRetention::publicationSeal($entry, 'reading', $title->getPrefixedDBkey(),
 									$variant, $transclusions, $classPublication);
+								if ($automaticParserDerived && (($seal['version'] ?? null) !== 3 ||
+									!ParserCacheReadingSource::independentAutomaticEnabled(MediaWikiServices::getInstance()->getMainConfig()))) {
+									throw new \RuntimeException('Independent Reading body lost its original local authority');
+								}
 								if ($interactiveDerived && !$parserDerived && $transclusions !== null && $seal === null) {
 									throw new \RuntimeException('Cannot preserve original public source witness');
 								}

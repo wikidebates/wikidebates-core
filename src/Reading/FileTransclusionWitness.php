@@ -114,7 +114,31 @@ final class FileTransclusionWitness {
 		}
 	}
 
-	/** The exception is private and accessible only after the pair projection check. */
+	/**
+	 * Experimental local BODY source only (canonical Reading ParserOutput
+	 * pipeline). The native automatic Interlanguage producer adds properties
+	 * and UI metadata, not content. Its exact producer-bound classification
+	 * must exclude magic, mixed and unclassified outputs. Never use this
+	 * exception for a full HTML page, skin, SEO, API parse or arbitrary output.
+	 * The caller still owns the public render, graph, seal and policy checks.
+	 */
+	public static function captureAutomaticReadingSources(ParserOutput $output, Title $title): ?array {
+		try {
+			if (!class_exists(\InterlanguageExtension::class) ||
+				!method_exists(\InterlanguageExtension::class, 'inspectOriginalAutomaticOutput') ||
+				self::languageLinks($output) !== [] ||
+				!in_array('ext.Interlanguage', $output->getModules(), true) ||
+				!in_array(\InterlanguageExtension::inspectOriginalAutomaticOutput($output, $title),
+					['native', 'supplemental', 'same-title'], true)) {
+				return null;
+			}
+			return self::captureSources($output, true);
+		} catch (\Throwable $error) {
+			return null;
+		}
+	}
+
+	/** The exception is private and accessible only after an exact projection check. */
 	private static function captureSources(ParserOutput $output, bool $directPair): ?array {
 		try {
 			// CategoryTree can embed SQL-derived titles/categories outside

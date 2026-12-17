@@ -133,5 +133,39 @@ foreach ([
 ] as $unsupported) {
 	check($pair($unsupported) === null, 'No other source veto is relaxed');
 }
+// Isolated automatic UI-only Reading body. No full HTML or old capture
+// gains authority; the actual Interlanguage producer needs native tests.
+check(Witness::captureAutomaticReadingSources($pairOutput, $title) === null,
+	'Absent automatic classifier refuses');
+final class WitnessTestAutomaticObserver {
+	public static ?string $state = 'native';
+	public static function inspectOriginalAutomaticOutput($output, $title): ?string { return self::$state; }
+}
+class_alias(WitnessTestAutomaticObserver::class, 'InterlanguageExtension');
+foreach (['native', 'supplemental', 'same-title'] as $state) {
+	WitnessTestAutomaticObserver::$state = $state;
+	check(Witness::captureAutomaticReadingSources($pairOutput, $title) === [$a],
+		'Automatic-only body can capture exact local sources: ' . $state);
+}
+foreach ([null, 'magic', 'mixed', 'no-match', 'ambiguous-native'] as $state) {
+	WitnessTestAutomaticObserver::$state = $state;
+	check(Witness::captureAutomaticReadingSources($pairOutput, $title) === null,
+		'Unclassified or non-positive UI refuses');
+}
+WitnessTestAutomaticObserver::$state = 'native';
+foreach ([
+	new WitnessTestOutput([], [], [], [$present]),
+	new WitnessTestOutput(['ext.Interlanguage', 'ext.categoryTree'], [], [], [$present]),
+	new WitnessTestOutput(['ext.Interlanguage'], ['ext.categoryTree.styles'], [], [$present]),
+	new WitnessTestOutput(['ext.Interlanguage'], [], ['media'], [$present]),
+	new WitnessTestOutput(['ext.Interlanguage'], [], [], [$present], ['de:Third']),
+	new WitnessTestOutput(['ext.Interlanguage'], [], [], [array_replace($present, ['revid' => null])]),
+] as $unsupported) {
+	check(Witness::captureAutomaticReadingSources($unsupported, $title) === null,
+		'Other source vetoes remain active');
+}
+check(Witness::capture($pairOutput) === null && !Witness::matchesOutputBoundary($pairOutput, []),
+	'Automatic-only Reading capture does not authorize full HTML');
+echo "FILE_AUTOMATIC_READING_LOCAL_SOURCES=PASS\n";
 echo "FILE_DIRECT_INTERLANGUAGE_LOCAL_SOURCES=PASS\n";
 echo "FILE_TRANSCLUSION_WITNESS_SCHEMA=PASS\n";
