@@ -77,13 +77,13 @@ final class ParallelBackfillGovernor {
 	}
 
 	/**
-	 * Reviewed operating envelopes. A massive run remains an explicit trial
-	 * until its resource budget and farm-wide scheduling have been validated.
+	 * Reviewed operating envelopes. Massive operation is explicit and limited
+	 * to a bounded trial or a durable full reconstruction.
 	 * The CPU headroom is a ceiling, not a promise of CPU isolation.
 	 */
 	public static function validateReviewedLimits(
 		string $regime, bool $trial, int $lanes, int $active,
-		float $load, int $memory, int $httpMs, int $sqlMs, ?int $cpuCapacity
+		float $load, int $memory, int $httpMs, int $sqlMs, ?int $cpuCapacity, bool $reconstruction = false
 	): void {
 		if ($lanes < 2 || $lanes > 16 || $active < 2 || $active > $lanes ||
 			!is_finite($load) || $load <= 0 || $memory < 2048 ||
@@ -98,8 +98,8 @@ final class ParallelBackfillGovernor {
 		}
 		// Reserve two logical CPUs for other services and one preparation
 		// permit for the other wiki's ordinary coordinator.
-		if ($regime !== 'massive' || !$trial || !self::massiveCpuEnvelopeValid($active, $load, $cpuCapacity)) {
-			throw new \InvalidArgumentException('Massive trial requires two CPUs of headroom, one peer-wiki permit and an explicit conservative load ceiling.');
+		if ($regime !== 'massive' || $trial === $reconstruction || !self::massiveCpuEnvelopeValid($active, $load, $cpuCapacity)) {
+			throw new \InvalidArgumentException('Massive trial or full reconstruction requires two CPUs of headroom, one peer-wiki permit and an explicit conservative load ceiling.');
 		}
 	}
 

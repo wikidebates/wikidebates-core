@@ -712,6 +712,15 @@ final class WDGraphHttpLab {
 				// corpus. Test actual admission refusals rather than inventing
 				// a positive coverage sample or weakening the CPU gate.
 				check(mkdir($deploymentDirectory, 0700), 'Private deployment lock directory for scheduler');
+				$massiveRebuild = array_map(static fn(string $arg): string => match ($arg) {
+					'--regime=maintenance' => '--regime=massive',
+					default => $arg
+				}, $rebuild);
+				$children['massive-unlocked'] = $spawn('massive-unlocked', $massiveRebuild);
+				[$exit, $log] = $collect($children['massive-unlocked'], 15);
+				check($exit !== 0 && str_contains($log, 'Massive full reconstruction requires the shared deployment helper'),
+					'Massive reconstruction refuses execution without the helper: ' . substr($log, -3000));
+				same($rebuildDone, $journal->snapshot(), 'Refused massive admission preserves checkpoint');
 				$scheduled = [...$rebuild, '--scheduled-reconstruction', '--json'];
 				same($newEpoch, $renew(), 'Clean generation before actual scheduler admission checks');
 				$children['schedule-unlocked'] = $spawn('schedule-unlocked', $scheduled);

@@ -62,7 +62,7 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
 		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
 		$this->addOption('workers', 'Fixed historical scan lanes (1-8 normally; 2-16 with explicit reviewed regime).', false, true);
-		$this->addOption('regime', 'Reviewed supervisor regime: maintenance or massive (bounded trial only).', false, true);
+		$this->addOption('regime', 'Reviewed supervisor regime: maintenance or massive (explicit trial or full reconstruction).', false, true);
 		$this->addOption('active-workers', 'Explicit ceiling of concurrent preparations, including the direct-edit permit.', false, true);
 		$this->addOption('minerva-devices', 'android, iphone, or android,iphone.', false, true);
 		$this->addOption('minerva-delay-ms', 'Pause between mobile variants (250-60000; default 250).', false, true);
@@ -130,12 +130,11 @@ class PrepareParallelCaches extends Maintenance {
 			!ctype_digit((string)getenv('WD_FARM_DEPLOY_LOCK_FD')))) {
 			$this->fatalError('Scheduled reconstruction requires explicit bounded reviewed maintenance, the shared deployment helper and no --new-cycle.');
 		}
-		// Durable reconstruction is a separate, explicitly requested pilot.
-		// High-permit massive execution still requires the bounded trial
-		// until production benchmarks and dispatcher integration are reviewed.
-		if ($reconstruction && (!$explicitRegime || $regime !== 'maintenance' ||
+		// Durable reconstruction is explicit; a scheduled run remains bounded
+		// maintenance. A manual massive full sweep uses the existing CPU envelope.
+		if ($reconstruction && (!$explicitRegime || !in_array($regime, ['maintenance', 'massive'], true) ||
 			!$this->hasOption('max-load') || !$this->hasOption('max-seconds'))) {
-			$this->fatalError('Full reconstruction requires explicit bounded reviewed maintenance limits.');
+			$this->fatalError('Full reconstruction requires explicit reviewed regime, load and time limits.');
 		}
 		if ($explicitRegime || $this->hasOption('active-workers')) {
 			if (!$explicitRegime || !$this->hasOption('active-workers') || !$this->hasOption('workers') ||
@@ -149,8 +148,13 @@ class PrepareParallelCaches extends Maintenance {
 					$this->fatalError('Regime options belong to the supervisor only.');
 				}
 			}
-			if ($regime === 'massive' && (!$trial || !$this->hasOption('max-load'))) {
-				$this->fatalError('Massive preparation is restricted to explicit bounded trials with a load ceiling.');
+			if ($regime === 'massive' && ((!$trial && !$reconstruction) || !$this->hasOption('max-load'))) {
+				$this->fatalError('Massive preparation requires an explicit trial or full reconstruction with a load ceiling.');
+			}
+			if ($regime === 'massive' && $reconstruction &&
+				(getenv('WD_FARM_DEPLOY_LOCK_MODE') !== 'shared' ||
+				!ctype_digit((string)getenv('WD_FARM_DEPLOY_LOCK_FD')))) {
+				$this->fatalError('Massive full reconstruction requires the shared deployment helper.');
 			}
 		}
 		if ($trial) {
@@ -382,8 +386,8 @@ class PrepareParallelCaches extends Maintenance {
 		$healthMs = $this->number('max-health-ms', 2500, 200, 20000);
 		$dbMsLimit = $this->number('max-db-ms', 500, 50, 5000);
 		$maxSeconds = $this->number('max-seconds', 28800, 600, 86400);
-		if (($trial || $reconstruction) && $maxSeconds > 1800) {
-			$this->fatalError('Trial or full reconstruction requires an explicit 600-1800 second budget.');
+		if (($trial || $scheduled || ($reconstruction && $regime !== 'massive')) && $maxSeconds > 1800) {
+			$this->fatalError('Trial or maintenance reconstruction requires an explicit 600-1800 second budget.');
 		}
 		// Lane geometry is durable; the active ceiling is an execution parameter.
 		// Neither regime may weaken the reviewed graph or health protections.
@@ -391,7 +395,7 @@ class PrepareParallelCaches extends Maintenance {
 			$capacity = $regime === 'massive' ? ParallelBackfillGovernor::observedLinuxCpuCapacity() : null;
 			try {
 				ParallelBackfillGovernor::validateReviewedLimits($regime, $trial, $workers, $activeWorkers,
-					(float)$loadRaw, $reserveMb, $healthMs, $dbMsLimit, $capacity);
+					(float)$loadRaw, $reserveMb, $healthMs, $dbMsLimit, $capacity, $reconstruction);
 			} catch (\InvalidArgumentException $error) {
 				$this->fatalError($error->getMessage());
 			}
@@ -654,7 +658,7 @@ class PrepareParallelCaches extends Maintenance {
 					$previousCompleted = $totalCompleted;
 					if (!$cpuEnvelopeHealthy) {
 						// No restart or automatic promotion when the agreed
-						// CPU envelope is lost. Collect this bounded trial
+						// CPU envelope is lost. Drain the trial or reconstruction
 						// without advancing the ordinary historical cursor.
 						$cpuEnvelopeLost = true;
 						$journal->stop();
