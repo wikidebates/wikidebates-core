@@ -549,8 +549,12 @@ Sous le même verrou partagé de déploiement, `prepareParallelCaches
 --wiki=fr --reviewed-graph --regime-refresh` conserve au plus deux
 observations dans le répertoire parallèle privé du wiki. Une nouvelle
 collecte ne démarre pas moins d'une minute après la précédente, même entre
-processus. Une mesure échouée ou un contexte différent casse la chaîne
-de preuves. Un verrou non bloquant empêche les collectes concurrentes ;
+processus. Une mesure échouée, un contexte indisponible, une signature
+ou un wiki différent casse la chaîne de preuves. Deux observations complètes
+peuvent provenir de générations propres successives du même contrat de
+collecte, dans l'ordre non décroissant et sans génération future. Chaque
+collecte et le contrôle final de santé gardent leur contexte exact ; cette
+souplesse ne confère aucune autorité de lecture ou de publication. Un verrou non bloquant empêche les collectes concurrentes ;
 l'état est publié par remplacement atomique et ne modifie ni le checkpoint
 ni le curseur ordinaire. Une interruption pendant la collecte laisse
 une tentative persistante sans recommandation massive. Les ressources et

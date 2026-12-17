@@ -39,6 +39,7 @@ final class ParallelBackfillRegimePolicy {
 		$a = self::observe($first, $context, $now);
 		$b = self::observe($last, $context, $now);
 		if ($a === null || $b === null ||
+			$first['context']['graph_epoch'] > $last['context']['graph_epoch'] ||
 			($first['mobile_profile'] ?? 'exact') !== ($last['mobile_profile'] ?? 'exact') ||
 			$last['started_at'] < $first['finished_at'] + 60 ||
 			$now - $last['finished_at'] > 300 || $first['seed'] === $last['seed']) {
@@ -108,7 +109,9 @@ final class ParallelBackfillRegimePolicy {
 		if (!is_array($observed) || !self::validContext($observed) ||
 			$observed['wiki'] !== $context['wiki'] ||
 			!hash_equals($context['signature'], $observed['signature']) ||
-			$observed['graph_epoch'] !== $context['graph_epoch'] ||
+			// A completed sample is historical statistical evidence, not a render
+			// permit. Ordinary newer clean generations do not erase it.
+			$observed['graph_epoch'] > $context['graph_epoch'] ||
 			($row['mode'] ?? null) !== 'html' || ($row['complete'] ?? null) !== true ||
 			($row['profile_aware'] ?? null) !== true ||
 			!is_string($row['seed'] ?? null) || !preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/D', $row['seed']) ||
