@@ -16,13 +16,13 @@ use Wikimedia\Rdbms\ILoadBalancer;
  */
 final class GraphPreparationWindow {
 	/** Bind the exact clean generation at the supervisor or page boundary. */
-	public static function open(?array $expected = null): ?\Closure {
+	public static function open(?array $expected = null, bool $rollGeneration = false): ?\Closure {
 		try {
 			if (!GraphReadReview::enabled()) {
 				return $expected === null ? static fn(): bool => true : null;
 			}
 			$fence = self::capture();
-			if ($fence === null || ($expected !== null && $fence !== $expected)) {
+			if (!self::matchesExpected($fence, $expected, $rollGeneration)) {
 				return null;
 			}
 			return static fn(): bool => GraphReadReview::currentEpochMatches(
@@ -30,6 +30,12 @@ final class GraphPreparationWindow {
 		} catch (\Throwable $error) {
 			return null;
 		}
+	}
+
+	/** A rolling reconstruction pins the contract, but each page pins a fresh exact generation. */
+	public static function matchesExpected(?array $fence, ?array $expected, bool $rollGeneration): bool {
+		return $fence !== null && ($expected === null || ($rollGeneration
+			? $fence['contract'] === $expected['contract'] : $fence === $expected));
 	}
 
 	/**
