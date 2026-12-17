@@ -620,8 +620,11 @@ try {
 					$commit();
 					return $publish();
 				},
-				static function () use ($beta, $debate, $field, $roles, $a, $commit, $db): void {
-					fsSave($beta, $debate($field($roles[1], $a)));
+				static function () use ($alpha, $debate, $commit, $db): void {
+					// Start the second edit with no read transaction carried over
+					// from the first graph repair or the historical fixture.
+					$commit();
+					fsSave($alpha, $debate());
 					fsFlush();
 					$commit();
 					check(Journal::pending($db) !== [], 'Second real relation edit closes graph');
@@ -1368,7 +1371,7 @@ try {
 } catch ( \Throwable $failure ) {
 	// Preserve the original disposable failure if cleanup subsequently
 	// detects an aborted transaction.
-	if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ) {
+	if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' || getenv( 'WD_TEST_REVIEWED_PARALLEL' ) === '1' ) {
 		fwrite( STDERR, 'WD_PARENT_FIXTURE_FAILURE ' . get_class( $failure ) . ': ' . $failure->getMessage() . "\n" );
 		fwrite( STDERR, $failure->getTraceAsString() . "\n" );
 	}
