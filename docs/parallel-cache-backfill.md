@@ -241,7 +241,7 @@ ouvre cette même fenêtre avant les phases de chaque page ; le coordinateur
 conserve les contrôles de génération, de révision, de visibilité et de preuve
 propres aux caches. Un renouvellement du même bail reste compatible.
 Une transition, un contrat différent ou une fenêtre indisponible demande
-l'arrêt de toute la session. Une page reportée pour le graphe ne consomme
+l'arrêt de toute la session, sauf pour la reconstruction intégrale non expérimentale décrite ci-dessous. Une page reportée pour le graphe ne consomme
 pas de retry, ne crée pas d'erreur locale et n'avance pas sa plage.
 
 Les permis démarrent à zéro avant le premier contrôle de santé. Le mode
@@ -598,6 +598,17 @@ intégral. Une modification de signature refuse la reprise et exige la
 procédure de retrait explicite existante ; aucune adoption de l'ancien
 frontier n'est permise. Les nouveaux IDs restent à la charge de la file
 directe et des cycles ultérieurs.
+
+Pour cette reconstruction uniquement, la génération propre est épinglée
+par page et non plus pour toute la session. Une transition ordinaire du
+graphe ne retire pas le checkpoint : les nouvelles préparations attendent,
+les préparations interrompues ne franchissent pas leur frontière et le
+superviseur publie `graph_waiting` avec zéro permis. Une nouvelle
+génération propre du même contrat permet la reprise des mêmes plages.
+Une indisponibilité continue de 180 secondes déclenche l'arrêt protégé.
+Les preuves de publication, la visibilité, les révisions, la signature
+de cache et les contrôles de santé ne sont pas assouplis. Les essais
+et le balayage historique strict restent épinglés par session.
 
 Ce pilote ne doit pas être activé tant que le dispatcher et les validations
 coordonnées ne sont pas compatibles. Le régime massif à plus de trois
