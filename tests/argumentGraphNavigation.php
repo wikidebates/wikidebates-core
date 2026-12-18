@@ -169,7 +169,8 @@ same( null, GraphValidationContext::maintenanceCompatibility( $settings, $parts,
 // Stable, canonical PHP 8.4 patch releases from the approved security floor
 // share the maintenance identity, but the complete observed runtime does not.
 $observeVersions = static function ( array $observed, bool $manifest = false ) use ( $settings, $parts ): ?string {
-	$observedParts = [ 'versions_sha256' => hash( 'sha256', serialize( $observed ) ) ] + $parts;
+	$observedParts = $parts;
+	$observedParts['versions_sha256'] = hash( 'sha256', serialize( $observed ) );
 	if ( !$manifest ) {
 		return GraphValidationContext::maintenanceCompatibility( $settings, $observedParts, $observed );
 	}
@@ -186,7 +187,8 @@ foreach ( [ false, true ] as $withManifest ) {
 		$patched[1] = $patchVersion;
 		same( $baselinePatch, $observeVersions( $patched, $withManifest ),
 			'PHP patch compatible: ' . $patchVersion );
-		$patchedParts = [ 'versions_sha256' => hash( 'sha256', serialize( $patched ) ) ] + $parts;
+		$patchedParts = $parts;
+		$patchedParts['versions_sha256'] = hash( 'sha256', serialize( $patched ) );
 		check( hash( 'sha256', serialize( $parts ) ) !== hash( 'sha256', serialize( $patchedParts ) ),
 			'Exact runtime evidence still changes' );
 	}
@@ -226,9 +228,11 @@ $observation = [ 'status' => 'runtime-observed', 'runtime_sha256' => str_repeat(
 ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview, $observation, 'en' );
 $futurePatch = $versions;
 $futurePatch[1] = '8.4.30';
+$futureParts = $parts;
+$futureParts['versions_sha256'] = hash( 'sha256', serialize( $futurePatch ) );
 $patchObservation = [
 	'status' => 'runtime-observed',
-	'runtime_sha256' => hash( 'sha256', serialize( [ 'versions_sha256' => hash( 'sha256', serialize( $futurePatch ) ) ] + $parts ) ),
+	'runtime_sha256' => hash( 'sha256', serialize( $futureParts ) ),
 	'maintenance_compatibility_sha256' => $observeVersions( $futurePatch ),
 ];
 ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview, $patchObservation, 'en' );
