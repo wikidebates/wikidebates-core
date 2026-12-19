@@ -671,13 +671,31 @@ try {
 	same( $language === 'fr' ? 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)' :
 		'Removal of the "displayed-title" parameter identical to the page name (wikitext simplification)', $revision->getComment()->text, 'Exact migration summary in wiki language' );
 	// Use a fresh primary observation of the exact native edit (not a
-	// categorization row associated with the same revision).
-	$commit();
-	$rcFlags = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+	// categorization row associated with the same revision). RecentChange
+	// notification is native POSTSEND work, so finish the ordinary deferred
+	// updates at this disposable CLI request boundary before inspection.
+	$flush();
+	$rcDb = $services->getConnectionProvider()->getPrimaryDatabase();
+	$rcFlags = $rcDb->newSelectQueryBuilder()
 		->select( 'rc_bot' )->from( 'recentchanges' )->where( [
 			'rc_source' => 'mw.edit', 'rc_cur_id' => $seed->getPageId(),
 			'rc_this_oldid' => $newRevision, 'rc_last_oldid' => $seed->getId(),
 		] )->caller( __METHOD__ )->fetchFieldValues();
+	if ( array_map( 'intval', $rcFlags ) !== [ 1 ] ) {
+		// Distinguish no native RC record from a mismatched source, parent
+		// or flag. Only the disposable fixture's scalar identifiers are logged.
+		$rows = [];
+		foreach ( $rcDb->newSelectQueryBuilder()
+			->select( [ 'rc_cur_id', 'rc_this_oldid', 'rc_last_oldid', 'rc_source', 'rc_bot' ] )
+			->from( 'recentchanges' )->where( [ 'rc_cur_id' => $seed->getPageId() ] )
+			->orderBy( 'rc_id', 'DESC' )->limit( 20 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$rows[] = (array)$row;
+		}
+		fwrite( STDERR, 'WD_MIGRATION_RC_DIAGNOSTIC=' . json_encode( [
+			'page' => $seed->getPageId(), 'old_revision' => $seed->getId(),
+			'new_revision' => $newRevision, 'recentchanges' => $rows,
+		], JSON_THROW_ON_ERROR ) . "\n" );
+	}
 	same( [ 1 ], array_map( 'intval', $rcFlags ), 'Exactly one native edit recentchanges row is bot-marked' );
 	$commit();
 	check( Journal::pending( $db ) !== [], 'Native capture must record the title-only edit' );
