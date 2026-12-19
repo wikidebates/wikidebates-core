@@ -505,6 +505,9 @@ try {
 	parallelAssert($scheduled['scheduled_reconstruction'] === true, 'Scheduler owns only its own marked cycles');
 	$rebuildJournal->stop();
 	$rebuildJournal->markPaused($scheduled['run_id']);
+	parallelAssert(!isset($rebuildJournal->snapshot()['manual_stop_requested']) &&
+		$rebuildJournal->snapshot()['state'] === 'paused',
+		'Graceful deployment yield leaves a scheduled reconstruction resumable, not manually stopped');
 	$rebuildJournal->requestManualStop();
 	parallelAssert($rebuildJournal->snapshot()['manual_stop_requested'] === true,
 		'Explicit operator stop prevents future scheduled resumes even when already paused');
