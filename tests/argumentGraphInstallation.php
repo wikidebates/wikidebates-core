@@ -19,6 +19,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -1047,10 +1048,29 @@ try {
 	same( 'unsealed', $owner->readiness( true )['reviewed_installation']['checkpoint_state'],
 		'Preflight recognizes revoked checkpoint without changing it' );
 	$owner->verifyInstalled();
-	// Exercise the v2 publication path against the same actual installation.
-	// The two observations below simulate a reviewed cache-only rotation;
-	// they are not production runtime evidence.
-	$compatible = $handoff + [ 'maintenance_compatibility_sha256' => str_repeat( '7', 64 ) ];
+	// Exercise the reviewed patch policy against the same actual MariaDB
+	// installation. Version inputs are deliberately synthetic: a future PHP
+	// patch may not yet be available. The runtime compatibility calculation,
+	// guard, journal, checkpoint and generation below are the real ones.
+	$patchSettings = [ 'CacheEpoch' => '20261218170000' ];
+	$patchObservation = static function ( string $php ) use ( $patchSettings, $language ): array {
+		$versions = [ MW_VERSION, $php, $language, \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::DATA_KEY ];
+		$parts = [ 'settings_sha256' => hash( 'sha256', serialize( $patchSettings ) ),
+			'components_sha256' => str_repeat( '1', 64 ), 'hook_descriptions_sha256' => str_repeat( '2', 64 ),
+			'wikidebates_source_sha256' => str_repeat( '3', 64 ),
+			'versions_sha256' => hash( 'sha256', serialize( $versions ) ),
+			'native_config_sha256' => str_repeat( '5', 64 ) ];
+		return [ 'status' => 'runtime-observed', 'runtime_sha256' => hash( 'sha256', serialize( $parts ) ),
+			'maintenance_compatibility_sha256' => GraphValidationContext::maintenanceCompatibility(
+				$patchSettings, $parts, $versions ) ];
+	};
+	$observed = $patchObservation( '8.4.29' );
+	$patched = $patchObservation( '8.4.30' );
+	check( $observed['runtime_sha256'] !== $patched['runtime_sha256'], 'Exact PHP patch runtime differs' );
+	same( $observed['maintenance_compatibility_sha256'], $patched['maintenance_compatibility_sha256'],
+		'Ordinary patch keeps the reviewed compatibility identity' );
+	$compatible = [ 'maintenance_runtime_sha256' => $observed['runtime_sha256'],
+		'maintenance_compatibility_sha256' => $observed['maintenance_compatibility_sha256'] ] + $handoff;
 	$compatibleContract = ArgumentGraphReviewedMaintenance::contract( $compatible, $language );
 	check( is_string( $compatibleContract ) && $compatibleContract !== $reviewedContract,
 		'Compatibility review creates a new explicit domain' );
@@ -1065,17 +1085,26 @@ try {
 			static function ( string $event, array $data ): void {} );
 		return ArgumentGraphCheckpointCycle::finish( $db, $language, $compatibleContract, 120, $result, $commit, $guard );
 	};
-	$observed = $runtime + [ 'maintenance_compatibility_sha256' => $compatible['maintenance_compatibility_sha256'] ];
 	$beforeRotation = $compatiblePass( $observed );
 	same( 'checkpoint-written', $beforeRotation['status'], 'V2 approved maintenance publishes' );
+	$cleanPatch = $compatiblePass( $patched );
+	same( 'checkpoint-written', $cleanPatch['status'], 'Clean PHP patch refresh renews the same reviewed seal' );
+	same( $beforeRotation['epoch'], $cleanPatch['epoch'], 'Clean compatible patch must not rotate cache generation' );
+	check( GraphChangeJournal::matchesFence( $db, $compatibleContract, time() ),
+		'Original reviewed reader domain stays visible after compatible patch' );
+	$commit();
 	$db->doAtomicSection( __METHOD__, static fn () =>
 		GraphRepairBatch::requestRefresh( $db, [ $id ] ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
 	$commit();
-	$afterRotation = $compatiblePass( [ 'runtime_sha256' => str_repeat( '8', 64 ) ] + $observed );
+	$afterRotation = $compatiblePass( $patched );
 	same( 'checkpoint-written', $afterRotation['status'], 'Compatible rotation repairs and renews the same domain' );
 	check( $afterRotation['epoch'] > $beforeRotation['epoch'], 'Repair uses new journal epoch after rotation' );
 	check( GraphChangeJournal::matchesFence( $db, $compatibleContract, time() ), 'V2 seal is visible after repair' );
 	$commit();
+	$reject( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatible,
+		$patchObservation( '8.5.0' ), $language ), 'runtime differs' );
+	$reject( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatible,
+		$patchObservation( '8.4.28' ), $language ), 'runtime differs' );
 	$reject( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatible,
 		[ 'maintenance_compatibility_sha256' => str_repeat( 'f', 64 ) ] + $observed, $language ), 'runtime differs' );
 	same( 'revoked', ArgumentGraphCheckpointCycle::revoke( $db, $compatibleContract ), 'Leave v2 fixture unsealed' );
