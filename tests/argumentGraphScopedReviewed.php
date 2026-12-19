@@ -91,6 +91,17 @@ $flush = static function () use ( $commit ): void {
 	DeferredUpdates::doUpdates();
 	$commit();
 };
+// The disposable installer has never seen these built-in change tags.
+// MediaWiki 1.43 allocates first-use tag IDs on a separate autocommit
+// connection; MariaDB snapshot isolation can then reject the count update
+// in the native RecentChanges transaction (1020). Initialize the native
+// definitions before the fixture edits, as on an already-used wiki.
+// Keep automatic tagging and the exact native RecentChanges assertion on.
+$commit();
+foreach ( [ 'mw-new-redirect', 'mw-manual-revert' ] as $nativeTag ) {
+	check( $services->getChangeTagDefStore()->acquireId( $nativeTag ) > 0, 'Native fixture tag definition exists' );
+}
+$commit();
 $user = User::newSystemUser( 'WD reviewed scope fixture', [ 'steal' => false ] );
 check( $user !== null, 'Fixture user exists' );
 $services->getUserGroupManager()->addUserToGroup( $user, 'sysop' );
