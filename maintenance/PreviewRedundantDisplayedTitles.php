@@ -12,7 +12,7 @@ class PreviewRedundantDisplayedTitles extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Preview a reviewed relation display-title batch without editing pages.' );
-		$this->addOption( 'actor', 'Registered migration actor.', true, true );
+		$this->addOption( 'actor', 'Registered Wikirobot with bot right.', true, true );
 		$this->addOption( 'expected-wiki', 'Exact WikiMap wiki ID.', true, true );
 		$this->addOption( 'after', 'Page ID cursor (default 0).', false, true );
 		$this->addOption( 'limit', 'Scanned pages (1-25, default 25).', false, true );

@@ -183,6 +183,11 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		$block = static fn ( string $raw ): string => '{{' . $map['template'] . $raw . '}}';
 		$eligible = $block( "\n|$p=$direct\n|$l = $direct \n|$w=Keep {{Nested}}\n" );
 		$omitted = $block( "\n|$p=$direct\n|$w=Keep {{Nested}}\n" );
+		// Owner's exact layout: parameter pipes remain at column one.
+		$single = $prefix . $block( "\n|$p=$direct\n|$l=$direct\n" ) . "\n}}";
+		$singleExpected = $prefix . $block( "\n|$p=$direct\n" ) . "\n}}";
+		same( $singleExpected, ArgumentTitleUpdate::redundantDisplayedTitles( $single, $config, $resolve )['text'],
+			"$lang migration must not introduce indentation before page= or closing braces" );
 		$preserved = [
 			$block( "|$p=Alias|$l=Alias" ),
 			$block( "|$p=Missing|$l=Missing" ),
