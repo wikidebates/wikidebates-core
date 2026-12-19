@@ -86,6 +86,12 @@ foreach ( $userNames as $name ) {
 	$users[] = $user;
 }
 if ( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) === '1' ) {
+	// Native reviewed preview and writer share a registered fixture bot.
+	// This is an empty, guarded disposable database, never a live wiki.
+	$migrationBot = \MediaWiki\User\User::newSystemUser( 'Wikirobot', [ 'steal' => false ] );
+	check( $migrationBot !== null, 'Disposable reviewed preview bot exists' );
+	$services->getUserGroupManager()->addUserToGroup( $migrationBot, 'bot' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 	require dirname( __DIR__ ) . '/fullstackSupport.php';
 	$fsUser = $users[0];
 	require dirname( __DIR__ ) . '/argumentCreationNativeFixtures.php';
