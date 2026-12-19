@@ -838,7 +838,8 @@ deployment lock observes only the presence of the existing private updater
 optional work conservatively. New reconstructions defer before activation;
 a running reconstruction requests the existing non-sticky graceful stop at
 the next safe page boundary and collects its children before releasing the
-shared lock. The report exposes `deployment-deferred` or `deployment_yield`.
+shared lock. The report exposes `deployment-deferred` (or the existing scheduled
+`schedule-deferred` / `wait` envelope) or `deployment_yield`.
 The scheduler retains its existing resume and identity rules; no manual stop,
 cursor advance, forced kill, cache purge or deletion of the update journal.
 Normal graph renewal and separate direct-edit processing do not use this gate.

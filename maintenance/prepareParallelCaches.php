@@ -459,6 +459,7 @@ class PrepareParallelCaches extends Maintenance {
 		$yieldToDeployment = $reviewed && $reconstruction &&
 			ParallelBackfillDeploymentYield::applies(MW_INSTALL_PATH, getenv('WD_FARM_DEPLOY_LOCK_MODE'));
 		if ($yieldToDeployment && ParallelBackfillDeploymentYield::pending()) {
+			if ($scheduled) { return $this->deferScheduled($wiki, 'deployment-pending'); }
 			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 				'mode' => 'execute', 'state' => 'deployment-deferred']);
 			return true;
@@ -543,6 +544,7 @@ class PrepareParallelCaches extends Maintenance {
 				$newCycle = $plan['action'] === 'start';
 			}
 			if ($yieldToDeployment && ParallelBackfillDeploymentYield::pending()) {
+				if ($scheduled) { return $this->deferScheduled($wiki, 'deployment-pending'); }
 				$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
 					'mode' => 'execute', 'state' => 'deployment-deferred']);
 				return true;
