@@ -170,8 +170,9 @@ $reviewCommand = static function ( array $options, bool $success = true, ?string
 		' / ' . @file_get_contents( $root . '/review-preview.log' ) );
 	return $success ? json_decode( trim( $output ), true, 512, JSON_THROW_ON_ERROR ) : [];
 };
-$identity = [ '--actor=ArgumentHttpEditor', '--expected-wiki=wd_argument_http' ];
-$reviewCommand( [ '--actor=ArgumentHttpEditor', '--expected-wiki=wrong_wiki' ], false );
+$identity = [ '--actor=Wikirobot', '--expected-wiki=wd_argument_http' ];
+$reviewCommand( [ '--actor=Wikirobot', '--expected-wiki=wrong_wiki' ], false );
+$reviewCommand( [ '--actor=ArgumentHttpEditor', '--expected-wiki=wd_argument_http' ], false );
 $reviewCommand( [ '--expected-wiki=wd_argument_http', '--actor=WD Unregistered Preview Actor' ], false );
 $reviewCommand( [ '--expected-wiki=wd_argument_http', '--actor=127.0.0.1' ], false );
 foreach ( [ '--after=-1', '--after=4294967296', '--after=1.5', '--limit=0', '--limit=26', '--limit=1.5' ] as $invalid ) {
@@ -198,7 +199,7 @@ foreach ( range( 0, 3 ) as $index ) {
 	$review = $envelope['review'];
 	$expectedSource = str_replace( "|$labelParam=WD title census direct\n", '', $before['text'] );
 	ensure( $envelope['read_only'] === true && $envelope['authorization'] === false &&
-		$review['wiki'] === 'wd_argument_http' && $review['actor']['name'] === 'ArgumentHttpEditor' &&
+		$review['wiki'] === 'wd_argument_http' && $review['actor']['name'] === 'Wikirobot' &&
 		$review['actor']['id'] > 0 && $review['start_after'] === $cursor && $review['limit'] === 1 &&
 		$review['scanned'] === 1 && $review['eligible'] === 1 && $review['candidate_removals'] === 1 &&
 		$review['next_after'] === $before['pageid'] && !$review['end_reached'],

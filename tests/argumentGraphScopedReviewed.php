@@ -11,6 +11,7 @@ putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
 define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
 define( 'WD_TEST_GRAPH_RESTRICTED_IDENTITY', true );
+define( 'WD_TEST_MIGRATION_RC_DIAGNOSTICS', true );
 $httpEnabled = getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
 if ( $httpEnabled ) {
 	define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
@@ -90,6 +91,17 @@ $flush = static function () use ( $commit ): void {
 	DeferredUpdates::doUpdates();
 	$commit();
 };
+// The disposable installer has never seen these built-in change tags.
+// MediaWiki 1.43 allocates first-use tag IDs on a separate autocommit
+// connection; MariaDB snapshot isolation can then reject the count update
+// in the native RecentChanges transaction (1020). Initialize the native
+// definitions before the fixture edits, as on an already-used wiki.
+// Keep automatic tagging and the exact native RecentChanges assertion on.
+$commit();
+foreach ( [ 'mw-new-redirect', 'mw-manual-revert' ] as $nativeTag ) {
+	check( $services->getChangeTagDefStore()->acquireId( $nativeTag ) > 0, 'Native fixture tag definition exists' );
+}
+$commit();
 $user = User::newSystemUser( 'WD reviewed scope fixture', [ 'steal' => false ] );
 check( $user !== null, 'Fixture user exists' );
 $services->getUserGroupManager()->addUserToGroup( $user, 'sysop' );
@@ -616,6 +628,115 @@ try {
 		$identityAdmin->query( "GRANT SELECT ON $identityView TO '$identityUser'@'localhost'" );
 		$identityAdmin->close();
 	}
+
+	// Real graph gate + native reviewed migration on the same restricted
+	// disposable MariaDB fixture. No synthetic health success callback,
+	// no production checkpoint or write entrypoint is introduced.
+	$refresh = static function () use ( $db, $owner, $contract, $commit, $observation, $language, $checkpoint ): void {
+		$result = ArgumentGraphMaintenancePass::run( $db, 2, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $result['status'], 'Actual migration fixture repair' );
+		same( [], Journal::pending( $db ), 'Actual worker acknowledges exact tokens' );
+		$commit();
+		$checkpoint();
+	};
+	$target = $independentTitle->getText();
+	$label = $config['childDisplayTitleParam'];
+	$oldText = '{{Argument|justifications={{Justification|page=' . $target . '|' . $label . '=' . $target . '}}}}';
+	$newText = '{{Argument|justifications={{Justification|page=' . $target . '}}}}';
+	$seed = $save( $independentParentTitle, $oldText );
+	$cold( $seed->getPageId() );
+	$cold( $independent->getPageId() );
+	$refresh();
+	$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+	// Dedicated registered bot in this disposable database only.
+	$bot = User::newSystemUser( 'Wikirobot', [ 'steal' => false ] );
+	check( $bot !== null, 'Disposable migration bot exists' );
+	$services->getUserGroupManager()->addUserToGroup( $bot, 'bot' );
+	$botContext = new RequestContext();
+	$botContext->setUser( $bot );
+	$commit();
+	$writer = new \MediaWiki\Extension\Wikidebates\ArgumentTargetMaintenance( $botContext, false, true );
+	$cursor = $seed->getPageId() - 1;
+	$preview = $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 );
+	same( 1, $preview['candidate_removals'], 'Exact direct label eligible in certified graph' );
+	$gate = new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki );
+	check( !$gate( 'after', $seed->getPageId(), $seed->getId() ), 'Unbound after observation refused' );
+	check( !( new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki ) )(
+		'before', $seed->getPageId(), $seed->getId() + 1 ), 'Wrong source revision refused' );
+	$events = [];
+	$result = $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1, $preview['review_sha256'],
+		$gate, static function ( array $event ) use ( &$events ): void { $events[] = $event; } );
+	if ( $result['status'] !== 'post-save-health-refused' ) {
+		// MediaWiki intentionally catches deferred exceptions outside PHPUnit.
+		// This guarded disposable lab has only synthetic pages and accounts.
+		fwrite( STDERR, 'WD_MIGRATION_RESULT=' . json_encode( $events, JSON_THROW_ON_ERROR ) . "\n" );
+		foreach ( [ 'exception', 'DeferredUpdates' ] as $channel ) {
+			$logfile = $temporary . '/migration-' . $channel . '.log';
+			if ( is_file( $logfile ) ) {
+				fwrite( STDERR, "WD_MIGRATION_LOG $channel\n" . substr( file_get_contents( $logfile ), -24000 ) . "\n" );
+			}
+		}
+	}
+	same( 'post-save-health-refused', $result['status'], 'A committed migration waits for a new certified graph' );
+	same( 1, $result['saved'], 'Committed edit counted' );
+	same( $cursor, $result['resume_after'], 'No advancement before graph repair and proof' );
+	same( [ 'attempt', 'result' ], array_column( $events, 'type' ), 'Exact committed edit receipt' );
+	$newRevision = $events[1]['new_revision'];
+	check( $newRevision > $seed->getId(), 'Real native revision advanced' );
+	$revision = $services->getRevisionLookup()->getRevisionById( $newRevision, IDBAccessObject::READ_LATEST );
+	same( $seed->getId(), $revision->getParentId(), 'Exact native predecessor' );
+	same( $newText, $revision->getContent( SlotRecord::MAIN )->getText(), 'Exact omitted label, no other edit' );
+	same( 'Wikirobot', $revision->getUser()->getName(), 'Exact migration author' );
+	same( $bot->getId(), $revision->getUser()->getId(), 'Exact registered bot identity' );
+	same( $language === 'fr' ? 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)' :
+		'Removal of the "displayed-title" parameter identical to the page name (wikitext simplification)', $revision->getComment()->text, 'Exact migration summary in wiki language' );
+	// Use a fresh primary observation of the exact native edit (not a
+	// categorization row associated with the same revision). RecentChange
+	// notification is native POSTSEND work, so finish the ordinary deferred
+	// updates at this disposable CLI request boundary before inspection.
+	$flush();
+	$rcDb = $services->getConnectionProvider()->getPrimaryDatabase();
+	$rcFlags = $rcDb->newSelectQueryBuilder()
+		->select( 'rc_bot' )->from( 'recentchanges' )->where( [
+			'rc_source' => 'mw.edit', 'rc_cur_id' => $seed->getPageId(),
+			'rc_this_oldid' => $newRevision, 'rc_last_oldid' => $seed->getId(),
+		] )->caller( __METHOD__ )->fetchFieldValues();
+	if ( array_map( 'intval', $rcFlags ) !== [ 1 ] ) {
+		// Distinguish no native RC record from a mismatched source, parent
+		// or flag. Only the disposable fixture's scalar identifiers are logged.
+		$rows = [];
+		foreach ( $rcDb->newSelectQueryBuilder()
+			->select( [ 'rc_cur_id', 'rc_this_oldid', 'rc_last_oldid', 'rc_source', 'rc_bot' ] )
+			->from( 'recentchanges' )->where( [ 'rc_cur_id' => $seed->getPageId() ] )
+			->orderBy( 'rc_id', 'DESC' )->limit( 20 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$rows[] = (array)$row;
+		}
+		fwrite( STDERR, 'WD_MIGRATION_RC_DIAGNOSTIC=' . json_encode( [
+			'page' => $seed->getPageId(), 'old_revision' => $seed->getId(),
+			'new_revision' => $newRevision, 'recentchanges' => $rows,
+		], JSON_THROW_ON_ERROR ) . "\n" );
+	}
+	same( [ 1 ], array_map( 'intval', $rcFlags ), 'Exactly one native edit recentchanges row is bot-marked' );
+	$commit();
+	check( Journal::pending( $db ) !== [], 'Native capture must record the title-only edit' );
+	$commit();
+	$cold( $seed->getPageId() );
+	$cold( $independent->getPageId() );
+	$refresh();
+	check( $gate( 'after', $seed->getPageId(), $newRevision ), 'Fresh independently witnessed graph is equivalent: ' . $gate->lastStatus() );
+	same( 'after-verified', $gate->lastStatus(), 'Actual post-edit proof completed' );
+	same( 'candidate', $read()['status'], 'Unchanged child has complete current parent navigation' );
+	$commit();
+	same( 0, $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 )['candidate_removals'], 'Clean source has no residual candidate' );
+	same( 'review-mismatch', $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1,
+		$preview['review_sha256'], $gate, static function (): void { throw new RuntimeException( 'Replay attempted a write' ); } )['status'],
+		'No duplicate revision after recovery' );
+	$commit();
+	echo "WD_REDUNDANT_TITLE_NATIVE_GRAPH_GATE=PASS $language mysql\n";
+
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );
 	$observation->runLocked( 'rollback' );
