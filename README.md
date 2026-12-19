@@ -244,3 +244,7 @@ Le [cache d'extraits du mode lecture](docs/reading-fragment-cache.md) est intég
 entre ordinateur et téléphone, navigation, préchargement et aperçus. En cas
 d’absence, il réutilise d’abord les fichiers Vector, puis Minerva, avant le rendu
 MediaWiki. La notice décrit les durées, les invalidations et la commande quotidienne.
+
+## Maintenance des titres affichés
+
+Le [lanceur permanent de suppression des titres redondants](docs/redundant-displayed-title-migration.md) documente le recensement, la prévisualisation, l'exécution native par Wikirobot et la reprise sur preuves durables.

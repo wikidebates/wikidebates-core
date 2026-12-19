@@ -666,6 +666,8 @@ try {
 	check( !$gate( 'after', $seed->getPageId(), $seed->getId() ), 'Unbound after observation refused' );
 	check( !( new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki ) )(
 		'before', $seed->getPageId(), $seed->getId() + 1 ), 'Wrong source revision refused' );
+	same( [ 'status' => 'not-saved', 'revision' => $seed->getId() ],
+		$writer->inspectDisplayedTitleAttempt( $preview['pages'][0] ), 'Read-only recovery sees exactly old revision' );
 	$events = [];
 	$result = $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1, $preview['review_sha256'],
 		$gate, static function ( array $event ) use ( &$events ): void { $events[] = $event; } );
@@ -685,6 +687,13 @@ try {
 	same( $cursor, $result['resume_after'], 'No advancement before graph repair and proof' );
 	same( [ 'attempt', 'result' ], array_column( $events, 'type' ), 'Exact committed edit receipt' );
 	$newRevision = $events[1]['new_revision'];
+	$recordedBefore = $gate->beforeEvidence();
+	check( $recordedBefore !== null, 'Durable before observation available after stopped save' );
+	same( [ 'status' => 'committed', 'revision' => $newRevision ],
+		$writer->inspectDisplayedTitleAttempt( $events[0] ), 'Recovery identifies exact native bot commit' );
+	$reopenedGate = new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki );
+	check( !$reopenedGate->verifyRecordedAfter( $recordedBefore, $seed->getPageId(), $newRevision ),
+		'Recovery does not accept a dirty graph' );
 	check( $newRevision > $seed->getId(), 'Real native revision advanced' );
 	$revision = $services->getRevisionLookup()->getRevisionById( $newRevision, IDBAccessObject::READ_LATEST );
 	same( $seed->getId(), $revision->getParentId(), 'Exact native predecessor' );
@@ -726,6 +735,10 @@ try {
 	$cold( $seed->getPageId() );
 	$cold( $independent->getPageId() );
 	$refresh();
+	check( $reopenedGate->verifyRecordedAfter( $recordedBefore, $seed->getPageId(), $newRevision ),
+		'Independent reopened gate validates durable before evidence' );
+	check( !$reopenedGate->verifyRecordedAfter( $recordedBefore, $seed->getPageId(), $newRevision + 1 ),
+		'Recovery refuses other revision' );
 	check( $gate( 'after', $seed->getPageId(), $newRevision ), 'Fresh independently witnessed graph is equivalent: ' . $gate->lastStatus() );
 	same( 'after-verified', $gate->lastStatus(), 'Actual post-edit proof completed' );
 	same( 'candidate', $read()['status'], 'Unchanged child has complete current parent navigation' );

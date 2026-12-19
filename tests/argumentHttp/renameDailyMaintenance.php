@@ -173,6 +173,9 @@ $reviewCommand = static function ( array $options, bool $success = true, ?string
 $identity = [ '--actor=Wikirobot', '--expected-wiki=wd_argument_http' ];
 $reviewCommand( [ '--actor=Wikirobot', '--expected-wiki=wrong_wiki' ], false );
 $reviewCommand( [ '--actor=ArgumentHttpEditor', '--expected-wiki=wd_argument_http' ], false );
+// The production write entry point cannot target this disposable wiki.
+$reviewCommand( [ '--expected-wiki=wd_argument_http', '--apply=' . str_repeat( '0', 64 ) ], false,
+	dirname( __DIR__, 2 ) . '/maintenance/MigrateRedundantDisplayedTitles.php' );
 $reviewCommand( [ '--expected-wiki=wd_argument_http', '--actor=WD Unregistered Preview Actor' ], false );
 $reviewCommand( [ '--expected-wiki=wd_argument_http', '--actor=127.0.0.1' ], false );
 foreach ( [ '--after=-1', '--after=4294967296', '--after=1.5', '--limit=0', '--limit=26', '--limit=1.5' ] as $invalid ) {
