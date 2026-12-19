@@ -241,7 +241,7 @@ ouvre cette même fenêtre avant les phases de chaque page ; le coordinateur
 conserve les contrôles de génération, de révision, de visibilité et de preuve
 propres aux caches. Un renouvellement du même bail reste compatible.
 Une transition, un contrat différent ou une fenêtre indisponible demande
-l'arrêt de toute la session. Une page reportée pour le graphe ne consomme
+l'arrêt de toute la session, sauf pour la reconstruction intégrale non expérimentale décrite ci-dessous. Une page reportée pour le graphe ne consomme
 pas de retry, ne crée pas d'erreur locale et n'avance pas sa plage.
 
 Les permis démarrent à zéro avant le premier contrôle de santé. Le mode
@@ -349,9 +349,10 @@ peut désormais préciser `--regime=maintenance --active-workers=2` (ou 3)
 avec un nombre de plages plus élevé, sans repartitionner les checkpoints.
 Sans ces options explicites, les limites du pilote restent inchangées.
 
-La reconstruction massive reste réservée à `--regime=massive --trial` et
-exige des valeurs explicites pour `--workers`, `--active-workers`,
-`--max-load` et le budget de l'essai. Le superviseur borne la capacité CPU
+Le régime massif est réservé à `--regime=massive --trial` ou à une
+reconstruction intégrale manuelle `--regime=massive --full-sweep` (sans `--trial`).
+Il exige des valeurs explicites pour `--workers`, `--active-workers`,
+`--max-load` et `--max-seconds`. Le superviseur borne la capacité CPU
 par l'affinité et les quotas cgroup v2 observables, conserve deux CPU logiques
 de marge, limite les permis aux plages existantes (16 au maximum), et garde
 les mêmes seuils RAM, HTTP, SQL et le permis réservé aux modifications.
@@ -549,8 +550,12 @@ Sous le même verrou partagé de déploiement, `prepareParallelCaches
 --wiki=fr --reviewed-graph --regime-refresh` conserve au plus deux
 observations dans le répertoire parallèle privé du wiki. Une nouvelle
 collecte ne démarre pas moins d'une minute après la précédente, même entre
-processus. Une mesure échouée ou un contexte différent casse la chaîne
-de preuves. Un verrou non bloquant empêche les collectes concurrentes ;
+processus. Une mesure échouée, un contexte indisponible, une signature
+ou un wiki différent casse la chaîne de preuves. Deux observations complètes
+peuvent provenir de générations propres successives du même contrat de
+collecte, dans l'ordre non décroissant et sans génération future. Chaque
+collecte et le contrôle final de santé gardent leur contexte exact ; cette
+souplesse ne confère aucune autorité de lecture ou de publication. Un verrou non bloquant empêche les collectes concurrentes ;
 l'état est publié par remplacement atomique et ne modifie ni le checkpoint
 ni le curseur ordinaire. Une interruption pendant la collecte laisse
 une tentative persistante sans recommandation massive. Les ressources et
@@ -578,9 +583,10 @@ Le défaut reste 0 ; aucune modification de crontab n'est prévue ici.
 #### Reconstruction intégrale reprenable (pilote explicite)
 
 `--full-sweep` sans `--trial` est désormais un cycle de reconstruction
-distinct et reprenable, initialement limité au régime explicite maintenance
-(2–3 préparations, maximum 1800 secondes par session et plafond de charge
-explicite). Le verrou commun FR/EN est obligatoire. Une nouvelle
+distinct et reprenable. Le régime maintenance conserve 2–3 préparations
+et un maximum de 1800 secondes. Le régime massif manuel accepte un plafond
+explicite dans l’enveloppe CPU existante et un budget de 600 à 86400 secondes;
+il exige le helper partagé de déploiement. Le verrou commun FR/EN est obligatoire. Une nouvelle
 reconstruction requiert un checkpoint historique précédent et
 `--new-cycle` ; une reprise ne doit pas comporter `--new-cycle`.
 La géométrie des plages, le seuil supérieur initial des IDs, la signature,
@@ -595,9 +601,33 @@ procédure de retrait explicite existante ; aucune adoption de l'ancien
 frontier n'est permise. Les nouveaux IDs restent à la charge de la file
 directe et des cycles ultérieurs.
 
-Ce pilote ne doit pas être activé tant que le dispatcher et les validations
-coordonnées ne sont pas compatibles. Le régime massif à plus de trois
-permis reste réservé aux essais, en attendant les benchmarks de production.
+Pour cette reconstruction uniquement, la génération propre est épinglée
+par page et non plus pour toute la session. Une transition ordinaire du
+graphe ne retire pas le checkpoint : les nouvelles préparations attendent,
+les préparations interrompues ne franchissent pas leur frontière et le
+superviseur publie `graph_waiting` avec zéro permis. Une nouvelle
+génération propre du même contrat permet la reprise des mêmes plages.
+Une indisponibilité continue de 180 secondes déclenche l'arrêt protégé.
+Les preuves de publication, la visibilité, les révisions, la signature
+de cache et les contrôles de santé ne sont pas assouplis. Les essais
+et le balayage historique strict restent épinglés par session.
+
+Exemple de reprise manuelle (adapter 8 plages à la géométrie du checkpoint;
+6 permis nécessitent au moins 9 CPU effectifs) :
+
+```sh
+python3 maintenance/withFarmDeploymentLock.py --shared --wait 0 -- \
+  php maintenance/run.php Wikidebates:prepareParallelCaches --wiki=fr \
+  --execute --reviewed-graph --full-sweep --regime=massive \
+  --workers=8 --active-workers=6 --max-load=6 --reserve-mb=2048 \
+  --max-health-ms=2500 --max-db-ms=500 --max-seconds=28800
+```
+
+La progression du journal manuel compatible est conservée. Le régulateur
+n’accorde pas six permis immédiatement et arrête les nouvelles préparations
+si l’enveloppe CPU est perdue. Le planificateur reste en maintenance bornée;
+aucun cron ni autorisation automatique de régime massif n’est modifié ici.
+Les benchmarks de production et le suivi de couverture restent nécessaires.
 
 
 #### Coexistence des deux wikis
@@ -727,7 +757,8 @@ manque de temps, un arrêt opérateur ou un rapport invalide n'avancent
 pas le curseur. L'option JSON du superviseur planifié ne publie que le
 rapport final ; les journaux d'incidents durables restent actifs.
 Les traces arbitraires des enfants ne sont pas diffusées dans le cron.
-Le pilote ne permet pas encore le régime massif de production.
+Le pilote planifié ne permet pas encore le régime massif; la reconstruction
+massive manuelle est distincte.
 
 
 La contention normale sur le verrou commun ou le worker local renvoie
@@ -737,7 +768,7 @@ wiki pair, et le test shell utilise aussi le helper Farm réel sur un
 répertoire temporaire pour le chemin de reprise planifiée.
 
 
-#### Contrôle CPU pendant les essais massifs
+#### Contrôle CPU pendant les essais et reconstructions massifs
 
 Le plafond local et le seuil de charge restent liés à la capacité CPU
 observée, non au nombre déclaré de processeurs de la machine.
@@ -746,9 +777,8 @@ les quotas cgroup v2 sont relus. Une capacité devenue insuffisante ou
 inobservable donne immédiatement zéro nouveau permis et demande l'arrêt
 collecté de l'essai. Les opérations déjà en cours conservent leurs
 protections et sont drainées ; aucune interruption forcée n'est ajoutée.
-Le journal de l'essai reste distinct du curseur ordinaire. Les essais
-massifs restent explicitement demandés et ne peuvent pas être lancés
-par le pilote planifié.
+Le journal de l'essai reste distinct du curseur ordinaire. Les essais et reconstructions massifs restent explicitement demandés et
+ne peuvent pas être lancés par le pilote planifié.
 
 Le rapport final d'un essai inclut désormais
 `trial_resource_measurements` : nombre de mesures, distribution des

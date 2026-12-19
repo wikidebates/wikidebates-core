@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../../src/Reading/ReviewedCacheCoverage.php';
 require_once __DIR__ . '/../../src/Reading/FileReplayPolicy.php';
+require_once __DIR__ . '/../../src/Reading/InterlanguageReadingEnvelope.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\ReviewedCacheCoverage;
 
@@ -47,6 +48,12 @@ $retained = static function (int $created, int $source, int $file) use ($v3): ar
 		'metadata' => ['_graph_html' => ['expires' => 1000, 'retained_html' =>
 			['version' => 1, 'created' => 50, 'source_expires' => $source]]]]);
 };
+$pair = static function (int $created, int $source, int $file) use ($v3): array {
+	return array_replace($v3, ['created' => $created, 'expires' => $file,
+		'identity' => ['format' => \MediaWiki\Extension\Wikidebates\Reading\InterlanguageReadingEnvelope::FORMAT],
+		'metadata' => ['_interlanguage_html' => ['version' => 1, 'created' => 50,
+			'source_expires' => $source, 'file_expires' => 1000]]]);
+};
 $durabilityCases = [
 	[$entry, true, 150, 'strict-only'],
 	[$entry + ['retention' => ['version' => 1]], true, 150, 'legacy-seal'],
@@ -66,6 +73,16 @@ $durabilityCases = [
 	[$retained(100, 200, 150), true, 120, 'v3-no-separation'],
 	[$retained(100, 40, 1000), true, 150, 'unclassified'],
 	[$retained(100, 200, 1000), false, 201, 'unclassified'],
+	[$pair(100, 200, 1000), true, 150, 'derived-pending'],
+	[$pair(100, 200, 1000), true, 201, 'derived-elapsed'],
+	[$pair(300, 200, 1000), true, 301, 'derived-after-source'],
+	[$pair(100, 1000, 1000), true, 150, 'v3-no-separation'],
+	[$pair(100, 200, 150), true, 120, 'v3-no-separation'],
+	[$pair(100, 200, 1100), true, 150, 'unclassified'],
+	[$pair(100, 40, 1000), true, 150, 'unclassified'],
+	[$pair(100, 200, 1000), false, 201, 'unclassified'],
+	[$pair(100, 200, 1000) + ['publication_source_expires' => 200], true, 201, 'unclassified'],
+	[array_replace($pair(100, 200, 1000), ['identity' => ['format' => 5]]), true, 201, 'unclassified'],
 ];
 foreach ($durabilityCases as [$snapshot, $global, $now, $expected]) {
 	if (ReviewedCacheCoverage::admittedDurability($snapshot, $global, $now) !== $expected) {

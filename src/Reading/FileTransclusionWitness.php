@@ -53,10 +53,64 @@ final class FileTransclusionWitness {
 		return array_values($byRevision);
 	}
 
+	/**
+	 * Publication-only review of ordinary public navigation in the restored
+	 * Interlanguage package. No source revision, pair, SQL, or network
+	 * observation on replay. The existing all-source security review still
+	 * owns confidentiality and must precede activation.
+	 */
+	private static function editorialLanguageLinksEnabled(): bool {
+		static $reviewed = null;
+		if ($reviewed !== null) { return $reviewed; }
+		$reviewed = false;
+		try {
+			$services = MediaWikiServices::getInstance();
+			$config = $services->getMainConfig();
+			$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+			if ($epoch === null || $config->get('WikidebatesNativeGraphEditorialLanguageLinks') !== $epoch ||
+				!FileReplayPolicy::indirectEnabled()) {
+				return false;
+			}
+			$hooks = $services->getHookContainer()->getHandlerDescriptions('LanguageLinks');
+			$dependent = is_string($GLOBALS['wgInterlanguageExtensionDB'] ?? null) &&
+				$GLOBALS['wgInterlanguageExtensionDB'] !== '' &&
+				is_string($GLOBALS['wgInterlanguageExtensionInterwiki'] ?? null) &&
+				$GLOBALS['wgInterlanguageExtensionInterwiki'] !== '';
+			if ($dependent) {
+				if ($hooks !== [] || !empty($GLOBALS['wgInterlanguageExtensionApiUrl'])) { return false; }
+				$producer = \InterlanguageExtension::class;
+				$expected = '467050bb4b1d35940d25f074e8f6f2e73eb35868';
+			} else {
+				if ($hooks !== ['InterlanguageCentralExtension::onLanguageLinks']) { return false; }
+				$producer = \InterlanguageCentralExtension::class;
+				$expected = '41d7288d9f942a385ed4c7a03cb5271a13254b6c';
+			}
+			if (!class_exists($producer)) { return false; }
+			$path = (new \ReflectionClass($producer))->getFileName();
+			$bytes = is_string($path) ? @file_get_contents($path) : false;
+			$reviewed = is_string($bytes) && hash('sha1', 'blob ' . strlen($bytes) . "\0" . $bytes) === $expected;
+		} catch (\Throwable $error) { return false; }
+		return $reviewed;
+	}
+
+	/** Native links must remain an exact ordered prefix of reviewed additions. */
+	private static function editorialLinkAdditions(array $original, array $effective): bool {
+		if (!array_is_list($original) || !array_is_list($effective) ||
+			array_slice($effective, 0, count($original)) !== $original) {
+			return false;
+		}
+		foreach ($effective as $link) {
+			if (!is_string($link) || !preg_match('/\A[a-z0-9-]+:[^\x00-\x1f\x7f]+\z/uD', $link)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/** Refuse a known untracked producer, including at the final output boundary. */
-	private static function supportedModules(object $output): bool {
+	private static function supportedModules(object $output, bool $directPair = false): bool {
 		return !in_array('ext.categoryTree', $output->getModules(), true) &&
-			!in_array('ext.Interlanguage', $output->getModules(), true) &&
+			($directPair || !in_array('ext.Interlanguage', $output->getModules(), true) || self::editorialLanguageLinksEnabled()) &&
 			!in_array('ext.categoryTree.styles', $output->getModuleStyles(), true);
 	}
 
@@ -64,7 +118,8 @@ final class FileTransclusionWitness {
 	 * Native language-link metadata belongs to the original ParserOutput.
 	 * LanguageLinks and skin/extension hooks may add foreign DB/API data
 	 * later. No local historical revision list can attest such additions.
-	 * Keep the exact native list; never recover it from a later page parse.
+	 * Keep the exact native list; only reviewed editorial navigation may append to it.
+	 * Never recover it from a later page parse.
 	 */
 	public static function languageLinks(object $output): ?array {
 		try {
@@ -80,13 +135,44 @@ final class FileTransclusionWitness {
 	/** Source-boundary veto, not an exhaustive renderer source inventory. */
 	public static function matchesOutputBoundary(object $out, ?array $originalLinks): bool {
 		try {
-			return $originalLinks !== null && self::languageLinks($out) === $originalLinks &&
-				self::supportedModules($out);
+			$effective = self::languageLinks($out);
+			return $originalLinks !== null && $effective !== null && self::supportedModules($out) &&
+				($effective === $originalLinks || (self::editorialLanguageLinksEnabled() &&
+					self::editorialLinkAdditions($originalLinks, $effective)));
 		} catch (\Throwable $error) { return false; }
 	}
 
 	/** The exact ParserOutput that supplied the published bytes. */
 	public static function capture(ParserOutput $output): ?array {
+		return self::captureSources($output, false);
+	}
+
+	/**
+	 * LOCAL historical sources of an exact original positive direct-pair
+	 * projection only. The supplied observation is data, not authorization.
+	 * The direct-pair path is distinct from ordinary editorial navigation.
+	 * Neither the foreign revision nor the final HTML/SEO, permissions,
+	 * graph proof or publication fence is established here.
+	 * No render, DB observation, output mutation or cache write.
+	 */
+	public static function captureDirectInterlanguageSources(ParserOutput $output, Title $title,
+		array $observation): ?array {
+		try {
+			if (!class_exists(\InterlanguageDirectPairObservation::class) ||
+				!method_exists(\InterlanguageDirectPairObservation::class, 'matchesOriginalProjection') ||
+				self::languageLinks($output) !== [] ||
+				!in_array('ext.Interlanguage', $output->getModules(), true) ||
+				!\InterlanguageDirectPairObservation::matchesOriginalProjection($output, $title, $observation)) {
+				return null;
+			}
+			return self::captureSources($output, true);
+		} catch (\Throwable $error) {
+			return null;
+		}
+	}
+
+	/** Keep the separate pair projection exception distinct from ordinary reviewed sources. */
+	private static function captureSources(ParserOutput $output, bool $directPair): ?array {
 		try {
 			// CategoryTree can embed SQL-derived titles/categories outside
 			// the historical revision manifest. The exact MW 1.43 extension
@@ -96,7 +182,7 @@ final class FileTransclusionWitness {
 			// local revision manifest. Never infer absence from langlinks.
 			// These vetoes are not an exhaustive source inventory.
 			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== [] ||
-				!self::supportedModules($output)) {
+				!self::supportedModules($output, $directPair)) {
 				return null;
 			}
 			$dynamic = $output->getExtensionData(self::DYNAMIC_DATA);

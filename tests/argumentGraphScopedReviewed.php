@@ -11,6 +11,7 @@ putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
 define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
 define( 'WD_TEST_GRAPH_RESTRICTED_IDENTITY', true );
+define( 'WD_TEST_MIGRATION_RC_DIAGNOSTICS', true );
 $httpEnabled = getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
 if ( $httpEnabled ) {
 	define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
@@ -657,6 +658,17 @@ try {
 	$events = [];
 	$result = $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1, $preview['review_sha256'],
 		$gate, static function ( array $event ) use ( &$events ): void { $events[] = $event; } );
+	if ( $result['status'] !== 'post-save-health-refused' ) {
+		// MediaWiki intentionally catches deferred exceptions outside PHPUnit.
+		// This guarded disposable lab has only synthetic pages and accounts.
+		fwrite( STDERR, 'WD_MIGRATION_RESULT=' . json_encode( $events, JSON_THROW_ON_ERROR ) . "\n" );
+		foreach ( [ 'exception', 'DeferredUpdates' ] as $channel ) {
+			$logfile = $temporary . '/migration-' . $channel . '.log';
+			if ( is_file( $logfile ) ) {
+				fwrite( STDERR, "WD_MIGRATION_LOG $channel\n" . substr( file_get_contents( $logfile ), -24000 ) . "\n" );
+			}
+		}
+	}
 	same( 'post-save-health-refused', $result['status'], 'A committed migration waits for a new certified graph' );
 	same( 1, $result['saved'], 'Committed edit counted' );
 	same( $cursor, $result['resume_after'], 'No advancement before graph repair and proof' );

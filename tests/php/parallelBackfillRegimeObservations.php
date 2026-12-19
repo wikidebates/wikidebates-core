@@ -80,10 +80,16 @@ try {
 	$pressure = false;
 	$context['graph_epoch']++;
 	$r = $run();
-	$check($r['retained'] === 0 && $r['regime'] === 'maintenance', 'Changed graph breaks evidence chain');
+	$check($r['retained'] === 2 && $r['regime'] === 'massive', 'New clean generation preserves fresh advice');
 	$now += 60;
 	$r = $run();
-	$check($r['retained'] === 1, 'New context first sample');
+	$check($r['retained'] === 2 && $r['regime'] === 'massive', 'Pair across clean generations remains usable');
+	$context['signature'] = str_repeat('b', 64);
+	$r = $run();
+	$check($r['retained'] === 0 && $r['regime'] === 'maintenance', 'New release invalidates evidence');
+	$now += 60;
+	$r = $run();
+	$check($r['retained'] === 1, 'New signature first sample');
 	$now += 60;
 	$fail = true;
 	$r = $run();

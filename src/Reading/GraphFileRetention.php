@@ -136,15 +136,42 @@ final class GraphFileRetention {
 	 * The store has already validated identity, generation, TTL and variant.
 	 * Legacy unsealed files can only use the original strict admission.
 	 * A present but invalid seal is never treated as an unsealed legacy file.
+	 *
+	 * An actual HTML consumer may supply the synchronous output callback.
+	 * Keep the existing security fence held through that callback, not just
+	 * through the admission predicate. Observation/derivation callers omit
+	 * it and retain the original boolean contract. This is not a new
+	 * authorization for any source or mutation outside the existing fence.
+	 * Callback exceptions must propagate, never turn partially emitted
+	 * output into a cache miss followed by a second response.
 	 */
 	public static function fileAdmitted( array $entry, mixed $stamp, Title $title, array $identity,
-		string $reason, string $kind, string $variant, bool $retain = true ): bool {
+		string $reason, string $kind, string $variant, bool $retain = true,
+		?callable $consume = null ): bool {
 		$fence = false;
 		try {
-			$services = MediaWikiServices::getInstance();
-			$config = $services->getMainConfig();
-			$fence = FileSecurityFence::acquireForConfig($config);
-			if ($fence === false) { return false; }
+			try {
+				$services = MediaWikiServices::getInstance();
+				$config = $services->getMainConfig();
+				$fence = FileSecurityFence::acquireForConfig($config);
+				if ($fence === false || !self::checkAdmission($entry, $stamp, $title, $identity,
+					$reason, $kind, $variant, $retain, $services, $config)) {
+					return false;
+				}
+			} catch ( \Throwable $error ) {
+				return false;
+			}
+			if ($consume !== null) {
+				$consume();
+			}
+			return true;
+		} finally { FileSecurityFence::release($fence); }
+	}
+
+	/** The caller owns the live fence throughout admission and consumption. */
+	private static function checkAdmission( array $entry, mixed $stamp, Title $title, array $identity,
+		string $reason, string $kind, string $variant, bool $retain, $services, $config ): bool {
+		try {
 			$original = $entry['identity'] ?? null;
 			if ( !is_int( $entry['expires'] ?? null ) || $entry['expires'] <= time() ||
 				!is_array( $original ) || self::entryStamp( $entry, $kind ) !== $stamp ) {
@@ -210,7 +237,7 @@ final class GraphFileRetention {
 			return $admitted && $entry['expires'] > time();
 		} catch ( \Throwable $error ) {
 			return false;
-		} finally { FileSecurityFence::release($fence); }
+		}
 	}
 
 	/**
@@ -302,6 +329,77 @@ final class GraphFileRetention {
 		return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
 			$contract, $minimumEpoch, [], $durable ) &&
 			GraphReadReview::configuredContract( $language ) === $contract;
+	}
+
+	/**
+	 * Already authenticated interlanguage V3 only, with the fresh positive
+	 * foreign pair and both visibility fences checked by its caller.
+	 * Reuse the ordinary historical source/subject predicates, without
+	 * passing the distinct foreign envelope through ordinary admission.
+	 * No recent samples, deployment/contract migration or new signing.
+	 */
+	public static function admitsAuthenticatedInterlanguage(array $entry, Title $title, array $identity): bool {
+		try {
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$original = $entry['identity'] ?? null;
+			$stamp = $entry['reviewed_proof']['stamp'] ?? null;
+			$sources = $entry['retention']['transclusions'] ?? null;
+			$deadline = FileReplayPolicy::sourceDeadline($entry);
+			if (!InterlanguageHtmlReplay::durableEnabled($config) ||
+				!InterlanguageHtmlReplay::currentContract($config, $identity) ||
+				!InterlanguageHtmlEnvelope::durable($entry) ||
+				!InterlanguageHtmlEnvelope::identityMatches($original, $identity, true) ||
+				($entry['retention']['version'] ?? null) !== 3 ||
+				!FileTransclusionWitness::valid($sources) || !is_array($stamp) ||
+				$deadline === null || $deadline <= $entry['created'] || $entry['expires'] <= time()) {
+				return false;
+			}
+			return self::admitsInterlanguageHistory($stamp, $title, $identity, $sources, $deadline);
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	/** Already authenticated Reading descriptor, not a reconstructed HTML envelope. */
+	public static function admitsAuthenticatedInterlanguageReading(array $entry, Title $title, array $identity,
+		array $sourceCurrent): bool {
+		try {
+			$config = MediaWikiServices::getInstance()->getMainConfig();
+			$descriptor = $entry['metadata']['_interlanguage_html'] ?? null;
+			$sources = $entry['retention']['transclusions'] ?? null;
+			if (!InterlanguageReadingReplay::enabled($config) ||
+				!InterlanguageHtmlReplay::currentContract($config, $sourceCurrent) ||
+				!InterlanguageReadingEnvelope::validIdentity($identity) ||
+				!is_array($descriptor) ||
+				!InterlanguageHtmlEnvelope::identityMatches($descriptor['identity'] ?? null, $sourceCurrent, true) ||
+				InterlanguageReadingEnvelope::originalIdentity($identity, $descriptor['identity']) !== $entry['identity'] ||
+				($entry['retention']['version'] ?? null) !== 3 || !FileTransclusionWitness::valid($sources) ||
+				!is_array($descriptor['stamp'] ?? null) || !is_int($descriptor['source_expires'] ?? null) ||
+				$descriptor['source_expires'] <= $descriptor['created'] ||
+				$entry['expires'] > $descriptor['file_expires'] || $entry['expires'] <= time()) {
+				return false;
+			}
+			return self::admitsInterlanguageHistory($descriptor['stamp'], $title, $sourceCurrent, $sources,
+				$descriptor['source_expires']);
+		} catch (\Throwable $error) { return false; }
+	}
+
+	/** Same historical predicates for the two already authenticated representations. */
+	private static function admitsInterlanguageHistory(array $stamp, Title $title, array $identity,
+		array $sources, int $deadline): bool {
+		$id = $identity['pageid'];
+		$revision = $identity['revision'];
+		$touched = $identity['touched'];
+		if (self::neutralStamp($stamp, 'page-view')) {
+			return self::admitsSourceSubject($stamp, $title, $id, $revision, $touched,
+				'page-view', null, null, $sources, true);
+		}
+		// The strict publication already checked this closed reverse
+		// witness while the original source deadline was live.
+		return ($stamp['version'] ?? null) === GraphRenderCache::REVERSE_PROOF_VERSION &&
+			is_int($stamp['valid_until'] ?? null) && $deadline <= $stamp['valid_until'] &&
+			self::admitsStamp($stamp, $title, $id, $revision, $touched,
+				'page-view', null, $sources, true);
 	}
 
 	/** Existing file replay ONLY; not valid as a new render/source proof. */

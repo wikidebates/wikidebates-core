@@ -259,7 +259,7 @@ final class WDGraphHttpLab {
 	 */
 	public function probeReviewedParallel(string $argument, string $healthTitle,
 		string $remainingParent, string $removedParent, callable $renew, callable $mutate,
-		callable $repair): void {
+		callable $repair, callable $mutateAgain): void {
 		$cfg = json_decode(file_get_contents($this->state . '/config.json'), true, 32, JSON_THROW_ON_ERROR);
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		same($cfg['database'], $wiki, 'Isolated CLI wiki matches the MariaDB fixture');
@@ -615,8 +615,39 @@ final class WDGraphHttpLab {
 					($peerReport['scan_processed'] ?? null) === 0,
 					'Peer coordinator actually ran against its own empty disposable database');
 
-				$journal->stop();
+				// A second real relation edit lands during a full reconstruction.
+				// Unlike the strict historical trial, the same supervisor must
+				// wait for certification and resume without resetting lanes.
+				$mutateAgain();
 				touch($release);
+				$deadline = hrtime(true) + 20000000000;
+				do {
+					$waiting = $journal->snapshot();
+					if ($waiting['desired_workers'] === 0 || !proc_get_status($children['rebuild'][0])['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $deadline);
+				check($waiting['state'] === 'running' && !$waiting['stop_requested'] &&
+					$waiting['run_id'] === $active['run_id'] && $waiting['desired_workers'] === 0,
+					'Same real reconstruction waits while the graph is dirty');
+				same($active['metrics']['deferred'], $waiting['metrics']['deferred'],
+					'Graph interruption does not consume page deferral budget');
+				$nextEpoch = $repair();
+				check($nextEpoch > $newEpoch, 'Second committed edit has a new sealed generation');
+				$newEpoch = $nextEpoch;
+				$deadline = hrtime(true) + 60000000000;
+				do {
+					$recovered = $journal->snapshot();
+					if ($recovered['metrics']['completed'] + $recovered['metrics']['skipped'] >
+						$waiting['metrics']['completed'] + $waiting['metrics']['skipped'] ||
+						!proc_get_status($children['rebuild'][0])['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $deadline);
+				check($recovered['state'] === 'running' && $recovered['run_id'] === $active['run_id'] &&
+					!$recovered['stop_requested'] &&
+					$recovered['metrics']['completed'] + $recovered['metrics']['skipped'] >
+						$waiting['metrics']['completed'] + $waiting['metrics']['skipped'],
+					'Actual same supervisor progresses after the new certified epoch');
+				$journal->stop();
 				[$rebuildExit, $rebuildLog] = $collect($children['rebuild'], 100);
 				$rebuildPaused = $journal->snapshot();
 				check($rebuildExit === 0 && $rebuildPaused['state'] === 'paused' &&
@@ -681,6 +712,15 @@ final class WDGraphHttpLab {
 				// corpus. Test actual admission refusals rather than inventing
 				// a positive coverage sample or weakening the CPU gate.
 				check(mkdir($deploymentDirectory, 0700), 'Private deployment lock directory for scheduler');
+				$massiveRebuild = array_map(static fn(string $arg): string => match ($arg) {
+					'--regime=maintenance' => '--regime=massive',
+					default => $arg
+				}, $rebuild);
+				$children['massive-unlocked'] = $spawn('massive-unlocked', $massiveRebuild);
+				[$exit, $log] = $collect($children['massive-unlocked'], 15);
+				check($exit !== 0 && str_contains($log, 'Massive full reconstruction requires the shared deployment helper'),
+					'Massive reconstruction refuses execution without the helper: ' . substr($log, -3000));
+				same($rebuildDone, $journal->snapshot(), 'Refused massive admission preserves checkpoint');
 				$scheduled = [...$rebuild, '--scheduled-reconstruction', '--json'];
 				same($newEpoch, $renew(), 'Clean generation before actual scheduler admission checks');
 				$children['schedule-unlocked'] = $spawn('schedule-unlocked', $scheduled);
@@ -5105,11 +5145,25 @@ PHP;
 					check( str_contains( $trace, 'Move readiness deferred after' ) &&
 						!str_contains( $trace, 'Move readiness ready after' ), 'Stalled observer times out without false readiness' );
 				}
-				$closed = $this->editorialRequest( '/index.php?' . http_build_query( [
-					'title' => $child, 'useskin' => $postSkin,
-				] ), $cookies );
-				same( 200, $closed['status'], 'Saved argument remains readable while graph is closed' );
-				$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [] );
+				// Follow the real redirect before allowing repair. Reuse lands
+				// on the parent, which needs its own continuation if it is an
+				// argument. Debates have no argument-navigation stamp.
+				$pendingPaths = [];
+				if ( $selection === null || $config['types'][$role]['parentTemplate'] === $config['argumentTemplate'] ) {
+					$pendingPaths[] = $saved['location'] . '&useskin=' . urlencode( $postSkin );
+				}
+				if ( $selection !== null ) {
+					$pendingPaths[] = '/index.php?' . http_build_query( [ 'title' => $child, 'useskin' => $postSkin ] );
+				}
+				foreach ( $pendingPaths as $pendingPath ) {
+					$closed = $this->editorialRequest( $pendingPath, $cookies );
+					same( 503, $closed['status'], 'First redirected argument or reused child waits for reviewed graph recovery' );
+					check( str_contains( $closed['cache_control'], 'no-store' ),
+						'Pending argument link continuation is private' );
+					same( '2', $closed['retry_after'], 'Pending continuation retries automatically' );
+					$this->content( $closed, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+						[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+				}
 				$repair();
 			} else {
 				$parsed = parse_url( $path );

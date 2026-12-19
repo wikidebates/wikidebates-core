@@ -9,6 +9,7 @@ use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveReadiness;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveViewGate;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
@@ -396,12 +397,12 @@ class AutoParentLink {
 	 */
 	public static function refreshLinkedArgument(
 		Title $parent, Title $child, int $childRevisionId, string $type, array $config,
-		bool $propagateDescendants = false
+		bool $propagateDescendants = false, ?int $savedParentRevisionId = null
 	): void {
 		$semantic = NativeSemanticApi::available();
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $propagateDescendants, $semantic ): void {
+		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $propagateDescendants, $semantic, $savedParentRevisionId ): void {
 			$services = MediaWikiServices::getInstance();
 			$lookup = $services->getRevisionLookup();
 			$parentRevision = $lookup->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
@@ -412,6 +413,33 @@ class AutoParentLink {
 				!$content instanceof TextContent ||
 				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
 				return;
+			}
+			if ( !$semantic && PHP_SAPI !== 'cli' ) {
+				// The normal save continuation intentionally excludes AddArgument.
+				// Remember the exact committed child after checking the parent link.
+				// Reuse redirects to the edited parent, not the existing child.
+				// Only argument parents produce the navigation stamp required by
+				// the continuation; a debate must not enter this gate.
+				try {
+					$subjects = [ [
+						'title' => $child, 'id' => $childRevision->getPageId(),
+						'revision' => $childRevisionId, 'parent' => true,
+					] ];
+					if ( $savedParentRevisionId !== null &&
+						$parentRevision->getId() === $savedParentRevisionId &&
+						$parentRevision->getVisibility() === 0 &&
+						$config['types'][$type]['parentTemplate'] === $config['argumentTemplate'] ) {
+						$subjects[] = [
+							'title' => $parent, 'id' => $parentRevision->getPageId(),
+							'revision' => $savedParentRevisionId, 'parent' => true,
+						];
+					}
+					GraphMoveViewGate::rememberMany( RequestContext::getMain(), $subjects );
+				} catch ( \Throwable $error ) {
+					// The already-saved parent link must not fail with the session.
+					wfDebugLog( 'WikidebatesGraphMove',
+						'Argument link continuation unavailable: ' . get_class( $error ) );
+				}
 			}
 			if ( $semantic ) {
 				ArgumentSemanticRefresh::update( $parent );

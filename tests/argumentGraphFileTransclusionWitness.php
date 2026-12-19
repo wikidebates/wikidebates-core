@@ -98,4 +98,56 @@ foreach ([
 ] as $unsupported) {
 	check($capture([$present, $unsupported]) === null, 'Incomplete or ambiguous source cannot be omitted');
 }
+// The new entry point still refuses if the optional observer is absent,
+// and must never weaken the ordinary path, even with a positive observer.
+// The actual observer and real historical sources are tested in Farm #935.
+final class WitnessTestTitle {}
+class_alias(WitnessTestTitle::class, 'MediaWiki\Title\Title');
+$title = new WitnessTestTitle();
+$pairOutput = new WitnessTestOutput(['ext.Interlanguage'], [], [], [$present, $missing]);
+check(Witness::captureDirectInterlanguageSources($pairOutput, $title, []) === null,
+	'Missing direct pair observer is a refusal');
+final class WitnessTestPairObserver {
+	public static bool $allowed = true;
+	public static function matchesOriginalProjection($output, $title, array $observation): bool {
+		return self::$allowed && $observation === ['fixture' => true];
+	}
+}
+class_alias(WitnessTestPairObserver::class, 'InterlanguageDirectPairObservation');
+$pair = static fn(WitnessTestOutput $output, array $observation = ['fixture' => true]): ?array =>
+	Witness::captureDirectInterlanguageSources($output, $title, $observation);
+check($pair($pairOutput) === [$a], 'Separate projection capture reuses exact local source extraction');
+check(Witness::capture($pairOutput) === null && !Witness::matchesOutputBoundary($pairOutput, []),
+	'No change to the original local-only veto');
+check($pair($pairOutput, []) === null, 'Projection rejection refuses local capture');
+WitnessTestPairObserver::$allowed = false;
+check($pair($pairOutput) === null, 'Observer refusal is mandatory');
+WitnessTestPairObserver::$allowed = true;
+foreach ([
+	new WitnessTestOutput([], [], [], [$present]),
+	new WitnessTestOutput(['ext.Interlanguage', 'ext.categoryTree'], [], [], [$present]),
+	new WitnessTestOutput(['ext.Interlanguage'], ['ext.categoryTree.styles'], [], [$present]),
+	new WitnessTestOutput(['ext.Interlanguage'], [], ['media'], [$present]),
+	new WitnessTestOutput(['ext.Interlanguage'], [], [], [$present], ['de:Third']),
+	new WitnessTestOutput(['ext.Interlanguage'], [], [], [array_replace($present, ['revid' => null])]),
+] as $unsupported) {
+	check($pair($unsupported) === null, 'No other source veto is relaxed');
+}
+echo "FILE_DIRECT_INTERLANGUAGE_LOCAL_SOURCES=PASS\n";
+// The new ordinary policy remains closed without its explicit native review.
+$additions = new ReflectionMethod(Witness::class, 'editorialLinkAdditions');
+check($additions->invoke(null, ['en:Original'], ['en:Original', 'de:Übersetzung']),
+	'Reviewed ordinary navigation may append a language link');
+check($additions->invoke(null, [], ['fr:Titre']), 'Reviewed navigation may start from an empty native list');
+foreach ([
+	[['en:Original'], ['en:Replacement']],
+	[['en:Original'], []],
+	[['en:Original'], ['de:Third', 'en:Original']],
+	[[], ['not-a-language-link']],
+	[[], ["fr:Malformed\nTitle"]],
+] as [$beforeLinks, $afterLinks]) {
+	check(!$additions->invoke(null, $beforeLinks, $afterLinks), 'Malformed or replaced native links refuse');
+}
+check(Witness::capture($pairOutput) === null, 'Without review ordinary foreign module veto is unchanged');
+echo "FILE_EDITORIAL_LANGUAGE_LINK_POLICY=PASS\n";
 echo "FILE_TRANSCLUSION_WITNESS_SCHEMA=PASS\n";

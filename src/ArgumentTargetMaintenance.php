@@ -263,6 +263,33 @@ final class ArgumentTargetMaintenance {
 		try {
 			DeferredUpdates::doUpdates();
 			$factory->commitPrimaryChanges( __METHOD__ );
+			if ( $this->migrateDisplayedTitles ) {
+				// DeferredUpdates can log an error without throwing in a CLI
+				// process. A committed revision alone is not a verified bot edit.
+				// Observe the exact native RecentChanges record, never recreate it.
+				$actor = $this->context->getUser();
+				$author = $saved->getUser();
+				if ( !$author || $author->getId() !== $actor->getId() ||
+					$author->getName() !== $actor->getName() || $saved->getComment()->text !== $summary ||
+					(int)$saved->getParentId() !== $plan['revision'] ) {
+					throw new \RuntimeException( 'Committed migration revision metadata mismatch.' );
+				}
+				$rc = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+					->select( [ 'rc_bot', 'actor_user' ] )->from( 'recentchanges' )
+					->join( 'actor', 'a', 'rc_actor=a.actor_id' )
+					->where( [
+						'rc_source' => 'mw.edit', 'rc_cur_id' => $plan['id'],
+						'rc_this_oldid' => $newRevision, 'rc_last_oldid' => $plan['revision'],
+					] )->limit( 2 )->caller( __METHOD__ )->fetchResultSet();
+				$rows = [];
+				foreach ( $rc as $row ) {
+					$rows[] = [ (int)$row->rc_bot, (int)$row->actor_user ];
+				}
+				if ( $rows !== [ [ 1, (int)$actor->getId() ] ] ) {
+					throw new \RuntimeException( 'Committed migration lacks exact native bot RecentChanges metadata.' );
+				}
+				$factory->commitPrimaryChanges( __METHOD__ );
+			}
 			$source = [ 'title' => Title::newFromText( $plan['title'] ), 'id' => $plan['id'], 'revision' => $newRevision ];
 			$children = [];
 			foreach ( $plan['targets'] as $chain ) {

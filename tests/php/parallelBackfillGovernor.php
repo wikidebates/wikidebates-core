@@ -83,10 +83,10 @@ if ($databaseController->permitted() !== 0) {
 }
 // Fixed historical ranges can outlive a change of active worker ceiling.
 $validate = static function (string $regime, bool $trial, int $lanes, int $active, float $load,
-	?int $cpus = null, int $ram = 2048, int $http = 2500, int $sql = 500): bool {
+	?int $cpus = null, int $ram = 2048, int $http = 2500, int $sql = 500, bool $reconstruction = false): bool {
 	try {
 		ParallelBackfillGovernor::validateReviewedLimits($regime, $trial, $lanes, $active,
-			$load, $ram, $http, $sql, $cpus);
+			$load, $ram, $http, $sql, $cpus, $reconstruction);
 		return true;
 	} catch (InvalidArgumentException $error) {
 		return false;
@@ -100,6 +100,12 @@ if (!$validate('maintenance', false, 12, 2, 4) ||
 	$validate('massive', true, 12, 10, 9, 12) ||
 	!$validate('massive', true, 12, 6, 6, 12) ||
 	$validate('massive', false, 12, 9, 9, 12) ||
+	!$validate('massive', false, 8, 6, 6, 12, 2048, 2500, 500, true) ||
+	!$validate('massive', false, 12, 9, 9, 12, 2048, 2500, 500, true) ||
+	$validate('massive', false, 12, 9, 9, null, 2048, 2500, 500, true) ||
+	$validate('massive', false, 12, 10, 9, 12, 2048, 2500, 500, true) ||
+	$validate('massive', false, 12, 9, 9, 11, 2048, 2500, 500, true) ||
+	$validate('massive', true, 12, 9, 9, 12, 2048, 2500, 500, true) ||
 	$validate('massive', true, 12, 11, 10, 12) ||
 	$validate('massive', true, 8, 10, 8, 12) ||
 	$validate('massive', true, 12, 9, 9, null) ||

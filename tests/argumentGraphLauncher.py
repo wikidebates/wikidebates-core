@@ -12,7 +12,7 @@ import zipfile
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
 FAKE = """#!{python}
-import hashlib, json, os, sys
+import hashlib, json, os, sys, time
 from pathlib import Path
 if sys.argv[1] == '-r':
 	sys.exit(0)
@@ -22,6 +22,24 @@ language = option('--language')
 mode = option('--mode')
 with open(os.environ['FAKE_TRACE'], 'a') as log:
 	log.write(language + ' ' + mode + '\\n')
+rendezvous = os.environ.get('FAKE_PREFLIGHT_RENDEZVOUS')
+if rendezvous:
+	root = Path(rendezvous)
+	if mode == 'preflight':
+		(root / (language + '-started')).touch(exist_ok=False)
+		deadline = time.monotonic() + 5
+		while not all((root / (lang + '-started')).exists() for lang in ('fr', 'en')):
+			if time.monotonic() >= deadline:
+				raise RuntimeError('Read-only preflights did not overlap')
+			time.sleep(0.01)
+		# Deliberately keep the peer alive after an injected failure.
+		if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
+			(root / (language + '-finished')).touch(exist_ok=False)
+			sys.exit(4)
+		time.sleep(0.05)
+	elif mode == 'maintain-reviewed':
+		assert all((root / (lang + '-finished')).exists() for lang in ('fr', 'en'))
+		(root / (language + '-writer')).touch(exist_ok=False)
 if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
 	sys.exit(4)
 database = ('a' if language == 'en' else 'b') * 64
@@ -228,6 +246,8 @@ if mode == 'transition':
 	event['runtime_rebound'] = False
 	event['checkpoint_written'] = False
 print(json.dumps(event))
+if rendezvous and mode == 'preflight':
+	(root / (language + '-finished')).touch(exist_ok=False)
 """
 with tempfile.TemporaryDirectory() as temporary:
 	root = Path(temporary)
@@ -600,8 +620,44 @@ with tempfile.TemporaryDirectory() as temporary:
 		for value in reviewed) + ("--maintain-dependency-observation",)
 	invoke(directory, *reviewed, "--maintain-dependency-observation", launcher=observation_launcher, ok=False)
 	assert calls() == []
-	invoke(directory, *observe_maintenance, launcher=observation_launcher, extra=observation_extra | {"FAKE_OBSERVATION_MAINTENANCE":"1"})
+	invoke(directory, *observe_maintenance, launcher=observation_launcher, extra=observation_extra | {"FAKE_OBSERVATION_MAINTENANCE":"1", "WD_GRAPH_WAKE_PRIORITY":""})
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# Exercise the deployed companion entry point, not just its scheduling
+	# helper. Two independent subprocesses must rendezvous before either
+	# can finish; the writer refuses to start before both have finished.
+	for case, priority, drift, failure in (
+			("fr", "fr", "", ""), ("en", "en", "", ""),
+			("drift", "fr", "en", ""), ("failure", "fr", "", "en preflight")):
+		rendezvous = root / ("preflight-" + case)
+		rendezvous.mkdir()
+		archives = directory / "maintenance-runs"
+		before = set(archives.glob("report-*.zip"))
+		ok = not (drift or failure)
+		invoke(directory, *observe_maintenance, launcher=observation_launcher,
+			extra=observation_extra | {"FAKE_OBSERVATION_MAINTENANCE": "1",
+				"WD_GRAPH_WAKE_PRIORITY": priority, "FAKE_PREFLIGHT_RENDEZVOUS": str(rendezvous),
+				"FAKE_DRIFT": drift, "FAKE_FAILURE": failure}, ok=ok)
+		observed = calls()
+		assert sorted(observed[:2]) == ["en preflight", "fr preflight"], observed
+		assert all((rendezvous / (lang + "-finished")).is_file() for lang in ("fr", "en"))
+		new_archives = set(archives.glob("report-*.zip")) - before
+		assert len(new_archives) == 1
+		with zipfile.ZipFile(next(iter(new_archives))) as report:
+			summary = json.loads(report.read("summary.json"))
+		assert summary["status"] == ("complete" if ok else "stopped")
+		assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+		if ok:
+			order = [priority, "en" if priority == "fr" else "fr"]
+			assert observed[2:] == [lang + " maintain-reviewed" for lang in order]
+			assert summary["maintenance_order"] == order
+			assert summary["preflight_mode"] == "parallel"
+			assert set(summary["phase_elapsed_ms"]) == {
+				"en-preflight", "fr-preflight", "en-maintain-reviewed", "fr-maintain-reviewed"}
+			assert summary["preflight_wall_ms"] >= 0
+		else:
+			assert len(observed) == 2, observed
+			assert not list(rendezvous.glob("*-writer"))
+	print("WD_GRAPH_WAKE_PREFLIGHT_SUBPROCESSES=PASS")
 	for lang in ("en", "fr"):
 		path = directory / (lang + "-review.json")
 		path.write_bytes(originals[path])
