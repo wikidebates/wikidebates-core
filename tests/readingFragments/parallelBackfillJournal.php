@@ -508,6 +508,17 @@ try {
 	parallelAssert(!isset($rebuildJournal->snapshot()['manual_stop_requested']) &&
 		$rebuildJournal->snapshot()['state'] === 'paused',
 		'Graceful deployment yield leaves a scheduled reconstruction resumable, not manually stopped');
+	// A temporary CPU load pause keeps the exact frontier and does not
+	// become a sticky operator stop or a completed reconstruction.
+	$loadResume = $rebuildJournal->activate(0, 120, 3, $signature, false, true, false, null, 103, true);
+	$rebuildJournal->stopForPressure($loadResume['run_id']);
+	$rebuildJournal->markPaused($loadResume['run_id']);
+	$loadPaused = $rebuildJournal->snapshot();
+	parallelAssert($loadPaused['state'] === 'paused' && $loadPaused['pause_reason'] === 'resource-pressure' &&
+		$loadPaused['last_failure'] === null && $loadPaused['desired_workers'] === 0 &&
+		!isset($loadPaused['manual_stop_requested']) && $loadPaused['lanes'] === $loadResume['lanes'] &&
+		$loadPaused['reconstruction_cursor_before'] === 103,
+		'Measured host load preserves exact resumable work and ordinary cursor');
 	$rebuildJournal->requestManualStop();
 	parallelAssert($rebuildJournal->snapshot()['manual_stop_requested'] === true,
 		'Explicit operator stop prevents future scheduled resumes even when already paused');
