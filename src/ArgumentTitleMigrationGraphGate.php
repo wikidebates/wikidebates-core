@@ -21,6 +21,7 @@ use MediaWiki\WikiMap\WikiMap;
 final class ArgumentTitleMigrationGraphGate {
 	private ?array $before = null;
 	private string $lastStatus = 'not-observed';
+	private array $diagnostic = [ 'reason' => 'not-observed' ];
 
 	public function __construct( private readonly string $wiki ) {
 		if ( PHP_SAPI !== 'cli' || $wiki !== WikiMap::getCurrentWikiId() ) {
@@ -32,17 +33,29 @@ final class ArgumentTitleMigrationGraphGate {
 		return $this->lastStatus;
 	}
 
+	/** Bounded diagnostics: never emit exception messages, SQL or source text. */
+	public function diagnostic(): array {
+		return $this->diagnostic;
+	}
+
+	private function refuse( string $reason, array $detail = [] ): ?array {
+		$this->diagnostic = [ 'reason' => $reason ] + $detail;
+		return null;
+	}
+
 	/** The caller must be between native transactions, not inside a save. */
 	public function __invoke( string $phase, int $id, int $revision ): bool {
 		if ( !in_array( $phase, [ 'before', 'after' ], true ) || $id < 1 || $revision < 1 ||
 			( $phase === 'before' && $this->before !== null ) ||
 			( $phase === 'after' && $this->before === null ) ) {
 			$this->lastStatus = 'wrong-phase';
+			$this->refuse( 'wrong-phase' );
 			return false;
 		}
 		try {
 			$observed = $this->observe( $id, $revision );
 		} catch ( \Throwable $error ) {
+			$this->refuse( 'observation-exception', [ 'stage' => $this->diagnostic['reason'] ] );
 			$this->lastStatus = 'observation-unavailable';
 			return false;
 		}
@@ -57,6 +70,7 @@ final class ArgumentTitleMigrationGraphGate {
 		}
 		if ( !self::equivalent( $this->before, $observed ) ) {
 			$this->lastStatus = 'projection-changed';
+			$this->refuse( 'projection-changed' );
 			return false;
 		}
 		$this->before = null;
@@ -76,12 +90,21 @@ final class ArgumentTitleMigrationGraphGate {
 	 */
 	public function verifyRecordedAfter( array $before, int $id, int $revision ): bool {
 		if ( ( $before['wiki'] ?? null ) !== $this->wiki || ( $before['id'] ?? null ) !== $id ) {
+			$this->refuse( 'wrong-recorded-proof' );
 			return false;
 		}
 		try {
 			$after = $this->observe( $id, $revision );
-			return $after !== null && self::equivalent( $before, $after );
+			if ( $after === null ) {
+				return false;
+			}
+			if ( !self::equivalent( $before, $after ) ) {
+				$this->refuse( 'projection-changed' );
+				return false;
+			}
+			return true;
 		} catch ( \Throwable $error ) {
+			$this->refuse( 'observation-exception', [ 'stage' => $this->diagnostic['reason'] ] );
 			return false;
 		}
 	}
@@ -109,26 +132,30 @@ final class ArgumentTitleMigrationGraphGate {
 	}
 
 	private function observe( int $id, int $revision ): ?array {
+		$this->diagnostic = [ 'reason' => 'checking-runtime' ];
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
 		if ( $contract === null || WikiMap::getCurrentWikiId() !== $this->wiki ||
 			$services->getReadOnlyMode()->isReadOnly() ) {
-			return null;
+			return $this->refuse( 'runtime-contract-or-read-only' );
 		}
+		$this->diagnostic = [ 'reason' => 'checking-database' ];
 		$db = GraphStore::database();
 		$factory = $services->getDBLoadBalancerFactory();
 		// Never commit a transaction owned by an editorial save or another
 		// operation. The writer explicitly finishes its own transactions.
 		if ( $db->getType() !== 'mysql' || $db->trxLevel() ) {
-			return null;
+			return $this->refuse( 'database-type-or-open-transaction', [ 'transaction_level' => $db->trxLevel() ] );
 		}
 		$now = time();
 		try {
+			$this->diagnostic = [ 'reason' => 'checking-schema' ];
 			if ( !GraphStore::available( $db ) ||
 				!$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
-				return null;
+				return $this->refuse( 'graph-schema-unavailable' );
 			}
+			$this->diagnostic = [ 'reason' => 'checking-control-fence' ];
 			$epoch = GraphChangeJournal::epoch( $db );
 			$fence = GraphChangeJournal::fencePredicate( $db, $contract, $now, $epoch );
 			$control = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
@@ -136,8 +163,9 @@ final class ArgumentTitleMigrationGraphGate {
 					'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0, $fence,
 				] )->caller( __METHOD__ )->fetchField();
 			if ( $control === false || (int)$control <= $now ) {
-				return null;
+				return $this->refuse( 'control-fence-unavailable' );
 			}
+			$this->diagnostic = [ 'reason' => 'checking-source-row' ];
 			$source = $db->newSelectQueryBuilder()
 				->select( [ 'g.wagp_kind', 'g.wagp_title', 'g.wagp_valid_until', 'g.wagp_edges_hash' ] )
 				->from( GraphStore::PAGES, 'g' )
@@ -153,19 +181,22 @@ final class ArgumentTitleMigrationGraphGate {
 					'g.wagp_valid_until>' . $db->addQuotes( $now ), $fence,
 				] )->caller( __METHOD__ )->fetchRow();
 			if ( !$source ) {
-				return null;
+				return $this->refuse( 'source-not-current-certified-candidate' );
 			}
+			$this->diagnostic = [ 'reason' => 'checking-public-read' ];
 			$title = Title::makeTitle( NS_MAIN, $source->wagp_title );
 			if ( !$services->getPermissionManager()->userCan( 'read',
 				$services->getUserFactory()->newAnonymous(), $title ) ) {
-				return null;
+				return $this->refuse( 'source-not-public' );
 			}
+			$this->diagnostic = [ 'reason' => 'checking-models' ];
 			$models = GraphLiteralEvidence::inspectModels( $language );
 			if ( $models['status'] !== 'compatible-models' ) {
-				return null;
+				return $this->refuse( 'models-incompatible' );
 			}
 			// This is an independent literal + private-parser + storage
 			// audit of the actual revision, not merely a clean journal.
+			$this->diagnostic = [ 'reason' => 'checking-stored-audit' ];
 			$audit = GraphStoredAudit::inspectBatch( [ $id ], $language, $now, true, true, true );
 			if ( $audit['status'] !== 'observations-match' ||
 				( $audit['literal']['agrees'] ?? 0 ) !== 1 ||
@@ -173,8 +204,12 @@ final class ArgumentTitleMigrationGraphGate {
 				( $audit['template_witnessed_sources'] ?? 0 ) !== 1 ||
 				!( $audit['storage']['agrees'] ?? 0 ) ||
 				array_diff_key( $audit['storage'], [ 'agrees' => true ] ) ) {
-				return null;
+				return $this->refuse( 'stored-audit-refused', array_intersect_key( $audit, array_flip( [
+					'status', 'issues', 'literal', 'fresh', 'fresh_unavailable', 'storage',
+					'template_witnessed_sources', 'edges',
+				] ) ) );
 			}
+			$this->diagnostic = [ 'reason' => 'checking-edge-projection' ];
 			$edges = [];
 			foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
 				->where( [ 'wage_parent' => $id, $fence ] )
@@ -185,7 +220,7 @@ final class ArgumentTitleMigrationGraphGate {
 			if ( !$edges || count( $edges ) > 5000 || count( $edges ) !== $audit['edges'] ||
 				GraphStore::edgeHash( $edges ) !== $source->wagp_edges_hash ||
 				GraphLiteralEvidence::inspectModels( $language ) !== $models ) {
-				return null;
+				return $this->refuse( 'edge-count-hash-or-model-changed' );
 			}
 			$until = min( (int)$control, (int)$source->wagp_valid_until, (int)$audit['min_valid_until'] );
 			$observation = [
@@ -201,7 +236,12 @@ final class ArgumentTitleMigrationGraphGate {
 		// End on a distinct primary autocommit read, as the real reader
 		// does. A dirty token, later epoch or expiry invalidates the whole
 		// observation. Do not repair or wait for maintenance here.
-		return GraphReadReview::configuredContract( $language ) === $contract &&
-			GraphReadReview::currentEpochMatches( $contract, $epoch, $until ) ? $observation : null;
+		$this->diagnostic = [ 'reason' => 'checking-final-fence' ];
+		if ( GraphReadReview::configuredContract( $language ) !== $contract ||
+			!GraphReadReview::currentEpochMatches( $contract, $epoch, $until ) ) {
+			return $this->refuse( 'final-fence-changed-or-expired' );
+		}
+		$this->diagnostic = [ 'reason' => 'verified' ];
+		return $observation;
 	}
 }

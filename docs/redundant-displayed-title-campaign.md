@@ -31,6 +31,11 @@ python3 extensions/Wikidebates/maintenance/runRedundantTitleCampaign.py \
   --sha256 "$MANIFEST_SHA256" --pilot-verified
 ~~~
 
+Toutes les sous-commandes natives utilisent la même configuration privée
+`ArgumentGraphSettings.php` que le lanceur unitaire. Elle active les rapports
+de limites du parseur dans le processus CLI uniquement, sans relever les
+limites. Ne pas modifier le LocalSettings.php global.
+
 Chaque lot acquiert puis relâche le verrou partagé natif (les déploiements
 peuvent se faire entre les lots), vérifie les commits installés et le curseur,
 compare une nouvelle prévisualisation au manifeste approuvé puis appelle la

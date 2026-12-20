@@ -110,6 +110,23 @@ class TestCampaign(unittest.TestCase):
         self.assertEqual(len(plan["reviews"]), 1)
         self.assertTrue(plan["reviews"][0]["end_reached"])
 
+    def test_native_cli_reports_for_every_operation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            farm = Path(directory)
+            (farm / "LocalSettings.php").touch()
+            config = farm / "extensions/Wikidebates/maintenance/ArgumentGraphSettings.php"
+            config.parent.mkdir(parents=True)
+            config.touch()
+            for name in ("MigrateRedundantDisplayedTitles", "PreviewRedundantDisplayedTitles"):
+                args, env = c.native_cli(farm, "fr", name, ())
+                self.assertIn("--conf=" + str(config), args)
+                self.assertIn("--expected-wiki=frwikidebates", args)
+                self.assertEqual(env["WD_GRAPH_BASE_SETTINGS"], str(farm / "LocalSettings.php"))
+                self.assertEqual(env["WD_GRAPH_SERVER"], "")
+            config.unlink()
+            with self.assertRaises(ValueError):
+                c.native_cli(farm, "fr", "MigrateRedundantDisplayedTitles", ())
+
     def test_exact_approval_private_file(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory) / "manifest.json"

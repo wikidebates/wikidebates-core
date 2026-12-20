@@ -105,6 +105,18 @@ def read_approved(path, approved):
     return validate_manifest(json.loads(raw))
 
 
+def native_cli(farm, wiki, name, options):
+    """Same private reporting configuration as the permanent single-lot launcher."""
+    base = (farm / "LocalSettings.php").resolve(strict=True)
+    config = farm / "extensions/Wikidebates/maintenance/ArgumentGraphSettings.php"
+    require(base.is_file() and config.is_file(), "Missing installed graph settings")
+    args = ["php", str(farm / "maintenance/run.php"), "Wikidebates:" + name,
+            "--conf=" + str(config), "--wiki=" + wiki,
+            "--expected-wiki=" + wiki + "wikidebates", *options]
+    return args, {"MW_INSTALL_PATH": str(farm), "WD_GRAPH_BASE_SETTINGS": str(base),
+                  "WD_GRAPH_SERVER": ""}
+
+
 class Native:
     def __init__(self):
         self.core = Path(__file__).resolve().parents[1]
@@ -135,10 +147,9 @@ class Native:
         return result
 
     def call(self, wiki, name, options=(), stream=False):
-        env = os.environ | {"WD_FARM_DEPLOY_LOCK_FD": str(self.fd),
-                            "WD_FARM_DEPLOY_LOCK_MODE": "shared"}
-        args = ["php", str(self.farm / "maintenance/run.php"), "Wikidebates:" + name,
-                "--wiki=" + wiki, "--expected-wiki=" + wiki + "wikidebates", *options]
+        args, graph_env = native_cli(self.farm, wiki, name, options)
+        env = os.environ | graph_env | {"WD_FARM_DEPLOY_LOCK_FD": str(self.fd),
+                                        "WD_FARM_DEPLOY_LOCK_MODE": "shared"}
         if stream:
             # Never kill a native write because of a diagnostic timeout. Its
             # own gates and journal bound work; pass output through live.
