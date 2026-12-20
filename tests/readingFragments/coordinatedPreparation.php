@@ -259,6 +259,38 @@ try {
 		!CachePreparationQueue::retryDeferred($scanQueue->current(36)),
 		'A graph refusal does not establish a page-local cooldown');
 
+	// The bounded direct batch can leave due records for the daily scan.
+	$scanCoordinator = new CachePreparationCoordinator($scanQueue);
+	$scanQueue->enqueue(37, 100);
+	$due = $scanQueue->current(37);
+	$check($scanQueue->deferRetry($due, 'RETRY_REVIEWED_RETAINED_FILE', time() - 901),
+		'Fixture uses an expired marker');
+	$reject = static fn(): array => ['ok' => false, 'status' => 'RETRY_REVIEWED_RETAINED_FILE'];
+	$check($scanCoordinator->processUnqueued(37, 100, $scanLatest, $reject, $public)['state'] === 'retry' &&
+		CachePreparationQueue::retryDeferred($scanQueue->current(37)) &&
+		$scanQueue->current(37)['generation'] === $due['generation'],
+		'An actual daily retry renews the expired delay without changing generation');
+	$scanQueue->enqueue(38, 100);
+	$oldScanGeneration = $scanQueue->current(38)['generation'];
+	$restoreDuringScan = static function () use ($scanQueue, $scanLatest, $reject): array {
+		$scanQueue->recordRestoredPage(38, $scanLatest);
+		return $reject();
+	};
+	$check($scanCoordinator->processUnqueued(38, 100, $scanLatest, $restoreDuringScan, $public)['state'] === 'retry' &&
+		$scanQueue->current(38)['generation'] !== $oldScanGeneration &&
+		!CachePreparationQueue::retryDeferred($scanQueue->current(38)),
+		'A same-revision restoration during the scan must remain due');
+	$scanQueue->enqueue(39, 100);
+	$primary = 100;
+	$currentPrimary = static function () use (&$primary): int { return $primary; };
+	$changeDuringScan = static function () use (&$primary, $reject): array {
+		$primary = 101;
+		return $reject();
+	};
+	$check($scanCoordinator->processUnqueued(39, 100, $currentPrimary, $changeDuringScan, $public)['state'] === 'retry' &&
+		!CachePreparationQueue::retryDeferred($scanQueue->current(39)),
+		'A changed primary revision must not receive the old retry marker');
+
 	// A full queue of expired page-local refusals must not starve older
 	// unattempted work merely because it appears later in the directory.
 	$fairQueue = new CachePreparationQueue($root, 'fair-due');

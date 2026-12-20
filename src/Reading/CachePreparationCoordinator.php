@@ -333,6 +333,13 @@ final class CachePreparationCoordinator {
 				}
 				if (!$outcome['ok']) {
 					$report['state'] = 'retry';
+					// A due request sampled before the scan is still eligible for
+					// the same bounded delay as a direct queue attempt. Never mark
+					// a newly enqueued or restored generation on its behalf.
+					if ($queued !== null && $queued['schema'] === 2 &&
+						$queued['revisionId'] === $revision && $matches()) {
+						$this->queue->deferRetry($queued, $outcome['status']);
+					}
 					return $report;
 				}
 				if (!$matches()) {
