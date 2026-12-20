@@ -367,6 +367,21 @@ final class ParallelBackfillJournal {
 		});
 	}
 
+	/** A healthy-but-loaded host drains a reviewed reconstruction safely. */
+	public function stopForPressure(string $runId): void {
+		$this->locked(true, function () use ($runId) {
+			$data = $this->requireRun($runId);
+			if (!isset($data['reconstruction_cursor_before'])) {
+				throw new RuntimeException('Resource pause requires a full reconstruction');
+			}
+			if ($data['state'] !== 'running' || $data['stop_requested']) { return; }
+			$data['stop_requested'] = true;
+			$data['desired_workers'] = 0;
+			$data['pause_reason'] = 'resource-pressure';
+			$this->write($data);
+		});
+	}
+
 	/** Only the supervisor calls this after collecting all its children. */
 	public function markPaused(string $runId): void {
 		$this->locked(true, function () use ($runId) {
@@ -725,7 +740,7 @@ final class ParallelBackfillJournal {
 			$data['desired_workers'] < 0 || $data['desired_workers'] > count($data['lanes']) ||
 			($data['state'] === 'complete' && !$state->finished()) ||
 			(isset($data['pause_reason']) && !in_array($data['pause_reason'],
-				['graph-deferred', 'stop-requested'], true)) ||
+				['graph-deferred', 'stop-requested', 'resource-pressure'], true)) ||
 			($data['state'] === 'paused' && (!$data['stop_requested'] || $data['desired_workers'] !== 0 ||
 				!isset($data['pause_reason']) || $state->finished())) ||
 			($data['state'] === 'retired' && (!$data['stop_requested'] || $data['desired_workers'] !== 0 ||
