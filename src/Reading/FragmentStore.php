@@ -87,7 +87,7 @@ class FragmentStore {
 	}
 
 	/** Existing snapshot only: never create a directory, lock or generation. */
-	public function readExisting(string $page, string $variant, array $identity): ?array {
+	public function readExisting(string $page, string $variant, array $identity, bool $replacement = false): ?array {
 		$dir = $this->pageDirectory($page, false);
 		$lock = @fopen($dir . '/page.lock', 'r');
 		if (!$lock) { return null; }
@@ -95,7 +95,7 @@ class FragmentStore {
 			if (!@flock($lock, LOCK_SH)) { return null; }
 			$generation = @file_get_contents($dir . '/generation');
 			if (!is_string($generation) || !preg_match('/\\A[a-f0-9]{32}\\z/D', $generation)) { return null; }
-			return $this->validatedEntry($dir . '/' . hash('sha256', $variant) . '.cache', $generation, $identity);
+			return $this->validatedEntry(self::variantPath($dir, $variant, $replacement), $generation, $identity);
 		} finally { fclose($lock); }
 	}
 
@@ -106,7 +106,8 @@ class FragmentStore {
 	 * security compatibility and source visibility before serving it.
 	 * Never use a candidate as proof for a new publication.
 	 */
-	public function readSealedCandidate(string $page, string $variant, bool $allowIndirect = false): ?array {
+	public function readSealedCandidate(string $page, string $variant, bool $allowIndirect = false,
+		bool $replacement = false): ?array {
 		$dir = $this->pageDirectory($page, false);
 		$lock = @fopen($dir . '/page.lock', 'r');
 		if (!$lock) { return null; }
@@ -114,7 +115,7 @@ class FragmentStore {
 			if (!@flock($lock, LOCK_SH)) { return null; }
 			$generation = @file_get_contents($dir . '/generation');
 			if (!is_string($generation) || !preg_match('/\A[a-f0-9]{32}\z/D', $generation)) { return null; }
-			$entry = $this->decode($dir . '/' . hash('sha256', $variant) . '.cache');
+			$entry = $this->decode(self::variantPath($dir, $variant, $replacement));
 			return $this->validatedSealedCandidate($entry, $generation,
 				$allowIndirect ? $this->retainedGeneration($dir, $generation) : null);
 		} finally { fclose($lock); }
@@ -239,7 +240,8 @@ class FragmentStore {
 	}
 
 	public function publish(string $page, string $variant, array $identity, string $generation,
-		string $body, array $metadata, int $expires, ?callable $sealRetention = null, bool $independentDeadline = false): bool {
+		string $body, array $metadata, int $expires, ?callable $sealRetention = null, bool $independentDeadline = false,
+		bool $replacement = false): bool {
 		if (($identity['format'] ?? null) === self::INTERLANGUAGE_FORMAT || array_key_exists('_interlanguage_html', $metadata)) {
 			return false;
 		}
@@ -268,7 +270,10 @@ class FragmentStore {
 				$entry['expires'] = $deadline;
 			}
 		}
-		if (!self::validSourceDeadline($entry)) { return false; }
+		if (!self::validSourceDeadline($entry) || ($replacement &&
+			(!self::supportedSeal($entry['retention'] ?? null) || ($entry['retention']['version'] ?? null) !== 3))) {
+			return false;
+		}
 		// Serialization, compression and the private temporary write must not
 		// block readers. Recheck generation and expiry under the publication lock.
 		$json = json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -289,13 +294,30 @@ class FragmentStore {
 			if (!$lock || @file_get_contents($dir . '/generation') !== $generation ||
 				$this->retainedGeneration($dir, $generation) !== $retainedGeneration || $entry['expires'] <= time() ||
 				($sourceBound && $expires <= time())) { return false; }
-			$published = @rename($temp, $dir . '/' . hash('sha256', $variant) . '.cache');
+			$path = self::variantPath($dir, $variant, $replacement);
+			if ($replacement) {
+				// The second slot cannot initialize or replace an original. Its
+				// own living sealed bytes are immutable even if replay refuses.
+				$original = $this->decode(self::variantPath($dir, $variant));
+				$second = $this->decode($path);
+				if ($this->validatedSealedCandidate($original, $generation, $retainedGeneration) === null ||
+					(self::supportedSeal($second['retention'] ?? null) &&
+						is_int($second['expires'] ?? null) && $second['expires'] > time())) {
+					return false;
+				}
+			}
+			$published = @rename($temp, $path);
 			if ($published) { @touch($dir . '/known'); }
 			return $published;
 		} finally {
 			if ($temp && is_file($temp)) { @unlink($temp); }
 			if (is_resource($lock)) { fclose($lock); }
 		}
+	}
+
+	/** A bounded ordinary second slot, never the independent pair representation. */
+	private static function variantPath(string $dir, string $variant, bool $replacement = false): string {
+		return $dir . '/' . hash('sha256', $variant) . ($replacement ? '.replacement.cache' : '.cache');
 	}
 
 	/** Distinct suffix, but the same page lock and invalidation domain. */

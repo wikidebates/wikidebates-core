@@ -35,9 +35,9 @@ final class ReviewedCacheCoverage {
 		GraphHtmlCache::class => '696020cf40f697f31ca7b6b3d0ed16c6910749d4',
 		GraphHtmlProfile::class => '988ab059746de06a18d48026fe175d1ef0efe105',
 		GraphFileRetention::class => '78867a16d7f4825425ec1d40e9ed2f19ad456ceb',
-		FragmentService::class => '75ee5922981ac24603dbc065c8b442e5f479ee93',
+		FragmentService::class => '04bac0983a81082be957658cc9b051159829aa4c',
 		RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
-		FragmentStore::class => 'bccf5163fb6724818ec7fbb8d05898d1829bb3dd',
+		FragmentStore::class => 'f032fee9f909f568ed41f0b71b13caa5575f14c6',
 		FileTransclusionWitness::class => '519deda5230c6aef34d101c3e08e69ab2c93eabe',
 		FileSecurityFence::class => 'cf55f23ad17060a3140e65c7f99a47c23a28c1f0',
 		FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
@@ -144,7 +144,7 @@ final class ReviewedCacheCoverage {
 		$dir = self::invoke($class, 'pageDirectory', $store, $page, false);
 		$path = $store instanceof HtmlStore
 			? self::invoke($class, 'variantPath', null, $dir, $variant, $identity, ...($replacement ? [true] : []))
-			: $dir . '/' . hash('sha256', $variant) . '.cache';
+			: self::invoke($class, 'variantPath', null, $dir, $variant, $replacement);
 		clearstatcache();
 		if (!is_file($path)) { return ['missing', null]; }
 		// Existing lock only; a missing, contested or corrupt lock never
@@ -377,6 +377,16 @@ final class ReviewedCacheCoverage {
 			$result['reading'] = $state === 'candidate' ?
 				(self::invoke(FragmentService::class, 'graphEntryAdmitted', null, $entry, true, $title, $identity, $variant) ?
 					'admitted' : 'proof-refused') : $state;
+			if ($store && $result['reading'] !== 'admitted' && GraphHtmlCache::replacementEnabled($config, $title)) {
+				[$secondState, $second] = self::snapshot($store, $key, $variant, $identity, true);
+				if ($secondState === 'candidate' && self::invoke(FragmentService::class, 'graphEntryAdmitted', null,
+					$second, true, $title, $identity, $variant)) {
+					$entry = $second;
+					$result['reading'] = 'admitted';
+				} elseif (in_array($secondState, ['busy', 'unavailable'], true)) {
+					$result['reading'] = $secondState;
+				}
+			}
 			if ($result['reading'] === 'admitted') {
 				$durability['reading'] = self::durabilityForAdmitted($entry, $title, 'reading');
 			} elseif ($pairObservation['state'] === 'unavailable') {

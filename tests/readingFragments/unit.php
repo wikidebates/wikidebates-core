@@ -344,6 +344,44 @@ try {
 		check($store->readSealedCandidate('A', 'common') === null, 'Refuse ambiguous direct/derived proof');
 	}
 	echo "READING_NEUTRAL_CANDIDATE_FILTER=PASS\n";
+	// Real immutable second-slot storage; the HTTP lab separately tests
+	// live proof admission and historical source revocation.
+	$wiki = 'ordinary-reading-replacement';
+	$store = new Store($dir, $wiki, 300, 8192);
+	$metadata = ['_graph_cache' => ['version' => 3]];
+	$seal = static fn(array $entry): ?array => FilePublicationSeal::create(
+		$entry, 'reading', $wiki, 'A', 'common', $secret, $security, []);
+	$shot = $store->read('A', 'common', $durableIdentity);
+	$deadline = time() + 200;
+	check(!$store->publish('A', 'common', $durableIdentity, $shot['generation'],
+		'NO ORIGINAL', $metadata, $deadline, $seal, false, true), 'Second slot requires original');
+	check($store->publish('A', 'common', $durableIdentity, $shot['generation'],
+		'ORIGINAL', $metadata, $deadline, $seal), 'Publish original Reading');
+	$path = glob($dir . '/' . hash('sha256', $wiki) . '/*/*/*.cache')[0];
+	$facts = $durableFacts($path);
+	$store->invalidateIndirect('A');
+	$shot = $store->read('A', 'common', $durableIdentity);
+	check(!$store->publish('A', 'common', $durableIdentity, $shot['generation'],
+		'UNSEALED', $metadata, $deadline, null, false, true), 'Second slot requires its own V3 seal');
+	check($store->publish('A', 'common', $durableIdentity, $shot['generation'],
+		'SUCCESSOR', $metadata, $deadline, $seal, false, true), 'Independent second slot published');
+	$second = $store->readExisting('A', 'common', $durableIdentity, true);
+	check($second['body'] === 'SUCCESSOR' &&
+		FilePublicationSeal::verifies($second, 'reading', $wiki, 'A', 'common', $secret),
+		'Second file authenticates with its own deadline and body');
+	check($store->readSealedCandidate('A', 'common', true)['body'] === 'ORIGINAL' &&
+		$durableFacts($path) === $facts, 'Original facts unchanged');
+	check(!$store->publish('A', 'common', $durableIdentity, $shot['generation'],
+		'OVERWRITE', $metadata, $deadline, $seal, false, true) &&
+		$store->readExisting('A', 'common', $durableIdentity, true) === $second,
+		'Living second seal remains immutable');
+	$store->invalidate('A');
+	check($store->readSealedCandidate('A', 'common', true) === null &&
+		$store->readSealedCandidate('A', 'common', true, true) === null &&
+		!$store->publish('A', 'common', $durableIdentity, $shot['generation'],
+			'STALE', $metadata, $deadline, $seal, false, true), 'Hard invalidation removes both slots and fences writes');
+	echo "READING_REPLACEMENT_SLOT=PASS\n";
+
 	$unlimited->invalidate('Derived');
 	$unlimited->invalidate('Old');
 	check($unlimited->read('Old', 'common', $identity)['entry'] === null,
