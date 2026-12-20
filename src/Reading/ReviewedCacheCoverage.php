@@ -28,7 +28,7 @@ final class ReviewedCacheCoverage {
 		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
 			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88',
 			'3c30abcec399bd37b0c0d02fe74b752af077a66e', 'c859dd16cedf82f458a3a1b8b18c84cd079c4f6a',
-			'7e8cd8f7cda276379ac611c521e0858c9cb5dec4'],
+			'7e8cd8f7cda276379ac611c521e0858c9cb5dec4', '487eda3b7dc5b02c931d14405540fba3505d1e03'],
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
@@ -131,6 +131,7 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][4], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][5], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][6], $blobs[FileHooks::class][2]],
+			[$blobs[HtmlStore::class][7], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}
