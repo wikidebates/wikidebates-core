@@ -46,7 +46,7 @@ final class ReviewedCacheCoverage {
 		LiteralArgumentFileClass::class => 'be198c239a42e5f8290b2ea8f880321498791cce',
 		FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
 		FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',
-		VectorCacheEligibility::class => '7bcb236ed6fbcd56442a9c2dd4c04690897213d7',
+		VectorCacheEligibility::class => '3593f3766701f9bbaecb5971cb9318f133a9a466',
 		AnonymousCacheSafety::class => 'aabbd675829cd63e32fa96fb117a4851c8b09b68',
 		ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
 		GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
