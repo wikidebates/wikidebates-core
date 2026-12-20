@@ -87,3 +87,49 @@ durable, jusqu'à la fin du scan. Traiter EN séparément (--prepare en et un
 fichier privé distinct). Effectuer ensuite le recensement résiduel indépendant
 des deux wikis. Aucun arrêt de cron, purge, suppression d'entrée de cache
 ou modification manuelle du registre n'est requis ni autorisé par le pilote.
+
+## Parcours autonome explicitement autorisé
+
+Pour un opérateur qui autorise à l'avance l'intégralité du parcours d'un wiki
+selon la politique native **strictement** limitée aux titres littéraux redondants,
+le mode `--run-all` propose une autre forme d'approbation que le manifeste
+manuel. L'option `--approve-policy redundant-literal-titles-v1` est obligatoire,
+ainsi que `--pilot-verified` et `--auto-cache`. Elle n'autorise ni d'autres
+modifications, ni l'autre wiki, ni un nouveau scan après la fin. Le script
+prévisualise chaque page immédiatement avant sa tentative, valide la structure
+du reçu, transmet son SHA256 exact au rédacteur natif, qui refait indépendamment
+la prévisualisation, puis vérifie la preuve et le registre durable. Les
+prévisualisations complètes approuvées sont conservées dans le journal natif.
+Il émet un `campaign-complete` toutes les 250 pages inspectées et poursuit
+sans intervention jusqu'au `scan-complete` (la dernière campagne peut être
+plus courte). Une page sans candidat avance normalement le curseur.
+
+Les versions installées restent épinglées au début de la session ; un changement
+de code, de curseur, de robot, un refus natif, une preuve manquante ou une écriture
+en suspens arrête la session, sans réessayer la suppression ni sauter une page.
+Un refus ne donne jamais lieu à une réapprobation automatique. Le mode manuel
+`--prepare`/`--apply` reste inchangé. Le mode autonome est notamment utile lorsque
+les pages déjà modifiées pourraient rendre obsolètes les cibles d'un manifeste
+préparé longtemps à l'avance.
+
+Sur un serveur sans tmux, depuis Farm, après récupération de toute tentative
+en suspens et vérification du pilote :
+
+~~~sh
+umask 077
+LOG="$HOME/files/redundant-titles-fr-$(date +%Y%m%d-%H%M%S).log"
+nohup python3 -u extensions/Wikidebates/maintenance/runRedundantTitleCampaign.py \
+  --run-all fr --approve-policy redundant-literal-titles-v1 \
+  --pilot-verified --auto-cache > "$LOG" 2>&1 < /dev/null &
+echo "PID=$! LOG=$LOG"
+~~~
+
+La session reste active après fermeture du terminal SSH. Conserver le PID et
+le chemin du journal ; `tail -f "$LOG"` ne fait qu'afficher le suivi. En mode
+autonome SIGINT/SIGTERM adressés au lanceur demandent un arrêt à la prochaine
+fin de lot : les sous-processus de vérification et de cache sont isolés du
+groupe de terminal et peuvent terminer sans interruption. Attendre le reçu
+`scan-stopped` et la fin du processus avant de relancer. Ne jamais utiliser
+SIGKILL pour un arrêt ordinaire. Le registre natif reste la seule référence
+de reprise ; utiliser la récupération documentée si une tentative reste en
+suspens. Une session déjà terminée ne redémarre pas le scan.

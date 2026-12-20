@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import threading
 import sys
 import unittest
 
@@ -62,6 +63,44 @@ class Fake:
         return {"status": "complete", "review_sha256": sha,
                 "saved": 1, "removals": 1, "resume_after": self.cursor,
                 "end_reached": limit > 1}
+
+
+class FullScan(Fake):
+    def __init__(self, count):
+        super().__init__()
+        self.end = self.cursor + count
+        self.finished = False
+        self.pending = None
+        self.stop_after = None
+        self.stop = threading.Event()
+        self.change_pins = False
+
+    def ledger(self, wiki):
+        assert self.active
+        return {"cursor": self.cursor, "pending": self.pending, "end_reached": self.finished}
+
+    def preview(self, wiki, after, limit):
+        review = super().preview(wiki, after, limit)
+        if after == self.end:
+            review.update(scanned=0, eligible=0, candidate_removals=0, pages=[],
+                          next_after=after, end_reached=True)
+        return review
+
+    def apply(self, wiki, after, limit, sha, cache_page=None):
+        expected = self.preview(wiki, after, limit)
+        assert expected["review_sha256"] == sha
+        if after == self.end:
+            assert cache_page is None
+            self.finished = True
+            self.calls.append((wiki, after, sha, cache_page))
+            return {"status": "complete", "review_sha256": sha, "saved": 0,
+                    "removals": 0, "resume_after": after, "end_reached": True}
+        result = super().apply(wiki, after, limit, sha, cache_page)
+        if self.stop_after == len(self.calls):
+            self.stop.set()
+        if self.change_pins:
+            self.version["core"] = "c" * 40
+        return result
 
 
 class TestCampaign(unittest.TestCase):
@@ -241,6 +280,51 @@ class TestCampaign(unittest.TestCase):
             symlink.symlink_to(p)
             with self.assertRaises(OSError):
                 c.read_approved(symlink, sha)
+
+    def test_autonomous_crosses_250_and_finishes_without_replay(self):
+        for count in (0, 250, 251):
+            native = FullScan(count)
+            with redirect_stdout(io.StringIO()) as output:
+                c.run_all(native, "fr", native.stop)
+                c.run_all(native, "fr", native.stop)  # completed ledger: no edits
+            events = [json.loads(line) for line in output.getvalue().splitlines()]
+            campaigns = [e for e in events if e["type"] == "campaign-complete"]
+            self.assertEqual(sum(e["scanned"] for e in campaigns), count)
+            self.assertTrue(all(e["scanned"] <= 250 for e in campaigns))
+            self.assertEqual(len(native.calls), count + 1)  # includes exact empty end proof
+            self.assertEqual(native.cursor, 27 + count)
+            self.assertTrue(native.finished)
+            self.assertEqual(events[-1]["type"], "scan-complete")
+
+    def test_autonomous_stop_between_lots_and_resume(self):
+        native = FullScan(4)
+        native.stop_after = 2
+        with redirect_stdout(io.StringIO()) as output:
+            c.run_all(native, "fr", native.stop)
+        self.assertEqual(native.cursor, 29)
+        self.assertIn('"type": "scan-stopped"', output.getvalue())
+        native.stop.clear()
+        with redirect_stdout(io.StringIO()):
+            c.run_all(native, "fr", native.stop)
+        self.assertEqual([x[1] for x in native.calls], [27, 28, 29, 30, 31])
+
+    def test_autonomous_refusal_pending_or_pin_change_stop(self):
+        for fault, expected_calls in (("refuse", 1), ("pending", 0), ("change_pins", 1)):
+            native = FullScan(5)
+            setattr(native, fault, True)
+            with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+                c.run_all(native, "fr", native.stop)
+            self.assertEqual(len(native.calls), expected_calls)
+
+    def test_autonomous_cli_explicit_authorization(self):
+        args = ["--run-all", "fr", "--pilot-verified", "--auto-cache"]
+        with patch.object(c, "Native"), patch.object(c, "run_all") as run, patch.object(c.signal, "signal"), redirect_stdout(io.StringIO()):
+            with patch.object(sys, "argv", ["cmd", *args]):
+                self.assertEqual(c.main(), 1)
+                run.assert_not_called()
+            with patch.object(sys, "argv", ["cmd", *args, "--approve-policy", c.AUTO_POLICY]):
+                self.assertEqual(c.main(), 0)
+                run.assert_called_once()
 
 
 if __name__ == "__main__":

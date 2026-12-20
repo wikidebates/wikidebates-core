@@ -14,6 +14,7 @@ from pathlib import Path
 import pwd
 import re
 import runpy
+import signal
 import stat
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import threading
 
 CONTRACT = "wikidebates-redundant-title-campaign-v1"
 REVIEW = "wikidebates-redundant-displayed-titles-v1"
+AUTO_POLICY = "redundant-literal-titles-v1"
 MAX_BATCHES = 250
 MAX_SCANNED = 250
 MAX_BYTES = 16 * 1024 * 1024
@@ -124,6 +126,8 @@ def native_cli(farm, wiki, name, options):
 
 
 class Native:
+    isolate_children = False
+
     def __init__(self):
         self.core = Path(__file__).resolve().parents[1]
         self.farm = self.core.parents[1]
@@ -160,7 +164,8 @@ class Native:
             # Never kill a native write because of a diagnostic timeout. Its
             # own gates and journal bound work; pass output through live.
             process = subprocess.Popen(args, cwd=self.farm, pass_fds=(self.fd,), env=env,
-                                       stdout=subprocess.PIPE, text=True)
+                                       stdout=subprocess.PIPE, text=True,
+                                       start_new_session=self.isolate_children)
             result = worker = None
             queue_started = False
             stop_queue = threading.Event()
@@ -196,7 +201,8 @@ class Native:
             require(code == 0 and result is not None and result.get("status") == "complete",
                     "Native batch stopped; inspect durable status")
             return result
-        raw = subprocess.check_output(args, cwd=self.farm, pass_fds=(self.fd,), env=env)
+        raw = subprocess.check_output(args, cwd=self.farm, pass_fds=(self.fd,), env=env,
+                                      start_new_session=self.isolate_children)
         require(len(raw) <= MAX_BYTES, "Oversized native observation")
         return json.loads(raw)
 
@@ -206,7 +212,8 @@ class Native:
         # It also owns load limits, per-wiki locks and cache preparation.
         return subprocess.Popen([sys.executable, str(self.farm / "maintenance/runCacheMaintenance.py"),
                                  "queue", wiki], cwd=self.farm, env=os.environ.copy(),
-                                stdout=subprocess.PIPE, text=True)
+                                stdout=subprocess.PIPE, text=True,
+                                start_new_session=self.isolate_children)
 
     def supervise_queue(self, wiki, native, stop):
         # A save can invalidate the graph fence before the ordinary cron
@@ -296,17 +303,79 @@ def execute(native, plan, auto_cache=False):
             # A changed target revision, source, actor or byte hash is not
             # reapproved. Native writer independently rechecks again.
             require(native.preview(wiki, after, limit) == review, "Review changed; replan")
-            cache_page = review["pages"][0]["id"] if auto_cache and review["eligible"] == 1 else None
-            result = native.apply(wiki, after, limit, review["review_sha256"], cache_page=cache_page)
-            require(result.get("status") == "complete"
-                    and result.get("review_sha256") == review["review_sha256"]
-                    and result.get("saved") == review["eligible"]
-                    and result.get("removals") == review["candidate_removals"]
-                    and result.get("resume_after") == review["next_after"]
-                    and result.get("end_reached") is review["end_reached"],
-                    "Native result not complete; stop without replay")
+            apply_review(native, wiki, after, limit, review, auto_cache)
         after = review["next_after"]
     return after
+
+
+def apply_review(native, wiki, after, limit, review, auto_cache):
+    cache_page = review["pages"][0]["id"] if auto_cache and review["eligible"] == 1 else None
+    result = native.apply(wiki, after, limit, review["review_sha256"], cache_page=cache_page)
+    require(result.get("status") == "complete"
+            and result.get("review_sha256") == review["review_sha256"]
+            and result.get("saved") == review["eligible"]
+            and result.get("removals") == review["candidate_removals"]
+            and result.get("resume_after") == review["next_after"]
+            and result.get("end_reached") is review["end_reached"],
+            "Native result not complete; stop without replay")
+
+
+def progress(event, **fields):
+    print(json.dumps({"type": event, **fields}, ensure_ascii=False), flush=True)
+
+
+def run_all(native, wiki, stop):
+    """Explicit policy approval; fresh exact native digest per lot, never replay."""
+    require(wiki in ("fr", "en"), "Wrong scan scope")
+    with native.transaction():
+        pins = native.pins()
+        state = native.ledger(wiki)
+        require(state["pending"] is None, "Unresolved attempt; use native recovery")
+        after = state["cursor"]
+    progress("scan-start", wiki=wiki, cursor=after, policy=AUTO_POLICY, version=pins)
+    if state["end_reached"]:
+        progress("scan-complete", wiki=wiki, cursor=after, scanned=0)
+        return
+    actor = None
+    total = 0
+    while not stop.is_set():
+        start = after
+        scanned = saved = removals = 0
+        for _ in range(MAX_SCANNED):
+            if stop.is_set():
+                break
+            with native.transaction():
+                require(native.pins() == pins and native.status(wiki) == after,
+                        "Installed release or durable cursor changed; stop")
+                # Just-in-time: do not approve a stale 250-page snapshot, and
+                # do not automatically reapprove a native refusal. The PHP
+                # writer independently verifies this exact review SHA256.
+                review = native.preview(wiki, after, 1)
+                next_after = validate_review(review, wiki, after, 1)
+                if actor is None:
+                    actor = review["actor"]["id"]
+                require(review["actor"]["id"] == actor, "Native bot changed; stop")
+                if stop.is_set():
+                    break
+                apply_review(native, wiki, after, 1, review, True)
+                after = next_after
+                scanned += review["scanned"]
+                saved += review["eligible"]
+                removals += review["candidate_removals"]
+                state = native.ledger(wiki)
+                require(state["pending"] is None and state["cursor"] == after
+                        and state["end_reached"] is review["end_reached"],
+                        "Native ledger differs from completed receipt; stop")
+            if review["end_reached"]:
+                break
+        total += scanned
+        progress("campaign-complete" if scanned == MAX_SCANNED or state["end_reached"]
+                 else "campaign-stopped", wiki=wiki, start_after=start, cursor=after,
+                 scanned=scanned, saved=saved, removals=removals)
+        if state["end_reached"]:
+            progress("scan-complete", wiki=wiki, cursor=after, scanned=total)
+            return
+    progress("scan-stopped", wiki=wiki, cursor=after, scanned=total)
 
 
 def main():
@@ -314,9 +383,12 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--prepare", choices=["fr", "en"])
     mode.add_argument("--apply", type=Path, help="Private manifest file (0600)")
+    mode.add_argument("--run-all", choices=["fr", "en"], help="Run successive 250-page groups to scan end")
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--batches", type=int, default=10)
     parser.add_argument("--sha256")
+    parser.add_argument("--approve-policy", choices=[AUTO_POLICY],
+                        help="Explicitly authorize fresh exact native reviews for redundant literal titles only")
     parser.add_argument("--auto-cache", action="store_true",
                         help="After each single-page save, run the ordinary queue worker and wait up to 900 seconds for native proof")
     parser.add_argument("--pilot-verified", action="store_true",
@@ -325,15 +397,27 @@ def main():
     try:
         native = Native()
         if args.prepare:
-            require(not args.sha256 and not args.pilot_verified and not args.auto_cache, "Preparation grants no approval")
+            require(not args.sha256 and not args.approve_policy and not args.pilot_verified and not args.auto_cache, "Preparation grants no approval")
             result = prepare(native, args.prepare, args.limit, args.batches)
             raw = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode()
             require(len(raw) <= MAX_BYTES, "Manifest exceeds budget; reduce batches")
             sys.stdout.buffer.write(raw)
             print("MANIFEST_SHA256=" + hashlib.sha256(raw).hexdigest(), file=sys.stderr)
+        elif args.run_all:
+            require(args.approve_policy == AUTO_POLICY and args.pilot_verified and args.auto_cache
+                    and not args.sha256 and args.limit == 25 and args.batches == 10,
+                    "Run-all requires explicit policy, verified pilot and automatic cache; fixed group size")
+            stop = threading.Event()
+            def finish_lot(signum, frame):
+                # Only request shutdown; never interrupt the native writer.
+                stop.set()
+            signal.signal(signal.SIGINT, finish_lot)
+            signal.signal(signal.SIGTERM, finish_lot)
+            native.isolate_children = True
+            run_all(native, args.run_all, stop)
         else:
             require(args.pilot_verified, "Verify real pilot and public views before a campaign")
-            require(args.limit == 25 and args.batches == 10, "Apply uses only reviewed manifest limits")
+            require(not args.approve_policy and args.limit == 25 and args.batches == 10, "Apply uses only reviewed manifest limits")
             plan = read_approved(args.apply, args.sha256)
             cursor = execute(native, plan, args.auto_cache)
             print(json.dumps({"type": "campaign-complete", "wiki": plan["wiki"], "cursor": cursor}))

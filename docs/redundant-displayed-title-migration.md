@@ -192,6 +192,12 @@ il déclenche uniquement le worker ordinaire de file après un reçu de
 sauvegarde, avec une attente de preuve bornée à 900 secondes par page.
 Les contrôles et les règles de récupération restent inchangés.
 
+Le même lanceur offre aussi le mode autonome `--run-all`, avec une autorisation
+explicite de politique limitée à la suppression native des titres littéraux
+redondants sur un wiki. Les groupes de 250 pages sont enchaînés, chaque lot
+étant prévisualisé et approuvé par SHA256 juste avant son exécution native.
+Ce mode distinct ne réapprouve aucun refus et n'affaiblit aucune preuve.
+
 Les commandes et la documentation sont versionnées dans le checkout Core :
 elles survivent aux prochaines mises à jour Farm. Elles ne constituent pas
 une permission permanente d'exécuter un nettoyage sans revue.
