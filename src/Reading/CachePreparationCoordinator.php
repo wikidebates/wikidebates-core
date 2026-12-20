@@ -197,9 +197,10 @@ final class CachePreparationCoordinator {
 				}
 				if (!$outcome['ok']) {
 					$report['state'] = 'retry';
-					if ($phase === 'minerva') {
-						$this->queue->deferRetry($record, $outcome['status']);
-					}
+					// Only explicitly allowlisted page-local refusal codes are
+					// delayed by the queue, for every phase. This never acknowledges
+					// the request or bypasses the page's admission checks.
+					$this->queue->deferRetry($record, $outcome['status']);
 					return $report;
 				}
 				if (!$this->revisionMatches($pageId, $revision, $latestRevision)) {
