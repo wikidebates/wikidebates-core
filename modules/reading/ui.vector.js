@@ -361,6 +361,19 @@
 		updateH1Actions( ui );
 	}
 
+	function setActivityHeading( ui, text, side ) {
+		var heading = WK.readingActions.setActivityHeading( ui, text, side );
+		if ( !heading ) return null;
+		var h1 = ui.panel.querySelector( '.wk-reading-h1' );
+		WK.readingActions.closeMenu( h1, false );
+		if ( ui.activityHeadingLinks ) updateH1Actions( ui );
+		else {
+			var actions = h1.querySelector( '.wk-reading-h1__actions' );
+			if ( actions ) actions.remove();
+		}
+		return heading;
+	}
+
 	function getParseParams() {
 		return { useskin: 'vector' };
 	}
@@ -392,6 +405,7 @@
 		isClickInsideReading: isClickInsideReading,
 		updateH1Actions: updateH1Actions,
 		prependH1: prependH1,
+		setActivityHeading: setActivityHeading,
 		applyContentTypeClass: function ( ui, chain ) { WK.readingActions.applyContentTypeClass( ui, chain ); },
 		getParseParams: getParseParams,
 		closeUi: closeUi
