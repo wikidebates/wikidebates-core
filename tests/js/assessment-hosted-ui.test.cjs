@@ -789,3 +789,13 @@ test('assessment appearance keeps native list spacing and requested icon sizes',
 	const fr=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/fr.json'),'utf8'));
 	assert.equal(fr['wk-assessment-confirm'],'Confirmez-vous la suppression de toutes vos réponses ?');
 });
+
+test('assessment accepts native titles containing colons', () => {
+	const {pageName,articleTitle}=require('../../modules/assessment/argument-titles.js');
+	const title="Le Rassemblement national s'appuie sur des forces dangereuses : la police et l'armée";
+	const env={origin:'https://wiki.test',indexPath:'/w/index.php',articlePath:'/wiki/$1'};
+	assert.equal(pageName(title),title);
+	assert.equal(articleTitle('/wiki/'+encodeURIComponent(title.replace(/ /g,'_')),env),title);
+	assert.throws(()=>pageName('Invalid#title'));
+	assert.equal(articleTitle('https://other.test/wiki/Title',env),null);
+});
