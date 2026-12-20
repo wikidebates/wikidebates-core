@@ -213,6 +213,33 @@ check($run(new WitnessTestDb([$first, [$old]]), true) === null,
 	'Older than the authenticated witness is refused');
 check($run(new WitnessTestDb([$first, []]), true) === null,
 	'Missing or quarantined source rows cannot be admitted');
-echo "FILE_DURABLE_EDITORIAL_EPOCH=PASS\\n";
+echo "FILE_DURABLE_EDITORIAL_EPOCH=PASS\n";
+
+
+// A parent converted into a redirect, moved to a different namespace,
+// or changed content model still has an authenticated historical revision.
+// Strict readers retain their original current-node-shape restriction.
+if (!defined('NS_MAIN')) { define('NS_MAIN', 0); }
+$node = ['id' => 1, 'title' => 'Fixture_1', 'revision' => 1];
+$subject = $sources[2] + ['touched' => '20261220000000'];
+$nodeRows = static fn(WitnessTestDb $db, bool $durable) => $observe->invoke(
+	null, $db, array_slice($sources, 0, 2, true), $subject, [1 => $node],
+	str_repeat('a', 64), 7, $durable);
+foreach ([
+	['page_is_redirect' => 1], ['page_namespace' => 10], ['page_content_model' => 'json'],
+] as $change) {
+	$changed = (object)array_replace((array)$first[0], $change);
+	check($nodeRows(new WitnessTestDb([[$changed, $first[1]]]), true) !== null,
+		'A durable file admits an unchanged public historical parent across indirect editorial shape change');
+	check($nodeRows(new WitnessTestDb([[$changed, $first[1]]]), false) === null,
+		'Strict graph reader still refuses changed current node shape');
+}
+$redirectedSubject = clone $first[1];
+$redirectedSubject->page_is_redirect = 1;
+check($nodeRows(new WitnessTestDb([[$first[0], $redirectedSubject]]), true) === null,
+	'The same durable policy still refuses a redirect of the subject itself');
+check($nodeRows(new WitnessTestDb([[$first[1]]]), true) === null,
+	'An absent historical parent revision remains a refusal');
+echo "FILE_DURABLE_HISTORICAL_NODE_SHAPE=PASS\n";
 
 echo "FILE_TRANSCLUSION_WITNESS_SCHEMA=PASS\n";
