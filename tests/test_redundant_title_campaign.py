@@ -149,10 +149,21 @@ class TestCampaign(unittest.TestCase):
             fd = os.open(farm / "lock", os.O_RDWR | os.O_CREAT, 0o600)
             try:
                 adapter.fd = fd
-                worker_code = "from pathlib import Path; Path(" + repr(str(marker)) + ").touch()"
+                # First pass stops on a transient graph fence; the second
+                # ordinary pass completes. No native save is repeated.
+                worker_code = (
+                    "from pathlib import Path\n"
+                    "p=Path(" + repr(str(marker)) + ")\n"
+                    "if not p.exists():\n"
+                    " p.write_text('first')\n"
+                    " print('CACHE_QUEUE_END wiki=fr reason=graph-deferred processed=1 acknowledged=0 discarded=0 deferred=0')\n"
+                    "else:\n"
+                    " p.write_text('second')\n"
+                    " print('CACHE_QUEUE_END wiki=fr reason=queue-only processed=1 acknowledged=1 discarded=0 deferred=0')\n"
+                )
                 def start(wiki):
                     self.assertEqual(wiki, "fr")
-                    return subprocess.Popen([sys.executable, "-c", worker_code])
+                    return subprocess.Popen([sys.executable, "-c", worker_code], stdout=subprocess.PIPE, text=True)
                 adapter.start_queue = start
                 event = {"type": "result", "id": 58, "status": "saved", "new_revision": 298046}
                 result = {"type": "batch-result", "status": "complete"}
@@ -161,14 +172,14 @@ class TestCampaign(unittest.TestCase):
                     "print(" + repr(json.dumps(event)) + ",flush=True)\n"
                     "p=Path(" + repr(str(marker)) + ")\n"
                     "for _ in range(100):\n"
-                    " if p.exists(): break\n"
+                    " if p.exists() and p.read_text()=='second': break\n"
                     " time.sleep(.02)\n"
-                    "if not p.exists(): sys.exit(1)\n"
+                    "if not p.exists() or p.read_text()!='second': sys.exit(1)\n"
                     "print(" + repr(json.dumps(result)) + ",flush=True)\n"
                 )
-                with patch.object(c, "native_cli", return_value=([sys.executable, "-c", native_code], {})), redirect_stdout(io.StringIO()):
+                with patch.object(c, "QUEUE_RETRY_SECONDS", .02), patch.object(c, "native_cli", return_value=([sys.executable, "-c", native_code], {})), redirect_stdout(io.StringIO()):
                     self.assertEqual(adapter.call("fr", "MigrateRedundantDisplayedTitles", stream=True, cache_page=58), result)
-                self.assertTrue(marker.exists())
+                self.assertEqual(marker.read_text(), "second")
                 marker.unlink()
                 bad_code = "print(" + repr(json.dumps({"type": "batch-result", "status": "health-refused"})) + "); raise SystemExit(1)"
                 with patch.object(c, "native_cli", return_value=([sys.executable, "-c", bad_code], {})), redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
@@ -176,6 +187,33 @@ class TestCampaign(unittest.TestCase):
                 self.assertFalse(marker.exists())
             finally:
                 os.close(fd)
+
+    def test_queue_retry_is_bounded_and_only_for_exact_deferred(self):
+        from threading import Event
+        from unittest.mock import Mock
+        adapter = object.__new__(c.Native)
+        native = Mock()
+        native.poll.return_value = None
+        worker = Mock(returncode=0)
+        worker.communicate.return_value = (
+            "CACHE_QUEUE_END wiki=fr reason=graph-deferred processed=1 acknowledged=0 discarded=0 deferred=0\n", None)
+        adapter.start_queue = Mock(return_value=worker)
+        with patch.object(c, "QUEUE_RETRY_SECONDS", 0), redirect_stdout(io.StringIO()):
+            adapter.supervise_queue("fr", native, Event())
+            self.assertEqual(adapter.start_queue.call_count, c.QUEUE_MAX_PASSES)
+            for output, code in [("CACHE_QUEUE_ERROR wiki=fr reason=command-failed\n", 1),
+                                 ("CACHE_QUEUE_END wiki=en reason=graph-deferred processed=1 acknowledged=0 discarded=0 deferred=0\n", 0),
+                                 ("CACHE_QUEUE_END wiki=fr reason=queue-only processed=1 acknowledged=1 discarded=0 deferred=0\n", 0)]:
+                adapter.start_queue.reset_mock()
+                worker.returncode = code
+                worker.communicate.return_value = (output, None)
+                adapter.supervise_queue("fr", native, Event())
+                self.assertEqual(adapter.start_queue.call_count, 1)
+            adapter.start_queue.reset_mock()
+            stop = Event()
+            stop.set()
+            adapter.supervise_queue("fr", native, stop)
+            adapter.start_queue.assert_not_called()
 
     def test_wait_option_only_for_cache_handoff(self):
         adapter = object.__new__(c.Native)

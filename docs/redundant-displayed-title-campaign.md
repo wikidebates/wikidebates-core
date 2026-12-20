@@ -57,6 +57,17 @@ Si le worker est occupé, le cron ordinaire peut fournir la preuve. Si
 la preuve reste absente, la campagne s'arrête pour récupération native,
 sans réessayer la suppression ni acquitter un cache manuellement.
 
+Incident du 20 décembre 2026 : page FR 72, révision 298047, deux paramètres
+supprimés. La première passe du dispatcher s'est arrêtée sur `graph-deferred`
+alors que le graphe venait d'être modifié. Le lanceur redéclenche uniquement
+le dispatcher ordinaire si celui-ci retourne précisément ce résultat pour
+le wiki attendu, après 30 secondes, jusqu'à cinq passes au total, tant que
+la vérification native est active. Une passe déjà démarrée se termine sous
+ses propres garde-fous ; aucune nouvelle passe n'est lancée après la fin
+native. Ni une erreur du dispatcher ni son succès ne valent validation du
+lot. Si la preuve n'arrive pas, le registre reste en attente : suivre la
+procédure `--recover` après traitement ordinaire de la file.
+
 Incident du 20 décembre 2026 : page FR 58, révision 298046, suppression
 réellement enregistrée et récupérée avec reçu `verified` après traitement
 de la file cache. Le parcours automatique reproduit cette coordination
