@@ -664,8 +664,11 @@ try {
 	same( 1, $preview['candidate_removals'], 'Exact direct label eligible in certified graph' );
 	$gate = new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki );
 	check( !$gate( 'after', $seed->getPageId(), $seed->getId() ), 'Unbound after observation refused' );
-	check( !( new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki ) )(
-		'before', $seed->getPageId(), $seed->getId() + 1 ), 'Wrong source revision refused' );
+	same( [ 'reason' => 'wrong-phase' ], $gate->diagnostic(), 'Unbound gate diagnostic' );
+	$wrong = new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki );
+	check( !$wrong( 'before', $seed->getPageId(), $seed->getId() + 1 ), 'Wrong source revision refused' );
+	same( 'source-not-current-certified-candidate', $wrong->diagnostic()['reason'], 'Precise refusal for wrong source revision' );
+	same( null, $wrong->beforeEvidence(), 'Refusal never creates a before proof' );
 	same( [ 'status' => 'not-saved', 'revision' => $seed->getId() ],
 		$writer->inspectDisplayedTitleAttempt( $preview['pages'][0] ), 'Read-only recovery sees exactly old revision' );
 	$events = [];
@@ -741,6 +744,7 @@ try {
 		'Recovery refuses other revision' );
 	check( $gate( 'after', $seed->getPageId(), $newRevision ), 'Fresh independently witnessed graph is equivalent: ' . $gate->lastStatus() );
 	same( 'after-verified', $gate->lastStatus(), 'Actual post-edit proof completed' );
+	same( [ 'reason' => 'verified' ], $gate->diagnostic(), 'Successful proof diagnostic' );
 	same( 'candidate', $read()['status'], 'Unchanged child has complete current parent navigation' );
 	$commit();
 	same( 0, $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 )['candidate_removals'], 'Clean source has no residual candidate' );
