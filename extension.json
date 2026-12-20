@@ -1321,7 +1321,7 @@
 		},
 		"WikidebatesNativeGraphReviewedReplacement": {
 			"value": false,
-			"description": "Opt-in independent second ordinary reviewed HTML slot after an authenticated original is retained but currently inadmissible. Requires global indirect retention and a compatible Farm store; no pair publication or permission bypass."
+			"description": "Opt-in independent second ordinary reviewed HTML and Reading slots after an authenticated original is retained but currently inadmissible. Requires global indirect retention and a compatible Farm store; no pair publication or permission bypass."
 		},
 		"WikidebatesNativeGraphParentFileRetention": {
 			"value": false,
