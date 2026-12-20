@@ -268,24 +268,52 @@ final class CachePreparationQueue {
 	 * overwrite a newer revision. Returns false for duplicate or stale events.
 	 */
 	public function enqueue(int $pageId, int $revisionId): bool {
+		return $this->enqueueRecord($pageId, $revisionId, null);
+	}
+
+	/**
+	 * A scan that just rendered an unqueued revision may create an already
+	 * cooling request. Never apply its failure to an existing generation,
+	 * a newer revision or a non-page-local outcome.
+	 */
+	public function enqueueAfterScanFailure(int $pageId, int $revisionId, array $result): bool {
+		$phases = $result['phases'] ?? null;
+		$reason = is_array($phases) && $phases !== [] ? $phases[array_key_last($phases)] : null;
+		$retryReason = ($result['state'] ?? null) === 'retry' &&
+			($result['pageId'] ?? null) === $pageId &&
+			($result['revisionId'] ?? null) === $revisionId &&
+			!isset($result['errorType']) &&
+			in_array($reason, self::RETRY_COOLDOWN_REASONS, true) ? $reason : null;
+		return $this->enqueueRecord($pageId, $revisionId, $retryReason);
+	}
+
+	private function enqueueRecord(int $pageId, int $revisionId, ?string $retryReason): bool {
 		$this->checkId($pageId);
 		$this->checkId($revisionId);
 		$lock = $this->lock($pageId, LOCK_EX);
 		try {
 			$current = $this->readRecord($pageId);
 			if ($current && $current['revisionId'] >= $revisionId) { return false; }
-			$this->publishRecord($pageId, $revisionId);
+			// A pending older revision may have been replaced by an editorial
+			// event while the scan ran. Its successor must remain immediately due.
+			$this->publishRecord($pageId, $revisionId, $current === null ? $retryReason : null);
 			return true;
 		} finally { fclose($lock); }
 	}
 
 
 	/** Called with the corresponding page's exclusive lock held. */
-	private function publishRecord(int $pageId, int $revisionId): void {
-		$this->writeRecord($pageId, [
+	private function publishRecord(int $pageId, int $revisionId, ?string $retryReason = null): void {
+		$now = time();
+		$record = [
 			'schema' => 2, 'pageId' => $pageId, 'revisionId' => $revisionId,
-			'generation' => bin2hex(random_bytes(16)), 'queuedAt' => time()
-		]);
+			'generation' => bin2hex(random_bytes(16)), 'queuedAt' => $now
+		];
+		if ($retryReason !== null) {
+			$record['retryAt'] = $now;
+			$record['retryReason'] = $retryReason;
+		}
+		$this->writeRecord($pageId, $record);
 	}
 
 	/** Atomic replacement of a private queue record. */

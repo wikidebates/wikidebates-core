@@ -1191,7 +1191,7 @@ class PrepareParallelCaches extends Maintenance {
 								$journal->stopForGraph($session);
 								return true;
 							}
-							$queue->enqueue($id, $revision);
+							$queue->enqueueAfterScanFailure($id, $revision, $result);
 							if (!$journal->deferred($session, $lane, $id, $reason, $queue,
 								$cooldown ? null : static fn() => $failures->record($id, $revision, $reason))) {
 								return true;

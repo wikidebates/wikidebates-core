@@ -279,7 +279,7 @@ class PrepareDailyCaches extends Maintenance {
 								['complete', 'skipped-nonpublic', 'skipped-cache-policy'], true)) {
 								$reason = ParallelBackfillJournal::safeFailureReason($result);
 								$cooldown = $result['state'] === 'retry-cooldown';
-								if (!$deferral->enqueue($id, $latest, $reason, !$cooldown)) {
+								if (!$deferral->enqueue($id, $latest, $reason, !$cooldown, $result)) {
 									// A deleted PRIMARY revision or an unresolved semantic
 									// barrier cannot be acknowledged as a durable retry.
 									$report['stop_reason'] = 'retry-required';
