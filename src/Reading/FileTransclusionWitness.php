@@ -290,6 +290,17 @@ final class FileTransclusionWitness {
 		return self::verify($byRevision, $subject + ['touched' => $touched], $nodes, $contract, $minimumEpoch, $durable);
 	}
 
+	/**
+	 * A source-bearing durable file depends on the historical sources and
+	 * the current quarantine veto, not on equality of editorial repair
+	 * epochs. Strict readers still require exact equality. Never accept a
+	 * missing epoch, a regression or a generation older than the witness.
+	 */
+	private static function epochCompatible(?int $before, ?int $after, bool $durable): bool {
+		if ($before === null || $after === null) { return $before === $after; }
+		return $durable ? $after >= $before : $after === $before;
+	}
+
 	/** One before/after permission boundary; no permission cache across calls. */
 	private static function verify(array $sources, ?array $subject = null, array $nodes = [],
 		?string $contract = null, ?int $minimumEpoch = null, bool $durable = false): bool {
@@ -321,7 +332,7 @@ final class FileTransclusionWitness {
 			}
 			$after = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch, $durable);
 			return $after !== null && $after['rows'] === $before['rows'] &&
-				$after['epoch'] === $before['epoch'] && $after['until'] > time() &&
+				self::epochCompatible($before['epoch'], $after['epoch'], $durable) && $after['until'] > time() &&
 				!$db->trxLevel() && !$db->getFlag(IDatabase::DBO_TRX);
 		} catch (\Throwable $error) {
 			return false;
@@ -367,8 +378,13 @@ final class FileTransclusionWitness {
 					'title' => (string)$row->page_title, 'latest' => (int)$row->page_latest,
 					'touched' => (string)$row->page_touched, 'redirect' => (int)$row->page_is_redirect,
 					'model' => (string)$row->page_content_model];
+				// Strict graph readers need the current graph-node shape. A durable
+				// historical file instead authenticates the original node revision;
+				// ordinary redirect/model/namespace changes to another public source
+				// must not veto that revision. The subject and historical/current
+				// visibility checks remain mandatory, including the second read.
 				if ((isset($pages[$id]) && $pages[$id] !== $current) ||
-					(isset($nodes[$id]) && ($current['namespace'] !== NS_MAIN ||
+					(!$durable && isset($nodes[$id]) && ($current['namespace'] !== NS_MAIN ||
 						$current['redirect'] !== 0 || $current['model'] !== 'wikitext')) ||
 					($subject !== null && $id === $subject['pageid'] &&
 						($current['namespace'] !== $subject['namespace'] ||
@@ -379,7 +395,7 @@ final class FileTransclusionWitness {
 				if ($minimumEpoch !== null) {
 					$generation = (int)$row->wagc_generation;
 					$deadline = $durable ? PHP_INT_MAX : (int)$row->wagc_valid_until;
-					if ($generation < $minimumEpoch || ($epoch !== null && $epoch !== $generation) ||
+					if ($generation < $minimumEpoch || ($epoch !== null && !self::epochCompatible($epoch, $generation, $durable)) ||
 						$deadline <= time()) {
 						return null;
 					}

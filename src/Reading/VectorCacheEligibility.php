@@ -94,6 +94,11 @@ final class VectorCacheEligibility {
 			'BYPASS; reason=graph-proof', 'BYPASS; reason=contract' => 'RETRY_REVIEWED_GRAPH_PROOF',
 			'BYPASS; reason=parser-proof-missing', 'BYPASS; reason=parser-proof-mixed',
 			'BYPASS; reason=parser-revision', 'BYPASS; reason=parser-output-missing' => 'RETRY_REVIEWED_PARSER_PROOF',
+			// An authenticated original can be preserved without being admitted.
+			// Distinguish this from unknown bypasses and from publication failure.
+			'BYPASS; reason=retained-file' => 'RETRY_REVIEWED_RETAINED_FILE',
+			'BYPASS; reason=security-fence' => 'RETRY_REVIEWED_SECURITY_FENCE',
+			'BYPASS; reason=vector-profile', 'BYPASS; reason=profile-changed' => 'RETRY_REVIEWED_PROFILE',
 			'BYPASS; reason=parser-expiry' => 'RETRY_REVIEWED_PARSER_EXPIRY',
 			'BYPASS; reason=parser-deadline-elapsed' => 'RETRY_REVIEWED_PARSER_DEADLINE',
 			'BYPASS; reason=not-stored', 'BYPASS; reason=storage-error',
