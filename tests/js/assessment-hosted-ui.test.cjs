@@ -132,7 +132,7 @@ for(const skin of ['vector-2022','minerva']){
 		assert.ok(panel().querySelector('.wk-assessment-banner.wk-icon-selfeval:not(.bandeau-en-tete)'));
 		assert.ok(panel().querySelector('.wk-assessment-banner + progress.wk-assessment-progress'));
 		assert.ok(heading().matches('.wk-icon-argument.is-pro'));
-		assert.equal(panel().querySelector('.wk-h1-menu__detail').getAttribute('href'),new URL('/wiki/Fictitious_A',window.location.href).href);
+		assert.equal(panel().querySelector('.wk-h1-menu__detail').getAttribute('href'),'/wiki/Fictitious_A');
 		assert.equal(panel().querySelector(skin==='minerva'?'.wk-h1-menu__edit':'.wk-reading-h1__actions .bouton-modifier a').getAttribute('href'),'/w/index.php?section=1');
 		assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.pro.toLowerCase()));
 		assert.equal(D.querySelector('.wk-reading-siblings__current[aria-current="location"]').textContent,'Fixture A');
