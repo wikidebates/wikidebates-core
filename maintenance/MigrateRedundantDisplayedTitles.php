@@ -24,6 +24,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 	private ArgumentTargetMaintenance $runner;
 	private ArgumentTitleMigrationGraphGate $gate;
 	private CachePreparationQueue $queue;
+	private array $healthDiagnostic = [ 'reason' => 'not-observed' ];
 
 	public function __construct() {
 		parent::__construct();
@@ -33,6 +34,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 		$this->addOption( 'apply', 'Explicit approval: exact review_sha256 from PreviewRedundantDisplayedTitles.', false, true );
 		$this->addOption( 'after', 'Exact durable cursor (default 0).', false, true );
 		$this->addOption( 'limit', 'Scanned pages, 1–25 (default 1).', false, true );
+		$this->addOption( 'diagnose', 'Read-only readiness for the exact durable cursor and selected batch; no approval or page edit.' );
 		$this->addOption( 'recover', 'Verify an unresolved attempt; never re-edit it.' );
 		$this->addOption( 'restart-scan', 'Explicitly begin another scan after a completed scan.' );
 	}
@@ -109,15 +111,26 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 		return json_decode( trim( $output ), true, 512, JSON_THROW_ON_ERROR );
 	}
 
+	private function healthRefusal( string $reason, array $detail = [] ): bool {
+		$this->healthDiagnostic = [ 'reason' => $reason ] + $detail;
+		return false;
+	}
+
 	/** Do not contend with an ongoing, failed or unknown parallel backfill. */
 	private function hostHealthy(): bool {
+		$stage = 'host-load';
 		try {
 			$load = sys_getloadavg();
 			if ( !$load || $load[0] > 6 ) {
-				return false;
+				return $this->healthRefusal( 'host-load', [ 'load_1' => $load[0] ?? null ] );
 			}
-			$this->commandJson( [ '/usr/bin/python3', $this->farm . '/maintenance/inspectGraphRelease.py', '--cron-health' ] );
+			$stage = 'cron-health';
+			$cron = $this->commandJson( [ '/usr/bin/python3', $this->farm . '/maintenance/inspectGraphRelease.py', '--cron-health' ] );
+			if ( ( $cron['status'] ?? null ) !== 'healthy' ) {
+				return $this->healthRefusal( 'cron-health-not-healthy' );
+			}
 			foreach ( [ 'fr', 'en' ] as $language ) {
+				$stage = 'parallel-backfill-' . $language;
 				$status = $this->commandJson( [ PHP_BINARY, $this->farm . '/maintenance/run.php',
 					'Wikidebates:prepareParallelCaches', '--wiki=' . $language, '--status' ] );
 				$checkpoint = $status['checkpoint'] ?? null;
@@ -126,20 +139,57 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 					( $status['mode'] ?? null ) !== 'status' ||
 					!( in_array( $checkpoint['state'] ?? null, [ 'complete', 'retired' ], true ) ||
 						( ( $checkpoint['state'] ?? null ) === 'trial-ended' && ( $checkpoint['trial'] ?? null ) === true ) ) ) {
-					return false;
+					return $this->healthRefusal( 'parallel-backfill-not-terminal', [
+						'language' => $language, 'state' => $checkpoint['state'] ?? null,
+					] );
 				}
 			}
+			$stage = 'cache-queue-summary';
 			$summary = $this->queue->summary();
-			return $summary['total'] <= self::MAX_QUEUE && $summary['legacy_blocked'] === 0;
+			if ( $summary['total'] > self::MAX_QUEUE || $summary['legacy_blocked'] !== 0 ) {
+				return $this->healthRefusal( 'cache-queue-not-ready', [
+					'total' => $summary['total'], 'legacy_blocked' => $summary['legacy_blocked'],
+				] );
+			}
+			$this->healthDiagnostic = [ 'reason' => 'host-verified' ];
+			return true;
 		} catch ( Throwable $error ) {
+			return $this->healthRefusal( 'health-observation-failed', [ 'stage' => $stage ] );
+		}
+	}
+
+	/** The same pre-save gate is used by diagnosis and by the native writer. */
+	private function beforeHealthy( int $id, int $revision ): bool {
+		if ( !$this->hostHealthy() ) {
 			return false;
 		}
+		try {
+			$entry = $this->queue->current( $id );
+		} catch ( Throwable $error ) {
+			return $this->healthRefusal( 'page-cache-observation-failed' );
+		}
+		if ( $entry !== null ) {
+			return $this->healthRefusal( 'page-cache-pending', [
+				'schema' => $entry['schema'], 'revision' => $entry['revisionId'],
+				'retry_reason' => $entry['retryReason'] ?? null,
+			] );
+		}
+		$this->gate = new ArgumentTitleMigrationGraphGate( $this->wiki );
+		if ( !( $this->gate )( 'before', $id, $revision ) ) {
+			return $this->healthRefusal( 'graph-before-refused', [ 'graph' => $this->gate->diagnostic() ] );
+		}
+		$this->healthDiagnostic = [ 'reason' => 'verified' ];
+		return true;
+	}
+
+	private function emit( array $event ): void {
+		$this->output( json_encode( $event, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE |
+			JSON_UNESCAPED_SLASHES ) . "\n" );
 	}
 
 	private function record( array $event, array $state ): void {
 		$this->journal->record( $event, $state );
-		$this->output( json_encode( $event, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE |
-			JSON_UNESCAPED_SLASHES ) . "\n" );
+		$this->emit( $event );
 	}
 
 	/** Observe, never acknowledge caches ourselves or launch a graph worker. */
@@ -149,25 +199,36 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 		$attempt = $pending['attempt'];
 		$id = $attempt['id'];
 		$deadline = hrtime( true ) + self::WAIT_SECONDS * 1000000000;
+		$this->healthDiagnostic = [ 'reason' => 'post-save-checking' ];
 		do {
 			try {
 				$entry = $this->queue->current( $id );
 				if ( $entry !== null && ( $entry['revisionId'] !== $revision ||
 					!in_array( $entry['schema'], [ 1, 2 ], true ) ) ) {
-					return false;
+					return $this->healthRefusal( 'post-save-cache-record-mismatch' );
 				}
 				if ( $entry !== null && !$pending['queue_observed'] ) {
 					$pending['queue_observed'] = true;
 					$state['pending'] = $pending;
 					$this->record( [ 'type' => 'queue-observed', 'id' => $id, 'revision' => $revision ], $state );
 				}
-				if ( $entry === null && $pending['queue_observed'] &&
-					$this->gate->verifyRecordedAfter( $pending['graph'], $id, $revision ) && $this->hostHealthy() ) {
+				$this->healthDiagnostic = [ 'reason' => $entry !== null ? 'post-save-cache-pending' :
+					( !$pending['queue_observed'] ? 'post-save-cache-never-observed' : 'post-save-graph-checking' ) ];
+				$graphReady = $entry === null && $pending['queue_observed'] &&
+					$this->gate->verifyRecordedAfter( $pending['graph'], $id, $revision );
+				if ( $entry === null && $pending['queue_observed'] && !$graphReady ) {
+					$this->healthRefusal( 'graph-after-refused', [ 'graph' => $this->gate->diagnostic() ] );
+				}
+				if ( $graphReady && $this->hostHealthy() ) {
 					$native = $this->runner->inspectDisplayedTitleAttempt( $attempt );
-					if ( $native !== [ 'status' => 'committed', 'revision' => $revision ] ||
-						$this->queue->current( $id ) !== null ||
-						!$this->gate->verifyRecordedAfter( $pending['graph'], $id, $revision ) ) {
-						return false;
+					if ( $native !== [ 'status' => 'committed', 'revision' => $revision ] ) {
+						return $this->healthRefusal( 'post-save-native-proof-refused' );
+					}
+					if ( $this->queue->current( $id ) !== null ) {
+						return $this->healthRefusal( 'post-save-cache-reappeared' );
+					}
+					if ( !$this->gate->verifyRecordedAfter( $pending['graph'], $id, $revision ) ) {
+						return $this->healthRefusal( 'post-save-final-graph-refused', [ 'graph' => $this->gate->diagnostic() ] );
 					}
 					$state['cursor'] = $id;
 					$state['pending'] = null;
@@ -175,7 +236,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 					return true;
 				}
 			} catch ( Throwable $error ) {
-				return false;
+				return $this->healthRefusal( 'post-save-observation-failed', [ 'stage' => $this->healthDiagnostic['reason'] ] );
 			}
 			sleep( 5 );
 		} while ( hrtime( true ) < $deadline );
@@ -208,7 +269,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 			$this->queue = new CachePreparationQueue( $cache, $this->wiki );
 			$state = $this->journal->state();
 			if ( (int)$this->hasOption( 'apply' ) + (int)$this->hasOption( 'recover' ) +
-				(int)$this->hasOption( 'restart-scan' ) > 1 ) {
+				(int)$this->hasOption( 'restart-scan' ) + (int)$this->hasOption( 'diagnose' ) > 1 ) {
 				$this->fail( 'Choose exactly one explicit operation.' );
 			}
 			if ( $this->hasOption( 'recover' ) ) {
@@ -222,9 +283,11 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 					$this->record( [ 'type' => 'recovered-not-saved', 'id' => $pending['attempt']['id'] ], $state );
 					return;
 				}
+				$this->healthDiagnostic = [ 'reason' => 'recovery-native-proof-refused' ];
 				if ( $native['status'] !== 'committed' ||
 					( isset( $pending['result']['new_revision'] ) && $pending['result']['new_revision'] !== $native['revision'] ) ||
 					!$this->verifyAfter( $native['revision'] ) ) {
+					$this->emit( [ 'type' => 'health-refusal', 'phase' => 'recovery' ] + $this->healthDiagnostic );
 					$this->fail( 'Recovery refused: unresolved exact native, graph or cache evidence. No edit attempted.' );
 				}
 				return;
@@ -237,7 +300,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 					[ 'cursor' => 0, 'pending' => null, 'end_reached' => false ] );
 				return;
 			}
-			if ( !$this->hasOption( 'apply' ) ) {
+			if ( !$this->hasOption( 'apply' ) && !$this->hasOption( 'diagnose' ) ) {
 				$this->output( json_encode( [ 'wiki' => $this->wiki, 'actor' => 'Wikirobot', 'state' => $state ],
 					JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n" );
 				return;
@@ -248,21 +311,57 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 				[ 'options' => [ 'min_range' => 1, 'max_range' => 25 ] ] );
 			$digest = $this->getOption( 'apply' );
 			if ( $after === false || $limit === false || $after !== $state['cursor'] ||
-				$state['pending'] !== null || $state['end_reached'] ||
-				!preg_match( '/\A[a-f0-9]{64}\z/D', $digest ) || !$this->hostHealthy() ) {
-				$this->fail( 'Unresolved ledger, wrong cursor, invalid approval or unhealthy host; no edit attempted.' );
+				$state['pending'] !== null || $state['end_reached'] ) {
+				$this->fail( 'Unresolved ledger, wrong cursor or completed scan; no edit attempted.' );
+			}
+			if ( !$this->hasOption( 'diagnose' ) &&
+				!preg_match( '/\A[a-f0-9]{64}\z/D', $digest ) ) {
+				$this->fail( 'Invalid approval; no edit attempted.' );
+			}
+			$hostReady = $this->hostHealthy();
+			if ( !$hostReady ) {
+				$this->emit( [ 'type' => 'health-refusal', 'phase' => 'batch-start' ] + $this->healthDiagnostic );
+				$this->fail( 'Unhealthy host; no edit attempted.' );
 			}
 			$review = $this->runner->previewDisplayedTitleBatch( $this->wiki, $after, $limit );
+			if ( $this->hasOption( 'diagnose' ) ) {
+				$pages = [];
+				foreach ( $review['pages'] as $page ) {
+					if ( ( $page['count'] ?? 0 ) < 1 ) {
+						continue;
+					}
+					$ready = $this->beforeHealthy( $page['id'], $page['revision'] );
+					$pages[] = [ 'id' => $page['id'], 'revision' => $page['revision'],
+						'ready' => $ready ] + $this->healthDiagnostic;
+					// As with writing, stop on the first refusal.
+					if ( !$ready ) {
+						break;
+					}
+				}
+				$this->emit( [ 'type' => 'diagnosis', 'read_only' => true, 'authorization' => false,
+					'wiki' => $this->wiki, 'cursor' => $after, 'review_sha256' => $review['review_sha256'],
+					'eligible' => $review['eligible'], 'pages' => $pages ] );
+				return;
+			}
 			if ( !hash_equals( $review['review_sha256'], $digest ) ) {
 				$this->fail( 'Review changed; obtain a fresh preview.' );
 			}
 			$this->record( [ 'type' => 'approved-batch', 'review' => $review ], $state );
 			$health = function ( string $phase, int $id, int $revision ): bool {
 				if ( $phase === 'before' ) {
-					return $this->hostHealthy() && $this->queue->current( $id ) === null &&
-						( $this->gate = new ArgumentTitleMigrationGraphGate( $this->wiki ) )( 'before', $id, $revision );
+					$ready = $this->beforeHealthy( $id, $revision );
+					if ( !$ready ) {
+						$this->record( [ 'type' => 'health-refusal', 'phase' => 'before',
+							'id' => $id, 'revision' => $revision ] + $this->healthDiagnostic, $this->journal->state() );
+					}
+					return $ready;
 				}
-				return $this->verifyAfter( $revision );
+				$verified = $this->verifyAfter( $revision );
+				if ( !$verified ) {
+					$this->record( [ 'type' => 'health-refusal', 'phase' => 'after',
+						'id' => $id, 'revision' => $revision ] + $this->healthDiagnostic, $this->journal->state() );
+				}
+				return $verified;
 			};
 			$report = function ( array $event ): void {
 				$state = $this->journal->state();
@@ -297,7 +396,9 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 			}
 			$this->record( [ 'type' => 'batch-result' ] + $result, $state );
 			if ( $result['status'] !== 'complete' ) {
-				$this->fail( 'Batch stopped; inspect durable status and recover before a new approval.' );
+				$this->fail( $state['pending'] === null ?
+					'Batch stopped; inspect the diagnostic and durable cursor. No unresolved attempt.' :
+					'Batch stopped; inspect durable status and recover before a new approval.' );
 			}
 		} catch ( Throwable $error ) {
 			$this->fatalError( $error->getMessage() );
