@@ -1209,12 +1209,17 @@
 		}
 	}
 
-	function wkReadingSetActivityHeading( title, side, focus ) {
+	function wkReadingSetActivityHeading( title, side, focus, titleEl ) {
 		if ( !wkReadingActivity || typeof title !== 'string' || !title.trim() ) return false;
 		var ui = wkReadingActivity.ui;
 		if ( !ui.root.isConnected ) return false;
 		// Close a mobile contents sheet before moving focus to the new heading.
 		if ( ui._wkLeftClose ) ui._wkLeftClose();
+		var link = titleEl && wkReadingGetLinkFromTitleEl( titleEl );
+		ui.activityHeadingLinks = link ? {
+			editHref: wkReadingGetEditDisplayedTitleHrefFromTitleEl( titleEl ),
+			detailHref: link.href
+		} : null;
 		var heading = ( UI.setActivityHeading || WK.readingActions.setActivityHeading )( ui, title, side );
 		if ( !heading ) return false;
 		if ( wkReadingActivity.debateTitle && ui.stack && ui.stack.isConnected ) {
