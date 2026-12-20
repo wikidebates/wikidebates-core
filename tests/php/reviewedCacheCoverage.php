@@ -105,6 +105,42 @@ foreach ([
 }
 echo "OK: " . count($durabilityCases) . " admitted durability classifications and 6 joint cases\n";
 
+// Simulate the precise two-snapshot interleaving without timing or sleeps:
+// the initial read misses, a peer publishes before the locked reread.
+(static function(): void {
+	require_once __DIR__ . '/../../src/Reading/GraphHtmlCache.php';
+	$decision = new ReflectionMethod(
+		\MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::class, 'ordinaryCandidateOutcome');
+	$entry = ['variant' => 'exact', 'retention' => ['version' => 3]];
+	$trace = [];
+	$admitted = true;
+	$replay = static function(array $candidate) use (&$trace, &$admitted): bool {
+		$trace[] = 'admit';
+		return $admitted;
+	};
+	$preserve = static function(?array $candidate, string $lookup) use (&$trace): bool {
+		$trace[] = 'preserve';
+		return $candidate !== null && $candidate['variant'] === $lookup;
+	};
+	$expect = static function(?array $candidate, bool $isolation, string $outcome,
+		array $expectedTrace) use ($decision, $replay, $preserve, &$trace): void {
+		$trace = [];
+		if ($decision->invoke(null, $candidate, 'exact', $isolation, $replay, $preserve) !== $outcome ||
+			$trace !== $expectedTrace) {
+			throw new RuntimeException('Unexpected HTML candidate admission/retention ordering');
+		}
+	};
+	$expect(null, false, 'miss', ['preserve']);
+	$expect($entry, false, 'hit', ['admit']);
+	$expect($entry, true, 'hit', ['admit']);
+	$admitted = false;
+	$expect($entry, false, 'retained', ['admit', 'preserve']);
+	$expect($entry, true, 'retained', ['admit', 'preserve']);
+	$expect(array_replace($entry, ['variant' => 'other']), false, 'miss', ['preserve']);
+	$expect(['variant' => 'exact'], true, 'miss', []);
+	echo "OK: deterministic HTML snapshot admission before original retention\n";
+})();
+
 // The production guard must remain explicit and fail closed. Detect an
 // overlooked pin before the coordinated Farm integration starts. Never
 // generate or approve new hashes automatically.
