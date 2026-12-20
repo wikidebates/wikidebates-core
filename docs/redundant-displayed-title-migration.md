@@ -29,6 +29,26 @@ python3 maintenance/inspectGraphRelease.py --cron-health
 Conserver les journaux de déploiement. Ni git pull, ni mise à jour des
 sous-modules à la main. En cas de refus, suivre la procédure Farm documentée.
 
+## Configuration CLI permanente
+
+Utiliser le lanceur `extensions/Wikidebates/maintenance/runRedundantTitleMigration.py`
+pour le statut, le diagnostic, l'écriture et la récupération. Il acquiert le
+verrou partagé natif, sélectionne l'identité wiki exacte et transmet
+automatiquement `ArgumentGraphSettings.php` comme configuration privée,
+avec le LocalSettings.php installé comme base. Le wrapper revu active
+uniquement `EnableParserLimitReporting=true` dans le processus PHP, avant
+l'initialisation du parseur. Il ne modifie ni les limites de ressources,
+ni la configuration Web, ni la configuration des crons. Le script PHP
+refuse explicitement les opérations nécessitant une preuve si les rapports
+sont désactivés.
+
+Incident #479, production 20 décembre 2026 : au curseur 27, page 58,
+la preuve fraîche était refusée par `parser-limit`, malgré l'accord
+du graphe littéral et du stockage. Le même diagnostic avec le wrapper
+a déclaré la page prête, sans changement de révision ni de review_sha256.
+Ce n'était pas un dépassement de budget. Ne pas augmenter les limites,
+ignorer les rapports manquants, ni modifier la configuration globale.
+
 ## Deux commandes distinctes, FR puis EN
 
 1. Recensement en lecture seule, sans limite globale cachée. Chaque appel
@@ -49,9 +69,8 @@ php maintenance/run.php Wikidebates:AuditRedundantDisplayedTitles --wiki=fr \
    Le SHA256 du journal est chaîné ; ne jamais supprimer ni éditer le registre.
 
 ~~~sh
-python3 maintenance/withFarmDeploymentLock.py --shared --wait 0 -- \
-  php maintenance/run.php Wikidebates:MigrateRedundantDisplayedTitles \
-  --wiki=fr --expected-wiki=frwikidebates
+python3 extensions/Wikidebates/maintenance/runRedundantTitleMigration.py \
+  --wiki=fr
 ~~~
 
 3. Prévisualiser le premier lot (une page inspectée pour le pilote, jusqu'à 25
@@ -70,9 +89,8 @@ python3 maintenance/withFarmDeploymentLock.py --shared --wait 0 -- \
 
 ~~~sh
 read -r REVIEW_SHA256
-python3 maintenance/withFarmDeploymentLock.py --shared --wait 0 -- \
-  php maintenance/run.php Wikidebates:MigrateRedundantDisplayedTitles \
-  --wiki=fr --expected-wiki=frwikidebates --after=0 --limit=1 \
+python3 extensions/Wikidebates/maintenance/runRedundantTitleMigration.py \
+  --wiki=fr --after=0 --limit=1 \
   --apply="$REVIEW_SHA256"
 ~~~
 
@@ -112,7 +130,8 @@ la suite. Ne pas réduire les contrôles pour accélérer.
    à 5 puis 25 pages inspectées après observation du pilote. Répéter jusqu'à
    end_reached. Un résultat complete avec zéro candidat est normal et avance
    le curseur. Exécuter séparément EN en remplaçant --wiki=fr par --wiki=en
-   et --expected-wiki=frwikidebates par --expected-wiki=enwikidebates. Le
+   dans le lanceur (qui fixe automatiquement --expected-wiki), et utiliser
+   --expected-wiki=enwikidebates pour les deux commandes de lecture natives. Le
    registre EN est indépendant. Aucun script de boucle aveugle ne doit
    réapprouver les empreintes.
 
@@ -124,9 +143,8 @@ le lot exact sans autorisation ni édition (exemple du pilote bloqué,
 curseur 27) :
 
 ~~~sh
-python3 maintenance/withFarmDeploymentLock.py --shared --wait 0 -- \
-  php maintenance/run.php Wikidebates:MigrateRedundantDisplayedTitles \
-  --wiki=fr --expected-wiki=frwikidebates --after=27 --limit=1 --diagnose
+python3 extensions/Wikidebates/maintenance/runRedundantTitleMigration.py \
+  --wiki=fr --after=27 --limit=1 --diagnose
 ~~~
 
 La commande utilise le même contrôle avant écriture que --apply, sans
@@ -147,9 +165,8 @@ code installé, lancer une récupération (lecture des preuves ; aucune nouvelle
 révision) :
 
 ~~~sh
-python3 maintenance/withFarmDeploymentLock.py --shared --wait 0 -- \
-  php maintenance/run.php Wikidebates:MigrateRedundantDisplayedTitles \
-  --wiki=fr --expected-wiki=frwikidebates --recover
+python3 extensions/Wikidebates/maintenance/runRedundantTitleMigration.py \
+  --wiki=fr --recover
 ~~~
 
 Si la révision d'origine est toujours exactement courante et qu'aucun résultat
@@ -167,6 +184,19 @@ les cas refusés. Une fois un parcours terminé, une future opération explicite
 --restart-scan crée une nouvelle séquence à partir de 0 sans effacer le
 registre précédent. Il faut ensuite une nouvelle prévisualisation et une
 nouvelle approbation par lot.
+
+Le [lanceur de campagnes approuvées](redundant-displayed-title-campaign.md)
+permet, après le pilote et les vues publiques vérifiés, d'approuver une seule
+fois jusqu'à 250 pages inspectées. En mode --auto-cache sur lots unitaires,
+il déclenche uniquement le worker ordinaire de file après un reçu de
+sauvegarde, avec une attente de preuve bornée à 900 secondes par page.
+Les contrôles et les règles de récupération restent inchangés.
+
+Le même lanceur offre aussi le mode autonome `--run-all`, avec une autorisation
+explicite de politique limitée à la suppression native des titres littéraux
+redondants sur un wiki. Les groupes de 250 pages sont enchaînés, chaque lot
+étant prévisualisé et approuvé par SHA256 juste avant son exécution native.
+Ce mode distinct ne réapprouve aucun refus et n'affaiblit aucune preuve.
 
 Les commandes et la documentation sont versionnées dans le checkout Core :
 elles survivent aux prochaines mises à jour Farm. Elles ne constituent pas
