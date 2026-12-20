@@ -378,8 +378,13 @@ final class FileTransclusionWitness {
 					'title' => (string)$row->page_title, 'latest' => (int)$row->page_latest,
 					'touched' => (string)$row->page_touched, 'redirect' => (int)$row->page_is_redirect,
 					'model' => (string)$row->page_content_model];
+				// Strict graph readers need the current graph-node shape. A durable
+				// historical file instead authenticates the original node revision;
+				// ordinary redirect/model/namespace changes to another public source
+				// must not veto that revision. The subject and historical/current
+				// visibility checks remain mandatory, including the second read.
 				if ((isset($pages[$id]) && $pages[$id] !== $current) ||
-					(isset($nodes[$id]) && ($current['namespace'] !== NS_MAIN ||
+					(!$durable && isset($nodes[$id]) && ($current['namespace'] !== NS_MAIN ||
 						$current['redirect'] !== 0 || $current['model'] !== 'wikitext')) ||
 					($subject !== null && $id === $subject['pageid'] &&
 						($current['namespace'] !== $subject['namespace'] ||
