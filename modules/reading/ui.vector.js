@@ -305,7 +305,7 @@
 		var h1 = ensureH1Dom( ui );
 		if ( !h1 ) return;
 
-		var links = ui.activityHeadingLinks || ( WK.WK_READING && WK.WK_READING.state && WK.WK_READING.state.h1Links )
+		var links = ui.activityHeadingLinks || ( ( WK.WK_READING && WK.WK_READING.state && WK.WK_READING.state.h1Links )
 			? WK.WK_READING.state.h1Links
 			: { editHref: '#', detailHref: '' } );
 
