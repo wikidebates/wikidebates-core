@@ -3821,8 +3821,14 @@ final class WDGraphHttpLab {
 			same(4, $this->parentRetentionSecurityRefusal($title, 'WD updated public template bytes',
 				'historical-template-hidden', 3, false), 'Three HTML and Reading refuse hidden original template without fixture fill locks');
 			if (getenv('WD_TEST_REVIEWED_REPLACEMENT') === '1') {
-				check(defined(\MediaWiki\Extension\MinervaFileCache\Store::class . '::REVIEWED_REPLACEMENT_VERSION'),
-					'Exact paired Farm has the second slot');
+				// The parent maintenance process can have loaded the predecessor
+				// Store during the real checkout fixture. Inspect the exact on-disk
+				// package; fresh HTTP/CLI children exercise its actual APIs below.
+				$storePath = dirname(__DIR__, 3) . '/extensions/MinervaFileCache/src/Store.php';
+				$storeBytes = file_get_contents($storePath);
+				check(is_string($storeBytes) &&
+					sha1('blob ' . strlen($storeBytes) . "\0" . $storeBytes) === '487eda3b7dc5b02c931d14405540fba3505d1e03',
+					'Exact paired Farm has the reviewed second slot');
 				$marker = $this->state . '/reviewed-replacement-enabled';
 				check(touch($marker), 'Enable only the disposable replacement fixture');
 				try {
