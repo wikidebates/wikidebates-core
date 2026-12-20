@@ -17,6 +17,7 @@ import runpy
 import stat
 import subprocess
 import sys
+import threading
 
 CONTRACT = "wikidebates-redundant-title-campaign-v1"
 REVIEW = "wikidebates-redundant-displayed-titles-v1"
@@ -24,6 +25,8 @@ MAX_BATCHES = 250
 MAX_SCANNED = 250
 MAX_BYTES = 16 * 1024 * 1024
 MAX_CURSOR = 4294967295
+QUEUE_MAX_PASSES = 5
+QUEUE_RETRY_SECONDS = 30
 
 
 def require(condition, reason):
@@ -160,6 +163,7 @@ class Native:
                                        stdout=subprocess.PIPE, text=True)
             result = worker = None
             queue_started = False
+            stop_queue = threading.Event()
             try:
                 for line in process.stdout:
                     print(line, end="", flush=True)
@@ -180,17 +184,15 @@ class Native:
                         # ordinary queue worker can acknowledge that record.
                         # It has its own per-wiki and shared deployment locks.
                         queue_started = True
-                        try:
-                            worker = self.start_queue(wiki)
-                        except OSError:
-                            # Keep reading native proof even if the helper
-                            # cannot start; ordinary cron may still succeed.
-                            print("CACHE_QUEUE_START_FAILED", file=sys.stderr, flush=True)
+                        worker = threading.Thread(target=self.supervise_queue,
+                            args=(wiki, process, stop_queue))
+                        worker.start()
             finally:
                 process.stdout.close()
                 code = process.wait()
+                stop_queue.set()
                 if worker is not None:
-                    worker.wait()
+                    worker.join()
             require(code == 0 and result is not None and result.get("status") == "complete",
                     "Native batch stopped; inspect durable status")
             return result
@@ -203,7 +205,31 @@ class Native:
         # shared lock still pins the code and excludes a mid-proof deployment.
         # It also owns load limits, per-wiki locks and cache preparation.
         return subprocess.Popen([sys.executable, str(self.farm / "maintenance/runCacheMaintenance.py"),
-                                 "queue", wiki], cwd=self.farm, env=os.environ.copy())
+                                 "queue", wiki], cwd=self.farm, env=os.environ.copy(),
+                                stdout=subprocess.PIPE, text=True)
+
+    def supervise_queue(self, wiki, native, stop):
+        # A save can invalidate the graph fence before the ordinary cron
+        # renews it. Retry ONLY the cache dispatcher on its explicit
+        # graph-deferred result; never retry the native edit or its approval.
+        deferred = re.compile(r"CACHE_QUEUE_END wiki=" + wiki +
+            r" reason=graph-deferred processed=[0-9]+ acknowledged=[0-9]+"
+            r" discarded=[0-9]+ deferred=[0-9]+")
+        for attempt in range(QUEUE_MAX_PASSES):
+            if stop.is_set() or native.poll() is not None:
+                return
+            try:
+                worker = self.start_queue(wiki)
+                output, _ = worker.communicate()
+            except OSError:
+                print("CACHE_QUEUE_START_FAILED", file=sys.stderr, flush=True)
+                return
+            if output:
+                print(output, end="", flush=True)
+            if worker.returncode != 0 or not deferred.fullmatch(output.strip()):
+                return
+            if attempt + 1 == QUEUE_MAX_PASSES or stop.wait(QUEUE_RETRY_SECONDS):
+                return
 
     def ledger(self, wiki):
         status = self.call(wiki, "MigrateRedundantDisplayedTitles")
