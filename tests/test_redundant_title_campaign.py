@@ -1,0 +1,134 @@
+"""Pure driver contract tests; no MediaWiki, Git or server access."""
+import copy
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "maintenance"))
+import runRedundantTitleCampaign as c
+
+
+class Fake:
+    def __init__(self):
+        self.cursor = 27
+        self.version = {"farm": "a" * 40, "core": "b" * 40}
+        self.calls = []
+        self.active = False
+        self.stale = None
+        self.refuse = False
+
+    @contextmanager
+    def transaction(self):
+        assert not self.active
+        self.active = True
+        try:
+            yield
+        finally:
+            self.active = False
+
+    def pins(self):
+        assert self.active
+        return dict(self.version)
+
+    def status(self, wiki):
+        assert self.active
+        return self.cursor
+
+    def preview(self, wiki, after, limit):
+        assert self.active
+        return {"contract": c.REVIEW, "wiki": wiki + "wikidebates",
+                "actor": {"name": "Wikirobot", "id": 320},
+                "start_after": after, "limit": limit, "scanned": 1,
+                "next_after": after + 1, "end_reached": limit > 1,
+                "eligible": 1, "candidate_removals": 1,
+                "pages": [{"id": after + 1, "count": 1,
+                           "revision": 99 if self.stale == after else 100}],
+                "review_sha256": hashlib.sha256(str(after).encode()).hexdigest()}
+
+    def apply(self, wiki, after, limit, sha):
+        assert self.active and after == self.cursor
+        self.calls.append((wiki, after, sha))
+        if self.refuse:
+            return {"status": "health-refused"}
+        self.cursor = after + 1
+        return {"status": "complete", "review_sha256": sha,
+                "saved": 1, "removals": 1, "resume_after": self.cursor,
+                "end_reached": limit > 1}
+
+
+class TestCampaign(unittest.TestCase):
+    def setUp(self):
+        self.native = Fake()
+        self.plan = c.prepare(self.native, "fr", 1, 3)
+
+    def test_prepare_no_writes_and_apply_order(self):
+        self.assertEqual(self.native.calls, [])
+        self.assertEqual(c.execute(self.native, self.plan), 30)
+        self.assertEqual([x[1] for x in self.native.calls], [27, 28, 29])
+
+    def test_stale_second_stops_before_native_writer(self):
+        self.native.stale = 28
+        with self.assertRaisesRegex(ValueError, "Review changed"):
+            c.execute(self.native, self.plan)
+        self.assertEqual([x[1] for x in self.native.calls], [27])
+
+    def test_native_refusal_no_retry(self):
+        self.native.refuse = True
+        with self.assertRaisesRegex(ValueError, "not complete"):
+            c.execute(self.native, self.plan)
+        self.assertEqual(len(self.native.calls), 1)
+        self.assertEqual(self.native.cursor, 27)
+
+    def test_cursor_or_release_changed(self):
+        for key in ("cursor", "version"):
+            native = Fake()
+            if key == "cursor":
+                native.cursor = 28
+            else:
+                native.version["core"] = "c" * 40
+            with self.assertRaisesRegex(ValueError, "cursor changed"):
+                c.execute(native, self.plan)
+            self.assertEqual(native.calls, [])
+
+    def test_reordered_or_wrong_wiki_refused(self):
+        for mutation in ("reorder", "wiki"):
+            plan = copy.deepcopy(self.plan)
+            if mutation == "reorder":
+                plan["reviews"].reverse()
+            else:
+                plan["wiki"] = "en"
+            with self.assertRaises(ValueError):
+                c.execute(self.native, plan)
+        self.assertEqual(self.native.calls, [])
+
+    def test_end_stops_plan(self):
+        plan = c.prepare(Fake(), "en", 25, 10)
+        self.assertEqual(len(plan["reviews"]), 1)
+        self.assertTrue(plan["reviews"][0]["end_reached"])
+
+    def test_exact_approval_private_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / "manifest.json"
+            raw = json.dumps(self.plan).encode()
+            p.write_bytes(raw)
+            p.chmod(0o600)
+            sha = hashlib.sha256(raw).hexdigest()
+            self.assertEqual(c.read_approved(p, sha), self.plan)
+            with self.assertRaises(ValueError):
+                c.read_approved(p, "0" * 64)
+            p.chmod(0o644)
+            with self.assertRaises(ValueError):
+                c.read_approved(p, sha)
+            p.chmod(0o600)
+            symlink = Path(directory) / "symlink"
+            symlink.symlink_to(p)
+            with self.assertRaises(OSError):
+                c.read_approved(symlink, sha)
+
+
+if __name__ == "__main__":
+    unittest.main()

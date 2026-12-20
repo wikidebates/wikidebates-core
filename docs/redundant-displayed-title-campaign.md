@@ -1,0 +1,54 @@
+# Campagnes bornées de suppression des titres redondants
+
+Complément de [la procédure native](redundant-displayed-title-migration.md),
+ticket #479. Ne pas utiliser avant le succès du pilote réel et la vérification
+des vues Vector et Minerva. Cette commande n'est pas un cron et ne fait aucune
+écriture wiki par elle-même. La seule voie d'écriture reste
+`MigrateRedundantDisplayedTitles`, avec Wikirobot, le CAS, le journal durable,
+les preuves de graphe/cache et l'approbation SHA256 de chaque lot.
+
+Depuis le répertoire Farm, au compte webmaster, sans verrou externe global :
+
+~~~sh
+umask 077
+python3 extensions/Wikidebates/maintenance/runRedundantTitleCampaign.py \
+  --prepare fr --limit 25 --batches 10 \
+  > "$HOME/files/redundant-titles-fr-plan.json"
+~~~
+
+Cette commande prépare au maximum 10 lots de 25 pages inspectées à partir du
+curseur durable actuel, sans l'avancer. Elle affiche MANIFEST_SHA256 sur stderr.
+Le manifeste JSON privé (0600) contient les prévisualisations exactes, l'identité
+Wikirobot, wiki, révisions et cibles, le nombre de candidats et les deux commits
+Git installés. Examiner le fichier intégralement, puis approuver son SHA256
+exact. L'approbation du manifeste couvre uniquement ces prévisualisations
+ordonnées, jamais une prévisualisation ultérieure. Après le pilote réel :
+
+~~~sh
+read -r MANIFEST_SHA256
+python3 extensions/Wikidebates/maintenance/runRedundantTitleCampaign.py \
+  --apply "$HOME/files/redundant-titles-fr-plan.json" \
+  --sha256 "$MANIFEST_SHA256" --pilot-verified
+~~~
+
+Chaque lot acquiert puis relâche le verrou partagé natif (les déploiements
+peuvent se faire entre les lots), vérifie les commits installés et le curseur,
+compare une nouvelle prévisualisation au manifeste approuvé puis appelle la
+commande native avec son SHA256 exact. La commande native répète elle-même
+la comparaison et tous ses garde-fous. Les sorties natives sont transmises
+en direct. Ne pas interrompre une sauvegarde native.
+
+Le moindre écart, refus de santé, erreur, changement de révision/cible
+(y compris causé par un lot antérieur) ou évolution du déploiement arrête
+la campagne sans réapprobation, ni réessai, ni saut. Inspecter le statut natif.
+Si pending est non nul, suivre exclusivement la procédure native --recover.
+Si pending est nul, établir une nouvelle prévisualisation au curseur durable,
+et approuver un nouveau manifeste. Les lots déjà vérifiés ne sont pas rejoués.
+Le manifeste n'est pas un journal de reprise : la référence est le registre
+du script natif.
+
+Après un manifeste entièrement terminé, préparer le suivant depuis le curseur
+durable, jusqu'à la fin du scan. Traiter EN séparément (--prepare en et un
+fichier privé distinct). Effectuer ensuite le recensement résiduel indépendant
+des deux wikis. Aucun arrêt de cron, purge, suppression d'entrée de cache
+ou modification manuelle du registre n'est requis ni autorisé par le pilote.
