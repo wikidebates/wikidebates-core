@@ -253,6 +253,13 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 				$this->wiki !== $this->getOption( 'expected-wiki' ) ) {
 				$this->fail( 'Wrong wiki; no edit attempted.' );
 			}
+			// Fresh graph observations require all five native parser limit reports.
+			// Use the reviewed CLI-only settings wrapper, never raise parser limits.
+			if ( ( $this->hasOption( 'apply' ) || $this->hasOption( 'diagnose' ) ||
+				$this->hasOption( 'recover' ) ) &&
+				$services->getMainConfig()->get( 'EnableParserLimitReporting' ) !== true ) {
+				$this->fail( 'Parser limit reporting disabled; use maintenance/runRedundantTitleMigration.py.' );
+			}
 			$this->requireOperator();
 			$context = new RequestContext();
 			$actor = $services->getUserFactory()->newFromName( 'Wikirobot' );
