@@ -267,27 +267,7 @@ final class ArgumentTargetMaintenance {
 				// DeferredUpdates can log an error without throwing in a CLI
 				// process. A committed revision alone is not a verified bot edit.
 				// Observe the exact native RecentChanges record, never recreate it.
-				$actor = $this->context->getUser();
-				$author = $saved->getUser();
-				if ( !$author || $author->getId() !== $actor->getId() ||
-					$author->getName() !== $actor->getName() || $saved->getComment()->text !== $summary ||
-					(int)$saved->getParentId() !== $plan['revision'] ) {
-					throw new \RuntimeException( 'Committed migration revision metadata mismatch.' );
-				}
-				$rc = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
-					->select( [ 'rc_bot', 'actor_user' ] )->from( 'recentchanges' )
-					->join( 'actor', 'a', 'rc_actor=a.actor_id' )
-					->where( [
-						'rc_source' => 'mw.edit', 'rc_cur_id' => $plan['id'],
-						'rc_this_oldid' => $newRevision, 'rc_last_oldid' => $plan['revision'],
-					] )->limit( 2 )->caller( __METHOD__ )->fetchResultSet();
-				$rows = [];
-				foreach ( $rc as $row ) {
-					$rows[] = [ (int)$row->rc_bot, (int)$row->actor_user ];
-				}
-				if ( $rows !== [ [ 1, (int)$actor->getId() ] ] ) {
-					throw new \RuntimeException( 'Committed migration lacks exact native bot RecentChanges metadata.' );
-				}
+				$this->assertNativeMigrationReceipt( $saved, $plan['id'], $plan['revision'], $summary );
 				$factory->commitPrimaryChanges( __METHOD__ );
 			}
 			$source = [ 'title' => Title::newFromText( $plan['title'] ), 'id' => $plan['id'], 'revision' => $newRevision ];
@@ -310,6 +290,80 @@ final class ArgumentTargetMaintenance {
 			return [ 'status' => 'saved_refresh_error', 'new_revision' => $newRevision, 'error' => $e->getMessage() ];
 		}
 		return [ 'status' => 'saved', 'new_revision' => $newRevision ];
+	}
+
+
+	/** Check the native committed identity and RecentChanges without changing either. */
+	private function assertNativeMigrationReceipt( RevisionRecord $saved, int $id, int $parent, string $summary ): void {
+		$actor = $this->context->getUser();
+		$author = $saved->getUser();
+		if ( !$author || $author->getId() !== $actor->getId() ||
+			$author->getName() !== $actor->getName() || $saved->getComment()->text !== $summary ||
+			(int)$saved->getParentId() !== $parent ) {
+			throw new \RuntimeException( 'Committed migration revision metadata mismatch.' );
+		}
+		$rc = $this->services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
+			->select( [ 'rc_bot', 'actor_user' ] )->from( 'recentchanges' )
+			->join( 'actor', 'a', 'rc_actor=a.actor_id' )
+			->where( [
+				'rc_source' => 'mw.edit', 'rc_cur_id' => $id,
+				'rc_this_oldid' => $saved->getId(), 'rc_last_oldid' => $parent,
+			] )->limit( 2 )->caller( __METHOD__ )->fetchResultSet();
+		$rows = [];
+		foreach ( $rc as $row ) {
+			$rows[] = [ (int)$row->rc_bot, (int)$row->actor_user ];
+		}
+		if ( $rows !== [ [ 1, (int)$actor->getId() ] ] ) {
+			throw new \RuntimeException( 'Committed migration lacks exact native bot RecentChanges metadata.' );
+		}
+	}
+
+	/**
+	 * Recover only the exact attempted revision, never infer success from a clean
+	 * preview. Refuse later edits, missing native RC, wrong author or changed bytes.
+	 * Returns not-saved only if the original public revision is still current.
+	 */
+	public function inspectDisplayedTitleAttempt( array $attempt ): array {
+		$this->assertDisplayedTitleActor();
+		if ( !$this->migrateDisplayedTitles || !is_int( $attempt['id'] ?? null ) ||
+			!is_int( $attempt['revision'] ?? null ) ||
+			!preg_match( '/\A[a-f0-9]{64}\z/D', $attempt['old_hash'] ?? '' ) ||
+			!preg_match( '/\A[a-f0-9]{64}\z/D', $attempt['new_hash'] ?? '' ) ) {
+			throw new \InvalidArgumentException( 'Invalid attempt receipt.' );
+		}
+		$factory = $this->services->getDBLoadBalancerFactory();
+		$factory->commitPrimaryChanges( __METHOD__ );
+		Title::clearCaches();
+		try {
+			$id = $attempt['id'];
+			$page = $this->services->getWikiPageFactory()->newFromID( $id, IDBAccessObject::READ_LATEST );
+			if ( !$page || $page->isRedirect() || !$this->allowed( $page->getTitle() ) ) {
+				throw new \RuntimeException( 'Attempt source unavailable.' );
+			}
+			$lookup = $this->services->getRevisionLookup();
+			$current = $lookup->getRevisionByTitle( $page->getTitle(), 0, IDBAccessObject::READ_LATEST );
+			$old = $lookup->getRevisionById( $attempt['revision'], IDBAccessObject::READ_LATEST );
+			$matches = static function ( ?RevisionRecord $revision, string $hash ) use ( $id ): bool {
+				$content = $revision?->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+				return $revision && $revision->getPageId() === $id && $revision->getVisibility() === 0 &&
+					$content instanceof WikitextContent && hash( 'sha256', $content->getText() ) === $hash;
+			};
+			if ( !$matches( $old, $attempt['old_hash'] ) ) {
+				throw new \RuntimeException( 'Original revision cannot be verified.' );
+			}
+			if ( $current && $current->getId() === $attempt['revision'] &&
+				$matches( $current, $attempt['old_hash'] ) ) {
+				return [ 'status' => 'not-saved', 'revision' => $attempt['revision'] ];
+			}
+			if ( !$matches( $current, $attempt['new_hash'] ) ) {
+				throw new \RuntimeException( 'Current revision differs from attempted source and destination.' );
+			}
+			$this->assertNativeMigrationReceipt( $current, $id, $attempt['revision'],
+				self::editSummary( [ 'migration' => true ] ) );
+			return [ 'status' => 'committed', 'revision' => (int)$current->getId() ];
+		} finally {
+			$factory->commitPrimaryChanges( __METHOD__ );
+		}
 	}
 
 	/**
