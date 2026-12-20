@@ -154,7 +154,12 @@
 			e.stopPropagation();
 			var state = WK.WK_READING && WK.WK_READING.state;
 			var detail = menu.querySelector( '.wk-h1-menu__detail' );
-			var href = detail && detail.getAttribute( 'href' );
+			var activity = h1.closest( '[data-wk-reading-activity]' );
+			function currentHref() {
+				return activity ? detail && detail.getAttribute( 'href' ) :
+					state && state.h1Links && state.h1Links.detailHref;
+			}
+			var href = currentHref();
 			if ( pending && state && pending.sequence === state._wkOpenSeq && pending.href === href ) return;
 			if ( !href || href === '#' ) return;
 			var text;
@@ -162,8 +167,8 @@
 			var sequence = state._wkOpenSeq;
 			function current() {
 				return h1.isConnected && D.documentElement.classList.contains( 'wk-reading-active' ) &&
-					WK.WK_READING.state._wkOpenSeq === sequence && detail.isConnected &&
-					detail.getAttribute( 'href' ) === href;
+					WK.WK_READING.state._wkOpenSeq === sequence &&
+					( !activity || ( detail.isConnected && currentHref() === href ) );
 			}
 			var request = { sequence: sequence, href: href };
 			pending = request;
