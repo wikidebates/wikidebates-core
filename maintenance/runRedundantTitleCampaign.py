@@ -341,7 +341,7 @@ def run_all(native, wiki, stop):
     while not stop.is_set():
         start = after
         scanned = saved = removals = 0
-        while scanned < MAX_SCANNED:
+        for _ in range(MAX_SCANNED):
             if stop.is_set():
                 break
             with native.transaction():
@@ -350,29 +350,14 @@ def run_all(native, wiki, stop):
                 # Just-in-time: do not approve a stale 250-page snapshot, and
                 # do not automatically reapprove a native refusal. The PHP
                 # writer independently verifies this exact review SHA256.
-                limit = min(25, MAX_SCANNED - scanned)
-                review = native.preview(wiki, after, limit)
-                next_after = validate_review(review, wiki, after, limit)
-                if review["eligible"]:
-                    prefix = next(i for i, page in enumerate(review["pages"])
-                                  if page.get("count", 0) > 0)
-                    selected = max(1, prefix)
-                    if selected != limit:
-                        original = review
-                        limit = selected
-                        review = native.preview(wiki, after, limit)
-                        next_after = validate_review(review, wiki, after, limit)
-                        require(review["actor"] == original["actor"]
-                                and review["pages"] == original["pages"][:limit],
-                                "Preview changed while narrowing batch; stop")
-                    require(limit == 1 or review["eligible"] == 0,
-                            "Multi-page automatic batch must contain no edits")
+                review = native.preview(wiki, after, 1)
+                next_after = validate_review(review, wiki, after, 1)
                 if actor is None:
                     actor = review["actor"]["id"]
                 require(review["actor"]["id"] == actor, "Native bot changed; stop")
                 if stop.is_set():
                     break
-                apply_review(native, wiki, after, limit, review, True)
+                apply_review(native, wiki, after, 1, review, True)
                 after = next_after
                 scanned += review["scanned"]
                 saved += review["eligible"]
