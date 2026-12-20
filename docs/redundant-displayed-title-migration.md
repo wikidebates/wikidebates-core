@@ -185,6 +185,13 @@ les cas refusés. Une fois un parcours terminé, une future opération explicite
 registre précédent. Il faut ensuite une nouvelle prévisualisation et une
 nouvelle approbation par lot.
 
+Le [lanceur de campagnes approuvées](redundant-displayed-title-campaign.md)
+permet, après le pilote et les vues publiques vérifiés, d'approuver une seule
+fois jusqu'à 250 pages inspectées. En mode --auto-cache sur lots unitaires,
+il déclenche uniquement le worker ordinaire de file après un reçu de
+sauvegarde, avec une attente de preuve bornée à 900 secondes par page.
+Les contrôles et les règles de récupération restent inchangés.
+
 Les commandes et la documentation sont versionnées dans le checkout Core :
 elles survivent aux prochaines mises à jour Farm. Elles ne constituent pas
 une permission permanente d'exécuter un nettoyage sans revue.

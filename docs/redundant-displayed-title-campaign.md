@@ -12,12 +12,13 @@ Depuis le répertoire Farm, au compte webmaster, sans verrou externe global :
 ~~~sh
 umask 077
 python3 extensions/Wikidebates/maintenance/runRedundantTitleCampaign.py \
-  --prepare fr --limit 25 --batches 10 \
+  --prepare fr --limit 1 --batches 250 \
   > "$HOME/files/redundant-titles-fr-plan.json"
 ~~~
 
-Cette commande prépare au maximum 10 lots de 25 pages inspectées à partir du
-curseur durable actuel, sans l'avancer. Elle affiche MANIFEST_SHA256 sur stderr.
+Cette commande prépare jusqu'à 250 lots d'une page inspectée à partir du
+curseur durable actuel, sans l'avancer. Le produit limite × lots est borné
+à 250 pages. Les lots jusqu'à 25 pages restent possibles sans --auto-cache. Elle affiche MANIFEST_SHA256 sur stderr.
 Le manifeste JSON privé (0600) contient les prévisualisations exactes, l'identité
 Wikirobot, wiki, révisions et cibles, le nombre de candidats et les deux commits
 Git installés. Examiner le fichier intégralement, puis approuver son SHA256
@@ -28,7 +29,7 @@ ordonnées, jamais une prévisualisation ultérieure. Après le pilote réel :
 read -r MANIFEST_SHA256
 python3 extensions/Wikidebates/maintenance/runRedundantTitleCampaign.py \
   --apply "$HOME/files/redundant-titles-fr-plan.json" \
-  --sha256 "$MANIFEST_SHA256" --pilot-verified
+  --sha256 "$MANIFEST_SHA256" --pilot-verified --auto-cache
 ~~~
 
 Toutes les sous-commandes natives utilisent la même configuration privée
@@ -42,6 +43,24 @@ compare une nouvelle prévisualisation au manifeste approuvé puis appelle la
 commande native avec son SHA256 exact. La commande native répète elle-même
 la comparaison et tous ses garde-fous. Les sorties natives sont transmises
 en direct. Ne pas interrompre une sauvegarde native.
+
+Avec `--auto-cache` (lots d'une page uniquement), après le reçu natif
+`result/status=saved` correspondant à la page exacte, le lanceur déclenche
+une passe ordinaire de `maintenance/runCacheMaintenance.py queue fr|en`,
+avec ses verrous et limites de charge normaux. Le PHP attend jusqu'à 900
+secondes pour la preuve après sauvegarde, au lieu de 180, sans modifier
+un seul critère d'acceptation. Le verrou partagé est conservé pendant
+cette preuve et le worker, puis relâché avant le lot suivant. Le code de
+retour du worker ne constitue jamais une validation : seul le reçu
+natif complet (graphe, cache, RC robot, révision) autorise la suite.
+Si le worker est occupé, le cron ordinaire peut fournir la preuve. Si
+la preuve reste absente, la campagne s'arrête pour récupération native,
+sans réessayer la suppression ni acquitter un cache manuellement.
+
+Incident du 20 décembre 2026 : page FR 58, révision 298046, suppression
+réellement enregistrée et récupérée avec reçu `verified` après traitement
+de la file cache. Le parcours automatique reproduit cette coordination
+sans élargir le périmètre des modifications approuvées.
 
 Le moindre écart, refus de santé, erreur, changement de révision/cible
 (y compris causé par un lot antérieur) ou évolution du déploiement arrête

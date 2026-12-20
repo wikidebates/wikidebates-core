@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Review and execute a bounded manifest of native redundant-title batches.
 
-No implicit approval, direct wiki writes, retries, repair or queue operations.
+No implicit approval, direct wiki writes, repeated edits or cache bypass.
 The native PHP writer remains the only writer and owns its durable journal.
+Optional single-page cache handoff uses only the existing queue dispatcher.
 """
 import argparse
 from contextlib import contextmanager
@@ -19,7 +20,8 @@ import sys
 
 CONTRACT = "wikidebates-redundant-title-campaign-v1"
 REVIEW = "wikidebates-redundant-displayed-titles-v1"
-MAX_BATCHES = 10
+MAX_BATCHES = 250
+MAX_SCANNED = 250
 MAX_BYTES = 16 * 1024 * 1024
 MAX_CURSOR = 4294967295
 
@@ -83,7 +85,8 @@ def validate_manifest(plan):
             and version(plan["version"]) and integer(plan["start_after"], 0, MAX_CURSOR)
             and integer(plan["limit"], 1, 25), "Wrong manifest scope")
     reviews = plan["reviews"]
-    require(isinstance(reviews, list) and 1 <= len(reviews) <= MAX_BATCHES, "Wrong batch count")
+    require(isinstance(reviews, list) and 1 <= len(reviews) <= MAX_BATCHES
+            and len(reviews) * plan['limit'] <= MAX_SCANNED, "Wrong batch count/budget")
     after = plan["start_after"]
     for index, review in enumerate(reviews):
         after = validate_review(review, plan["wiki"], after, plan["limit"])
@@ -146,7 +149,7 @@ class Native:
         require(version(result), "Invalid installed Git pins")
         return result
 
-    def call(self, wiki, name, options=(), stream=False):
+    def call(self, wiki, name, options=(), stream=False, cache_page=None):
         args, graph_env = native_cli(self.farm, wiki, name, options)
         env = os.environ | graph_env | {"WD_FARM_DEPLOY_LOCK_FD": str(self.fd),
                                         "WD_FARM_DEPLOY_LOCK_MODE": "shared"}
@@ -155,7 +158,8 @@ class Native:
             # own gates and journal bound work; pass output through live.
             process = subprocess.Popen(args, cwd=self.farm, pass_fds=(self.fd,), env=env,
                                        stdout=subprocess.PIPE, text=True)
-            result = None
+            result = worker = None
+            queue_started = False
             try:
                 for line in process.stdout:
                     print(line, end="", flush=True)
@@ -163,22 +167,56 @@ class Native:
                         event = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(event, dict) and event.get("type") == "batch-result":
+                    if not isinstance(event, dict):
+                        continue
+                    if event.get("type") == "batch-result":
                         result = event
+                    elif (event.get("type") == "result" and event.get("status") == "saved"
+                          and cache_page is not None and event.get("id") == cache_page
+                          and integer(event.get("new_revision"), 1, MAX_CURSOR)
+                          and not queue_started):
+                        # Native PHP has already emitted the durable save
+                        # receipt and observed its queue record. Only the
+                        # ordinary queue worker can acknowledge that record.
+                        # It has its own per-wiki and shared deployment locks.
+                        queue_started = True
+                        try:
+                            worker = self.start_queue(wiki)
+                        except OSError:
+                            # Keep reading native proof even if the helper
+                            # cannot start; ordinary cron may still succeed.
+                            print("CACHE_QUEUE_START_FAILED", file=sys.stderr, flush=True)
             finally:
                 process.stdout.close()
                 code = process.wait()
-            require(code == 0 and result is not None, "Native batch stopped; inspect durable status")
+                if worker is not None:
+                    worker.wait()
+            require(code == 0 and result is not None and result.get("status") == "complete",
+                    "Native batch stopped; inspect durable status")
             return result
         raw = subprocess.check_output(args, cwd=self.farm, pass_fds=(self.fd,), env=env)
         require(len(raw) <= MAX_BYTES, "Oversized native observation")
         return json.loads(raw)
 
-    def status(self, wiki):
+    def start_queue(self, wiki):
+        # The dispatcher acquires its own shared deployment lock; our parent
+        # shared lock still pins the code and excludes a mid-proof deployment.
+        # It also owns load limits, per-wiki locks and cache preparation.
+        return subprocess.Popen([sys.executable, str(self.farm / "maintenance/runCacheMaintenance.py"),
+                                 "queue", wiki], cwd=self.farm, env=os.environ.copy())
+
+    def ledger(self, wiki):
         status = self.call(wiki, "MigrateRedundantDisplayedTitles")
         require(status.get("wiki") == wiki + "wikidebates" and status.get("actor") == "Wikirobot",
                 "Wrong native ledger identity")
         state = status["state"]
+        require(isinstance(state, dict) and integer(state.get("cursor"), 0, MAX_CURSOR)
+                and type(state.get("end_reached")) is bool and "pending" in state,
+                "Invalid native state")
+        return state
+
+    def status(self, wiki):
+        state = self.ledger(wiki)
         require(state.get("pending") is None and state.get("end_reached") is False
                 and integer(state.get("cursor"), 0, MAX_CURSOR), "Ledger pending or scan finished")
         return state["cursor"]
@@ -190,14 +228,18 @@ class Native:
                 "Invalid read-only preview")
         return result["review"]
 
-    def apply(self, wiki, after, limit, sha):
+    def apply(self, wiki, after, limit, sha, cache_page=None):
+        options = [f"--after={after}", f"--limit={limit}", f"--apply={sha}"]
+        if cache_page is not None:
+            options.append("--post-save-wait=900")
         return self.call(wiki, "MigrateRedundantDisplayedTitles",
-                         (f"--after={after}", f"--limit={limit}", f"--apply={sha}"), stream=True)
+                         options, stream=True, cache_page=cache_page)
 
 
 def prepare(native, wiki, limit, batches):
     require(wiki in ("fr", "en") and integer(limit, 1, 25)
-            and integer(batches, 1, MAX_BATCHES), "Invalid campaign limits")
+            and integer(batches, 1, MAX_BATCHES) and batches * limit <= MAX_SCANNED,
+            "Invalid campaign limits")
     with native.transaction():
         pins = native.pins()
         start = native.status(wiki)
@@ -216,9 +258,10 @@ def prepare(native, wiki, limit, batches):
                               "start_after": start, "limit": limit, "reviews": reviews})
 
 
-def execute(native, plan):
+def execute(native, plan, auto_cache=False):
     validate_manifest(plan)
     wiki, limit = plan["wiki"], plan["limit"]
+    require(not auto_cache or limit == 1, "Automatic cache handoff requires single-page lots")
     after = plan["start_after"]
     for review in plan["reviews"]:
         with native.transaction():
@@ -227,7 +270,8 @@ def execute(native, plan):
             # A changed target revision, source, actor or byte hash is not
             # reapproved. Native writer independently rechecks again.
             require(native.preview(wiki, after, limit) == review, "Review changed; replan")
-            result = native.apply(wiki, after, limit, review["review_sha256"])
+            cache_page = review["pages"][0]["id"] if auto_cache and review["eligible"] == 1 else None
+            result = native.apply(wiki, after, limit, review["review_sha256"], cache_page=cache_page)
             require(result.get("status") == "complete"
                     and result.get("review_sha256") == review["review_sha256"]
                     and result.get("saved") == review["eligible"]
@@ -247,13 +291,15 @@ def main():
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--batches", type=int, default=10)
     parser.add_argument("--sha256")
+    parser.add_argument("--auto-cache", action="store_true",
+                        help="After each single-page save, run the ordinary queue worker and wait up to 900 seconds for native proof")
     parser.add_argument("--pilot-verified", action="store_true",
                         help="Operator attests the real native pilot and public views were verified")
     args = parser.parse_args()
     try:
         native = Native()
         if args.prepare:
-            require(not args.sha256 and not args.pilot_verified, "Preparation grants no approval")
+            require(not args.sha256 and not args.pilot_verified and not args.auto_cache, "Preparation grants no approval")
             result = prepare(native, args.prepare, args.limit, args.batches)
             raw = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode()
             require(len(raw) <= MAX_BYTES, "Manifest exceeds budget; reduce batches")
@@ -263,7 +309,7 @@ def main():
             require(args.pilot_verified, "Verify real pilot and public views before a campaign")
             require(args.limit == 25 and args.batches == 10, "Apply uses only reviewed manifest limits")
             plan = read_approved(args.apply, args.sha256)
-            cursor = execute(native, plan)
+            cursor = execute(native, plan, args.auto_cache)
             print(json.dumps({"type": "campaign-complete", "wiki": plan["wiki"], "cursor": cursor}))
         return 0
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
