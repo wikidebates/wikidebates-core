@@ -1319,6 +1319,10 @@
 			"value": false,
 			"description": "Use proof-bound local HTML snapshots for Vector and Minerva only with the reviewed graph renderer and compatible farm boundaries. Disabled by default."
 		},
+		"WikidebatesNativeGraphReviewedReplacement": {
+			"value": false,
+			"description": "Opt-in independent second ordinary reviewed HTML slot after an authenticated original is retained but currently inadmissible. Requires global indirect retention and a compatible Farm store; no pair publication or permission bypass."
+		},
 		"WikidebatesNativeGraphParentFileRetention": {
 			"value": false,
 			"description": "Optional reviewed retention of existing anonymous files across ordinary parent edits with exact original public-source witness; never applies to ParserCache or new publication. Disabled by default."

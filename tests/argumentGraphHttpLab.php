@@ -3753,9 +3753,10 @@ final class WDGraphHttpLab {
 		};
 		$payloads = static fn(array $files): array => array_filter($files,
 			static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
-		$snapshot = function () use ($title, $payloads): array {
-			$html = $this->parentRetentionSnapshot($title);
-			$html['files'] = $payloads($html['files']);
+		$replacementPaths = [];
+		$snapshot = function () use ($title, $payloads, &$replacementPaths): array {
+			$html = $this->parentRetentionSnapshot($title, false, 3 + count($replacementPaths));
+			$html['files'] = array_diff_key($payloads($html['files']), array_flip($replacementPaths));
 			return ['html' => $html, 'reading' => $payloads($this->targetedFragmentFiles($title))];
 		};
 		$before = $snapshot();
@@ -3819,6 +3820,48 @@ final class WDGraphHttpLab {
 			$event('purge');
 			same(4, $this->parentRetentionSecurityRefusal($title, 'WD updated public template bytes',
 				'historical-template-hidden', 3, false), 'Three HTML and Reading refuse hidden original template without fixture fill locks');
+			if (getenv('WD_TEST_REVIEWED_REPLACEMENT') === '1') {
+				// The parent maintenance process can have loaded the predecessor
+				// Store during the real checkout fixture. Inspect the exact on-disk
+				// package; fresh HTTP/CLI children exercise its actual APIs below.
+				$storePath = dirname(__DIR__, 3) . '/extensions/MinervaFileCache/src/Store.php';
+				$storeBytes = file_get_contents($storePath);
+				check(is_string($storeBytes) &&
+					sha1('blob ' . strlen($storeBytes) . "\0" . $storeBytes) === '487eda3b7dc5b02c931d14405540fba3505d1e03',
+					'Exact paired Farm has the reviewed second slot');
+				$marker = $this->state . '/reviewed-replacement-enabled';
+				check(touch($marker), 'Enable only the disposable replacement fixture');
+				try {
+					$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+					foreach ([
+						['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+						['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+						['minerva', $iphone]
+					] as [$skin, $ua]) {
+						$first = $this->request($title, $skin, [], [], $ua);
+						same('MISS', $first['cache'], 'Fresh successor published in its own slot');
+						$this->content($first, ['WD successor public template bytes'], ['WD updated public template bytes']);
+						$hit = $this->request($title, $skin, [], [], $ua);
+						same('HIT', $hit['cache'], 'Fresh replacement replays independently');
+						same($first['body'], $hit['body'], 'Replacement exposes exactly its freshly published bytes');
+					}
+					$replacementSnapshot = $this->parentRetentionSnapshot($title, false, 6);
+					foreach ($directBefore['html']['files'] as $path => $facts) {
+						same($facts, $replacementSnapshot['files'][$path], 'Original remains byte/inode/mtime identical');
+					}
+					$replacementPaths = array_values(array_filter(array_keys($replacementSnapshot['files']),
+						static fn(string $path): bool => str_ends_with($path, '.replacement.reviewed.cache')));
+					same(3, count($replacementPaths), 'Exactly one second physical slot per original variant');
+					$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+					check($coverage['complete'] === true, 'Passive coverage observes both slots without preparing');
+					foreach ($replacementPaths as $path) {
+						check(is_file($path), 'Coverage does not replace or remove the new slot');
+					}
+					echo "WD_REVIEWED_REPLACEMENT_HTTP=PASS\n";
+				} finally {
+					if (is_file($marker)) { unlink($marker); }
+				}
+			}
 		} finally {
 			$event('template-restore', $templateId);
 		}
@@ -3830,7 +3873,7 @@ final class WDGraphHttpLab {
 		echo "WD_RETAINED_TEMPLATE_HTTP=PASS\n";
 		// Security events on the subject remain hard invalidations even when
 		// the latest revision is unchanged and indirect retention is enabled.
-		$originalPaths = array_keys($directBefore['html']['files'] + $directBefore['reading']);
+		$originalPaths = [...array_keys($directBefore['html']['files'] + $directBefore['reading']), ...$replacementPaths];
 		$subjectHidden = $event('subject-hide');
 		try {
 			same($subjectHidden['before']['revision'], $subjectHidden['after']['revision'],
@@ -3844,6 +3887,8 @@ final class WDGraphHttpLab {
 		} finally {
 			$subjectRestored = $event('subject-restore');
 		}
+		if ($replacementPaths !== []) { echo "WD_REVIEWED_REPLACEMENT_HARD_INVALIDATION=PASS\n"; }
+		$replacementPaths = [];
 		same($subjectHidden['historical'], $subjectRestored['historical'], 'Restored exact historical subject revision');
 		same($subjectHidden['after']['revision'], $subjectRestored['after']['revision'], 'Restore leaves subject revision unchanged');
 		$this->warm($title, ['WD graph readable summary after own save', 'WD successor public template bytes']);
