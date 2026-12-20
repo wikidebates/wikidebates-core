@@ -160,8 +160,8 @@ une révision pour transformer un refus en réussite.
 
 En cas de code non nul, lire le statut et le journal. Tant qu'une tentative
 est en suspens, aucun autre lot ne peut écrire dans ce wiki. Ne pas effacer
-le record, modifier le curseur, ni relancer un lot précédent. Avec le même
-code installé, lancer une récupération (lecture des preuves ; aucune nouvelle
+le record, modifier le curseur, ni relancer un lot précédent. Lancer une
+récupération avec le code installé (lecture des preuves ; aucune nouvelle
 révision) :
 
 ~~~sh
@@ -174,7 +174,21 @@ n'atteste une sauvegarde, l'intention est close sans modification, et une
 nouvelle prévisualisation/approbation est requise. Si une révision est
 effectivement enregistrée, le récupérateur contrôle les deux hashes, parent,
 auteur, commentaire, RC bot, la preuve de graphe conservée et le record cache.
-Il n'avance qu'après preuve. Une révision concurrente, un RC manquant, un
+Il n'avance qu'après preuve. Le contrat de lecture est propre à chaque
+déploiement : il doit être valide pour chaque observation indépendante,
+mais son empreinte peut différer de celle conservée avant la sauvegarde.
+Les identités source, modèles, relations ordonnées (révisions et traces
+des cibles comprises), la progression de la révision et de l'époque,
+ainsi que les preuves natives et cache, restent contrôlées. La récupération
+ne réécrit ni l'ancien contrat ni le registre. Une divergence réelle
+reste bloquante.
+
+Incident du 20 décembre 2026 : page FR 2481, révision 298505, curseur 2480.
+Après un déploiement, seul le contrat avait changé ; les empreintes des
+modèles et des relations étaient identiques. La comparaison de la projection
+ne dépend plus de cette identité de déploiement.
+
+Une révision concurrente, un RC manquant, un
 record cache non observé ou un journal incomplet est un incident à analyser,
 jamais une invitation à recréer du RC, forcer une révision, purger ou modifier
 les tables. Maintenir le système ordinaire et conserver les preuves.
