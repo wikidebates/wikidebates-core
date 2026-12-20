@@ -27,11 +27,18 @@ class FragmentService {
 
 	/** Candidate lookup does not render, initialize storage or authorize a hit. */
 	private static function existingReplayCandidate(?FragmentStore $store, string $page, string $variant,
-		array $identity, ?array $entry, bool $reviewed): ?array {
+		array $identity, ?array $entry, bool $reviewed, bool $replacement = false): ?array {
 		if ($entry !== null || !$reviewed || $store === null) { return $entry; }
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		return GraphFileRetention::mayReplayCandidate($config, $page, $identity)
-			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
+			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled(), $replacement) : null;
+	}
+
+	private static function replacementCandidate(?FragmentStore $store, string $page, string $variant,
+		array $identity, bool $enabled): ?array {
+		if (!$enabled || $store === null) { return null; }
+		return self::existingReplayCandidate($store, $page, $variant, $identity,
+			$store->readExisting($page, $variant, $identity, true), true, true);
 	}
 
 	private static function graphEntryAdmitted(?array $entry, bool $reviewed, Title $title, array $identity,
@@ -266,6 +273,8 @@ class FragmentService {
 			!preg_match('/no-cache|no-store/i', (string)$request->getHeader('Cache-Control'));
 		$registeredReplay = $interactiveFiles && $context->getUser()->isRegistered() &&
 			$request->getSession()->isPersistent() && !$cookieFree;
+		$replacementEnabled = $reviewed && GraphHtmlCache::replacementEnabled($config, $title);
+		$key = $title->getPrefixedDBkey();
 		$fileOnly = false;
 		if (($eligible && $cookieReplay) || $registeredReplay) {
 			try {
@@ -280,13 +289,17 @@ class FragmentService {
 				if (self::graphEntryAdmitted($entry, true, $title, $identity, $variant)) {
 					return self::cachedResult($entry);
 				}
+				$second = self::replacementCandidate($existingStore, $key, $variant, $identity, $replacementEnabled);
+				if (self::graphEntryAdmitted($second, true, $title, $identity, $variant)) {
+					return self::cachedResult($second);
+				}
 				$fileOnly = $public && $interactiveFiles;
 			} catch (\Throwable $e) { self::log($e); }
 			// Without the opt-in the old cookie path remains replay-only.
 			// With it, this request may fill solely from a strict public file.
 			$eligible = $fileOnly;
 		}
-		$store = null; $snapshot = null; $fill = false;
+		$store = null; $snapshot = null; $fill = false; $replacement = false;
 		if ($eligible) {
 			try {
 				$store = self::store();
@@ -299,8 +312,14 @@ class FragmentService {
 					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
 					return self::cachedResult($entry);
 				}
+				$second = self::replacementCandidate($store, $key, $variant, $identity, $replacementEnabled);
+				if (self::graphEntryAdmitted($second, $reviewed, $title, $identity, $variant)) {
+					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
+					return self::cachedResult($second);
+				}
 				$preserve = $reviewed && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'reading', $variant);
-				$fill = !$preserve ? $store->startFill($title->getPrefixedDBkey()) : false;
+				$replacement = $preserve && $replacementEnabled && !array_key_exists('retention', $second ?? []);
+				$fill = (!$preserve || $replacement) ? $store->startFill($key) : false;
 				// Another request may have finished between the first read and this lock.
 				if ($fill) {
 					$snapshot = $store->read($title->getPrefixedDBkey(), $variant, $identity);
@@ -311,16 +330,23 @@ class FragmentService {
 						fclose($fill);
 						return self::cachedResult($entry);
 					}
-					if ($reviewed && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'reading', $variant)) {
+					$second = self::replacementCandidate($store, $key, $variant, $identity, $replacementEnabled);
+					if (self::graphEntryAdmitted($second, $reviewed, $title, $identity, $variant)) {
+						if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
+						fclose($fill);
+						return self::cachedResult($second);
+					}
+					$preserve = $reviewed && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'reading', $variant);
+					$replacement = $preserve && $replacementEnabled && !array_key_exists('retention', $second ?? []);
+					if ($preserve && !$replacement) {
 						fclose($fill);
 						$fill = false;
-						$preserve = true;
 					}
-				} elseif (!$preserve && ReadingHooks::$warming) {
+				} elseif ((!$preserve || $replacement) && ReadingHooks::$warming) {
 					if ($preparation !== null) { $preparation = ['status' => 'busy', 'source' => null]; }
 					return ['source' => 'busy'];
 				}
-				if ($preserve && !$allowParserFallback) { return $defer(); }
+				if ($preserve && !$fill && !$allowParserFallback) { return $defer(); }
 			} catch (\Throwable $e) {
 				if (is_resource($fill)) { fclose($fill); }
 				$fill = false;
@@ -400,7 +426,8 @@ class FragmentService {
 			if ($fill && ($result['_expires'] ?? 0) > time() && ($result['html'] ?? '') !== '') {
 				$fence = $reviewed ? FileSecurityFence::acquireForConfig($config) : true;
 				try {
-					if ($fence !== false && ((!$interactiveDerived && $retained === null) ||
+					if ($fence !== false && (!$replacement || ($retained === null &&
+						GraphHtmlCache::replacementEnabled($config, $title))) && ((!$interactiveDerived && $retained === null) ||
 						(AnonymousCacheSafety::matchesView($title, (int)$identity['revision'], (string)$identity['touched']) &&
 							($transclusions === null || FileTransclusionWitness::stillPublic($transclusions))))) {
 						$publicationIdentity = $retained === null ? $identity : $retained->identity($identity);
@@ -426,7 +453,7 @@ class FragmentService {
 							// Use the existing independent V3 deadline policy; HTML-derived
 							// fragments still inherit their original file deadline.
 							$reviewed && $retained === null && (!$interactiveDerived || $parserDerived) &&
-								FileReplayPolicy::independentDeadlineEnabled());
+								FileReplayPolicy::independentDeadlineEnabled(), $replacement);
 					}
 				} catch (\Throwable $e) { self::log($e); }
 				finally { FileSecurityFence::release($fence); }
