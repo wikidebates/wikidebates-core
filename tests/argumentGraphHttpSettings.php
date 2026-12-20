@@ -82,6 +82,8 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
 			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
+		'WikidebatesNativeGraphReviewedReplacement' => getenv('WD_TEST_REVIEWED_REPLACEMENT') === '1' &&
+			is_file($state . '/reviewed-replacement-enabled'),
 		'WikidebatesNativeGraphStandardProfileTransition' => getenv('WD_TEST_STANDARD_PROFILE_TRANSITION') === '1' ?
 			($cfg['fixture_standard_profile_transition'] ?? false) : false,
 		'WikidebatesNativeGraphStandardVectorProfile' => getenv('WD_TEST_STANDARD_VECTOR_PROFILE') === '1' &&
