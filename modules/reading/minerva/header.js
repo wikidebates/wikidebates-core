@@ -122,7 +122,11 @@
 
 		// A hosted activity has no current argument in the reader's navigation state.
 		// Native edit controls inside its fragment are preserved; never create a dummy menu.
-		if ( ui.root && ui.root.hasAttribute( 'data-wk-reading-activity' ) ) return h1;
+		if ( ui.root && ui.root.hasAttribute( 'data-wk-reading-activity' ) && !ui.activityHeadingLinks ) {
+			var oldActions = h1.querySelector( '.wk-reading-h1__actions' );
+			if ( oldActions ) oldActions.remove();
+			return h1;
+		}
 
 		var actions = h1.querySelector( '.wk-reading-h1__actions' );
 		if ( !actions ) {
@@ -171,9 +175,9 @@
 		var h1 = ensureH1Dom( ui );
 		if ( !h1 ) return;
 
-		var links = ( WK.WK_READING && WK.WK_READING.state && WK.WK_READING.state.h1Links )
+		var links = ui.activityHeadingLinks || ( WK.WK_READING && WK.WK_READING.state && WK.WK_READING.state.h1Links )
 			? WK.WK_READING.state.h1Links
-			: { editHref: '#', detailHref: '' };
+			: { editHref: '#', detailHref: '' } );
 
 		var editTxt = wkMsgD( 'wk-edit-display-title' );
 		var detailTxt = wkMsgD( 'wk-view-detailed-page' );
@@ -237,6 +241,7 @@
 		if ( !ui || !ui.root || !ui.root.hasAttribute( 'data-wk-reading-activity' ) ) return null;
 		WK.readingActions.setSide( ui, side );
 		var full = renderTitle( ui, text, side === 'pro' || side === 'con', side );
+		if ( ui.activityHeadingLinks ) updateH1Actions( ui );
 		full.tabIndex = -1;
 		return full;
 	}
