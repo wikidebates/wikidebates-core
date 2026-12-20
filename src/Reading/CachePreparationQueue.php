@@ -12,7 +12,10 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
 final class CachePreparationQueue {
 	private const RETRY_COOLDOWN_SECONDS = 900;
 	private const RETRY_COOLDOWN_REASONS = [
-		'BYPASS-parser-revision', 'BYPASS-parser-proof-missing', 'BYPASS-mobile-profile'
+		'BYPASS-parser-revision', 'BYPASS-parser-proof-missing', 'BYPASS-mobile-profile',
+		'BYPASS-parser-deadline-elapsed', 'RETRY_REVIEWED_PARSER_PROOF',
+		'RETRY_REVIEWED_PARSER_EXPIRY', 'RETRY_REVIEWED_PARSER_DEADLINE',
+		'RETRY_REVIEWED_BYPASS', 'RETRY_REVIEWED_RETAINED_FILE', 'RETRY_REVIEWED_PROFILE'
 	];
 
 	private string $root;
@@ -544,6 +547,11 @@ final class CachePreparationQueue {
 		}
 		if (!is_dir($this->root)) { return []; }
 		$batch = [];
+		// The filesystem iteration order is not a scheduling policy. Keep a
+		// bounded heap of the oldest eligible requests: an expired retry goes
+		// behind work that has waited longer than its last render attempt.
+		$now = time();
+		$due = $dueOnly ? new \SplPriorityQueue() : null;
 		foreach (new \FilesystemIterator($this->root, \FilesystemIterator::SKIP_DOTS) as $file) {
 			if (!$file->isFile() || $file->isLink() ||
 				!preg_match('/\A([1-9][0-9]*)\.json\z/D', $file->getFilename(), $match)) {
@@ -555,10 +563,20 @@ final class CachePreparationQueue {
 			// Legacy schema-3 entries came from indirect SMW changes. Keep
 			// them inspectable, but never prepare them in the direct-edit worker.
 			if ($record !== null && (!$directEditsOnly || $record['schema'] !== 3) &&
-				(!$dueOnly || !self::retryDeferred($record))) {
-				$batch[] = $record;
+				(!$dueOnly || !self::retryDeferred($record, $now))) {
+				if ($due !== null) {
+					$last = min($now, max($record['queuedAt'], $record['retryAt'] ?? 0));
+					$due->insert($record, [$last, $pageId]);
+					if ($due->count() > $limit) { $due->extract(); }
+				} else {
+					$batch[] = $record;
+				}
 			}
-			if (count($batch) >= $limit) { break; }
+			if (!$dueOnly && count($batch) >= $limit) { break; }
+		}
+		if ($due !== null) {
+			while (!$due->isEmpty()) { $batch[] = $due->extract(); }
+			$batch = array_reverse($batch);
 		}
 		return $batch;
 	}

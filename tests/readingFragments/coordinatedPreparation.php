@@ -212,6 +212,36 @@ try {
 		static fn(): array => ['ok' => true, 'status' => 'REUSED'], $public)['state'] === 'acknowledged' &&
 		$reopened->current(21) === null, 'An expired delay permits real preparation and exact acknowledgement');
 
+	// A full queue of expired page-local refusals must not starve older
+	// unattempted work merely because it appears later in the directory.
+	$fairQueue = new CachePreparationQueue($root, 'fair-due');
+	$fixtureNow = time();
+	for ($id = 1; $id <= 61; $id++) {
+		$fairQueue->enqueue($id, 100);
+		$record = $fairQueue->current($id);
+		$record['queuedAt'] = $fixtureNow - ($id === 61 ? 1800 : 3600);
+		$fixturePath = $root . '/' . hash('sha256', 'fair-due') . '/' . $id . '.json';
+		file_put_contents($fixturePath, json_encode($record, JSON_THROW_ON_ERROR));
+		if ($id !== 61) {
+			$check($fairQueue->deferRetry($record, 'RETRY_REVIEWED_BYPASS', $fixtureNow - 1000),
+				'An expired reviewed refusal remains an exact-generation pending request');
+		}
+	}
+	$fairQueue = new CachePreparationQueue($root, 'fair-due');
+	$firstBatch = array_column($fairQueue->pending(50, true, true), 'pageId');
+	$check(count($firstBatch) === 50 && $firstBatch[0] === 61 && !in_array(60, $firstBatch, true),
+		'An older unattempted edit precedes even expired refusals; bounded batch is deterministic');
+	$fairCoordinator = new CachePreparationCoordinator($fairQueue);
+	$attempted = $fairQueue->current(61);
+	$vectorRefuses = static fn(string $phase): array =>
+		['ok' => false, 'status' => 'RETRY_REVIEWED_PARSER_PROOF'];
+	$check($fairCoordinator->process($attempted, static fn(): int => 100, $vectorRefuses, $public)['state'] === 'retry' &&
+		CachePreparationQueue::retryDeferred($fairQueue->current(61)),
+		'A reviewed Vector parser refusal cools down but is not acknowledged');
+	$check($fairQueue->current(61)['generation'] === $attempted['generation'] &&
+		!in_array(61, array_column($fairQueue->pending(50, true, true), 'pageId'), true),
+		'The persisted marker keeps the original generation and lets other work advance');
+
 	// A full reconstruction may acquire a new page generation, never a new contract.
 	$windowClass = \MediaWiki\Extension\Wikidebates\Reading\ReconstructionGraphWindow::class;
 	$oldFence = ['contract' => 'contract-a', 'epoch' => 7];
