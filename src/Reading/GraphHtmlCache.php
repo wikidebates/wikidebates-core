@@ -539,6 +539,15 @@ final class GraphHtmlCache {
 		return false;
 	}
 
+	/** Both snapshots must use the same exact admission before retention. */
+	private static function ordinaryCandidateOutcome(?array $entry, string $lookup, bool $pairIsolation,
+		callable $replay, callable $preserve): string {
+		// Strict-only files cannot shadow an opted-in positive pair writer.
+		if ($pairIsolation && ($entry['retention']['version'] ?? null) !== 3) { return 'miss'; }
+		if (($entry['variant'] ?? null) === $lookup && $replay($entry)) { return 'hit'; }
+		return $preserve($entry, $lookup) ? 'retained' : 'miss';
+	}
+
 	/**
 	 * Called only by the two reviewed farm Article file-cache boundaries.
 	 * The ordinary read authorization and current-revision check have
@@ -665,53 +674,42 @@ final class GraphHtmlCache {
 				$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
 				$lookup = $entry['variant'] ?? $variant;
 			}
-			// Apply precisely the same admission and handoff before and after
-			// taking the fill lock. A concurrent publisher may have supplied
-			// a valid file in the meantime, not a retained refusal.
-			$replay = static function (?array $entry, string $lookup) use (
-				$pairIsolation, $title, $identity, $out, $context, &$emissionStarted
-			): bool {
-				// Old strict-only ordinary files lack an authenticated foreign
-				// manifest. Do not let them shadow an opted-in positive writer.
-				return (!$pairIsolation || ($entry['retention']['version'] ?? null) === 3) &&
-					($entry['variant'] ?? null) === $lookup &&
-					self::admits($entry, $title, $identity, true, static function () use (
-						$entry, $out, $context, &$emissionStarted
-					): void {
-						// Keep the same live security lease until the ordinary
-						// response is handed off; never retry after emission starts.
-						$emissionStarted = true;
-						$out->forcePrivateCacheResponse();
-						foreach ($entry['headers'] as $name => $values) {
-							foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
-						}
-						header_remove('ETag');
-						header_remove('Last-Modified');
-						header('Cache-Control: private, no-store, max-age=0');
-						header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
-						self::diagnostic($context, 'HIT');
-						$out->disable();
-						echo $entry['body'];
-					});
+			// The same live admission and handoff must run on either snapshot.
+			$replay = static function (array $entry) use ($title, $identity, $out, $context, &$emissionStarted): bool {
+				return self::admits($entry, $title, $identity, true, static function () use (
+					$entry, $out, $context, &$emissionStarted
+				): void {
+					// Keep the same live security lease until the ordinary
+					// response is handed off; never retry after emission starts.
+					$emissionStarted = true;
+					$out->forcePrivateCacheResponse();
+					foreach ($entry['headers'] as $name => $values) {
+						foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
+					}
+					header_remove('ETag');
+					header_remove('Last-Modified');
+					header('Cache-Control: private, no-store, max-age=0');
+					header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+					self::diagnostic($context, 'HIT');
+					$out->disable();
+					echo $entry['body'];
+				});
 			};
-			if ($replay($entry, $lookup)) { return true; }
-			$ordinaryEligible = !$pairIsolation || ($entry['retention']['version'] ?? null) === 3;
-			if ($ordinaryEligible && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
-				// A temporary refusal is a fresh ordinary view, not a fill.
-				return self::bypass($context, 'retained-file');
-			}
+			$preserve = static fn(?array $entry, string $lookup): bool =>
+				GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup);
+			$outcome = self::ordinaryCandidateOutcome($entry, $lookup, $pairIsolation, $replay, $preserve);
+			if ($outcome === 'hit') { return true; }
+			if ($outcome === 'retained') { return self::bypass($context, 'retained-file'); }
 			if (!$snapshot['fresh']) {
 				$fill = $store->startFill($key);
 				if (!$fill) { return self::bypass($context, 'busy'); }
-				// Do not consume a later generation with an earlier render.
-				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
 				// Another filler may have published while we acquired its lock.
+				// Re-evaluate the exact new snapshot; don't serve stale bytes.
+				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
 				$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
-				if ($replay($entry, $variant)) { return true; }
-				if ((!$pairIsolation || ($entry['retention']['version'] ?? null) === 3) &&
-					GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
-					return self::bypass($context, 'retained-file');
-				}
+				$outcome = self::ordinaryCandidateOutcome($entry, $variant, $pairIsolation, $replay, $preserve);
+				if ($outcome === 'hit') { return true; }
+				if ($outcome === 'retained') { return self::bypass($context, 'retained-file'); }
 			}
 			$state = (object)['page' => $key, 'identity' => $identity, 'seen' => false, 'stamp' => null,
 				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
