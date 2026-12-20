@@ -3754,10 +3754,12 @@ final class WDGraphHttpLab {
 		$payloads = static fn(array $files): array => array_filter($files,
 			static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
 		$replacementPaths = [];
-		$snapshot = function () use ($title, $payloads, &$replacementPaths): array {
+		$readingReplacementPaths = [];
+		$snapshot = function () use ($title, $payloads, &$replacementPaths, &$readingReplacementPaths): array {
 			$html = $this->parentRetentionSnapshot($title, false, 3 + count($replacementPaths));
 			$html['files'] = array_diff_key($payloads($html['files']), array_flip($replacementPaths));
-			return ['html' => $html, 'reading' => $payloads($this->targetedFragmentFiles($title))];
+			return ['html' => $html, 'reading' => array_diff_key($payloads($this->targetedFragmentFiles($title)),
+				array_flip($readingReplacementPaths))];
 		};
 		$before = $snapshot();
 		$fragment = $this->readApi($title, 'minerva', 'fragment-cache', 'before-native-purge');
@@ -3852,8 +3854,22 @@ final class WDGraphHttpLab {
 					$replacementPaths = array_values(array_filter(array_keys($replacementSnapshot['files']),
 						static fn(string $path): bool => str_ends_with($path, '.replacement.reviewed.cache')));
 					same(3, count($replacementPaths), 'Exactly one second physical slot per original variant');
+					$freshReading = $this->readApi($title, 'vector', 'parser', 'fresh-reading-replacement');
+					check($this->has($freshReading['html'], 'WD successor public template bytes') &&
+						!$this->has($freshReading['html'], 'WD updated public template bytes'),
+						'Fresh Reading does not include hidden historical template');
+					$hitReading = $this->readApi($title, 'minerva', 'fragment-cache', 'reading-replacement-hit');
+					same($freshReading['html'], $hitReading['html'], 'Reading replacement independently replays');
+					$readingFiles = $payloads($this->targetedFragmentFiles($title));
+					$readingReplacementPaths = array_keys(array_diff_key($readingFiles, $directBefore['reading']));
+					same(1, count($readingReplacementPaths), 'Exactly one additional Reading slot');
+					check(str_ends_with($readingReplacementPaths[0], '.replacement.cache'), 'Separate ordinary Reading slot');
+					same($directBefore['reading'], array_diff_key($readingFiles, array_flip($readingReplacementPaths)),
+						'Original Reading hash, inode and mtime unchanged');
 					$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
 					check($coverage['complete'] === true, 'Passive coverage observes both slots without preparing');
+					same($readingFiles, $payloads($this->targetedFragmentFiles($title)), 'Coverage preserves both Reading files');
+					echo "WD_REVIEWED_READING_REPLACEMENT=PASS\n";
 					foreach ($replacementPaths as $path) {
 						check(is_file($path), 'Coverage does not replace or remove the new slot');
 					}
@@ -3873,7 +3889,7 @@ final class WDGraphHttpLab {
 		echo "WD_RETAINED_TEMPLATE_HTTP=PASS\n";
 		// Security events on the subject remain hard invalidations even when
 		// the latest revision is unchanged and indirect retention is enabled.
-		$originalPaths = [...array_keys($directBefore['html']['files'] + $directBefore['reading']), ...$replacementPaths];
+		$originalPaths = [...array_keys($directBefore['html']['files'] + $directBefore['reading']), ...$replacementPaths, ...$readingReplacementPaths];
 		$subjectHidden = $event('subject-hide');
 		try {
 			same($subjectHidden['before']['revision'], $subjectHidden['after']['revision'],
@@ -3888,7 +3904,9 @@ final class WDGraphHttpLab {
 			$subjectRestored = $event('subject-restore');
 		}
 		if ($replacementPaths !== []) { echo "WD_REVIEWED_REPLACEMENT_HARD_INVALIDATION=PASS\n"; }
+		if ($readingReplacementPaths !== []) { echo "WD_REVIEWED_READING_REPLACEMENT_HARD_INVALIDATION=PASS\n"; }
 		$replacementPaths = [];
+		$readingReplacementPaths = [];
 		same($subjectHidden['historical'], $subjectRestored['historical'], 'Restored exact historical subject revision');
 		same($subjectHidden['after']['revision'], $subjectRestored['after']['revision'], 'Restore leaves subject revision unchanged');
 		$this->warm($title, ['WD graph readable summary after own save', 'WD successor public template bytes']);
