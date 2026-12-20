@@ -118,6 +118,28 @@ la suite. Ne pas réduire les contrôles pour accélérer.
 
 ## Arrêt, reprise et preuve
 
+En cas de refus avant sauvegarde, si le statut indique pending=null, ne pas
+lancer --recover : aucune tentative native n'est en suspens. Diagnostiquer
+le lot exact sans autorisation ni édition (exemple du pilote bloqué,
+curseur 27) :
+
+~~~sh
+python3 maintenance/withFarmDeploymentLock.py --shared --wait 0 -- \
+  php maintenance/run.php Wikidebates:MigrateRedundantDisplayedTitles \
+  --wiki=fr --expected-wiki=frwikidebates --after=27 --limit=1 --diagnose
+~~~
+
+La commande utilise le même contrôle avant écriture que --apply, sans
+ajouter d'événement de migration ni avancer le curseur. Elle s'arrête au
+premier candidat refusé ; ready=true est une observation ponctuelle, pas
+une autorisation. Les sorties health-refusal (journalisées pour les lots
+approuvés) distinguent charge, cron, backfill, volume de file,
+page-cache-pending (révision et code de retry éventuel), graph-before-refused
+et son motif précis : contrat, transaction, clôture, source, modèles,
+audit littéral/parseur/stockage ou projection. Les preuves après sauvegarde
+ont également leurs motifs. Ne pas purger, supprimer un record ou forcer
+une révision pour transformer un refus en réussite.
+
 En cas de code non nul, lire le statut et le journal. Tant qu'une tentative
 est en suspens, aucun autre lot ne peut écrire dans ce wiki. Ne pas effacer
 le record, modifier le curseur, ni relancer un lot précédent. Avec le même
