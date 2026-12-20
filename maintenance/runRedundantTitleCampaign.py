@@ -138,12 +138,23 @@ class Native:
                 "Do not wrap the whole campaign in a deployment lock")
         self.lock["require_private_directory"](self.lock["CACHE"])
 
+    def require_no_deployment(self):
+        # Same durable pending journal as the optional Core backfill yield.
+        # This is an advisory stop at safe boundaries, never an authorization.
+        directory = Path.home() / "files/wikidebates-updates"
+        require(directory.is_dir() and not directory.is_symlink()
+                and os.access(directory, os.R_OK | os.X_OK)
+                and not os.path.lexists(directory / "pending.json"),
+                "Deployment pending or journal unavailable; replan from durable cursor")
+
     @contextmanager
     def transaction(self):
         # The exact same shared lock protocol as the native wrapper; release
         # between batches, never hold across operator review or the full campaign.
+        self.require_no_deployment()
         fd = self.lock["acquire_lock"](self.lock["LOCK_DIR"], shared=True, wait_seconds=0)
         try:
+            self.require_no_deployment()
             self.fd = fd
             yield self
         finally:

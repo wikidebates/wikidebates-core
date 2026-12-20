@@ -44,6 +44,16 @@ commande native avec son SHA256 exact. La commande native répète elle-même
 la comparaison et tous ses garde-fous. Les sorties natives sont transmises
 en direct. Ne pas interrompre une sauvegarde native.
 
+Dès que l'updater Farm a enregistré son journal durable `pending.json`,
+la campagne refuse de commencer un nouveau lot (contrôle avant et après
+acquisition du verrou partagé). Un lot déjà admis termine sa preuve et
+son worker normalement ; le cron cache et la récupération native restent
+indépendants. La campagne s'arrête explicitement au curseur durable, sans
+réapprobation ni reprise automatique. Relancer après la livraison et la
+vérification de ce curseur ; un ancien manifeste doit être renouvelé.
+Le journal indisponible est traité comme une demande de pause. Aucune
+priorité FIFO ni durée maximale absolue d'un lot engagé n'est garantie.
+
 Avec `--auto-cache` (lots d'une page uniquement), après le reçu natif
 `result/status=saved` correspondant à la page exacte, le lanceur déclenche
 une passe ordinaire de `maintenance/runCacheMaintenance.py queue fr|en`,
