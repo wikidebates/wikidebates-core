@@ -740,6 +740,15 @@ try {
 	$refresh();
 	check( $reopenedGate->verifyRecordedAfter( $recordedBefore, $seed->getPageId(), $newRevision ),
 		'Independent reopened gate validates durable before evidence' );
+	// Simulate provenance from a predecessor deployment; the current proof
+	// still must pass every live contract, parser and storage check.
+	$previousDeployment = array_replace( $recordedBefore, [ 'contract' => hash( 'sha256', 'previous deployment' ) ] );
+	check( $reopenedGate->verifyRecordedAfter( $previousDeployment, $seed->getPageId(), $newRevision ),
+		'Recovery accepts an independently certified unchanged projection after a contract renewal' );
+	$previousDeployment['edges'] = hash( 'sha256', 'different edges' );
+	check( !$reopenedGate->verifyRecordedAfter( $previousDeployment, $seed->getPageId(), $newRevision ),
+		'Recovery still refuses changed edges across deployments' );
+	same( 'projection-changed', $reopenedGate->diagnostic()['reason'], 'Changed projection diagnostic' );
 	check( !$reopenedGate->verifyRecordedAfter( $recordedBefore, $seed->getPageId(), $newRevision + 1 ),
 		'Recovery refuses other revision' );
 	check( $gate( 'after', $seed->getPageId(), $newRevision ), 'Fresh independently witnessed graph is equivalent: ' . $gate->lastStatus() );

@@ -111,12 +111,21 @@ final class ArgumentTitleMigrationGraphGate {
 
 	/** Compare only two actual independently checked source observations.
 	 * The source revision and epoch must advance; every outgoing ordered
-	 * edge, target revision/trace, model identity and reader contract must
-	 * remain identical. A concurrent unrelated repair may advance the
-	 * epoch further. The result is not global coverage or write authority.
+	 * edge, target revision/trace and model identity must remain identical.
+	 * Each observation is independently fenced by its own reviewed reader
+	 * contract in observe(); that deployment-specific digest is provenance,
+	 * not part of the source projection. Recovery may cross a deployment.
+	 * A concurrent unrelated repair may advance the epoch further.
+	 * The result is not global coverage or write authority.
 	 */
 	public static function equivalent( array $before, array $after ): bool {
-		foreach ( [ 'wiki', 'language', 'id', 'title', 'kind', 'contract', 'models', 'edges' ] as $key ) {
+		foreach ( [ $before, $after ] as $observation ) {
+			if ( !is_string( $observation['contract'] ?? null ) ||
+				!preg_match( '/^[0-9a-f]{64}$/D', $observation['contract'] ) ) {
+				return false;
+			}
+		}
+		foreach ( [ 'wiki', 'language', 'id', 'title', 'kind', 'models', 'edges' ] as $key ) {
 			if ( !array_key_exists( $key, $before ) || !array_key_exists( $key, $after ) ||
 				$before[$key] !== $after[$key] ) {
 				return false;
