@@ -14,6 +14,8 @@ require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/mainte
 final class MigrateRedundantDisplayedTitles extends Maintenance {
 	private const MAX_QUEUE = 100;
 	private const WAIT_SECONDS = 180;
+	private const MAX_WAIT_SECONDS = 900;
+	private int $postSaveWait = self::WAIT_SECONDS;
 	private string $farm;
 	private string $language;
 	private string $wiki;
@@ -35,6 +37,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 		$this->addOption( 'after', 'Exact durable cursor (default 0).', false, true );
 		$this->addOption( 'limit', 'Scanned pages, 1–25 (default 1).', false, true );
 		$this->addOption( 'diagnose', 'Read-only readiness for the exact durable cursor and selected batch; no approval or page edit.' );
+		$this->addOption( 'post-save-wait', 'Bounded post-save proof wait: 180–900 seconds (default 180). Apply only.', false, true );
 		$this->addOption( 'recover', 'Verify an unresolved attempt; never re-edit it.' );
 		$this->addOption( 'restart-scan', 'Explicitly begin another scan after a completed scan.' );
 	}
@@ -198,7 +201,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 		$pending = $state['pending'];
 		$attempt = $pending['attempt'];
 		$id = $attempt['id'];
-		$deadline = hrtime( true ) + self::WAIT_SECONDS * 1000000000;
+		$deadline = hrtime( true ) + $this->postSaveWait * 1000000000;
 		$this->healthDiagnostic = [ 'reason' => 'post-save-checking' ];
 		do {
 			try {
@@ -260,6 +263,14 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 				$services->getMainConfig()->get( 'EnableParserLimitReporting' ) !== true ) {
 				$this->fail( 'Parser limit reporting disabled; use maintenance/runRedundantTitleMigration.py.' );
 			}
+			if ( $this->hasOption( 'post-save-wait' ) ) {
+				$wait = filter_var( $this->getOption( 'post-save-wait' ), FILTER_VALIDATE_INT,
+					[ 'options' => [ 'min_range' => self::WAIT_SECONDS, 'max_range' => self::MAX_WAIT_SECONDS ] ] );
+				if ( $wait === false || !$this->hasOption( 'apply' ) ) {
+					$this->fail( 'Invalid bounded post-save wait; apply only.' );
+				}
+				$this->postSaveWait = $wait;
+			}
 			$this->requireOperator();
 			$context = new RequestContext();
 			$actor = $services->getUserFactory()->newFromName( 'Wikirobot' );
@@ -320,6 +331,9 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 			if ( $after === false || $limit === false || $after !== $state['cursor'] ||
 				$state['pending'] !== null || $state['end_reached'] ) {
 				$this->fail( 'Unresolved ledger, wrong cursor or completed scan; no edit attempted.' );
+			}
+			if ( $this->postSaveWait > self::WAIT_SECONDS && $limit !== 1 ) {
+				$this->fail( 'Extended post-save wait requires a single-page batch.' );
 			}
 			if ( !$this->hasOption( 'diagnose' ) &&
 				!preg_match( '/\A[a-f0-9]{64}\z/D', $digest ) ) {
