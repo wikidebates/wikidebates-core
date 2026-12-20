@@ -64,6 +64,28 @@ final class ArgumentTitleMigrationGraphGate {
 		return true;
 	}
 
+
+	/** Export the actual before observation for a private durable attempt receipt. */
+	public function beforeEvidence(): ?array {
+		return $this->before;
+	}
+
+	/** Re-observe the current graph using a previously recorded before proof.
+	 * This only verifies; the operator's private ledger binds the proof to an
+	 * exact attempt, native revision lineage and independent cache checks.
+	 */
+	public function verifyRecordedAfter( array $before, int $id, int $revision ): bool {
+		if ( ( $before['wiki'] ?? null ) !== $this->wiki || ( $before['id'] ?? null ) !== $id ) {
+			return false;
+		}
+		try {
+			$after = $this->observe( $id, $revision );
+			return $after !== null && self::equivalent( $before, $after );
+		} catch ( \Throwable $error ) {
+			return false;
+		}
+	}
+
 	/** Compare only two actual independently checked source observations.
 	 * The source revision and epoch must advance; every outgoing ordered
 	 * edge, target revision/trace, model identity and reader contract must
