@@ -12,6 +12,7 @@ use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Extension\Wikidebates\Reading\DailyCacheScanIncident;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillGovernor;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillDeploymentYield;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillTrialMeasurements;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimePolicy;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillRegimeObservations;
@@ -453,6 +454,16 @@ class PrepareParallelCaches extends Maintenance {
 				$this->fatalError('Both wikis must report the same private farm preparation workspace.');
 			}
 		}
+		// Only the installed Farm's reviewed full reconstruction yields. Ordinary
+		// graph renewal and direct-edit preparation must remain available.
+		$yieldToDeployment = $reviewed && $reconstruction &&
+			ParallelBackfillDeploymentYield::applies(MW_INSTALL_PATH, getenv('WD_FARM_DEPLOY_LOCK_MODE'));
+		if ($yieldToDeployment && ParallelBackfillDeploymentYield::pending()) {
+			if ($scheduled) { return $this->deferScheduled($wiki, 'deployment-pending'); }
+			$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
+				'mode' => 'execute', 'state' => 'deployment-deferred']);
+			return true;
+		}
 		$lease = $gate?->trySupervisor();
 		if ($gate !== null && $lease === null) {
 			if ($scheduled) { return $this->deferScheduled($wiki, 'farm-gate-busy'); }
@@ -532,6 +543,12 @@ class PrepareParallelCaches extends Maintenance {
 				}
 				$newCycle = $plan['action'] === 'start';
 			}
+			if ($yieldToDeployment && ParallelBackfillDeploymentYield::pending()) {
+				if ($scheduled) { return $this->deferScheduled($wiki, 'deployment-pending'); }
+				$this->report(['type' => 'wikidebates-parallel-backfill', 'wiki' => $wiki,
+					'mode' => 'execute', 'state' => 'deployment-deferred']);
+				return true;
+			}
 			$run = $journal->activate(
 				ParallelBackfillJournal::blocksDailyScan($existing)
 					? $existing['start_after'] : $scanStart,
@@ -545,7 +562,7 @@ class PrepareParallelCaches extends Maintenance {
 			return $this->supervise($queue, $journal, $wiki, $run, $activeWorkers,
 				$devices, $minervaDelay, (float)$loadRaw, $reserveMb,
 				$healthMs, $maxSeconds, $healthUrl, $fpmUrl, $dbMsLimit, $fence,
-				$reviewed ? $regime : 'legacy');
+				$reviewed ? $regime : 'legacy', $yieldToDeployment);
 		} finally {
 			if (is_resource($lock)) { fclose($lock); }
 			if ($lease !== null) { ParallelBackfillFarmGate::release($lease); }
@@ -560,7 +577,8 @@ class PrepareParallelCaches extends Maintenance {
 		CachePreparationQueue $queue, ParallelBackfillJournal $journal, string $wiki,
 		array $run, int $activeWorkers, array $devices, int $minervaDelay,
 		float $maxLoad, int $reserveMb, int $healthMs, int $maxSeconds,
-		string $healthUrl, string $fpmUrl, int $dbMsLimit, ?array $fence, string $regime
+		string $healthUrl, string $fpmUrl, int $dbMsLimit, ?array $fence, string $regime,
+		bool $yieldToDeployment
 	): bool {
 		$started = microtime(true);
 		$runId = $run['run_id'];
@@ -585,12 +603,18 @@ class PrepareParallelCaches extends Maintenance {
 		$trialPermitSamples = array_fill(0, $activeWorkers + 1, 0);
 		$trialCpuMinimum = null;
 		$failure = false;
+		$deploymentYield = false;
 		$rolling = $fence !== null && isset($run['reconstruction_cursor_before']);
 		$graphUnavailableSince = null;
 		$graphArgs = $fence === null ? [] : ['--reviewed-graph', '--graph-epoch=' . $fence['epoch']];
 		try {
 			foreach ($run['lanes'] as $lane => $checkpoint) {
 				if ($checkpoint['done']) { continue; }
+				if ($yieldToDeployment && ParallelBackfillDeploymentYield::pending()) {
+					$journal->stop();
+					$deploymentYield = true;
+					break;
+				}
 				$command = [PHP_BINARY, $entrypoint, 'Wikidebates:prepareParallelCaches',
 					'--wiki=' . $wiki, '--execute', '--worker-lane=' . $lane,
 					'--session=' . $runId, '--minerva-devices=' . implode(',', $devices),
@@ -600,7 +624,7 @@ class PrepareParallelCaches extends Maintenance {
 				$restartCounts[$key] = 0;
 				$children[$key] = $this->spawn($command);
 			}
-			if ($children !== []) {
+			if ($children !== [] && !$deploymentYield) {
 				$command = [PHP_BINARY, $entrypoint, 'Wikidebates:prepareParallelCaches',
 					'--wiki=' . $wiki, '--execute', '--worker-queue', '--session=' . $runId,
 					'--minerva-devices=' . implode(',', $devices),
@@ -614,6 +638,14 @@ class PrepareParallelCaches extends Maintenance {
 				$snapshot = $journal->snapshot();
 				if ($snapshot['run_id'] !== $runId) {
 					throw new \RuntimeException('Parallel backfill session was superseded');
+				}
+				// Use the existing non-sticky stop, then collect children normally.
+				// Never terminate a page only because a deploy is waiting.
+				if ($yieldToDeployment && !$snapshot['stop_requested'] &&
+					$snapshot['state'] === 'running' && ParallelBackfillDeploymentYield::pending()) {
+					$journal->stop();
+					$deploymentYield = true;
+					$snapshot = $journal->snapshot();
 				}
 				$finishedLanes = (new ParallelBackfillState($snapshot['lanes']))->finished();
 				if ($finishedLanes && !$snapshot['stop_requested']) {
@@ -839,6 +871,7 @@ class PrepareParallelCaches extends Maintenance {
 					'cpu_envelope_lost' => $cpuEnvelopeLost,
 					'counts_are_not_time_weighted' => true
 				],
+				'deployment_yield' => $deploymentYield,
 				'pause_reason' => $snapshot['pause_reason'] ?? null,
 				'trial' => $snapshot['trial'] ?? false,
 				'start_after' => $snapshot['start_after'],

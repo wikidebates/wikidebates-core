@@ -828,3 +828,23 @@ sont pas directement comparables. La progression vers le palier suivant
 reste une décision explicite fondée également sur la latence visiteur,
 la pression FPM/SQL et la préservation des modifications directes.
 Aucun rapport ne vaut autorisation de déploiement.
+
+
+### Yield to a prepared Farm deployment
+
+The installed production Farm's reviewed full reconstruction under the shared
+deployment lock observes only the presence of the existing private updater
+`pending.json` journal. An existing or unobservable journal directory defers
+optional work conservatively. New reconstructions defer before activation;
+a running reconstruction requests the existing non-sticky graceful stop at
+the next safe page boundary and collects its children before releasing the
+shared lock. The report exposes `deployment-deferred` (or the existing scheduled
+`schedule-deferred` / `wait` envelope) or `deployment_yield`.
+The scheduler retains its existing resume and identity rules; no manual stop,
+cursor advance, forced kill, cache purge or deletion of the update journal.
+Normal graph renewal and separate direct-edit processing do not use this gate.
+A page already in progress may take longer than the updater's 60-second
+wait; resume the exact pending deployment, never unlink the lock.
+A refused or abandoned update remains an operator-recoverable pending
+journal and can defer full reconstruction until resolved. This is not a
+general writer-fairness guarantee for unrelated shared lock holders.
