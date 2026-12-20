@@ -108,6 +108,53 @@ class TestCampaign(unittest.TestCase):
         self.native = Fake()
         self.plan = c.prepare(self.native, "fr", 1, 3)
 
+    def test_native_transaction_yields_at_durable_lot_boundary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            journal = home / "files/wikidebates-updates"
+            journal.mkdir(parents=True)
+            pending = journal / "pending.json"
+            adapter = object.__new__(c.Native)
+            lock_path = home / "lock"
+            descriptors = []
+            def acquire(*args, **kwargs):
+                fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+                descriptors.append(fd)
+                return fd
+            adapter.lock = {"acquire_lock": acquire, "LOCK_DIR": home}
+            with patch.object(c.Path, "home", return_value=home):
+                with adapter.transaction():
+                    pending.touch()
+                    # A pending deployment never interrupts the admitted lot.
+                    os.fstat(adapter.fd)
+                with self.assertRaisesRegex(ValueError, "Deployment pending"):
+                    with adapter.transaction():
+                        self.fail("A new lot must not start")
+                self.assertEqual(len(descriptors), 1)
+                with self.assertRaises(OSError):
+                    os.fstat(descriptors[0])
+                pending.unlink()
+                with adapter.transaction():
+                    os.fstat(adapter.fd)
+
+    def test_pending_race_after_lock_acquisition_releases_descriptor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            journal = home / "files/wikidebates-updates"
+            journal.mkdir(parents=True)
+            adapter = object.__new__(c.Native)
+            fd = os.open(home / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+            def acquire(*args, **kwargs):
+                (journal / "pending.json").symlink_to(journal / "missing")
+                return fd
+            adapter.lock = {"acquire_lock": acquire, "LOCK_DIR": home}
+            with patch.object(c.Path, "home", return_value=home):
+                with self.assertRaisesRegex(ValueError, "Deployment pending"):
+                    with adapter.transaction():
+                        self.fail("No lot may begin after the race")
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
     def test_prepare_no_writes_and_apply_order(self):
         self.assertEqual(self.native.calls, [])
         self.assertEqual(c.execute(self.native, self.plan), 30)
