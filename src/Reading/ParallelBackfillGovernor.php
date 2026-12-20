@@ -77,6 +77,25 @@ final class ParallelBackfillGovernor {
 	}
 
 	/**
+	 * A measured host load above the configured ceiling with otherwise
+	 * healthy probes is a scheduling pause, not evidence of a broken cache.
+	 * Unknown probes, public errors and other resource failures stay fatal.
+	 */
+	public function recoverableLoadPressure(
+		?float $load, ?int $availableMb, ?int $responseCode, ?int $responseMs,
+		?array $fpm, bool $fpmRequired, ?int $databaseMs, bool $cpuEnvelopeHealthy
+	): bool {
+		return $this->permitted === 0 && $cpuEnvelopeHealthy &&
+			$load !== null && is_finite($load) && $load > $this->maximumLoad &&
+			$availableMb !== null && $availableMb >= $this->minimumAvailableMb &&
+			$responseCode === 200 && $responseMs !== null && $responseMs >= 0 &&
+			$responseMs <= $this->maximumResponseMs &&
+			$databaseMs !== null && $databaseMs >= 0 && $databaseMs <= $this->maximumDatabaseMs &&
+			(!$fpmRequired || ($fpm !== null && ($fpm['listen_queue'] ?? null) === 0 &&
+				is_int($fpm['active'] ?? null) && is_int($fpm['idle'] ?? null)));
+	}
+
+	/**
 	 * Reviewed operating envelopes. Massive operation is explicit and limited
 	 * to a bounded trial or a durable full reconstruction.
 	 * The CPU headroom is a ceiling, not a promise of CPU isolation.

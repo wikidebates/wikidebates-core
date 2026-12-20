@@ -748,8 +748,18 @@ class PrepareParallelCaches extends Maintenance {
 						$journal->failed($runId, -1, 0, 'public-http-' . $httpStatus);
 						$failure = true;
 					} elseif ($longPressureSince !== null && $now - $longPressureSince > 180) {
-						$journal->failed($runId, -1, 0, 'resource-pressure-timeout');
-						$failure = true;
+						// A sustained measured load with healthy public/DB probes is
+						// not a terminal reconstruction failure. Drain unchanged lanes.
+						if ($rolling && $governor->recoverableLoadPressure(
+							is_array($load) && isset($load[0]) ? (float)$load[0] : null,
+							$available, $httpStatus, $latency, $fpm, $fpmUrl !== '', $databaseMs,
+							$cpuEnvelopeHealthy
+						)) {
+							$journal->stopForPressure($runId);
+						} else {
+							$journal->failed($runId, -1, 0, 'resource-pressure-timeout');
+							$failure = true;
+						}
 					}
 				}
 				if ($now - $started >= $maxSeconds && !$snapshot['stop_requested']) {
