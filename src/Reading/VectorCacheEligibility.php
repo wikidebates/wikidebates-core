@@ -52,6 +52,16 @@ final class VectorCacheEligibility {
 			str_starts_with($target['path'], '/');
 	}
 
+	/** Validate the same complete, private, exact desktop envelope for every outcome. */
+	private static function reviewedResponseEnvelope(int $status, string $transport,
+		string $html, string $skin, bool $legacyHeader): bool {
+		return $status === 200 && !$legacyHeader && in_array($skin, ['vector', 'vector-2022'], true) &&
+			$transport === 'private, no-store, max-age=0' &&
+			preg_match('/<body\\b[^>]*\\bclass="([^"]*)"/i', $html, $match) &&
+			in_array('skin-' . $skin, preg_split('/\\s+/', trim($match[1])), true) &&
+			str_contains($html, '</html>');
+	}
+
 	/**
 	 * Do not acknowledge an HTTP 200 without an actual reviewed publication
 	 * or replay. A CDN, mobile redirect, legacy file, or dynamic response
@@ -59,14 +69,23 @@ final class VectorCacheEligibility {
 	 */
 	public static function reviewedResponseState(int $status, string $diagnostic, string $transport,
 		string $html, string $skin, bool $legacyHeader = false): string {
-		if ($status !== 200 || $legacyHeader || !in_array($skin, ['vector', 'vector-2022'], true) ||
-			!in_array($diagnostic, ['HIT', 'MISS'], true) || $transport !== 'private, no-store, max-age=0' ||
-			!preg_match('/<body\\b[^>]*\\bclass="([^"]*)"/i', $html, $match) ||
-			!in_array('skin-' . $skin, preg_split('/\\s+/', trim($match[1])), true) ||
-			!str_contains($html, '</html>')) {
+		if (!in_array($diagnostic, ['HIT', 'MISS'], true) ||
+			!self::reviewedResponseEnvelope($status, $transport, $html, $skin, $legacyHeader)) {
 			return 'RETRY_REVIEWED_RESPONSE';
 		}
 		return $diagnostic === 'HIT' ? 'REUSED' : 'CREATED';
+	}
+
+	/**
+	 * A policy skip is not a cache hit, publication or permission to replay.
+	 * Only an explicit zero-lifetime render with the exact native response
+	 * envelope can skip this phase. The coordinator still runs Minerva and
+	 * independently confirms its policy before skipping Reading.
+	 */
+	public static function reviewedNoCachePolicy(int $status, string $diagnostic, string $transport,
+		string $html, string $skin, bool $legacyHeader, array $responseCookies): bool {
+		return $diagnostic === 'BYPASS; reason=parser-expiry' && $responseCookies === [] &&
+			self::reviewedResponseEnvelope($status, $transport, $html, $skin, $legacyHeader);
 	}
 
 	/**

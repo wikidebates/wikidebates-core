@@ -114,15 +114,20 @@ class PrepareVectorViewCache extends Maintenance {
 				return false;
 			}
 			$diagnostic = (string)$request->getResponseHeader('X-Wikidebates-Graph-HTML-Cache');
-			$state = VectorCacheEligibility::reviewedResponseState((int)$request->getStatus(),
-				$diagnostic,
-				(string)$request->getResponseHeader('Cache-Control'),
-				(string)$request->getContent(), $skin,
-				(string)$request->getResponseHeader('X-Minerva-File-Cache') !== '');
+			$status = (int)$request->getStatus();
+			$transport = (string)$request->getResponseHeader('Cache-Control');
+			$html = (string)$request->getContent();
+			$legacy = (string)$request->getResponseHeader('X-Minerva-File-Cache') !== '';
+			$cookies = $request->getResponseHeaders()['set-cookie'] ?? [];
+			$state = VectorCacheEligibility::reviewedResponseState($status, $diagnostic,
+				$transport, $html, $skin, $legacy);
 			if (!in_array($state, ['CREATED', 'REUSED'], true)) {
-				$this->report($id, VectorCacheEligibility::reviewedResponseFailure($diagnostic,
-					$request->getResponseHeaders()['set-cookie'] ?? []));
-				return false;
+				if (!VectorCacheEligibility::reviewedNoCachePolicy($status, $diagnostic,
+					$transport, $html, $skin, $legacy, $cookies)) {
+					$this->report($id, VectorCacheEligibility::reviewedResponseFailure($diagnostic, $cookies));
+					return false;
+				}
+				$state = 'SKIPPED_CACHE_POLICY';
 			}
 			if (AnonymousCacheSafety::fingerprint($id) !== $identity) {
 				$this->report($id, 'RETRY_PUBLIC_IDENTITY_CHANGED');
