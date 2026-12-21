@@ -499,6 +499,36 @@ try {
 	check($result['state'] === 'revision-changed-or-deleted' && $queue->current(8)['revisionId'] === 102,
 		'Obsolete request reconciles before exclusion');
 	$revision = 101;
+	// Standalone Reading can skip only a positively witnessed no-cache policy.
+	$vectorPolicy = ['ok' => true, 'status' => 'SKIPPED_CACHE_POLICY'];
+	$mobilePolicy = ['ok' => true, 'status' => 'BYPASS-parser-expiry'];
+	foreach ([
+		[$vectorPolicy, $mobilePolicy, true],
+		[$vectorPolicy, ['ok' => true, 'status' => 'android=BYPASS-parser-expiry;iphone=BYPASS-parser-expiry'], true],
+		[$vectorPolicy, ['ok' => true, 'status' => 'android=BYPASS-parser-expiry;iphone=HIT'], false],
+		[$vectorPolicy, ['ok' => true, 'status' => 'BYPASS-header-set-cookie'], false],
+		[$vectorPolicy, ['ok' => false, 'status' => 'BYPASS-parser-expiry'], false],
+		[['ok' => true, 'status' => 'SKIPPED_NONCONTENT'], $mobilePolicy, false],
+		[['ok' => false, 'status' => 'RETRY_REVIEWED_PARSER_EXPIRY'], $mobilePolicy, false],
+		[['ok' => true, 'status' => 'CREATED'], $mobilePolicy, false],
+	] as [$vectorOutcome, $mobileOutcome, $expected]) {
+		$probes = [];
+		$confirmed = $scope::confirmReadingNoCache(static fn(): bool => true,
+			static function (string $phase) use (&$probes, $vectorOutcome, $mobileOutcome): array {
+				$probes[] = $phase;
+				return $phase === 'vector' ? $vectorOutcome : $mobileOutcome;
+			});
+		check($confirmed === $expected, 'Only explicit concordant Reading no-cache evidence advances');
+		check($probes === ($vectorOutcome === $vectorPolicy ? ['vector', 'minerva'] : ['vector']),
+			'No unnecessary mobile probe without desktop policy evidence');
+	}
+	foreach ([1, 2, 3] as $breakAt) {
+		$checks = 0;
+		check(!$scope::confirmReadingNoCache(static function () use (&$checks, $breakAt): bool {
+			return ++$checks < $breakAt;
+		}, static fn(string $phase): array => $phase === 'vector' ? $vectorPolicy : $mobilePolicy),
+			'Changed graph or public revision never authorizes a Reading skip');
+	}
 	echo "CACHE_PREPARATION_SCOPE=PASS\n";
 
 	// Exercise the real observer before publication; no MediaWiki services
