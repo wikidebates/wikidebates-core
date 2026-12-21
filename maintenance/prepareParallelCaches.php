@@ -62,6 +62,7 @@ class PrepareParallelCaches extends Maintenance {
 		$this->addOption('retire-cycle', 'Archive a stopped incompatible checkpoint and rewind the daily scan; requires exact retirement reference from --status.', false, true);
 		$this->addOption('reviewed-graph', 'Opt in to the generation-pinned reviewed graph pilot.');
 		$this->addOption('graph-epoch', 'Internal: exact graph generation reserved by supervisor.', false, true);
+		$this->addOption('expand-lanes', 'Resume a paused manual massive reconstruction with additional lanes, without losing completed prefixes.');
 		$this->addOption('workers', 'Fixed historical scan lanes (1-8 normally; 2-16 with explicit reviewed regime).', false, true);
 		$this->addOption('regime', 'Reviewed supervisor regime: maintenance or massive (explicit trial or full reconstruction).', false, true);
 		$this->addOption('active-workers', 'Explicit ceiling of concurrent preparations, including the direct-edit permit.', false, true);
@@ -123,8 +124,14 @@ class PrepareParallelCaches extends Maintenance {
 		$fullSweep = $this->hasOption('full-sweep');
 		$reconstruction = $fullSweep && !$trial;
 		$scheduled = $this->hasOption('scheduled-reconstruction');
+		$expandLanes = $this->hasOption('expand-lanes');
 		$explicitRegime = $this->hasOption('regime');
 		$regime = (string)$this->getOption('regime', 'maintenance');
+		if ($expandLanes && (!$reconstruction || !$explicitRegime || $regime !== 'massive' ||
+			$scheduled || $this->hasOption('new-cycle') || !$this->hasOption('execute') ||
+			!$this->hasOption('reviewed-graph') || !$this->hasOption('workers'))) {
+			$this->fatalError('Lane expansion requires a paused manual reviewed massive reconstruction.');
+		}
 		if ($scheduled && (!$reconstruction || !$explicitRegime || $regime !== 'maintenance' ||
 			$this->hasOption('new-cycle') || !$this->hasOption('execute') ||
 			!$this->hasOption('reviewed-graph') || getenv('WD_FARM_DEPLOY_LOCK_MODE') !== 'shared' ||
@@ -554,7 +561,7 @@ class PrepareParallelCaches extends Maintenance {
 					? $existing['start_after'] : $scanStart,
 				$highest, $workers, $signature,
 				$newCycle, $reviewed, $trial, ($fullSweep && $trial) ? $cursor : null,
-				$reconstruction ? $cursor : null, $scheduled, $historicalScope
+				$reconstruction ? $cursor : null, $scheduled, $historicalScope, $expandLanes
 			);
 			if ($gate !== null) {
 				$gate->publishSupervisor($lease, $run['run_id']);
@@ -959,7 +966,7 @@ class PrepareParallelCaches extends Maintenance {
 			$prepare = static fn(string $phase, int $id): array =>
 				$phase === 'reading' && !ArgumentCategory::containsPage($db, $id, $categoryKey)
 					? ['ok' => true, 'status' => 'not-an-argument']
-					: $commands->prepare($phase, $id);
+					: ($rolling ? $commands->prepareReviewed($phase, $id) : $commands->prepare($phase, $id));
 			$processed = 0;
 			$consecutiveErrors = 0;
 			$deferredQueuePages = [];
