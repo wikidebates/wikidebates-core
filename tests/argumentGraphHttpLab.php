@@ -3854,7 +3854,30 @@ final class WDGraphHttpLab {
 					$replacementPaths = array_values(array_filter(array_keys($replacementSnapshot['files']),
 						static fn(string $path): bool => str_ends_with($path, '.replacement.reviewed.cache')));
 					same(3, count($replacementPaths), 'Exactly one second physical slot per original variant');
-					$freshReading = $this->readApi($title, 'vector', 'parser', 'fresh-reading-replacement');
+					if (getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1') {
+						// Exercise the real maintenance path with both durable HTML
+						// derivation and replacement enabled. Previously it selected
+						// a retained proof that the replacement writer refuses.
+						$configPath = $this->state . '/config.json';
+						$originalConfig = file_get_contents($configPath);
+						$replacementConfig = json_decode($originalConfig, true, 32, JSON_THROW_ON_ERROR);
+						$replacementConfig['fixture_independent_file_deadline'] =
+							$replacementConfig['fixture_file_replay']['security_epoch'];
+						$sharedFlag = $this->state . '/shared-reading';
+						check(!is_file($sharedFlag), 'Isolated replacement shared Reading fixture');
+						try {
+							check(file_put_contents($configPath, json_encode($replacementConfig, JSON_THROW_ON_ERROR)) !== false &&
+								file_put_contents($sharedFlag, \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey()) !== false,
+								'Enable existing reviewed durable derivation in disposable wiki');
+							$freshReading = $this->assertReading($title, 'created', 'vector-file');
+							echo "WD_STRICT_REPLACEMENT_READING_SOURCE=PASS\n";
+						} finally {
+							file_put_contents($configPath, $originalConfig);
+							if (is_file($sharedFlag)) { unlink($sharedFlag); }
+						}
+					} else {
+						$freshReading = $this->readApi($title, 'vector', 'parser', 'fresh-reading-replacement');
+					}
 					check($this->has($freshReading['html'], 'WD successor public template bytes') &&
 						!$this->has($freshReading['html'], 'WD updated public template bytes'),
 						'Fresh Reading does not include hidden historical template');

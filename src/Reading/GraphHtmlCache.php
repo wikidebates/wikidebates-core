@@ -433,7 +433,8 @@ final class GraphHtmlCache {
 	 * Interactive callers must explicitly opt in; no personalized variant.
 	 */
 	public static function readingSource(\MediaWiki\Context\IContextSource $context,
-		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched, bool $interactive = false): ?array {
+		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched, bool $interactive = false,
+		bool $allowRetained = true): ?array {
 		try {
 			$config = $context->getConfig();
 			$request = $context->getRequest();
@@ -464,7 +465,10 @@ final class GraphHtmlCache {
 				// Use the very same canonical/approved-predecessor selection
 				// as ordinary durable HTML replay. This grants no new profile
 				// approval and does not change the original source deadline.
-				if ($config->get(FragmentService::SHARED_CONFIG) === true && RetainedHtmlReadingSource::enabled()) {
+				// A replacement fragment requires fresh strict evidence, even if a
+				// durable HTML replay is also admissible in the same variant.
+				if ($allowRetained && $config->get(FragmentService::SHARED_CONFIG) === true &&
+					RetainedHtmlReadingSource::enabled()) {
 					$candidate = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua);
 					$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
 					if ($candidate !== null && $contract !== null) {
