@@ -17,7 +17,26 @@ final class CachePreparationCoordinator {
 	 * a callable checks that the same clean generation remains current.
 	 * Legacy consumers without a factory retain their existing behavior.
 	 */
-	public function __construct(private CachePreparationQueue $queue, private ?\Closure $openWindow = null) {
+	public function __construct(
+		private CachePreparationQueue $queue, private ?\Closure $openWindow = null,
+		private ?\Closure $excludedPage = null
+	) {
+	}
+
+	/** Maintenance scope only: never an anonymous replay or publication authorization. */
+	public static function isExcludedNamespace(int $namespace): bool {
+		return in_array($namespace, [NS_FILE, NS_MEDIAWIKI], true);
+	}
+
+	/** Check the exact current revision on PRIMARY, not a title or a replica row. */
+	public static function isExcludedPage($primary, int $id, int $revision): bool {
+		$row = $primary->selectRow('page', ['page_namespace'],
+			['page_id' => $id, 'page_latest' => $revision], __METHOD__);
+		return $row && self::isExcludedNamespace((int)$row->page_namespace);
+	}
+
+	private function excluded(int $id, int $revision): bool {
+		return $this->excludedPage !== null && ($this->excludedPage)($id, $revision) === true;
 	}
 
 	private function openWindow(): ?\Closure {
@@ -138,6 +157,15 @@ final class CachePreparationCoordinator {
 				$report['state'] = $this->queue->reconcileRevision(
 					$pageId, $revision, $record['generation'] ?? null, $latestRevision
 				);
+				return $report;
+			}
+			if ($this->excluded($pageId, $revision)) {
+				// Recheck the namespace/revision inside the generation lock. A
+				// move into scope or a newer request must retain pending work.
+				$report['state'] = $this->queue->acknowledge(
+					$pageId, $revision, $record['generation'] ?? null,
+					fn(): bool => $this->excluded($pageId, $revision)
+				) ? 'discarded-out-of-scope' : 'superseded';
 				return $report;
 			}
 			$baselineIdentity = $publicIdentity !== null ? $publicIdentity($pageId) : null;
@@ -275,6 +303,11 @@ final class CachePreparationCoordinator {
 		$report = ['pageId' => $pageId, 'revisionId' => $revision,
 			'state' => 'pending', 'phases' => []];
 		try {
+			if ($this->excluded($pageId, $revision)) {
+				$report['state'] = $this->excluded($pageId, $revision)
+					? 'skipped-out-of-scope' : 'retry-page-changed';
+				return $report;
+			}
 			$baselineIdentity = $publicIdentity($pageId);
 			if ($baselineIdentity === null) {
 				// Permanently ineligible pages must not trap a resumable cursor.

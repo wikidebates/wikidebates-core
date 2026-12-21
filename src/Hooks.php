@@ -154,13 +154,16 @@ class Hooks {
 							ArgumentGraph\GraphEditorialMutation::signal( $queue );
 						}
 						if ($revisionId !== null) {
-							$queue->enqueue($pageId, $revisionId);
+							if (!Reading\CachePreparationCoordinator::isExcludedPage($primary, $pageId, $revisionId)) {
+								$queue->enqueue($pageId, $revisionId);
+							}
 						} else {
 							// Refresh the generation after a move or restore, including
 							// a page ID with the same or a lower current revision.
 							$queue->recordRestoredPage($pageId, static function (int $id) use ($primary): ?int {
-								$row = $primary->selectRow('page', ['page_latest'], ['page_id' => $id], __METHOD__);
-								return $row ? (int)$row->page_latest : null;
+								$row = $primary->selectRow('page', ['page_latest', 'page_namespace'], ['page_id' => $id], __METHOD__);
+								return $row && !Reading\CachePreparationCoordinator::isExcludedNamespace((int)$row->page_namespace)
+									? (int)$row->page_latest : null;
 							});
 						}
 					} catch (\Throwable $e) {

@@ -394,6 +394,78 @@ try {
 			'Negative fragment TTL remains invalid');
 	}
 
+	// Maintenance scope is not a cache-admission exception. Use the real
+	// filesystem queue and injected PRIMARY snapshots to exercise the races.
+	require_once dirname(__DIR__, 2) . '/src/Reading/CachePreparationQueue.php';
+	require_once dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
+	if (!defined('NS_FILE')) { define('NS_FILE', 6); }
+	if (!defined('NS_MEDIAWIKI')) { define('NS_MEDIAWIKI', 8); }
+	$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue($dir, 'scope-test');
+	$scope = \MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator::class;
+	foreach ([0, 1, 2, 7, 9, 10, 14, 102] as $ns) {
+		check(!$scope::isExcludedNamespace($ns), 'Other namespaces retain normal preparation');
+	}
+	check($scope::isExcludedNamespace(NS_FILE) && $scope::isExcludedNamespace(NS_MEDIAWIKI),
+		'File descriptions and interface pages excluded from maintenance');
+	$namespace = NS_FILE;
+	$revision = 101;
+	$latest = static function (int $id) use (&$revision): int { return $revision; };
+	$excluded = static function (int $id, int $expected) use (&$namespace, &$revision, $scope): bool {
+		return $expected === $revision && $scope::isExcludedNamespace($namespace);
+	};
+	$identity = static fn(int $id): string => 'public-fixture';
+	$phases = [];
+	$prepare = static function (string $phase, int $id) use (&$phases): array {
+		$phases[] = $phase;
+		return ['ok' => true, 'status' => 'HIT'];
+	};
+	$coordinator = new $scope($queue, null, $excluded);
+	$queue->enqueue(1, 101);
+	$result = $coordinator->process($queue->current(1), $latest, $prepare, $identity);
+	check($result['state'] === 'discarded-out-of-scope' && $result['phases'] === [] &&
+		$queue->current(1) === null && $phases === [], 'Existing File request discarded without rendering');
+	$namespace = NS_MEDIAWIKI;
+	$result = $coordinator->processUnqueued(2, 101, $latest, $prepare, $identity);
+	check($result['state'] === 'skipped-out-of-scope' && $phases === [],
+		'Historical interface page skipped without rendering');
+	$namespace = 0;
+	$queue->enqueue(3, 101);
+	$result = $coordinator->process($queue->current(3), $latest, $prepare, $identity);
+	check($result['state'] === 'acknowledged' && $phases === $scope::PHASES,
+		'Main namespace still requires all phases');
+	$phases = [];
+	$queue->enqueue(4, 101);
+	$refused = static fn(string $phase, int $id): array =>
+		['ok' => false, 'status' => 'BYPASS-parser-revision'];
+	$result = $coordinator->process($queue->current(4), $latest, $refused, $identity);
+	check($result['state'] === 'retry' && $queue->current(4) !== null,
+		'Parser revision refusal on a normal page remains a retry');
+	$namespace = NS_FILE;
+	$queue->enqueue(5, 101);
+	$checks = 0;
+	$move = static function () use (&$checks): bool { return ++$checks === 1; };
+	$racing = new $scope($queue, null, $move);
+	$result = $racing->process($queue->current(5), $latest, $prepare, $identity);
+	check($result['state'] === 'superseded' && $queue->current(5) !== null && $phases === [],
+		'Move into scope before locked removal keeps the request');
+	$checks = 0;
+	$result = $racing->processUnqueued(6, 101, $latest, $prepare, $identity);
+	check($result['state'] === 'retry-page-changed' && $phases === [],
+		'Historical move into scope is not checkpointed as excluded');
+	$queue->enqueue(7, 101);
+	$old = $queue->current(7);
+	$queue->recordRestoredPage(7, $latest);
+	$result = $coordinator->process($old, $latest, $prepare, $identity);
+	check($result['state'] === 'superseded' && $queue->current(7)['generation'] !== $old['generation'],
+		'Excluded namespace cannot remove a newer queue generation');
+	$queue->enqueue(8, 101);
+	$revision = 102;
+	$result = $coordinator->process($queue->current(8), $latest, $prepare, $identity);
+	check($result['state'] === 'revision-changed-or-deleted' && $queue->current(8)['revisionId'] === 102,
+		'Obsolete request reconciles before exclusion');
+	$revision = 101;
+	echo "CACHE_PREPARATION_SCOPE=PASS\n";
+
 	echo json_encode(['assertions' => $assertions, 'result' => 'PASS']) . "\n";
 } finally {
 	$iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);

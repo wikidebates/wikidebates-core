@@ -59,7 +59,7 @@ class PreparePendingCaches extends Maintenance {
 			'type' => 'wikidebates-coordinated-preparation', 'wiki' => $wiki,
 			'mode' => $execute ? 'execute' : 'preview', 'max_seconds' => $maxSeconds,
 			'limit' => $limit, 'sampled' => count($pending),
-			'acknowledged' => 0, 'discarded_deleted' => 0, 'retries' => 0, 'stop_reason' => 'complete',
+			'acknowledged' => 0, 'discarded_deleted' => 0, 'discarded_out_of_scope' => 0, 'retries' => 0, 'stop_reason' => 'complete',
 			'pages' => []
 		];
 		if (!$execute) {
@@ -91,7 +91,8 @@ class PreparePendingCaches extends Maintenance {
 			$root = defined('MW_INSTALL_PATH') ? MW_INSTALL_PATH : dirname(__DIR__, 3);
 			$commands = new CachePreparationCommands($root, $wiki, $minervaDelay);
 			$categoryKey = ArgumentCategory::dbKey($config);
-			$coordinator = new CachePreparationCoordinator($queue, GraphPreparationWindow::open(...));
+			$coordinator = new CachePreparationCoordinator($queue, GraphPreparationWindow::open(...),
+				static fn(int $id, int $revision): bool => CachePreparationCoordinator::isExcludedPage($db, $id, $revision));
 			foreach ($pending as $record) {
 				// Do not initiate a potentially slow subprocess near the budget.
 				if (microtime(true) - $started >= $maxSeconds - 120) {
@@ -111,6 +112,8 @@ class PreparePendingCaches extends Maintenance {
 				}
 				if ($result['state'] === 'acknowledged') {
 					$report['acknowledged']++;
+				} elseif ($result['state'] === 'discarded-out-of-scope') {
+					$report['discarded_out_of_scope']++;
 				} elseif ($result['state'] === 'discarded-deleted') {
 					$report['discarded_deleted']++;
 				} elseif ($result['state'] === 'retry') {
@@ -120,7 +123,7 @@ class PreparePendingCaches extends Maintenance {
 					$report['stop_reason'] = 'retry-required';
 					break;
 				}
-				if ($delay > 0) { usleep($delay * 1000); }
+				if ($delay > 0 && $result['state'] !== 'discarded-out-of-scope') { usleep($delay * 1000); }
 			}
 		} finally {
 			fclose($lock);

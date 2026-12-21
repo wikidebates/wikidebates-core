@@ -103,7 +103,8 @@ class PrepareDailyCaches extends Maintenance {
 			'type' => 'wikidebates-daily-cache-preparation',
 			'wiki' => $wiki, 'mode' => $execute ? 'execute' : 'preview',
 			'limit' => $limit, 'queue_processed' => 0, 'queue_acknowledged' => 0,
-			'queue_discarded_deleted' => 0,
+			'queue_discarded_deleted' => 0, 'queue_discarded_out_of_scope' => 0,
+			'scan_skipped_out_of_scope' => 0,
 			'scan_processed' => 0, 'scan_deferred' => 0, 'scan_skipped_queue' => 0,
 			'stop_reason' => 'complete', 'pages' => []
 		];
@@ -149,7 +150,8 @@ class PrepareDailyCaches extends Maintenance {
 					'isRedirect' => (bool)$row->page_is_redirect
 				] : null;
 			};
-			$coordinator = new CachePreparationCoordinator($queue, GraphPreparationWindow::open(...));
+			$coordinator = new CachePreparationCoordinator($queue, GraphPreparationWindow::open(...),
+				static fn(int $id, int $revision): bool => CachePreparationCoordinator::isExcludedPage($primary, $id, $revision));
 			$failures = $execute ? new ParallelBackfillFailures($queue) : null;
 			$deferral = $execute ? new DailyCacheDeferral($queue, $failures) : null;
 			$commands = null;
@@ -196,8 +198,11 @@ class PrepareDailyCaches extends Maintenance {
 					$report['stop_reason'] = 'graph-deferred';
 					break;
 				}
-				if ($result['state'] === 'acknowledged') {
+				if (in_array($result['state'], ['acknowledged', 'discarded-out-of-scope'], true)) {
 					$report['queue_acknowledged']++;
+					if ($result['state'] === 'discarded-out-of-scope') {
+						$report['queue_discarded_out_of_scope']++;
+					}
 					$failures->resolved($id);
 				} elseif ($result['state'] === 'discarded-deleted') {
 					$report['queue_discarded_deleted']++;
@@ -276,7 +281,7 @@ class PrepareDailyCaches extends Maintenance {
 								}
 							}
 							if (!in_array($result['state'],
-								['complete', 'skipped-nonpublic', 'skipped-cache-policy'], true)) {
+								['complete', 'skipped-nonpublic', 'skipped-cache-policy', 'skipped-out-of-scope'], true)) {
 								$reason = ParallelBackfillJournal::safeFailureReason($result);
 								$cooldown = $result['state'] === 'retry-cooldown';
 								if (!$deferral->enqueue($id, $latest, $reason, !$cooldown, $result)) {
@@ -299,6 +304,10 @@ class PrepareDailyCaches extends Maintenance {
 								}
 							} else {
 								$consecutiveDeferred = 0;
+								if ($result['state'] === 'skipped-out-of-scope') {
+									$report['scan_skipped_out_of_scope']++;
+									$failures->resolved($id);
+								}
 							}
 						} else {
 							$result = ['pageId' => $id, 'revisionId' => (int)$row->page_latest,

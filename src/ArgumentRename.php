@@ -30,6 +30,12 @@ final class ArgumentRename {
 
 	/** Native move hook: also covers moves with no eligible displayed titles. */
 	public static function onPageMoveCompleting( $old, $new, $user, $pageid, $redirid, $reason, $revision ): void {
+		// A move out of an excluded namespace can preserve the revision ID.
+		// Restore ordinary queue admission independently of argument rename rules.
+		if ( Reading\CachePreparationCoordinator::isExcludedNamespace( $old->getNamespace() ) &&
+			!Reading\CachePreparationCoordinator::isExcludedNamespace( $new->getNamespace() ) ) {
+			Hooks::queueMovedPageAfterCommit( (int)$pageid );
+		}
 		if ( $old->getNamespace() !== NS_MAIN ||
 			$new->getNamespace() !== NS_MAIN ) {
 			return;
