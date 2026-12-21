@@ -38,6 +38,24 @@ final class CachePreparationCoordinator {
 			$row->page_content_model === 'flow-board');
 	}
 
+	/**
+	 * A standalone Reading sweep may advance past a missing source only
+	 * after the ordinary reviewed renderers confirm explicit no-cache policy.
+	 * The caller supplies a fresh graph/public revision guard at each boundary.
+	 * Never interpret a missing source, a generic BYPASS or a failed child as policy.
+	 */
+	public static function confirmReadingNoCache(callable $current, callable $prepare): bool {
+		if (!$current()) { return false; }
+		$vector = $prepare('vector');
+		if (!$current() || ($vector['ok'] ?? null) !== true ||
+			($vector['status'] ?? null) !== 'SKIPPED_CACHE_POLICY') {
+			return false;
+		}
+		$mobile = $prepare('minerva');
+		return $current() && ($mobile['ok'] ?? null) === true &&
+			self::hasExplicitNoCachePolicy(['vector' => $vector['status'], 'minerva' => $mobile['status'] ?? null]);
+	}
+
 	private function excluded(int $id, int $revision): bool {
 		return $this->excludedPage !== null && ($this->excludedPage)($id, $revision) === true;
 	}
