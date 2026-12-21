@@ -162,7 +162,8 @@ class FragmentService {
 
 	/** $prepared contains a raw page-output capture, not an API response. */
 	public static function read(IContextSource $context, string $pageName, string $skin, ?array $prepared = null,
-		?array &$preparation = null, bool $allowParserFallback = true, bool $requestPublicFill = false): array {
+		?array &$preparation = null, bool $allowParserFallback = true, bool $requestPublicFill = false,
+		bool $repairReplacement = false): array {
 		$capturing = $prepared !== null;
 		$services = MediaWikiServices::getInstance();
 		$title = Title::newFromText($pageName);
@@ -375,9 +376,13 @@ class FragmentService {
 					$result = ParserCacheReadingSource::read($title, $page, $identity);
 				}
 			}
-			// The cron must not parse an extra page solely to build a fragment.
-			// Real API reads keep the direct parser fallback (default true).
-			if (!$result && !$allowParserFallback) { return $defer(); }
+			// Ordinary cron must never trigger an additional parse. Only an
+			// explicit targeted CLI repair may use the existing fresh API parse
+			// under the replacement's existing fill lock, never retained bytes.
+			$repairParse = !$result && !$allowParserFallback && $repairReplacement &&
+				PHP_SAPI === 'cli' && ReadingHooks::$warming && $reviewed && $eligible &&
+				$replacement && $fill && !$capturing;
+			if (!$result && !$allowParserFallback && !$repairParse) { return $defer(); }
 			if (!$result && $fileOnly) {
 				// An opted-in browser can issue a real credential-free public GET.
 				// This is only after the actual registered authority and all four
@@ -461,6 +466,7 @@ class FragmentService {
 			}
 			// A failed interactive publication may indicate an intervening hard
 			// invalidation or a revoked source. Do not send its uncommitted bytes.
+			if ($repairParse && !$published) { return $defer(); }
 			if (($interactiveDerived || $retained !== null) && !$published) {
 				return $allowParserFallback ? self::uncachedRender($context, $title->getPrefixedText(), $skin) : $defer();
 			}
