@@ -411,7 +411,8 @@ final class ParallelBackfillJournal {
 				throw new \RuntimeException('Cannot checkpoint a failed run');
 			}
 			if (!in_array($status, [
-				'complete', 'skipped-nonpublic', 'skipped-cache-policy', 'acknowledged'
+				'complete', 'skipped-nonpublic', 'skipped-cache-policy', 'acknowledged',
+				'skipped-out-of-scope', 'discarded-out-of-scope'
 			], true)) {
 				throw new \InvalidArgumentException('Unsafe parallel completion');
 			}
@@ -422,12 +423,15 @@ final class ParallelBackfillJournal {
 				!CachePreparationCoordinator::hasExplicitNoCachePolicy($phases)) {
 				throw new \InvalidArgumentException('No verified non-cacheable page policy');
 			}
+			if (in_array($status, ['skipped-out-of-scope', 'discarded-out-of-scope'], true) && $phases !== []) {
+				throw new \InvalidArgumentException('Out-of-scope pages cannot report cache preparation');
+			}
 			$state = (new ParallelBackfillState($data['lanes']))->completed($lane, $pageId);
 			$data['lanes'] = $state->lanes();
-			$key = in_array($status, ['skipped-nonpublic', 'skipped-cache-policy'], true) ?
+			$key = in_array($status, ['skipped-nonpublic', 'skipped-cache-policy', 'skipped-out-of-scope', 'discarded-out-of-scope'], true) ?
 				'skipped' : 'completed';
 			$data['metrics'][$key]++;
-			if ($status === 'acknowledged') {
+			if (in_array($status, ['acknowledged', 'discarded-out-of-scope'], true)) {
 				$data['metrics']['queue_acknowledged']++;
 			}
 			$this->recordPhases($data['metrics'], $phases);
