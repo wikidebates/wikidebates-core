@@ -14,7 +14,7 @@ class WarmFragmentsJob extends \Job {
 		return $this->preparation;
 	}
 
-	public function __construct($title, array $params = []) {
+	public function __construct($title, array $params = [], private bool $repairReplacement = false) {
 		parent::__construct('wikidebatesWarmReading', $title, $params);
 		$this->removeDuplicates = true;
 	}
@@ -52,7 +52,8 @@ class WarmFragmentsJob extends \Job {
 					$this->preparation = $pair;
 					break;
 				}
-				FragmentService::read($context, $this->title->getPrefixedText(), 'vector', null, $this->preparation, false);
+				FragmentService::read($context, $this->title->getPrefixedText(), 'vector', null,
+					$this->preparation, false, repairReplacement: $this->repairReplacement);
 				if (($this->preparation['status'] ?? null) !== 'busy') { break; }
 				if ($attempt < 3) { usleep(200000); }
 			}
