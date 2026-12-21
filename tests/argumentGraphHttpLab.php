@@ -3834,6 +3834,19 @@ final class WDGraphHttpLab {
 				$marker = $this->state . '/reviewed-replacement-enabled';
 				check(touch($marker), 'Enable only the disposable replacement fixture');
 				try {
+					if (getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') !== '1') {
+						// No native successor exists yet. The explicit CLI repair
+						// must publish only a fresh parser-proven Reading replacement.
+						$target = '--page-id=' . (int)\MediaWiki\Title\Title::newFromText($title)->getArticleID();
+						$ordinary = json_decode($this->profileMaintenance([
+							'Wikidebates:prepareReadingCache', $target, '--json']), true, 32, JSON_THROW_ON_ERROR);
+						same(1, $ordinary['statuses']['deferred-reviewed-html'], 'Ordinary cron does not parse for a replacement');
+						$repaired = json_decode($this->profileMaintenance([
+							'Wikidebates:prepareReadingCache', $target, '--repair-replacement', '--json']), true, 32, JSON_THROW_ON_ERROR);
+						same(1, $repaired['statuses']['created'], 'Explicit CLI repair publishes a fresh replacement');
+						same(1, $repaired['sources']['parser'], 'Explicit repair uses fresh parser evidence');
+						echo "WD_TARGETED_READING_REPAIR=PASS\n";
+					}
 					$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
 					foreach ([
 						['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
@@ -3876,7 +3889,7 @@ final class WDGraphHttpLab {
 							if (is_file($sharedFlag)) { unlink($sharedFlag); }
 						}
 					} else {
-						$freshReading = $this->readApi($title, 'vector', 'parser', 'fresh-reading-replacement');
+						$freshReading = $this->readApi($title, 'vector', 'fragment-cache', 'fresh-reading-replacement');
 					}
 					check($this->has($freshReading['html'], 'WD successor public template bytes') &&
 						!$this->has($freshReading['html'], 'WD updated public template bytes'),
