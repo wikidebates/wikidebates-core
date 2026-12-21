@@ -366,7 +366,8 @@ class FragmentService {
 				$result = $eligible && !$reviewed ? FileSources::read($context, $title, $page) : null;
 				if ($eligible && $reviewed && (!$allowParserFallback || $interactiveFiles) && $fill) {
 					$result = GraphHtmlCache::readingSource($context, $title, (int)$identity['pageid'],
-						(int)$identity['revision'], (string)$identity['touched'], $interactiveFiles);
+						(int)$identity['revision'], (string)$identity['touched'], $interactiveFiles,
+						allowRetained: !$replacement);
 				}
 				// Fourth level, strictly a cache-only lookup. A miss does not
 				// trigger a parse or change native ParserCache admission rules.
