@@ -9,6 +9,11 @@ if ( PHP_SAPI !== 'cli' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 }
 $cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 32, JSON_THROW_ON_ERROR );
 $coverage = $argv === [ $argv[0], 'coverage' ];
+$localPreparation = ($argv[1] ?? null) === 'local-preparation-probe';
+if ($localPreparation && (count($argv) !== 3 ||
+	!preg_match('/\A--page-id=[1-9][0-9]*\z/D', $argv[2]))) {
+	throw new RuntimeException('Invalid disposable local preparation probe');
+}
 $canonicalize = ( $argv[1] ?? null ) === 'canonicalize-fixture';
 if ( $canonicalize && ( count( $argv ) !== 4 ||
 	!preg_match( '/\A--after=[0-9]{1,9}\z/D', $argv[2] ) ||
@@ -59,7 +64,7 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!preg_match( '~^http://127\.0\.0\.1:[1-9][0-9]{0,4}$~D', $cfg['origin'] ) ||
 	!is_file( $cfg['install'] . '/maintenance/run.php' ) ||
 	realpath( $cfg['install'] . '/extensions/Wikidebates' ) !== realpath( dirname( __DIR__ ) ) ||
-	( !$coverage && !$canonicalize && !$fileEvent && !$parserProbe && !$inventory && !$sourceCacheProbe && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
+	( !$coverage && !$localPreparation && !$canonicalize && !$fileEvent && !$parserProbe && !$inventory && !$sourceCacheProbe && ( !in_array( $argv[1] ?? '', [ 'Wikidebates:prepareVectorViewCache',
 		'MinervaFileCache:prewarm', 'Wikidebates:prepareReadingCache' ], true ) ||
 		count( $argv ) < 3 || !preg_match( '/^--page-id=[1-9][0-9]*$/D', $argv[2] ) ) ) ) {
 	throw new RuntimeException( 'Invalid disposable CLI fixture or command' );
@@ -83,6 +88,9 @@ if ( $coverage ) {
 	// Fixed test entrypoint, never a caller-controlled path or script.
 	define( 'WD_TEST_HTTP_COVERAGE_ENTRYPOINT', true );
 	$argv[1] = __DIR__ . '/argumentGraphHttpCoverage.php';
+} elseif ($localPreparation) {
+	define('WD_TEST_HTTP_LOCAL_PREPARATION_ENTRYPOINT', true);
+	$argv[1] = __DIR__ . '/argumentGraphHttpLocalPreparation.php';
 } elseif ( $canonicalize ) {
 	// Fixed script and fixture actor, exactly one candidate from the
 	// private database already verified above. No caller-supplied path.
