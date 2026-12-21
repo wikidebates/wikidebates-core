@@ -97,15 +97,19 @@ final class GraphHtmlCache {
 			// GraphRenderCache::block() explicitly zeroes the parser lifetime.
 			// A failed graph proof must not masquerade as an ordinary no-cache policy.
 			$proof === ['status' => 'blocked'] => 'parser-proof-blocked',
-			!$output->isCacheable() => 'parser-expiry',
 			$output->getCacheRevisionId() !== $state->identity['revision'] => 'parser-revision',
+			!$output->isCacheable() => 'parser-expiry',
 			!is_array($proof) => 'parser-proof-missing',
 			$state->seen && $state->stamp !== $proof => 'parser-proof-mixed',
 			default => null,
 		};
 		if ($reason !== null) {
-			// A subsequent ordinary parser output cannot hide an explicit proof refusal.
-			if ($state->blocked !== 'parser-proof-blocked') { $state->blocked = $reason; }
+			// A subsequent zero-lifetime output must not conceal a previous
+			// revision/proof refusal. Conversely a later refusal overrides expiry.
+			if ($state->blocked !== 'parser-proof-blocked' &&
+				($reason !== 'parser-expiry' || $state->blocked === null)) {
+				$state->blocked = $reason;
+			}
 			return;
 		}
 		if ($firstForeign) {
@@ -807,6 +811,7 @@ final class GraphHtmlCache {
 					$reason = match (true) {
 						(bool)($phase & PHP_OUTPUT_HANDLER_CLEAN) => 'buffer-cleaned',
 						$state->partial => 'buffer-partial',
+						$state->blocked === 'parser-expiry' && !$state->complete => 'output-incomplete',
 						$state->blocked !== null => $state->blocked,
 						!$state->complete => 'output-incomplete',
 						!$state->seen => 'parser-output-missing',
