@@ -84,7 +84,12 @@ final class VectorCacheEligibility {
 	 */
 	public static function reviewedNoCachePolicy(int $status, string $diagnostic, string $transport,
 		string $html, string $skin, bool $legacyHeader, array $responseCookies): bool {
-		return $diagnostic === 'BYPASS; reason=parser-expiry' && $responseCookies === [] &&
+		// The native chronology cookie is transport-only. A policy skip never
+		// writes or replays this response (nor changes the HIT/MISS acceptance).
+		// Unknown, malformed or additional cookies still prevent the skip.
+		return $diagnostic === 'BYPASS; reason=parser-expiry' &&
+			($responseCookies === [] || self::reviewedResponseFailure(
+				'BYPASS; reason=header-set-cookie', $responseCookies) === 'RETRY_REVIEWED_COOKIE_CHRONOLOGY') &&
 			self::reviewedResponseEnvelope($status, $transport, $html, $skin, $legacyHeader);
 	}
 

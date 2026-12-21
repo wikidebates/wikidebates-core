@@ -530,7 +530,7 @@ try {
 	$report = 'Completed 1 pages; ' . json_encode(['BYPASS' => 1, 'bypassReasons' => ['parser-proof-blocked' => 1]]);
 	check($results::interpret('minerva', 101, 0, $report) ===
 		['ok' => false, 'status' => 'BYPASS-parser-proof-blocked'], 'Minerva proof refusal is not a safe skip');
-	foreach ([$status, 'BYPASS-parser-proof-blocked', 'BYPASS-retained-file'] as $index => $reason) {
+	foreach ([$status, 'BYPASS-parser-proof-blocked', 'BYPASS-retained-file', 'deferred-reviewed-html'] as $index => $reason) {
 		$id = 101 + $index;
 		$queue->enqueue($id, 101);
 		$record = $queue->current($id);
@@ -547,6 +547,13 @@ try {
 	$expiry = 'BYPASS; reason=parser-expiry';
 	check($vector::reviewedNoCachePolicy(200, $expiry, $private, $desktop, 'vector-2022', false, []),
 		'Exact complete reviewed zero-lifetime desktop response is a policy skip');
+	$chronology = 'cpPosIndex=1%402%23' . str_repeat('a', 32) . '; Path=/';
+	check($vector::reviewedNoCachePolicy(200, $expiry, $private, $desktop, 'vector-2022', false, [$chronology]),
+		'Native chronology-only cookie does not prevent an explicit no-cache skip');
+	check(!$vector::reviewedNoCachePolicy(200, $expiry, $private, $desktop, 'vector-2022', false, [$chronology, 'x=y']) &&
+		!$vector::reviewedNoCachePolicy(200, $expiry, $private, $desktop, 'vector-2022', false, ['cpPosIndex=invalid']) &&
+		!$vector::reviewedNoCachePolicy(200, 'BYPASS; reason=parser-proof-blocked', $private, $desktop,
+			'vector-2022', false, [$chronology]), 'Additional or malformed cookie and proof refusal remain retries');
 	check($vector::reviewedResponseState(200, $expiry, $private, $desktop, 'vector-2022') ===
 		'RETRY_REVIEWED_RESPONSE', 'Policy skip is never a successful reviewed HTML publication');
 	foreach (['parser-deadline-elapsed', 'parser-proof-blocked', 'parser-proof-missing',

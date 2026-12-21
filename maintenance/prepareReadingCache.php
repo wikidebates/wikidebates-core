@@ -15,6 +15,7 @@ class PrepareReadingCache extends Maintenance {
 		$this->addOption('sleep-ms', 'Pause between pages (default 100ms)', false, true);
 		$this->addOption('after', 'Start after this page ID', false, true);
 		$this->addOption('page-id', 'Prepare exactly this argument page_id (no database scan or resume).', false, true);
+		$this->addOption('repair-replacement', 'Targeted only: permit one fresh parser render for a refused retained Reading original when no strict source exists.');
 		$this->addOption('limit', 'Maximum number of pages to inspect', false, true);
 		$this->addOption('json', 'Print one machine-readable final report', false, false);
 		$this->addOption('progress-every', 'Report every N inspected pages (default 100, 0 disables)', false, true);
@@ -49,6 +50,10 @@ class PrepareReadingCache extends Maintenance {
 				$this->fatalError('--page-id cannot be combined with --after, --resume-file or multi-page --limit.');
 			}
 			$limit = 1;
+		}
+		$repairReplacement = $this->hasOption('repair-replacement');
+		if ($repairReplacement && $pageId === null) {
+			$this->fatalError('--repair-replacement requires one explicit --page-id.');
 		}
 		if ($size < 1 || $size > 1000 || $pause < 0 || $pause > 60000 || $after < 0 || $limit < 1 ||
 			$progressEvery < 0 || $progressEvery > 100000 || $maxSeconds < 0 || $maxSeconds > 86400) {
@@ -106,7 +111,7 @@ class PrepareReadingCache extends Maintenance {
 				$found = 0;
 				foreach ($rows as $row) {
 					$title = \MediaWiki\Title\Title::newFromRow($row);
-					$job = new WarmFragmentsJob($title);
+					$job = new WarmFragmentsJob($title, [], $repairReplacement);
 					$ok = $job->run();
 					$result = $job->getPreparation();
 					$status = $result['status'] ?? 'failed';
