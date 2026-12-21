@@ -593,11 +593,22 @@ final class GraphHtmlCache {
 		if ($primary === 'hit' || !$enabled) { return $primary; }
 		$entry = self::replacementEntry($store, $page, $variant, $identity);
 		$second = self::ordinaryCandidateOutcome($entry, $variant, false, $replay, $preserve);
+		return self::afterReplacementLookup($primary, $canonicalOriginal, $second, $entry);
+	}
+
+	private static function afterReplacementLookup(string $primary, bool $canonicalOriginal,
+		string $second, ?array $entry): string {
 		if ($second === 'hit') { return 'hit'; }
 		// Match Store's conservative protection of a live sealed second
 		// slot even when current policy cannot authenticate/admit it.
-		if ($primary === 'retained' && $canonicalOriginal && $second === 'miss' &&
-			!array_key_exists('retention', $entry ?? [])) { return 'replacement'; }
+		if ($primary === 'retained' && $second === 'miss' &&
+			!array_key_exists('retention', $entry ?? [])) {
+			// A refused profile predecessor has a different physical key.
+			// Keep it untouched, but allow a fresh ordinary canonical fill.
+			// tryView rereads the canonical key under its fill lock before
+			// choosing either writer; it never writes to the predecessor.
+			return $canonicalOriginal ? 'replacement' : 'miss';
+		}
 		return $primary;
 	}
 
