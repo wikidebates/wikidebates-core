@@ -93,12 +93,21 @@ final class GraphHtmlCache {
 			$state->pairObserved = true;
 		}
 		$proof = $output->getExtensionData(GraphRenderCache::DATA_KEY);
+		$zeroLifetime = !$output->isCacheable();
+		$parserRevision = $output->getCacheRevisionId();
+		// MW 1.43 does not save a zero-lifetime ParserOutput into ParserCache,
+		// so its cache revision may be null. Article::view establishes the
+		// fetched revision on OutputPage before adding that fresh output.
+		// This fallback is diagnostic only; never use it for publication.
+		$matchesRevision = $parserRevision === $state->identity['revision'] ||
+			($zeroLifetime && $parserRevision === null && method_exists($out, 'getRevisionId') &&
+				$out->getRevisionId() === $state->identity['revision']);
 		$reason = match (true) {
 			// GraphRenderCache::block() explicitly zeroes the parser lifetime.
 			// A failed graph proof must not masquerade as an ordinary no-cache policy.
 			$proof === ['status' => 'blocked'] => 'parser-proof-blocked',
-			$output->getCacheRevisionId() !== $state->identity['revision'] => 'parser-revision',
-			!$output->isCacheable() => 'parser-expiry',
+			!$matchesRevision => 'parser-revision',
+			$zeroLifetime => 'parser-expiry',
 			!is_array($proof) => 'parser-proof-missing',
 			$state->seen && $state->stamp !== $proof => 'parser-proof-mixed',
 			default => null,
