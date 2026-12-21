@@ -193,7 +193,7 @@ final class ParallelBackfillJournal {
 		int $startAfter, int $highWatermark, int $workers, string $cacheSignature,
 		bool $newCycle = false, bool $startPaused = false, bool $trial = false,
 		?int $trialCursorBefore = null, ?int $reconstructionCursorBefore = null,
-		bool $scheduled = false, string $historicalScope = self::ALL_SCOPE
+		bool $scheduled = false, string $historicalScope = self::ALL_SCOPE, bool $expandLanes = false
 	): array {
 		if (!preg_match('/\A[a-f0-9]{64}\z/D', $cacheSignature) ||
 			$startAfter < 0 || $highWatermark < $startAfter ||
@@ -207,82 +207,105 @@ final class ParallelBackfillJournal {
 				$trialCursorBefore === null && $reconstructionCursorBefore === null)) {
 			throw new \InvalidArgumentException('Invalid parallel backfill bounds');
 		}
-		return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused, $trial, $trialCursorBefore, $reconstructionCursorBefore, $scheduled, $historicalScope) {
-			$data = $this->read();
-			if (($trial || $reconstructionCursorBefore !== null) && $data === null) {
-				throw new \RuntimeException('Full reconstruction or trial requires a previous historical checkpoint');
-			}
-			$preservedCursor = $reconstructionCursorBefore ?? ($trial ? ($trialCursorBefore ?? $startAfter) : null);
-			if ($preservedCursor !== null && $this->queue->dailyCursor() !== $preservedCursor) {
-				throw new \RuntimeException('Ordinary cursor does not match trial or reconstruction admission');
-			}
-			if (self::blocksDailyScan($data)) {
-				if ($newCycle || ($data['trial'] ?? false) !== $trial ||
-					($scheduled && (($data['scheduled_reconstruction'] ?? false) !== true ||
-						($data['manual_stop_requested'] ?? false) || $data['state'] === 'failed')) || $data['start_after'] !== $startAfter ||
-					($data['trial_cursor_before'] ?? null) !== $trialCursorBefore ||
-					($data['reconstruction_cursor_before'] ?? null) !== $reconstructionCursorBefore ||
-					self::historicalScope($data) !== $historicalScope ||
-					!hash_equals($data['cache_signature'], $cacheSignature) ||
-					count($data['lanes']) !== $workers) {
-					throw new \RuntimeException('Unfinished parallel scan must resume unchanged');
+		$laneLocks = [];
+		try {
+			if ($expandLanes) {
+				if ($newCycle || $trial || $scheduled || $reconstructionCursorBefore === null ||
+					$historicalScope !== self::MAIN_SCOPE || !$startPaused) {
+					throw new \RuntimeException('Lane expansion requires an existing manually paused full reconstruction');
 				}
-				// A high-water mark is a fixed snapshot; new page IDs belong
-				// to the next maintenance cycle or the direct-edit queue.
-				$data['run_id'] = bin2hex(random_bytes(16));
-				$data['state'] = 'running';
-				$data['stop_requested'] = false;
-				$data['desired_workers'] = $startPaused ? 0 : min(2, $workers);
-				unset($data['pause_reason'], $data['manual_stop_requested']);
-				$data['heartbeat_at'] = time();
-				$data['cooldown_until'] = 0;
-				$data['last_failure'] = null;
-			} else {
-				if ($data !== null && !$newCycle) {
-					throw new \RuntimeException('Parallel cycle terminal; --new-cycle required');
-				}
-				if ($highWatermark <= $startAfter) {
-					throw new \RuntimeException('No page IDs above the starting cursor');
-				}
-				$history = self::reconstructionHistory($data);
-				$data = [
-					'version' => 1,
-					'wiki' => $this->wiki,
-					'start_after' => $startAfter,
-					'high_watermark' => $highWatermark,
-					'cache_signature' => $cacheSignature,
-					'created_at' => time(),
-					'run_id' => bin2hex(random_bytes(16)),
-					'state' => 'running',
-					'heartbeat_at' => time(),
-					'desired_workers' => $startPaused ? 0 : min(2, $workers),
-					'stop_requested' => false,
-					'cooldown_until' => 0,
-					'lanes' => ParallelBackfillState::create($startAfter, $highWatermark, $workers)->lanes(),
-					'metrics' => [
-						'completed' => 0, 'skipped' => 0, 'deferred' => 0,
-						'queue_acknowledged' => 0,
-						'cache_created' => 0, 'cache_reused' => 0,
-						'rate_current' => 0.0, 'rate_average' => 0.0,
-						'by_phase' => array_fill_keys(
-							CachePreparationCoordinator::PHASES,
-							['created' => 0, 'reused' => 0, 'skipped' => 0]
-						)
-					],
-					'last_failure' => null
-				];
-				if ($historicalScope === self::MAIN_SCOPE) { $data['historical_scope'] = $historicalScope; }
-				if ($history !== null) { $data['last_reconstruction'] = $history; }
-				if ($trial) { $data['trial'] = true; }
-				if ($trialCursorBefore !== null) { $data['trial_cursor_before'] = $trialCursorBefore; }
-				if ($reconstructionCursorBefore !== null) {
-					$data['reconstruction_cursor_before'] = $reconstructionCursorBefore;
-					if ($scheduled) { $data['scheduled_reconstruction'] = true; }
+				foreach ([...range(0, 15), 63] as $lane) {
+					$lock = $this->tryLockLane($lane);
+					if (!$lock) { throw new \RuntimeException('Cannot expand while a child owns a lane'); }
+					$laneLocks[] = $lock;
 				}
 			}
-			$this->write($data);
-			return $data;
-		});
+			return $this->locked(true, function () use ($startAfter, $highWatermark, $workers, $cacheSignature, $newCycle, $startPaused, $trial, $trialCursorBefore, $reconstructionCursorBefore, $scheduled, $historicalScope, $expandLanes) {
+				$data = $this->read();
+				if (($trial || $reconstructionCursorBefore !== null) && $data === null) {
+					throw new \RuntimeException('Full reconstruction or trial requires a previous historical checkpoint');
+				}
+				$preservedCursor = $reconstructionCursorBefore ?? ($trial ? ($trialCursorBefore ?? $startAfter) : null);
+				if ($preservedCursor !== null && $this->queue->dailyCursor() !== $preservedCursor) {
+					throw new \RuntimeException('Ordinary cursor does not match trial or reconstruction admission');
+				}
+				if ($expandLanes && ($data === null || $data['state'] !== 'paused' ||
+					($data['scheduled_reconstruction'] ?? false) || $workers <= count($data['lanes']))) {
+					throw new \RuntimeException('Lane expansion requires a paused checkpoint and a larger lane count');
+				}
+				if (self::blocksDailyScan($data)) {
+					if ($newCycle || ($data['trial'] ?? false) !== $trial ||
+						($scheduled && (($data['scheduled_reconstruction'] ?? false) !== true ||
+							($data['manual_stop_requested'] ?? false) || $data['state'] === 'failed')) || $data['start_after'] !== $startAfter ||
+						($data['trial_cursor_before'] ?? null) !== $trialCursorBefore ||
+						($data['reconstruction_cursor_before'] ?? null) !== $reconstructionCursorBefore ||
+						self::historicalScope($data) !== $historicalScope ||
+						!hash_equals($data['cache_signature'], $cacheSignature) ||
+						(!$expandLanes && count($data['lanes']) !== $workers)) {
+						throw new \RuntimeException('Unfinished parallel scan must resume unchanged');
+					}
+					if ($expandLanes) {
+						$data['lanes'] = (new ParallelBackfillState($data['lanes']))->expanded($workers)->lanes();
+					}
+					// A high-water mark is a fixed snapshot; new page IDs belong
+					// to the next maintenance cycle or the direct-edit queue.
+					$data['run_id'] = bin2hex(random_bytes(16));
+					$data['state'] = 'running';
+					$data['stop_requested'] = false;
+					$data['desired_workers'] = $startPaused ? 0 : min(2, $workers);
+					unset($data['pause_reason'], $data['manual_stop_requested']);
+					$data['heartbeat_at'] = time();
+					$data['cooldown_until'] = 0;
+					$data['last_failure'] = null;
+				} else {
+					if ($data !== null && !$newCycle) {
+						throw new \RuntimeException('Parallel cycle terminal; --new-cycle required');
+					}
+					if ($highWatermark <= $startAfter) {
+						throw new \RuntimeException('No page IDs above the starting cursor');
+					}
+					$history = self::reconstructionHistory($data);
+					$data = [
+						'version' => 1,
+						'wiki' => $this->wiki,
+						'start_after' => $startAfter,
+						'high_watermark' => $highWatermark,
+						'cache_signature' => $cacheSignature,
+						'created_at' => time(),
+						'run_id' => bin2hex(random_bytes(16)),
+						'state' => 'running',
+						'heartbeat_at' => time(),
+						'desired_workers' => $startPaused ? 0 : min(2, $workers),
+						'stop_requested' => false,
+						'cooldown_until' => 0,
+						'lanes' => ParallelBackfillState::create($startAfter, $highWatermark, $workers)->lanes(),
+						'metrics' => [
+							'completed' => 0, 'skipped' => 0, 'deferred' => 0,
+							'queue_acknowledged' => 0,
+							'cache_created' => 0, 'cache_reused' => 0,
+							'rate_current' => 0.0, 'rate_average' => 0.0,
+							'by_phase' => array_fill_keys(
+								CachePreparationCoordinator::PHASES,
+								['created' => 0, 'reused' => 0, 'skipped' => 0]
+							)
+						],
+						'last_failure' => null
+					];
+					if ($historicalScope === self::MAIN_SCOPE) { $data['historical_scope'] = $historicalScope; }
+					if ($history !== null) { $data['last_reconstruction'] = $history; }
+					if ($trial) { $data['trial'] = true; }
+					if ($trialCursorBefore !== null) { $data['trial_cursor_before'] = $trialCursorBefore; }
+					if ($reconstructionCursorBefore !== null) {
+						$data['reconstruction_cursor_before'] = $reconstructionCursorBefore;
+						if ($scheduled) { $data['scheduled_reconstruction'] = true; }
+					}
+				}
+				$this->write($data);
+				return $data;
+			});
+		} finally {
+			foreach ($laneLocks as $laneLock) { fclose($laneLock); }
+		}
 	}
 
 	public function heartbeat(
