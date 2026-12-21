@@ -953,7 +953,8 @@ class PrepareParallelCaches extends Maintenance {
 			$rolling = $fence !== null && isset($initial['reconstruction_cursor_before']);
 			// Each invocation of the factory pins a fresh generation for that page only.
 			$coordinator = new CachePreparationCoordinator($queue,
-				$fence === null ? null : static fn() => ReconstructionGraphWindow::open($fence, $rolling));
+				$fence === null ? null : static fn() => ReconstructionGraphWindow::open($fence, $rolling),
+				static fn(int $id, int $revision): bool => CachePreparationCoordinator::isExcludedPage($db, $id, $revision));
 			$failures = new ParallelBackfillFailures($queue);
 			$prepare = static fn(string $phase, int $id): array =>
 				$phase === 'reading' && !ArgumentCategory::containsPage($db, $id, $categoryKey)
@@ -1017,13 +1018,13 @@ class PrepareParallelCaches extends Maintenance {
 							$journal->stopForGraph($session);
 							return true;
 						}
-						if ($result['state'] === 'acknowledged') {
+						if (in_array($result['state'], ['acknowledged', 'discarded-out-of-scope'], true)) {
 							unset($deferredQueuePages[$id]);
 							$failures->resolved($id);
 							$journal->acknowledgedQueue($session, $result['phases']);
-							$this->reportTrialPage($snapshot, $id, 'acknowledged');
+							$this->reportTrialPage($snapshot, $id, $result['state']);
 							$this->report(['mode' => 'queue', 'page_id' => $id,
-								'state' => 'acknowledged']);
+								'state' => $result['state']]);
 						} elseif ($result['state'] === 'discarded-deleted') {
 							unset($deferredQueuePages[$id]);
 							$failures->resolved($id);
@@ -1104,7 +1105,8 @@ class PrepareParallelCaches extends Maintenance {
 									// A lane can skip a missing row, not a restored page.
 									$result['state'] = $queue->current($id) === null && $latest($id) === null
 										? 'skipped-nonpublic' : 'queue-changed-after-preparation';
-								} elseif ($result['state'] === 'acknowledged' && $queue->current($id) !== null) {
+								} elseif (in_array($result['state'], ['acknowledged', 'discarded-out-of-scope'], true) &&
+									$queue->current($id) !== null) {
 									$result['state'] = 'queue-changed-after-preparation';
 								}
 							} else {
@@ -1126,7 +1128,8 @@ class PrepareParallelCaches extends Maintenance {
 									$id, $revision, $latest, $prepare, $identity,
 									AnonymousCacheSafety::matchesFingerprint(...)
 								);
-								if ($result['state'] === 'complete' && $queue->current($id) !== null) {
+								if (in_array($result['state'], ['complete', 'skipped-out-of-scope'], true) &&
+									$queue->current($id) !== null) {
 									$result['state'] = 'queue-changed-after-preparation';
 								}
 							}
@@ -1170,7 +1173,8 @@ class PrepareParallelCaches extends Maintenance {
 						}
 					}
 					if (!in_array($result['state'], [
-						'complete', 'skipped-nonpublic', 'skipped-cache-policy', 'acknowledged'
+						'complete', 'skipped-nonpublic', 'skipped-cache-policy', 'acknowledged',
+						'skipped-out-of-scope', 'discarded-out-of-scope'
 					], true)) {
 						$reason = ParallelBackfillJournal::safeFailureReason($result);
 						$cooldown = $result['state'] === 'retry-cooldown';
