@@ -402,11 +402,32 @@ try {
 	if (!defined('NS_MEDIAWIKI')) { define('NS_MEDIAWIKI', 8); }
 	$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue($dir, 'scope-test');
 	$scope = \MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator::class;
-	foreach ([0, 1, 2, 7, 9, 10, 14, 102] as $ns) {
+	foreach ([0, 1, 2, 4, 7, 9, 10, 14, 102, 3201] as $ns) {
 		check(!$scope::isExcludedNamespace($ns), 'Other namespaces retain normal preparation');
 	}
-	check($scope::isExcludedNamespace(NS_FILE) && $scope::isExcludedNamespace(NS_MEDIAWIKI),
-		'File descriptions and interface pages excluded from maintenance');
+	check($scope::isExcludedNamespace(NS_FILE) && $scope::isExcludedNamespace(NS_MEDIAWIKI) &&
+		$scope::isExcludedNamespace(3200), 'File, interface and Archive pages excluded from maintenance');
+	$primary = new class {
+		public array $row = ['page_id' => 1747, 'page_latest' => 101,
+			'page_namespace' => 4, 'page_content_model' => 'flow-board'];
+		public function selectRow($table, $fields, $where, $caller) {
+			check($table === 'page' && $fields === ['page_namespace', 'page_content_model'] &&
+				array_keys($where) === ['page_id', 'page_latest'], 'Exact PRIMARY scope lookup');
+			return array_intersect_key($this->row, $where) === $where
+				? (object)array_intersect_key($this->row, array_flip($fields)) : false;
+		}
+	};
+	check($scope::isExcludedPage($primary, 1747, 101), 'Flow board excluded even outside Archive');
+	check(!$scope::isExcludedPage($primary, 1747, 100) && !$scope::isExcludedPage($primary, 1748, 101),
+		'No exclusion for a different revision or page');
+	$primary->row['page_content_model'] = 'wikitext';
+	check(!$scope::isExcludedPage($primary, 1747, 101), 'Ordinary project page remains in scope');
+	$primary->row['page_namespace'] = 3200;
+	check($scope::isExcludedPage($primary, 1747, 101), 'Archive wikitext excluded too');
+	$primary->row['page_content_model'] = 'Scribunto';
+	check($scope::isExcludedPage($primary, 1747, 101), 'Archived Lua excluded');
+	$primary->row['page_namespace'] = 828;
+	check(!$scope::isExcludedPage($primary, 1747, 101), 'No generic Scribunto exclusion');
 	$namespace = NS_FILE;
 	$revision = 101;
 	$latest = static function (int $id) use (&$revision): int { return $revision; };
@@ -428,6 +449,20 @@ try {
 	$result = $coordinator->processUnqueued(2, 101, $latest, $prepare, $identity);
 	check($result['state'] === 'skipped-out-of-scope' && $phases === [],
 		'Historical interface page skipped without rendering');
+	// Exercise actual scope lookup, not just the namespace-only fixture.
+	$actualScope = new $scope($queue, null,
+		static fn(int $id, int $revision): bool => $scope::isExcludedPage($primary, $id, $revision));
+	foreach ([[3200, 'Scribunto'], [3200, 'wikitext'], [4, 'flow-board']] as [$ns, $model]) {
+		$primary->row['page_namespace'] = $ns;
+		$primary->row['page_content_model'] = $model;
+		$queue->enqueue(1747, 101);
+		$result = $actualScope->process($queue->current(1747), $latest, $prepare, $identity);
+		check($result['state'] === 'discarded-out-of-scope' && $result['phases'] === [] &&
+			$queue->current(1747) === null && $phases === [], 'Excluded request needs no renderer');
+		$result = $actualScope->processUnqueued(1747, 101, $latest, $prepare, $identity);
+		check($result['state'] === 'skipped-out-of-scope' && $result['phases'] === [] && $phases === [],
+			'Excluded historical page needs no renderer');
+	}
 	$namespace = 0;
 	$queue->enqueue(3, 101);
 	$result = $coordinator->process($queue->current(3), $latest, $prepare, $identity);
