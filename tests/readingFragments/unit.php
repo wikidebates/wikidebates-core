@@ -466,6 +466,59 @@ try {
 	$revision = 101;
 	echo "CACHE_PREPARATION_SCOPE=PASS\n";
 
+	// Exercise the real observer before publication; no MediaWiki services
+	// are needed for these refusals. The fake output exposes only its proof,
+	// cache lifetime and revision, like the actual ParserOutput boundary.
+	require_once dirname(__DIR__, 2) . '/src/ArgumentGraph/GraphRenderCache.php';
+	require_once dirname(__DIR__, 2) . '/src/Reading/GraphHtmlCache.php';
+	require_once dirname(__DIR__, 2) . '/src/Reading/VectorCacheEligibility.php';
+	require_once dirname(__DIR__, 2) . '/src/Reading/CachePreparationResults.php';
+	$htmlCache = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::class;
+	$results = \MediaWiki\Extension\Wikidebates\Reading\CachePreparationResults::class;
+	$vector = \MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility::class;
+	$candidates = new ReflectionProperty($htmlCache, 'candidates');
+	$out = new stdClass();
+	$state = (object)['identity' => ['revision' => 101], 'seen' => false, 'stamp' => null, 'blocked' => null];
+	$map = new WeakMap();
+	$map[$out] = $state;
+	$candidates->setValue(null, $map);
+	$output = new class {
+		public mixed $proof = ['status' => 'blocked'];
+		public function getExtensionData(string $key): mixed { return $this->proof; }
+		public function isCacheable(): bool { return false; }
+		public function getCacheRevisionId(): int { return 101; }
+	};
+	$htmlCache::observeOutput($out, $output);
+	check($state->blocked === 'parser-proof-blocked', 'Explicit graph refusal outranks zero parser lifetime');
+	$output->proof = null;
+	$htmlCache::observeOutput($out, $output);
+	check($state->blocked === 'parser-proof-blocked', 'Later parser expiry cannot conceal graph refusal');
+	$state->blocked = null;
+	$htmlCache::observeOutput($out, $output);
+	check($state->blocked === 'parser-expiry', 'Ordinary zero parser lifetime retains its distinct diagnostic');
+	$candidates->setValue(null, null);
+	$status = $vector::reviewedResponseFailure('BYPASS; reason=parser-proof-blocked', []);
+	check($status === 'RETRY_REVIEWED_PARSER_BLOCKED', 'Vector reports the precise proof refusal');
+	$report = json_encode(['pageId' => 101, 'state' => $status]);
+	check($results::knownVectorFailure(101, $report) === $status &&
+		$results::interpret('vector', 101, 0, $report) === ['ok' => false, 'status' => $status],
+		'Vector proof refusal is not an acknowledgement even on exit zero');
+	$report = 'Completed 1 pages; ' . json_encode(['BYPASS' => 1, 'bypassReasons' => ['parser-proof-blocked' => 1]]);
+	check($results::interpret('minerva', 101, 0, $report) ===
+		['ok' => false, 'status' => 'BYPASS-parser-proof-blocked'], 'Minerva proof refusal is not a safe skip');
+	foreach ([$status, 'BYPASS-parser-proof-blocked', 'BYPASS-retained-file'] as $index => $reason) {
+		$id = 101 + $index;
+		$queue->enqueue($id, 101);
+		$record = $queue->current($id);
+		check($queue->deferRetry($record, $reason, 1700000000) &&
+			$queue->current($id)['retryReason'] === $reason &&
+			$queue::retryDeferred($queue->current($id), 1700000899) &&
+			!$queue::retryDeferred($queue->current($id), 1700000900),
+			'Proof or retained-file retry uses bounded cooldown: ' . $reason);
+	}
+	echo "CACHE_REFUSAL_CLASSIFICATION=PASS\n";
+
+
 	echo json_encode(['assertions' => $assertions, 'result' => 'PASS']) . "\n";
 } finally {
 	$iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);

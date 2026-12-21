@@ -92,6 +92,7 @@ final class VectorCacheEligibility {
 		return match ($diagnostic) {
 			'' => 'RETRY_REVIEWED_NO_HEADER',
 			'BYPASS; reason=graph-proof', 'BYPASS; reason=contract' => 'RETRY_REVIEWED_GRAPH_PROOF',
+			'BYPASS; reason=parser-proof-blocked' => 'RETRY_REVIEWED_PARSER_BLOCKED',
 			'BYPASS; reason=parser-proof-missing', 'BYPASS; reason=parser-proof-mixed',
 			'BYPASS; reason=parser-revision', 'BYPASS; reason=parser-output-missing' => 'RETRY_REVIEWED_PARSER_PROOF',
 			// An authenticated original can be preserved without being admitted.

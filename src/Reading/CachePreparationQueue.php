@@ -13,7 +13,8 @@ final class CachePreparationQueue {
 	private const RETRY_COOLDOWN_SECONDS = 900;
 	private const RETRY_COOLDOWN_REASONS = [
 		'BYPASS-parser-revision', 'BYPASS-parser-proof-missing', 'BYPASS-mobile-profile',
-		'BYPASS-parser-deadline-elapsed', 'RETRY_REVIEWED_PARSER_PROOF',
+		'BYPASS-parser-deadline-elapsed', 'BYPASS-parser-proof-blocked', 'BYPASS-retained-file',
+		'RETRY_REVIEWED_PARSER_PROOF', 'RETRY_REVIEWED_PARSER_BLOCKED',
 		'RETRY_REVIEWED_PARSER_EXPIRY', 'RETRY_REVIEWED_PARSER_DEADLINE',
 		'RETRY_REVIEWED_BYPASS', 'RETRY_REVIEWED_RETAINED_FILE', 'RETRY_REVIEWED_PROFILE'
 	];

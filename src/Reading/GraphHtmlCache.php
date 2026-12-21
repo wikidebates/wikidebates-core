@@ -94,6 +94,9 @@ final class GraphHtmlCache {
 		}
 		$proof = $output->getExtensionData(GraphRenderCache::DATA_KEY);
 		$reason = match (true) {
+			// GraphRenderCache::block() explicitly zeroes the parser lifetime.
+			// A failed graph proof must not masquerade as an ordinary no-cache policy.
+			$proof === ['status' => 'blocked'] => 'parser-proof-blocked',
 			!$output->isCacheable() => 'parser-expiry',
 			$output->getCacheRevisionId() !== $state->identity['revision'] => 'parser-revision',
 			!is_array($proof) => 'parser-proof-missing',
@@ -101,7 +104,8 @@ final class GraphHtmlCache {
 			default => null,
 		};
 		if ($reason !== null) {
-			$state->blocked = $reason;
+			// A subsequent ordinary parser output cannot hide an explicit proof refusal.
+			if ($state->blocked !== 'parser-proof-blocked') { $state->blocked = $reason; }
 			return;
 		}
 		if ($firstForeign) {
