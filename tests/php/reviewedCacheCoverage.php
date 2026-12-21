@@ -139,6 +139,28 @@ echo "OK: " . count($durabilityCases) . " admitted durability classifications an
 	$expect(array_replace($entry, ['variant' => 'other']), false, 'miss', ['preserve']);
 	$expect(['variant' => 'exact'], true, 'miss', []);
 	echo "OK: deterministic HTML snapshot admission before original retention\n";
+
+	// The profile predecessor and current canonical variant are different
+	// physical keys. A refused predecessor cannot block a fresh canonical
+	// fill, nor authorize a second slot without a canonical original.
+	$after = new ReflectionMethod(
+		\MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::class, 'afterReplacementLookup');
+	foreach ([
+		['retained', false, 'miss', null, 'miss'],
+		['retained', true, 'miss', null, 'replacement'],
+		['retained', false, 'hit', $entry, 'hit'],
+		['retained', true, 'hit', $entry, 'hit'],
+		['retained', false, 'retained', $entry, 'retained'],
+		['retained', true, 'retained', $entry, 'retained'],
+		['retained', false, 'miss', $entry, 'retained'],
+		['retained', true, 'miss', $entry, 'retained'],
+		['miss', true, 'miss', null, 'miss'],
+	] as [$primary, $canonical, $second, $candidate, $expected]) {
+		if ($after->invoke(null, $primary, $canonical, $second, $candidate) !== $expected) {
+			throw new RuntimeException('Unexpected canonical/replacement slot decision');
+		}
+	}
+	echo "WD_REFUSED_PROFILE_CANONICAL_FILL=PASS\n";
 })();
 
 // The production guard must remain explicit and fail closed. Detect an
