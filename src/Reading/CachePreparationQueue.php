@@ -405,13 +405,17 @@ final class CachePreparationQueue {
 	 * Schema 1 remains acknowledgeable without a generation; retired schema 3
 	 * is inspectable but never acknowledged by current workers.
 	 */
-	public function acknowledge(int $pageId, int $preparedRevisionId, ?string $expectedGeneration = null): bool {
+	public function acknowledge(
+		int $pageId, int $preparedRevisionId, ?string $expectedGeneration = null,
+		?callable $stillEligible = null
+	): bool {
 		$this->checkId($pageId);
 		$this->checkId($preparedRevisionId);
 		if (!is_dir($this->root)) { return false; }
 		$lock = $this->lock($pageId, LOCK_EX);
 		try {
-			if (!self::matchesDirectRecord($this->readRecord($pageId), $preparedRevisionId, $expectedGeneration)) {
+			if (!self::matchesDirectRecord($this->readRecord($pageId), $preparedRevisionId, $expectedGeneration) ||
+				($stillEligible !== null && $stillEligible() !== true)) {
 				return false;
 			}
 			$this->removeRecord($pageId);
