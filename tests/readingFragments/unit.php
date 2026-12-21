@@ -477,7 +477,10 @@ try {
 	$results = \MediaWiki\Extension\Wikidebates\Reading\CachePreparationResults::class;
 	$vector = \MediaWiki\Extension\Wikidebates\Reading\VectorCacheEligibility::class;
 	$candidates = new ReflectionProperty($htmlCache, 'candidates');
-	$out = new stdClass();
+	$out = new class {
+		public int $revision = 101;
+		public function getRevisionId(): int { return $this->revision; }
+	};
 	$state = (object)['identity' => ['revision' => 101], 'seen' => false, 'stamp' => null, 'blocked' => null];
 	$map = new WeakMap();
 	$map[$out] = $state;
@@ -485,8 +488,10 @@ try {
 	$output = new class {
 		public mixed $proof = ['status' => 'blocked'];
 		public function getExtensionData(string $key): mixed { return $this->proof; }
-		public function isCacheable(): bool { return false; }
-		public function getCacheRevisionId(): int { return 101; }
+		public ?int $revision = 101;
+		public bool $cacheable = false;
+		public function isCacheable(): bool { return $this->cacheable; }
+		public function getCacheRevisionId(): ?int { return $this->revision; }
 	};
 	$htmlCache::observeOutput($out, $output);
 	check($state->blocked === 'parser-proof-blocked', 'Explicit graph refusal outranks zero parser lifetime');
@@ -496,6 +501,25 @@ try {
 	$state->blocked = null;
 	$htmlCache::observeOutput($out, $output);
 	check($state->blocked === 'parser-expiry', 'Ordinary zero parser lifetime retains its distinct diagnostic');
+	$output->revision = 100;
+	$htmlCache::observeOutput($out, $output);
+	check($state->blocked === 'parser-revision', 'A stale zero-lifetime parser output is not a cache-policy skip');
+	$output->revision = 101;
+	$htmlCache::observeOutput($out, $output);
+	check($state->blocked === 'parser-revision', 'Later expiry cannot mask a stale revision');
+	$state->blocked = null;
+	$output->revision = null;
+	$htmlCache::observeOutput($out, $output);
+	check($state->blocked === 'parser-expiry', 'Fresh uncached native output uses the exact Article revision');
+	$state->blocked = null;
+	$out->revision = 100;
+	$htmlCache::observeOutput($out, $output);
+	check($state->blocked === 'parser-revision', 'Uncached output with wrong Article revision cannot skip');
+	$state->blocked = null;
+	$out->revision = 101;
+	$output->cacheable = true;
+	$htmlCache::observeOutput($out, $output);
+	check($state->blocked === 'parser-revision', 'Cacheable output must still provide exact parser revision');
 	$candidates->setValue(null, null);
 	$status = $vector::reviewedResponseFailure('BYPASS; reason=parser-proof-blocked', []);
 	check($status === 'RETRY_REVIEWED_PARSER_BLOCKED', 'Vector reports the precise proof refusal');
@@ -517,6 +541,56 @@ try {
 			'Proof or retained-file retry uses bounded cooldown: ' . $reason);
 	}
 	echo "CACHE_REFUSAL_CLASSIFICATION=PASS\n";
+
+	$private = 'private, no-store, max-age=0';
+	$desktop = '<html><body class="skin-vector-2022">No cache</body></html>';
+	$expiry = 'BYPASS; reason=parser-expiry';
+	check($vector::reviewedNoCachePolicy(200, $expiry, $private, $desktop, 'vector-2022', false, []),
+		'Exact complete reviewed zero-lifetime desktop response is a policy skip');
+	check($vector::reviewedResponseState(200, $expiry, $private, $desktop, 'vector-2022') ===
+		'RETRY_REVIEWED_RESPONSE', 'Policy skip is never a successful reviewed HTML publication');
+	foreach (['parser-deadline-elapsed', 'parser-proof-blocked', 'parser-proof-missing',
+		'parser-revision', 'retained-file', 'security-fence', 'storage-error'] as $reason) {
+		check(!$vector::reviewedNoCachePolicy(200, 'BYPASS; reason=' . $reason, $private, $desktop,
+			'vector-2022', false, []), 'Do not reclassify refusal: ' . $reason);
+	}
+	check(!$vector::reviewedNoCachePolicy(503, $expiry, $private, $desktop, 'vector-2022', false, []) &&
+		!$vector::reviewedNoCachePolicy(200, $expiry, 'public', $desktop, 'vector-2022', false, []) &&
+		!$vector::reviewedNoCachePolicy(200, $expiry, $private, '<body class="skin-vector-2022">',
+			'vector-2022', false, []) &&
+		!$vector::reviewedNoCachePolicy(200, $expiry, $private, $desktop, 'vector', false, []) &&
+		!$vector::reviewedNoCachePolicy(200, $expiry, $private, $desktop, 'vector-2022', true, []) &&
+		!$vector::reviewedNoCachePolicy(200, $expiry, $private, $desktop, 'vector-2022', false, ['x=y']),
+		'Unverified transport, document, skin, legacy header and cookie remain refusals');
+	$coordinator = new $scope($queue);
+	$phases = [];
+	$policy = static function (string $phase, int $id) use (&$phases, $results): array {
+		$phases[] = $phase;
+		return match ($phase) {
+			'vector' => $results::interpret('vector', $id, 0,
+				json_encode(['pageId' => $id, 'state' => 'SKIPPED_CACHE_POLICY', 'mode' => 'reviewed-http'])),
+			'minerva' => $results::interpret('minerva', $id, 0, 'Completed 1 pages; ' .
+				json_encode(['BYPASS' => 1, 'bypassReasons' => ['parser-expiry' => 1]])),
+			default => throw new RuntimeException('No-cache Reading must not render'),
+		};
+	};
+	$queue->enqueue(201, 101);
+	$result = $coordinator->process($queue->current(201), $latest, $policy, $identity);
+	check($result['state'] === 'acknowledged' && $queue->current(201) === null &&
+		$result['phases']['reading'] === 'skipped-cache-policy' && $phases === ['vector', 'minerva'],
+		'Confirmed explicit policy acknowledges queue without rendering Reading');
+	$phases = [];
+	$result = $coordinator->processUnqueued(202, 101, $latest, $policy, $identity);
+	check($result['state'] === 'skipped-cache-policy' && $phases === ['vector', 'minerva'],
+		'Confirmed no-cache policy checkpoints the daily cursor');
+	$queue->enqueue(203, 101);
+	$noMobileProof = static fn(string $phase, int $id): array => $phase === 'vector' ?
+		['ok' => true, 'status' => 'SKIPPED_CACHE_POLICY'] :
+		['ok' => false, 'status' => 'BYPASS-parser-proof-blocked'];
+	$result = $coordinator->process($queue->current(203), $latest, $noMobileProof, $identity);
+	check($result['state'] === 'retry' && $queue->current(203) !== null &&
+		!isset($result['phases']['reading']), 'Desktop policy must not acknowledge mobile graph refusal');
+	echo "REVIEWED_ZERO_PARSER_EXPIRY=PASS\n";
 
 
 	echo json_encode(['assertions' => $assertions, 'result' => 'PASS']) . "\n";
