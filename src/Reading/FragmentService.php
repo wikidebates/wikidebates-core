@@ -163,7 +163,7 @@ class FragmentService {
 	/** $prepared contains a raw page-output capture, not an API response. */
 	public static function read(IContextSource $context, string $pageName, string $skin, ?array $prepared = null,
 		?array &$preparation = null, bool $allowParserFallback = true, bool $requestPublicFill = false,
-		bool $repairReplacement = false): array {
+		bool $repairReplacement = false, bool $existingOnly = false): array {
 		$capturing = $prepared !== null;
 		$services = MediaWikiServices::getInstance();
 		$title = Title::newFromText($pageName);
@@ -175,6 +175,10 @@ class FragmentService {
 			if ($preparation !== null) { $preparation = ['status' => $status, 'source' => null]; }
 			return ['source' => $status];
 		};
+		if ($existingOnly && (PHP_SAPI !== 'cli' || !ReadingHooks::$warming ||
+			$allowParserFallback || $capturing || $repairReplacement || $requestPublicFill)) {
+			throw new \InvalidArgumentException('Existing-only fragments are a CLI preparation probe');
+		}
 		// Resolve every link in a redirect chain, checking authority before reading it.
 		$seen = [];
 		// Ten redirect hops require eleven authorized page lookups.
@@ -189,6 +193,7 @@ class FragmentService {
 				return $capturing ? [] : ($allowParserFallback ? self::render($context, $pageName, $skin) : $defer());
 			}
 			if (!$title->isRedirect()) { break; }
+			if ($existingOnly) { return $defer(); }
 			if ($i === 10) { return $capturing ? [] : ($allowParserFallback ? self::render($context, $pageName, $skin) : $defer()); }
 			if (isset($seen[$title->getPrefixedDBkey()])) { return $capturing ? [] : ($allowParserFallback ? self::render($context, $pageName, $skin) : $defer()); }
 			$seen[$title->getPrefixedDBkey()] = true;
@@ -277,6 +282,23 @@ class FragmentService {
 		$replacementEnabled = $reviewed && GraphHtmlCache::replacementEnabled($config, $title);
 		$key = $title->getPrefixedDBkey();
 		$fileOnly = false;
+		if ($existingOnly) {
+			// Native admission without initializing storage or reserving a fill.
+			if (!$eligible || $cookieReplay || !$reviewed) { return $defer(); }
+			try {
+				$store = self::openStore(false);
+				$entry = self::existingReplayCandidate($store, $key, $variant, $identity,
+					$store?->readExisting($key, $variant, $identity), true);
+				if (!self::graphEntryAdmitted($entry, true, $title, $identity, $variant)) {
+					$entry = self::replacementCandidate($store, $key, $variant, $identity, $replacementEnabled);
+				}
+				if (self::graphEntryAdmitted($entry, true, $title, $identity, $variant)) {
+					if ($preparation !== null) { $preparation = ['status' => 'already-valid', 'source' => 'fragment-cache']; }
+					return ['source' => 'fragment-cache'];
+				}
+			} catch (\Throwable $e) { self::log($e); }
+			return $defer();
+		}
 		if (($eligible && $cookieReplay) || $registeredReplay) {
 			try {
 				// The redirect-chain authority checks above are not a public

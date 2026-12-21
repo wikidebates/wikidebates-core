@@ -1731,11 +1731,22 @@ final class WDGraphHttpLab {
 			$again = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
 			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $again ), 'Vector CLI reuses its own publication locally: ' . $again );
 			$this->clearReading( $argument );
+			$localCold = json_decode($this->profileMaintenance(['local-preparation-probe', $target]),
+				true, 32, JSON_THROW_ON_ERROR);
+			same('LOCAL_HIT', $localCold['vector'], 'Reviewed worker detects desktop native file locally');
+			check(in_array($localCold['minerva'], ['LOCAL_HIT', 'android=LOCAL_HIT;iphone=LOCAL_HIT'], true),
+				'Reviewed worker detects every required mobile variant locally');
+			same(null, $localCold['reading'], 'Missing Reading is not admitted or created by the local probe');
 			$reading = $this->profileMaintenance( [ 'Wikidebates:prepareReadingCache', $target, '--json' ] );
 			$readingReport = json_decode( trim( $reading ), true, 32, JSON_THROW_ON_ERROR );
 			same( 1, $readingReport['inspected'] ?? null, 'Reading CLI selects exactly the requested argument' );
 			same( 1, $readingReport['statuses']['created'] ?? null, 'Reading CLI creates the new fragment' );
 			same( 1, $readingReport['sources']['vector-file'] ?? null, 'Reading CLI uses reviewed HTML' );
+			$localWarm = json_decode($this->profileMaintenance(['local-preparation-probe', $target]),
+				true, 32, JSON_THROW_ON_ERROR);
+			same('already-valid', $localWarm['reading'], 'Reviewed worker detects admitted Reading without child or source render');
+			same($localCold['vector'], $localWarm['vector'], 'Desktop admission is unchanged after Reading fill');
+			same($localCold['minerva'], $localWarm['minerva'], 'Mobile admission is unchanged after Reading fill');
 			foreach ( $cases as [ $skin, $first, $second ] ) {
 				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $regional )['cache'],
 					'Approved visitor reuses the CLI-created shared file' );

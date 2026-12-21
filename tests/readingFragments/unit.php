@@ -665,6 +665,77 @@ try {
 	echo "REVIEWED_ZERO_PARSER_EXPIRY=PASS\n";
 
 
+
+	// A local hit is the only result that may omit a real targeted child.
+	require_once dirname(__DIR__, 2) . '/src/Reading/CachePreparationCommands.php';
+	require_once dirname(__DIR__, 2) . '/src/Reading/ParallelBackfillState.php';
+	require_once dirname(__DIR__, 2) . '/src/Reading/ParallelBackfillJournal.php';
+	$commandClass = \MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands::class;
+	$calls = 0;
+	$fallback = static function () use (&$calls): array {
+		$calls++;
+		return ['ok' => false, 'status' => 'retry'];
+	};
+	foreach (['vector' => 'LOCAL_HIT', 'minerva' => 'LOCAL_HIT', 'reading' => 'already-valid'] as $phase => $hit) {
+		check($commandClass::preferLocal($phase, static fn() => $hit, $fallback) ===
+			['ok' => true, 'status' => $hit], 'Local certified phase avoids targeted child');
+		foreach ([null, 'missing', 'SKIPPED_CACHE_POLICY', 'BYPASS-parser-expiry', 'created'] as $miss) {
+			check($commandClass::preferLocal($phase, static fn() => $miss, $fallback) ===
+				['ok' => false, 'status' => 'retry'], 'Non-hit uses the unchanged fallback result');
+		}
+	}
+	check($calls === 15, 'Only misses ran targeted children');
+	check($commandClass::preferLocal('reading', static function () {
+		throw new RuntimeException('probe unavailable');
+	}, $fallback)['ok'] === false && $calls === 16, 'Probe errors cannot acknowledge a page');
+
+	$laneClass = \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillState::class;
+	$journalClass = \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillJournal::class;
+	$before = $laneClass::create(0, 100, 3)->completed(0, 12)->exhausted(1)->completed(2, 80);
+	$after = $before->expanded(6);
+	$remaining = static function ($state): array {
+		$ids = [];
+		foreach ($state->lanes() as $lane) {
+			if (!$lane['done'] && $lane['after'] < $lane['end']) {
+				array_push($ids, ...range($lane['after'] + 1, $lane['end']));
+			}
+		}
+		return $ids;
+	};
+	check(count($after->lanes()) === 6 && $remaining($before) === $remaining($after) &&
+		$before->contiguousAfter() === $after->contiguousAfter(), 'Expansion retains exactly the unfinished IDs');
+	$expQueue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue($dir, 'expansion-test');
+	$expJournal = new $journalClass($expQueue, 'expansion-test');
+	$signature = str_repeat('a', 64);
+	$old = $expJournal->activate(0, 100, 3, $signature);
+	foreach (range(0, 2) as $lane) { $expJournal->exhausted($old['run_id'], $lane); }
+	$expJournal->markComplete($old['run_id']);
+	$expQueue->saveDailyCursor(9);
+	$run = $expJournal->activate(0, 100, 3, $signature, true, true, false, null, 9,
+		false, $journalClass::MAIN_SCOPE);
+	$expJournal->completed($run['run_id'], 0, 12, 'complete', ['vector' => 'LOCAL_HIT']);
+	$expJournal->exhausted($run['run_id'], 1);
+	$expJournal->completed($run['run_id'], 2, 80, 'complete', ['reading' => 'already-valid']);
+	$expJournal->stop();
+	$expJournal->markPaused($run['run_id']);
+	$paused = $expJournal->snapshot();
+	$resume = static fn(bool $expand) => $expJournal->activate(0, 120, 6, $signature,
+		false, true, false, null, 9, false, $journalClass::MAIN_SCOPE, $expand);
+	$refused = false;
+	try { $resume(false); } catch (RuntimeException $error) { $refused = true; }
+	check($refused && $expJournal->snapshot() === $paused, 'Implicit lane changes remain refused');
+	$held = $expJournal->tryLockLane(63);
+	$refused = false;
+	try { $resume(true); } catch (RuntimeException $error) { $refused = true; }
+	finally { fclose($held); }
+	check($refused && $expJournal->snapshot() === $paused, 'A live queue child blocks lane expansion');
+	$expanded = $resume(true);
+	check($expanded['run_id'] !== $paused['run_id'] && $expanded['metrics'] === $paused['metrics'] &&
+		$expanded['high_watermark'] === 100 && $expQueue->dailyCursor() === 9 &&
+		$remaining(new $laneClass($expanded['lanes'])) === $remaining(new $laneClass($paused['lanes'])),
+		'Explicit paused expansion preserves counters, high-water mark, daily cursor and unfinished IDs');
+	echo "REVIEWED_LOCAL_AND_LANE_EXPANSION=PASS\n";
+
 	echo json_encode(['assertions' => $assertions, 'result' => 'PASS']) . "\n";
 } finally {
 	$iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
