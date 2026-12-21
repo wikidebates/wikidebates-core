@@ -25,14 +25,17 @@ final class CachePreparationCoordinator {
 
 	/** Maintenance scope only: never an anonymous replay or publication authorization. */
 	public static function isExcludedNamespace(int $namespace): bool {
-		return in_array($namespace, [NS_FILE, NS_MEDIAWIKI], true);
+		// Wikidebates reserves 3200 for Archive (including inert Lua source).
+		return in_array($namespace, [NS_FILE, NS_MEDIAWIKI, 3200], true);
 	}
 
 	/** Check the exact current revision on PRIMARY, not a title or a replica row. */
 	public static function isExcludedPage($primary, int $id, int $revision): bool {
-		$row = $primary->selectRow('page', ['page_namespace'],
+		$row = $primary->selectRow('page', ['page_namespace', 'page_content_model'],
 			['page_id' => $id, 'page_latest' => $revision], __METHOD__);
-		return $row && self::isExcludedNamespace((int)$row->page_namespace);
+		// Flow boards have a separate renderer, not the reviewed article HTML pipeline.
+		return $row && (self::isExcludedNamespace((int)$row->page_namespace) ||
+			$row->page_content_model === 'flow-board');
 	}
 
 	private function excluded(int $id, int $revision): bool {
