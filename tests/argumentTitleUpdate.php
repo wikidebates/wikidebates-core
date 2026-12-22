@@ -80,6 +80,27 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		same( $prefix . implode( "\n", $combined ) . "\n" . $outside, $combinedPlan['text'],
 			"$lang/$child experimental combined update preserves all unrelated bytes" );
 		same( 5, $combinedPlan['changed'], "$lang/$child combined update counts relations, not fields" );
+		// A missing/empty label is the literal source page, including a historical alias.
+		foreach ( [ $old, 'Ancienne redirection' ] as $target ) {
+			foreach ( [ '', "|$label= " ] as $optional ) {
+				$source = $prefix . '{{' . $child . "|$page=$target" . $optional . '}}}}';
+				$selected = ArgumentTitleUpdate::plan( $source, $old, $new, $config, $matches, true, true, true );
+				same( str_replace( "|$page=$target", "|$page=$new", $source ), $selected['text'],
+					"$lang/$child selected automatic title follows the new page" );
+				same( 1, $selected['labelsChanged'], "$lang/$child automatic title is offered for confirmation" );
+				$expectedKeep = $prefix . '{{' . $child . "|$page=$new|$label=$target" .
+					( $optional !== '' ? ' ' : '' ) . '}}}}';
+				$kept = ArgumentTitleUpdate::canonicalTargets( $source, $config, static fn () => $new );
+				same( $expectedKeep, $kept['text'], "$lang/$child deferred canonicalization pins the exact old label" );
+				same( 1, $kept['targetsChanged'], "$lang/$child canonical target updated" );
+				same( 0, ArgumentTitleUpdate::canonicalTargets( $kept['text'], $config,
+					static fn () => $new )['changed'], "$lang/$child deferred rewrite is idempotent" );
+			}
+		}
+		$source = $prefix . '{{' . $child . "\n|$page=$old\n|other=keep\n}}}}";
+		$expectedKeep = str_replace( "|$page=$old\n", "|$page=$new\n|$label=$old\n", $source );
+		same( $expectedKeep, ArgumentTitleUpdate::canonicalTargets( $source, $config,
+			static fn () => $new )['text'], "$lang/$child adds label in source order without touching other fields" );
 		$warning = $config['childWarningsParam'];
 		$withWarning = $prefix . '{{' . $child . "\n|$page =  $old \n|$label = $old \n|$warning=Warning {{Other}}\n}}" . "\n}}";
 		$expectedWarning = str_replace( [ "  $old \n", "= $old \n" ], [ "  $new \n", "= $new \n" ], $withWarning );

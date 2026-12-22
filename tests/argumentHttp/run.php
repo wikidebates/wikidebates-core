@@ -483,6 +483,13 @@ try {
 		] );
 		ensure( $automaticEdit['edit']['result'] === 'Success', 'Automatic rename fixture created' );
 		$automaticBefore = revision( $automaticParent, $editor );
+		$selectedAutomatic = 'WD semantic selected automatic rename debate';
+		$createdAutomatic = jsonRequest( [], $editor, [
+			'action' => 'edit', 'title' => $selectedAutomatic, 'text' => $automaticBefore['text'],
+			'createonly' => '1', 'token' => $token,
+		] );
+		ensure( $createdAutomatic['edit']['result'] === 'Success', 'Second automatic parent created' );
+		$selectedAutomaticBefore = revision( $selectedAutomatic, $editor );
 		$automaticWarm = request( [ 'title' => str_replace( ' ', '_', $automaticParent ) ], false, [] );
 		ensure( $automaticWarm['status'] === 200, 'Automatic parent warmed before move' );
 		$before = [];
@@ -500,10 +507,12 @@ try {
 		$dom = document( $move['body'] );
 		$values = formFields( $dom, 'wk-rename-form' );
 		$actualIds = array_map( 'intval', $values['parents'] ?? [] );
-		$expectedIds = array_column( $before, 'pageid' );
+		$expectedIds = [ ...array_column( $before, 'pageid' ), $automaticBefore['pageid'], $selectedAutomaticBefore['pageid'] ];
 		sort( $actualIds );
 		sort( $expectedIds );
-		ensure( $actualIds === $expectedIds, 'Both real semantic parents are offered' );
+		ensure( $actualIds === $expectedIds, 'Explicit and automatic parents are all offered' );
+		$values['parents'] = array_values( array_filter( $values['parents'],
+			static fn ( $id ) => (int)$id !== $automaticBefore['pageid'] ) );
 		$action = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 		parse_str( (string)parse_url( $action, PHP_URL_QUERY ), $query );
 		$saved = request( $query, false, $editor, $values );
@@ -520,7 +529,24 @@ try {
 				'Native rename updates the exact displayed title and target: ' . $parent );
 		}
 		ensure( revision( $automaticParent, $editor ) === $automaticBefore,
-			'Automatic parent is not rewritten by the optional title confirmation' );
+			'Unselected automatic parent is not rewritten by confirmation' );
+		$selectedAfter = revision( $selectedAutomatic, $editor );
+		ensure( $selectedAfter['text'] === str_replace( "|page=$oldName\n", "|page=$newName\n", $selectedAutomaticBefore['text'] ),
+			'Selected automatic title updates only its literal page' );
+		$assertLocalLabel = static function ( string $parent, string $display, string $target ) use ( $editor ): void {
+			foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+				$view = request( [ 'title' => $parent, 'useskin' => $skin ], $skin === 'minerva', $editor );
+				$doc = document( $view['body'] );
+				$links = $doc->query( '//a[@title="' . $target . '"]' );
+				$found = false;
+				foreach ( $links as $link ) {
+					$found = $found || trim( $link->textContent ) === $display;
+				}
+				ensure( $view['status'] === 200 && $found, 'Actual renderer preserves literal display and link: ' . $skin . ' / ' . $parent );
+			}
+		};
+		$assertLocalLabel( $automaticParent, $oldName, $oldName );
+		$assertLocalLabel( $selectedAutomatic, $newName, $newName );
 		// A customized displayed title must not be changed, and the move
 		// still needs the same native semantic/cache treatment.
 		$customOld = 'WD semantic HTTP child 1';
@@ -596,6 +622,11 @@ try {
 				'Actual attachment writes only the parent and preserves both literal roles' );
 		}
 		require __DIR__ . '/renameTargets.php';
+		$keptAutomatic = revision( $automaticParent, $editor );
+		ensure( $keptAutomatic['text'] === str_replace( "|page=$oldName\n",
+			"|page=$newName\n|$labelField=$oldName\n", $automaticBefore['text'] ),
+			'Daily maintenance canonicalizes the unselected automatic relation and pins its former label' );
+		$assertLocalLabel( $automaticParent, $oldName, $newName );
 		if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
 			require __DIR__ . '/renameActualRace.php';
 		}
@@ -867,8 +898,8 @@ try {
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
 	$formNode = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 );
 	$heading = $lang === 'fr' ? 'Renommer le titre affiché dans les pages parentes' : 'Rename the displayed title in parent pages';
-	$intro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans les pages ci-dessous :' :
-		'You can also rename the displayed title in the pages below:';
+	$intro = $lang === 'fr' ? 'Choisissez les pages où actualiser le titre affiché. Les autres conserveront leur titre ; leurs liens seront actualisés par la maintenance.' :
+		'Choose which pages should display the new title. Other pages keep their displayed title; maintenance will update their links.';
 	ensure( $formNode && str_contains( $formNode->textContent, $heading ) &&
 		str_contains( $formNode->textContent, $intro ), 'Compact proposal uses the requested heading and plural introduction' );
 	ensure( !str_contains( $formNode->textContent, $oldName ) &&
@@ -892,7 +923,7 @@ try {
 		' and contains(@class,"oo-ui-flaggedElement-progressive")]/button[@type="submit"]' )->length === 1,
 		'Confirmation uses a native primary progressive submit button' );
 	ensure( trim( $dom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
-		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour les pages' : 'Update the pages' ),
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Actualiser les titres affichés' : 'Update displayed titles' ),
 		'Plural confirmation label has no number' );
 	ensure( $dom->query( '//form[@id="wk-rename-form"]//*[contains(@class,"oo-ui-checkboxInputWidget")]' .
 		'/input[@name="parents[]" and @checked]' )->length === 8,
@@ -1008,7 +1039,7 @@ try {
 	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore,
 		'Empty selection leaves the parent for maintenance' );
 	ensure( trim( $mobileDom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
-		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour la page' : 'Update the page' ),
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Actualiser le titre affiché' : 'Update displayed title' ),
 		'Singular confirmation label has no number' );
 	$successOld = 'WD HTTP rename success argument';
 	$successNew = 'WD HTTP rename success corrected';
@@ -1019,8 +1050,8 @@ try {
 	$successDom = document( $successMoved['body'] );
 	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0,
 		'One eligible parent needs no select-all control' );
-	$singleIntro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans la page ci-dessous :' :
-		'You can also rename the displayed title in the page below:';
+	$singleIntro = $lang === 'fr' ? 'Choisissez les pages où actualiser le titre affiché. Les autres conserveront leur titre ; leurs liens seront actualisés par la maintenance.' :
+		'Choose which pages should display the new title. Other pages keep their displayed title; maintenance will update their links.';
 	ensure( str_contains( $successDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->textContent, $singleIntro ),
 		'Compact singular introduction uses locale-correct colon spacing' );
 	$successValues = formFields( $successDom, 'wk-rename-form' );

@@ -4444,27 +4444,16 @@ PHP;
 				$this->origin . '/index.php?' . http_build_query( [ 'title' => $blank ], '', '&', PHP_QUERY_RFC3986 ) ],
 				[ STDIN, STDOUT, STDERR ], $pipes );
 			check( is_resource( $process ), 'Independent HTTP move request launched' );
-			$deadline = hrtime( true ) + 10000000000;
-			$started = false;
-			while ( hrtime( true ) < $deadline ) {
-				clearstatcache( true, $log );
-				$started = is_file( $log ) &&
-					str_contains( file_get_contents( $log ), 'Move readiness wait started' );
-				if ( $started || !proc_get_status( $process )['running'] ) { break; }
-				usleep( 10000 );
-			}
+			$exit = proc_close( $process );
+			$process = null;
+			same( 0, $exit, 'Real HTTP move completes before any worker repair' );
 			clearstatcache( true, $fixtureLog );
 			check( is_file( $fixtureLog ) &&
 				str_contains( file_get_contents( $fixtureLog ), 'move-returned-success' ),
 				'The real HTTP fixture received the POST and performed a successful MovePage operation' );
-			check( $started && proc_get_status( $process )['running'],
-				'The committed native move response entered the readiness barrier' );
+			check( !is_file( $log ) || !str_contains( file_get_contents( $log ), 'Move readiness wait started' ),
+				'The committed native move does not wait for readiness' );
 			$repair();
-			$exit = proc_close( $process );
-			$process = null;
-			same( 0, $exit, 'Real HTTP move completes successfully' );
-			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
-				'The move response verified current parents before completion' );
 			// This is the first article request after the successful move
 			// response. No retry, manual refresh or maintenance here.
 			foreach ( [ 'vector', 'minerva' ] as $skin ) {
@@ -4687,7 +4676,7 @@ PHP;
 		[ $action, $fields ] = self::editorialForm( $moved['body'], 'wk-rename-form' );
 		same( [ $parentId ], array_map( 'intval', $fields['parents'] ?? [] ), 'One exact parent is offered' );
 		// The observer is absent and no worker has repaired this committed
-		// move yet. Both actual editor visits must withhold article content.
+		// move yet. Both actual editor visits render the article but withhold navigation.
 		$hint = $this->moveHintStamp();
 		$anonCookies = [];
 		$anonymous = $this->editorialRequest( '/index.php?' . http_build_query( [
@@ -4699,11 +4688,10 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => $skin,
 			] ), $cookies );
-			same( 503, $pending['status'], 'Post-move continuation waits for the real graph' );
+			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
 			check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
-			same( '2', $pending['retry_after'], 'Bounded automatic retry interval' );
-			$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
+				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 			$next = $this->moveHintStamp();
 			if ( $skin === 'vector-2022' ) {
 				check( $next !== $hint, 'First matching pending GET re-notifies the private observer' );
@@ -4731,11 +4719,10 @@ PHP;
 				$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $to, 'useskin' => $skin,
 				] ), $cookies );
-				same( 503, $pending['status'], 'Parent confirmation has a new continuation' );
+				same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
 				check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
-				same( '2', $pending['retry_after'], 'Bounded automatic retry interval' );
-				$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-					[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+				$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
+				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 				$next = $this->moveHintStamp();
 				if ( $skin === 'vector-2022' ) {
 					check( $next !== $hint, 'Parent rewrite has its own new notification budget' );
@@ -4751,14 +4738,14 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'minerva',
 			] ), $cookies );
-			same( 503, $pending['status'], 'A later dirty token after real repair still withholds the article' );
-			$this->content( $pending, [ 'wk-graph-post-move-wait' ], [ 'wk-graph-navigation-unavailable' ] );
+			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+			$this->content( $pending, [ 'wk-graph-navigation-unavailable' ], [ 'wk-graph-post-move-wait' ] );
 			$next = $this->moveHintStamp();
 			check( $hint !== $next, 'Previously unannounced late SQL mutation is re-notified' );
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'vector-2022',
 			] ), $cookies );
-			same( 503, $pending['status'], 'Late mutation is not bypassed by a repeated GET' );
+			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
 			same( $next, $this->moveHintStamp(), 'Second distinct token is also de-duplicated' );
 			$repairAfterMove();
 			foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
@@ -4808,22 +4795,12 @@ PHP;
 				self::cookieHeader( $cookies ), http_build_query( $fields ), $to ],
 				[ STDIN, STDOUT, STDERR ], $pipes );
 			check( is_resource( $process ), 'Independent real confirmation POST launched' );
-			$deadline = hrtime( true ) + 10000000000;
-			$started = false;
-			while ( hrtime( true ) < $deadline ) {
-				clearstatcache( true, $log );
-				$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
-				if ( $started || !proc_get_status( $process )['running'] ) { break; }
-				usleep( 10000 );
-			}
-			check( $started && proc_get_status( $process )['running'],
-				'Actual parent confirmation entered the post-commit readiness barrier' );
-			$repairAfterConfirm();
 			$exit = proc_close( $process );
 			$process = null;
-			same( 0, $exit, 'Real parent confirmation redirects to the current argument' );
-			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
-				'Confirmed parent edit has current graph before the redirect' );
+			same( 0, $exit, 'Real confirmation redirects before independent graph repair' );
+			check( !is_file( $log ) || !str_contains( file_get_contents( $log ), 'Move readiness wait started' ),
+				'Confirmed parent edit does not wait for the worker' );
+			$repairAfterConfirm();
 			$first = $this->editorialRequest( '/index.php?' . http_build_query( [ 'title' => $to, 'useskin' => 'vector-2022' ] ), $cookies );
 			same( 200, $first['status'], 'First editor return after confirmation' );
 			$this->content( $first, $required, [ 'wk-graph-navigation-unavailable' ] );
@@ -4881,10 +4858,10 @@ PHP;
 		};
 		$pending = function ( string $title, string $skin ) use ( $view ): void {
 			$result = $view( $title, $skin );
-			same( 503, $result['status'], 'Related first article waits for actual repair: ' . $title );
+			same( 200, $result['status'], 'Committed source article opens while graph is pending: ' . $title );
 			check( str_contains( $result['cache_control'], 'no-store' ), 'Parent wait is private and not cacheable' );
-			$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
+				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		};
 		$ready = function ( string $title, string $skin, array $required ) use ( $view ): void {
 			$result = $view( $title, $skin );
@@ -4959,10 +4936,10 @@ PHP;
 		};
 		$pending = function ( string $skin ) use ( $view ): void {
 			$result = $view( $skin );
-			same( 503, $result['status'], 'Ordinary native mutation first view waits for verified recovery' );
+			same( 200, $result['status'], 'Committed source article opens while graph is pending' );
 			check( str_contains( $result['cache_control'], 'no-store' ), 'Editorial continuation is private' );
-			$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
+				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		};
 		$ready = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
@@ -4976,12 +4953,12 @@ PHP;
 				$result = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $name, 'useskin' => $skin,
 				] ), $cookies );
-				same( $waiting ? 503 : 200, $result['status'],
+				same( 200, $result['status'],
 					'Direct old/new child continuation: ' . $name );
 				if ( $waiting ) {
 					check( str_contains( $result['cache_control'], 'no-store' ), 'Child continuation is private' );
-					$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-						[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+					$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
+				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 					continue;
 				}
 				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
@@ -5098,10 +5075,10 @@ PHP;
 			// No worker is active here. A real PageForms POST must still
 			// retain the same private continuation as a native source edit.
 			$pending = $this->editorialRequest( $viewPath, $cookies );
-			same( 503, $pending['status'], 'Ordinary form first view waits for verified recovery' );
+			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
 			check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
-			$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
+				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 			$repair();
 			$ready = $this->editorialRequest( $viewPath, $cookies );
 			same( 200, $ready['status'], 'Ordinary form first complete article is available' );
@@ -5243,18 +5220,14 @@ PHP;
 			if ( $observerMode !== 'active' ) {
 				// No worker is allowed to repair until after this real successful
 				// POST and the first view. A stalled observer keeps its liveness
-				// lock but does no maintenance, exercising the bounded timeout.
+				// lock but does no maintenance, exercising nonblocking writes.
 				$saved = $this->editorialRequest( $path, $cookies, $fields );
 				check( in_array( $saved['status'], [ 302, 303 ], true ), 'Successful link survives unavailable observer' );
 				parse_str( (string)parse_url( $saved['location'], PHP_URL_QUERY ), $query );
 				same( $destination, str_replace( '_', ' ', $query['title'] ?? '' ), 'Fallback preserves the real redirect' );
 				$trace = is_file( $log ) ? file_get_contents( $log ) : '';
-				if ( $observerMode === 'absent' ) {
-					check( !str_contains( $trace, 'Move readiness wait started' ), 'Absent observer does not wait' );
-				} else {
-					check( str_contains( $trace, 'Move readiness deferred after' ) &&
-						!str_contains( $trace, 'Move readiness ready after' ), 'Stalled observer times out without false readiness' );
-				}
+				check( !str_contains( $trace, 'Move readiness wait started' ),
+					'Absent or stalled observer never delays the committed response' );
 				// Follow the real redirect before allowing repair. Reuse lands
 				// on the parent, which needs its own continuation if it is an
 				// argument. Debates have no argument-navigation stamp.
@@ -5267,12 +5240,11 @@ PHP;
 				}
 				foreach ( $pendingPaths as $pendingPath ) {
 					$closed = $this->editorialRequest( $pendingPath, $cookies );
-					same( 503, $closed['status'], 'First redirected argument or reused child waits for reviewed graph recovery' );
+					same( 200, $closed['status'], 'Committed source article opens while graph is pending' );
 					check( str_contains( $closed['cache_control'], 'no-store' ),
 						'Pending argument link continuation is private' );
-					same( '2', $closed['retry_after'], 'Pending continuation retries automatically' );
-					$this->content( $closed, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-						[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+					$this->content( $closed, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
+				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 				}
 				$repair();
 			} else {
@@ -5302,22 +5274,12 @@ PHP;
 					self::cookieHeader( $cookies ), http_build_query( $fields ), $destination ],
 					[ STDIN, STDOUT, STDERR ], $pipes );
 				check( is_resource( $process ), 'Independent real argument-link POST launched' );
-				$deadline = hrtime( true ) + 10000000000;
-				$started = false;
-				while ( hrtime( true ) < $deadline ) {
-					clearstatcache( true, $log );
-					$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
-					if ( $started || !proc_get_status( $process )['running'] ) { break; }
-					usleep( 10000 );
-				}
-				check( $started && proc_get_status( $process )['running'],
-					'Successful source link entered the post-commit readiness barrier' );
-				$repair();
 				$exit = proc_close( $process );
 				$process = null;
-				same( 0, $exit, 'Real argument link redirects to its intended article' );
-				check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
-					'Current parents verified before the link response completes' );
+				same( 0, $exit, 'Real argument link redirects before independent graph repair' );
+				check( !is_file( $log ) || !str_contains( file_get_contents( $log ), 'Move readiness wait started' ),
+					'Active observer does not delay source link response' );
+				$repair();
 			}
 			// A contributor must see current navigation on the first article
 			// visit, not an anonymous file that is allowed to be older.
