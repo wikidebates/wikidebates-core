@@ -7,7 +7,7 @@ $maintenance = static function ( array $options = [], bool $success = true ) use
 	$command = [
 		PHP_BINARY, '-d', 'auto_prepend_file=' . __DIR__ . '/bootstrap.php',
 		dirname( __DIR__, 2 ) . '/maintenance/CanonicalizeArgumentTargets.php',
-		'--conf=' . $emptyConfig, '--actor=ArgumentHttpEditor', '--expected-wiki=wd_argument_http',
+		'--conf=' . $emptyConfig, '--actor=Wikirobot', '--expected-wiki=wd_argument_http',
 	];
 	$process = proc_open( array_merge( $command, $options ),
 		[ STDIN, [ 'pipe', 'w' ], [ 'file', $root . '/daily-maintenance.log', 'a' ] ], $pipes );
@@ -90,6 +90,14 @@ foreach ( $beforeDaily as $name => $record ) {
 	ensure( $after['comment'] === $expectedComments[$name],
 		'Localized daily edit summary: ' . $name . ' / expected=' . $expectedComments[$name] .
 		' / actual=' . $after['comment'] );
+	$recent = jsonRequest( [
+		'action' => 'query', 'list' => 'recentchanges', 'rctitle' => $name,
+		'rctype' => 'edit', 'rcprop' => 'ids|user|flags', 'rclimit' => 1,
+	], $probeEditor )['query']['recentchanges'][0] ?? [];
+	ensure( ( $recent['revid'] ?? null ) === $after['revid'] &&
+		( $recent['old_revid'] ?? null ) === $record['revid'] &&
+		( $recent['user'] ?? null ) === 'Wikirobot' && ( $recent['bot'] ?? false ) === true,
+		'Daily maintenance creates the exact native Wikirobot bot edit: ' . $name );
 	$history = jsonRequest( [
 		'action' => 'query', 'prop' => 'revisions', 'titles' => $name, 'rvprop' => 'ids', 'rvlimit' => 2,
 	], $probeEditor )['query']['pages'][0]['revisions'];

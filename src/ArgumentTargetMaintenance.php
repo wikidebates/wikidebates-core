@@ -228,8 +228,10 @@ final class ArgumentTargetMaintenance {
 			}
 			$updater->setContent( SlotRecord::MAIN, new WikitextContent( $plan['text'] ) );
 			$flags = EDIT_UPDATE | EDIT_INTERNAL;
-			if ( $this->migrateDisplayedTitles ) {
-				$this->assertDisplayedTitleActor();
+			if ( $this->context->getUser()->getName() === 'Wikirobot' ) {
+				if ( !$services->getPermissionManager()->userHasRight( $this->context->getUser(), 'bot' ) ) {
+					throw new \RuntimeException( 'Wikirobot maintenance edits require the bot right.' );
+				}
 				$flags |= EDIT_FORCE_BOT;
 			}
 			$prepared = $updater->prepareUpdate( $flags );
