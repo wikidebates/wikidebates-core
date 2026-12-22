@@ -400,6 +400,7 @@ try {
 	require_once dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
 	if (!defined('NS_FILE')) { define('NS_FILE', 6); }
 	if (!defined('NS_MEDIAWIKI')) { define('NS_MEDIAWIKI', 8); }
+	if (!defined('NS_USER')) { define('NS_USER', 2); }
 	$queue = new \MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue($dir, 'scope-test');
 	$scope = \MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator::class;
 	foreach ([0, 1, 2, 4, 7, 9, 10, 14, 102, 3201] as $ns) {
@@ -428,6 +429,17 @@ try {
 	check($scope::isExcludedPage($primary, 1747, 101), 'Archived Lua excluded');
 	$primary->row['page_namespace'] = 828;
 	check(!$scope::isExcludedPage($primary, 1747, 101), 'No generic Scribunto exclusion');
+	$primary->row['page_namespace'] = NS_USER;
+	foreach (['css', 'javascript'] as $model) {
+		$primary->row['page_content_model'] = $model;
+		check($scope::isExcludedPage($primary, 1747, 101), 'User code excluded by current model');
+		check(!$scope::isExcludedPage($primary, 1747, 100), 'Stale user code revision not excluded');
+	}
+	$primary->row['page_content_model'] = 'wikitext';
+	check(!$scope::isExcludedPage($primary, 1747, 101), 'Ordinary user page remains in scope');
+	$primary->row['page_namespace'] = 0;
+	$primary->row['page_content_model'] = 'css';
+	check(!$scope::isExcludedPage($primary, 1747, 101), 'No generic CSS exclusion outside user namespace');
 	$namespace = NS_FILE;
 	$revision = 101;
 	$latest = static function (int $id) use (&$revision): int { return $revision; };
@@ -452,7 +464,8 @@ try {
 	// Exercise actual scope lookup, not just the namespace-only fixture.
 	$actualScope = new $scope($queue, null,
 		static fn(int $id, int $revision): bool => $scope::isExcludedPage($primary, $id, $revision));
-	foreach ([[3200, 'Scribunto'], [3200, 'wikitext'], [4, 'flow-board']] as [$ns, $model]) {
+	foreach ([[3200, 'Scribunto'], [3200, 'wikitext'], [4, 'flow-board'],
+		[NS_USER, 'css'], [NS_USER, 'javascript']] as [$ns, $model]) {
 		$primary->row['page_namespace'] = $ns;
 		$primary->row['page_content_model'] = $model;
 		$queue->enqueue(1747, 101);
