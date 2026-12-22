@@ -156,7 +156,7 @@ check( in_array( $maintenanceBefore['id'], array_column( array_filter( $events,
 $maintenanceAfter = $linkSnapshot( $maintenanceParent );
 check( $maintenanceAfter['revision'] > $maintenanceBefore['revision'] &&
 	$maintenanceAfter['text'] === str_replace( '|page=' . $maintenanceAlias,
-		'|page=' . $maintenanceChild . "\n|" . $config['childDisplayTitleParam'] . '=' . $maintenanceAlias,
+		'|page=' . $maintenanceChild . '|' . $config['childDisplayTitleParam'] . '=' . $maintenanceAlias,
 		$maintenanceBefore['text'] ),
 	'Canonicalization changes the alias target and pins its original local title' );
 same( $maintenanceChildBefore, $linkSnapshot( $maintenanceChild ), 'Maintenance preserves child identity and revision' );
