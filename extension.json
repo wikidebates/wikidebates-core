@@ -38,21 +38,32 @@
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onBeforePageDisplay",
-			"MediaWiki\\Extension\\Wikidebates\\Assessment\\Hooks::onBeforePageDisplay"
+			"MediaWiki\\Extension\\Wikidebates\\Assessment\\Hooks::onBeforePageDisplay",
+			"MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onBeforePageDisplay"
 		],
+		"SkinTemplateNavigation::Universal": "MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onSkinTemplateNavigation",
+		"PageForms::NormalizeSubmittedTemplate": "MediaWiki\\Extension\\Wikidebates\\ArgumentDisplayedTitleHooks::onNormalizeSubmittedTemplate",
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
 		"PageSaveComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageSaveComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageSaveComplete"
 		],
 		"AuthChangeFormFields": "MediaWiki\\Extension\\Wikidebates\\Hooks::onAuthChangeFormFields",
+		"OutputPageCheckLastModified": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onOutputPageCheckLastModified",
+		"RejectParserCacheValue": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue",
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
+		"WikidebatesBeforeSourceVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\FileSecurityFence::onBeforeSourceVisibilityReduction",
+		"WikidebatesBeforeInterlanguageVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\InterlanguageReplayFence::onBeforeVisibilityReduction",
 		"ArticleRevisionVisibilitySet": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleRevisionVisibilitySet",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onArticleRevisionVisibilitySet"
 		],
+		"ArticleViewHeader": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphMoveViewGate::onArticleViewHeader",
 		"OutputPageParserOutput": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphMoveViewGate::onOutputPageParserOutput",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onOutputPageParserOutput",
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onOutputPageParserOutput"
 		],
@@ -60,9 +71,18 @@
 		"WikiSEOPageMetadataMode": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPageMetadataMode",
 		"WikiSEOPageRevisionMode": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPageRevisionMode",
 		"WikiSEOPreAddMetadata": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPreAddMetadata",
-		"AfterImportPage": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage",
-		"ArticleMergeComplete": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete",
+		"AfterImportPage": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterImportPage",
+			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage",
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::onAfterImportPage"
+		],
+		"ArticleMergeComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleMergeComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete"
+		],
 		"PageUndeleteComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageUndeleteComplete"
@@ -78,18 +98,48 @@
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute"
 		],
 		"PageMoveCompleting": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onPageMoveCompleting",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageMoveCompleting"
 		],
 		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove",
-		"PageDeleteComplete": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete",
-		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates"
+		"PageDeleteComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageDeleteComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete"
+		],
+		"PageMoveComplete": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageMoveComplete",
+		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates",
+		"EditFilterMergedContent": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onEditFilterMergedContent",
+		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave",
+		"ApiMakeParserOptions": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationPilot::onApiMakeParserOptions",
+		"ParserAfterParse": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphRenderCache::onParserAfterParse"
 	},
 	"ResourceFileModulePaths": {
 		"localBasePath": "modules",
 		"remoteExtPath": "Wikidebates/modules"
 	},
 	"ResourceModules": {
+		"ext.wikidebates.authNavigation": {
+			"scripts": [
+				"navigation/authNavigation.js"
+			]
+		},
+		"ext.wikidebates.metadataSearch.cloud": {
+			"packageFiles": [
+				"search/metadataCloud.js",
+				"search/vendor/d3-cloud.js",
+				"search/vendor/d3-dispatch.js"
+			],
+			"dependencies": [
+				"jquery"
+			]
+		},
+		"ext.wikidebates.metadataSearch.styles": {
+			"styles": [
+				"search/metadataSearch.css"
+			]
+		},
 		"ext.wikidebates.nativeSearch.client": {
 			"packageFiles": [
 				"search/client.js"
@@ -129,6 +179,7 @@
 				"mediawiki.util"
 			],
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-breadcrumb-aria-label",
 				"wk-copy-argument-link",
 				"wk-edit",
@@ -159,13 +210,46 @@
 			],
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule"
 		},
-		"ext.wikidebates.common.parse": {
+		"ext.wikidebates.common.parseShared": {
 			"scripts": [
-				"common/parse.js"
+				"common/parse-shared.js"
 			],
 			"dependencies": [
 				"jquery",
 				"mediawiki.api"
+			]
+		},
+		"ext.wikidebates.common.pageParse": {
+			"scripts": [
+				"common/parse.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.parseShared"
+			]
+		},
+		"ext.wikidebates.common.wikitextParse": {
+			"scripts": [
+				"common/wikitext-parse.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.parseShared"
+			]
+		},
+		"ext.wikidebates.common.expand": {
+			"scripts": [
+				"common/expand.js"
+			],
+			"dependencies": [
+				"jquery",
+				"ext.wikidebates.common.core",
+				"ext.wikidebates.common.i18n"
+			]
+		},
+		"ext.wikidebates.common.parse": {
+			"dependencies": [
+				"ext.wikidebates.common.pageParse",
+				"ext.wikidebates.common.wikitextParse",
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.features.scan": {
@@ -186,16 +270,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse"
-			]
-		},
-		"ext.wikidebates.features.autoId": {
-			"scripts": [
-				"features/autoId.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core"
+				"ext.wikidebates.common.wikitextParse"
 			]
 		},
 		"ext.wikidebates.reading.core": {
@@ -208,7 +283,8 @@
 				"mediawiki.util",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse"
+				"ext.wikidebates.common.pageParse",
+				"ext.wikidebates.reading.controls.styles"
 			]
 		},
 		"ext.wikidebates.reading.styles.base": {
@@ -270,6 +346,15 @@
 				"minerva/styles.css"
 			]
 		},
+		"ext.wikidebates.minerva.menuFallback": {
+			"scripts": [
+				"minerva/menuFallback.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.core",
+				"ext.wikidebates.common.i18n"
+			]
+		},
 		"ext.wikidebates.boot.minerva": {
 			"scripts": [
 				"boot/minerva.js"
@@ -284,13 +369,13 @@
 		"ext.wikidebates.i18n.fr": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-assessment-argument",
 				"wk-assessment-back",
 				"wk-assessment-choose",
 				"wk-assessment-con",
 				"wk-assessment-confirm",
 				"wk-assessment-debatable",
-				"wk-assessment-debate-hide",
 				"wk-assessment-debate-notice",
 				"wk-assessment-debate-prompt",
 				"wk-assessment-debate-resume",
@@ -306,11 +391,27 @@
 				"wk-assessment-hosted-advice4",
 				"wk-assessment-hosted-adviceintro",
 				"wk-assessment-hosted-banner",
+				"wk-assessment-hosted-completed",
 				"wk-assessment-hosted-details",
 				"wk-assessment-hosted-error",
 				"wk-assessment-hosted-evaluate",
 				"wk-assessment-hosted-formula",
+				"wk-assessment-hosted-history-analysis",
+				"wk-assessment-hosted-history-analysis-51",
+				"wk-assessment-hosted-history-analysis-61",
+				"wk-assessment-hosted-history-analysis-71",
+				"wk-assessment-hosted-history-analysis-81",
+				"wk-assessment-hosted-history-analysis-91",
+				"wk-assessment-hosted-history-analysis-tie",
+				"wk-assessment-hosted-history-detail-foundation",
+				"wk-assessment-hosted-history-detail-importance",
+				"wk-assessment-hosted-history-detail-unknown",
+				"wk-assessment-hosted-history-result",
+				"wk-assessment-hosted-history-zero",
 				"wk-assessment-hosted-pointcount",
+				"wk-assessment-hosted-reading-cachemiss",
+				"wk-assessment-hosted-reading-cacheunavailable",
+				"wk-assessment-hosted-reading-error",
 				"wk-assessment-hosted-side",
 				"wk-assessment-hosted-step1",
 				"wk-assessment-hosted-step2",
@@ -347,7 +448,6 @@
 				"wk-assessment-restored",
 				"wk-assessment-restorefile",
 				"wk-assessment-results",
-				"wk-assessment-revised",
 				"wk-assessment-rounding",
 				"wk-assessment-saved",
 				"wk-assessment-saveerror",
@@ -424,6 +524,21 @@
 				"wk-summary-interlanguage-page-delete",
 				"wk-summary-interlanguage-page-modify",
 				"wk-summary-keyword-remove",
+				"wk-summary-net-argument-modify",
+				"wk-summary-net-arguments-add-many",
+				"wk-summary-net-arguments-remove-many",
+				"wk-summary-net-banner-add",
+				"wk-summary-net-banner-remove",
+				"wk-summary-net-field-modify",
+				"wk-summary-net-interlanguage-modify",
+				"wk-summary-net-keywords-add-many",
+				"wk-summary-net-keywords-remove-many",
+				"wk-summary-net-quote-modify",
+				"wk-summary-net-reference-modify",
+				"wk-summary-net-reference-remove",
+				"wk-summary-net-section-add",
+				"wk-summary-net-section-remove",
+				"wk-summary-net-subsection-modify",
 				"wk-summary-progress-change",
 				"wk-summary-quoted-value",
 				"wk-summary-rename-argument",
@@ -478,16 +593,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse"
-			]
-		},
-		"ext.wikidebates.features.smwTooltips": {
-			"scripts": [
-				"features/smwTooltips.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core"
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.features.editForm": {
@@ -538,6 +644,21 @@
 				"wk-summary-interlanguage-page-delete",
 				"wk-summary-interlanguage-page-modify",
 				"wk-summary-keyword-remove",
+				"wk-summary-net-argument-modify",
+				"wk-summary-net-arguments-add-many",
+				"wk-summary-net-arguments-remove-many",
+				"wk-summary-net-banner-add",
+				"wk-summary-net-banner-remove",
+				"wk-summary-net-field-modify",
+				"wk-summary-net-interlanguage-modify",
+				"wk-summary-net-keywords-add-many",
+				"wk-summary-net-keywords-remove-many",
+				"wk-summary-net-quote-modify",
+				"wk-summary-net-reference-modify",
+				"wk-summary-net-reference-remove",
+				"wk-summary-net-section-add",
+				"wk-summary-net-section-remove",
+				"wk-summary-net-subsection-modify",
 				"wk-summary-progress-change",
 				"wk-summary-quoted-value",
 				"wk-summary-rename-argument",
@@ -592,28 +713,7 @@
 				"jquery",
 				"ext.wikidebates.common.core",
 				"ext.wikidebates.common.i18n",
-				"ext.wikidebates.common.parse",
-				"ext.wikidebates.features.autoId"
-			]
-		},
-		"ext.wikidebates.vector.refTooltips": {
-			"scripts": [
-				"vector/refTooltips.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core",
-				"ext.wikidebates.common.i18n"
-			]
-		},
-		"ext.wikidebates.vector.ns0.idleTooltips": {
-			"scripts": [
-				"vector/ns0.idleTooltips.js"
-			],
-			"dependencies": [
-				"jquery",
-				"ext.wikidebates.common.core",
-				"ext.wikidebates.common.i18n"
+				"ext.wikidebates.common.expand"
 			]
 		},
 		"ext.wikidebates.vector.headerButtons": {
@@ -639,13 +739,13 @@
 		"ext.wikidebates.i18n.en": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"messages": [
+				"wk-argument-title-unverified",
 				"wk-assessment-argument",
 				"wk-assessment-back",
 				"wk-assessment-choose",
 				"wk-assessment-con",
 				"wk-assessment-confirm",
 				"wk-assessment-debatable",
-				"wk-assessment-debate-hide",
 				"wk-assessment-debate-notice",
 				"wk-assessment-debate-prompt",
 				"wk-assessment-debate-resume",
@@ -661,11 +761,27 @@
 				"wk-assessment-hosted-advice4",
 				"wk-assessment-hosted-adviceintro",
 				"wk-assessment-hosted-banner",
+				"wk-assessment-hosted-completed",
 				"wk-assessment-hosted-details",
 				"wk-assessment-hosted-error",
 				"wk-assessment-hosted-evaluate",
 				"wk-assessment-hosted-formula",
+				"wk-assessment-hosted-history-analysis",
+				"wk-assessment-hosted-history-analysis-51",
+				"wk-assessment-hosted-history-analysis-61",
+				"wk-assessment-hosted-history-analysis-71",
+				"wk-assessment-hosted-history-analysis-81",
+				"wk-assessment-hosted-history-analysis-91",
+				"wk-assessment-hosted-history-analysis-tie",
+				"wk-assessment-hosted-history-detail-foundation",
+				"wk-assessment-hosted-history-detail-importance",
+				"wk-assessment-hosted-history-detail-unknown",
+				"wk-assessment-hosted-history-result",
+				"wk-assessment-hosted-history-zero",
 				"wk-assessment-hosted-pointcount",
+				"wk-assessment-hosted-reading-cachemiss",
+				"wk-assessment-hosted-reading-cacheunavailable",
+				"wk-assessment-hosted-reading-error",
 				"wk-assessment-hosted-side",
 				"wk-assessment-hosted-step1",
 				"wk-assessment-hosted-step2",
@@ -702,7 +818,6 @@
 				"wk-assessment-restored",
 				"wk-assessment-restorefile",
 				"wk-assessment-results",
-				"wk-assessment-revised",
 				"wk-assessment-rounding",
 				"wk-assessment-saved",
 				"wk-assessment-saveerror",
@@ -779,6 +894,21 @@
 				"wk-summary-interlanguage-page-delete",
 				"wk-summary-interlanguage-page-modify",
 				"wk-summary-keyword-remove",
+				"wk-summary-net-argument-modify",
+				"wk-summary-net-arguments-add-many",
+				"wk-summary-net-arguments-remove-many",
+				"wk-summary-net-banner-add",
+				"wk-summary-net-banner-remove",
+				"wk-summary-net-field-modify",
+				"wk-summary-net-interlanguage-modify",
+				"wk-summary-net-keywords-add-many",
+				"wk-summary-net-keywords-remove-many",
+				"wk-summary-net-quote-modify",
+				"wk-summary-net-reference-modify",
+				"wk-summary-net-reference-remove",
+				"wk-summary-net-section-add",
+				"wk-summary-net-section-remove",
+				"wk-summary-net-subsection-modify",
 				"wk-summary-progress-change",
 				"wk-summary-quoted-value",
 				"wk-summary-rename-argument",
@@ -867,6 +997,9 @@
 			"scripts": [
 				"features/argumentRename.js"
 			],
+			"dependencies": [
+				"mediawiki.jqueryMsg"
+			],
 			"messages": [
 				"wikidebates-rename-title-select-all",
 				"wikidebates-rename-title-deselect-all",
@@ -901,7 +1034,11 @@
 		},
 		"ext.wikidebates.assessment.player": {
 			"packageFiles": [
-				"assessment/assessment.js"
+				"assessment/assessment.js",
+				"assessment/assessment-controls.js",
+				"assessment/assessment-navigation.js",
+				"assessment/assessment-summary.js",
+				"assessment/assessment-chart.js"
 			],
 			"styles": [
 				"assessment/assessment.css"
@@ -911,17 +1048,39 @@
 			]
 		},
 		"ext.wikidebates.assessment.button.styles": {
-			"class": "MediaWiki\\ResourceLoader\\CodexModule",
-			"codexComponents": [
-				"CdxButton"
-			],
-			"codexStyleOnly": true
+			"dependencies": [
+				"ext.wikidebates.reading.controls.styles"
+			]
 		},
 		"ext.wikidebates.assessment.launch": {
 			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
 			"packageFiles": [
 				"assessment/init.js",
 				"assessment/launch.js",
+				"assessment/debate-shell.js"
+			],
+			"styles": [
+				"assessment/launch.css"
+			],
+			"messages": [
+				"wk-assessment-debate-resume",
+				"wk-assessment-debate-start",
+				"wk-assessment-debate-unavailable",
+				"wk-assessment-hosted-error",
+				"wk-assessment-hosted-title"
+			],
+			"dependencies": [
+				"mediawiki.base",
+				"mediawiki.util",
+				"jquery",
+				"ext.wikidebates.assessment.button.styles",
+				"ext.wikidebates.common.core"
+			]
+		},
+		"ext.wikidebates.assessment.runtime": {
+			"class": "MediaWiki\\Extension\\Wikidebates\\I18nModule",
+			"packageFiles": [
+				"assessment/runtime.js",
 				"assessment/debate-definition.js",
 				"assessment/native-reader.js"
 			],
@@ -929,21 +1088,9 @@
 				"assessment/hosted.css"
 			],
 			"messages": [
-				"wk-assessment-argument",
-				"wk-assessment-back",
-				"wk-assessment-choose",
 				"wk-assessment-con",
 				"wk-assessment-confirm",
 				"wk-assessment-debatable",
-				"wk-assessment-debate-hide",
-				"wk-assessment-debate-notice",
-				"wk-assessment-debate-prompt",
-				"wk-assessment-debate-resume",
-				"wk-assessment-debate-start",
-				"wk-assessment-debate-unavailable",
-				"wk-assessment-details",
-				"wk-assessment-file",
-				"wk-assessment-foundation",
 				"wk-assessment-founded",
 				"wk-assessment-hosted-advice1",
 				"wk-assessment-hosted-advice2",
@@ -951,69 +1098,71 @@
 				"wk-assessment-hosted-advice4",
 				"wk-assessment-hosted-adviceintro",
 				"wk-assessment-hosted-banner",
+				"wk-assessment-hosted-completed",
 				"wk-assessment-hosted-details",
-				"wk-assessment-hosted-error",
 				"wk-assessment-hosted-evaluate",
 				"wk-assessment-hosted-formula",
+				"wk-assessment-hosted-history-analysis",
+				"wk-assessment-hosted-history-analysis-51",
+				"wk-assessment-hosted-history-analysis-61",
+				"wk-assessment-hosted-history-analysis-71",
+				"wk-assessment-hosted-history-analysis-81",
+				"wk-assessment-hosted-history-analysis-91",
+				"wk-assessment-hosted-history-analysis-tie",
+				"wk-assessment-hosted-history-detail-foundation",
+				"wk-assessment-hosted-history-detail-importance",
+				"wk-assessment-hosted-history-detail-unknown",
+				"wk-assessment-hosted-history-result",
+				"wk-assessment-hosted-history-zero",
 				"wk-assessment-hosted-pointcount",
+				"wk-assessment-hosted-reading-cachemiss",
+				"wk-assessment-hosted-reading-cacheunavailable",
+				"wk-assessment-hosted-reading-error",
 				"wk-assessment-hosted-side",
 				"wk-assessment-hosted-step1",
 				"wk-assessment-hosted-step2",
 				"wk-assessment-hosted-summary",
-				"wk-assessment-hosted-title",
-				"wk-assessment-importance",
 				"wk-assessment-important",
 				"wk-assessment-justifications",
 				"wk-assessment-little",
-				"wk-assessment-local",
-				"wk-assessment-next",
 				"wk-assessment-none",
-				"wk-assessment-notapplicable",
 				"wk-assessment-noweight",
 				"wk-assessment-objections",
 				"wk-assessment-oneside",
-				"wk-assessment-password",
-				"wk-assessment-personal",
-				"wk-assessment-personalhelp",
-				"wk-assessment-points",
 				"wk-assessment-previous",
 				"wk-assessment-pro",
 				"wk-assessment-progress",
-				"wk-assessment-reading-cachemiss",
-				"wk-assessment-reading-cacheunavailable",
-				"wk-assessment-reading-error",
-				"wk-assessment-reading-expand",
-				"wk-assessment-reading-legacy",
 				"wk-assessment-reading-loading",
-				"wk-assessment-reading-open",
 				"wk-assessment-reading-retry",
-				"wk-assessment-replaceanswers",
 				"wk-assessment-reset",
-				"wk-assessment-restored",
-				"wk-assessment-restorefile",
 				"wk-assessment-results",
-				"wk-assessment-revised",
 				"wk-assessment-rounding",
-				"wk-assessment-saved",
-				"wk-assessment-saveerror",
-				"wk-assessment-savefile",
 				"wk-assessment-some",
-				"wk-assessment-static",
 				"wk-assessment-tie",
-				"wk-assessment-unavailable",
 				"wk-assessment-unfounded",
 				"wk-assessment-unknown",
 				"wk-assessment-very",
-				"wk-assessment-weights",
-				"wk-assessment-working"
+				"wk-assessment-weights"
 			],
 			"dependencies": [
 				"mediawiki.base",
 				"mediawiki.util",
-				"jquery",
 				"ext.wikidebates.assessment.model",
 				"ext.wikidebates.assessment.player",
 				"ext.wikidebates.assessment.button.styles"
+			]
+		},
+		"ext.wikidebates.reading.controls.styles": {
+			"class": "MediaWiki\\ResourceLoader\\CodexModule",
+			"codexComponents": [
+				"CdxButton",
+				"CdxMessage"
+			],
+			"codexStyleOnly": true
+		},
+		"ext.wikidebates.staticTooltips.styles": {
+			"styles": [
+				"features/staticTooltips.css"
 			]
 		}
 	},
@@ -1029,6 +1178,10 @@
 		]
 	},
 	"config": {
+		"WikidebatesNetEditSummaries": {
+			"value": true,
+			"description": "Use PageForms declarative net edit summaries for supported forms when the versioned adapter is available. Set false to disable automatic summaries; manual comments remain available."
+		},
 		"DebatePHPProfiling": {
 			"value": false,
 			"description": "Log per-invocation timings and actual preprocessing counts by reason to the DebatePHP debug channel."
@@ -1037,8 +1190,28 @@
 			"value": false,
 			"description": "Log renderer integration diagnostics to the DebatePHP debug channel."
 		},
+		"WikidebatesNativeGraphNavigationReview": {
+			"value": false,
+			"description": "Explicit reviewed production navigation descriptor. Disabled by default; requires a separate production checkpoint publication and the selected cache pilot titles."
+		},
+		"WikidebatesNativeGraphCachePilotTitles": {
+			"value": [],
+			"description": "Experimental cache isolation only; exact main-namespace DB keys. Does not enable SQL navigation."
+		},
+		"WikidebatesNativeGraphCachePilotContract": {
+			"value": false,
+			"description": "Expected reviewed graph contract for pilot cache stamps; false rejects marked entries. Not a reader enable flag."
+		},
 		"WikidebatesReadingFragments": {
 			"value": true
+		},
+		"WikidebatesReadingSharedFragments": {
+			"value": false,
+			"description": "Experimental public Reading file-first path, including authenticated readers. May derive from strictly admitted canonical public HTML, never publish a personalized render."
+		},
+		"WikidebatesReadingReviewedCookieNames": {
+			"value": [],
+			"description": "Experimental exact external cookie names, independently reviewed, for replay of existing reviewed public reading fragments only. Empty denies all. Never permits cookie-bearing publication."
 		},
 		"WikidebatesReadingCacheDirectory": {
 			"value": false
@@ -1052,6 +1225,10 @@
 		"WikidebatesCachePreparationDirectory": {
 			"value": false,
 			"description": "Optional absolute private directory outside the web root for a durable per-wiki queue of directly edited pages; disabled until explicitly configured."
+		},
+		"WikidebatesCachePreparationFarmDirectory": {
+			"value": false,
+			"description": "Optional identical private absolute directory for both FR and EN parallel/daily coordinators; mandatory for massive trials. Enable only after coordinated verification of both wikis."
 		},
 		"WikidebatesReadingPrewarm": {
 			"value": true
@@ -1109,6 +1286,106 @@
 		},
 		"WikidebatesDebateAssessmentPilotTitles": {
 			"value": []
+		},
+		"WikidebatesNativeGraphReadReview": {
+			"value": false,
+			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
+		},
+		"WikidebatesNativeGraphDependencyIdentityReview": {
+			"value": false,
+			"description": "Optional independently reviewed SHA-256 of the fixed per-wiki admin-owned restricted InnoDB identity view. False retains direct access only with existing privileges; no automatic grants or view creation."
+		},
+		"WikidebatesNativeGraphScopedReadContract": {
+			"value": false,
+			"description": "Explicitly reviewed current reader contract for sealed local navigation publications. Disabled by default; requires an owned publication schema and separate HTTP/cache approval."
+		},
+		"WikidebatesArgumentRelationMaxTitles": {
+			"value": 2000,
+			"description": "Maximum public title observations in a live cycle proof, shared by ordinary edits, attachments and redirects (2000-10000)."
+		},
+		"WikidebatesArgumentRelationMaxEdges": {
+			"value": 12000,
+			"description": "Maximum relation visits in a live cycle proof (12000-60000)."
+		},
+		"WikidebatesNativeGraphCycleReview": {
+			"value": false,
+			"description": "Separate exact-epoch approval for SQL negative cycle proofs on existing argument-to-redirect edits. Disabled by default; reader approval alone is insufficient."
+		},
+		"WikidebatesNativeGraphCacheReuse": {
+			"value": false,
+			"description": "Reuse reviewed graph parser/fragment entries only after fresh identity, permission and graph fence checks. Disabled by default; not a file-cache enable flag."
+		},
+		"WikidebatesNativeGraphHtmlCacheReuse": {
+			"value": false,
+			"description": "Use proof-bound local HTML snapshots for Vector and Minerva only with the reviewed graph renderer and compatible farm boundaries. Disabled by default."
+		},
+		"WikidebatesNativeGraphReviewedReplacement": {
+			"value": false,
+			"description": "Opt-in independent second ordinary reviewed HTML and Reading slots after an authenticated original is retained but currently inadmissible. Requires global indirect retention and a compatible Farm store; no pair publication or permission bypass."
+		},
+		"WikidebatesNativeGraphParentFileRetention": {
+			"value": false,
+			"description": "Optional reviewed retention of existing anonymous files across ordinary parent edits with exact original public-source witness; never applies to ParserCache or new publication. Disabled by default."
+		},
+		"WikidebatesNativeGraphEditorialLanguageLinks": {
+			"value": false,
+			"description": "Publication-only review, equal to the current local security epoch, of ordinary public editorial language links from the restored Interlanguage producer. Existing local V3 seals and invalidation policy apply; no foreign-pair proof or freshness requirement. No promotion of old files."
+		},
+		"WikidebatesNativeGraphIndependentFileDeadline": {
+			"value": false,
+			"description": "Publication-only independent file TTL for new globally reviewed V3 entries, explicitly matching the current file security epoch. Fresh original source is mandatory. Does not extend or re-sign existing files."
+		},
+		"WikidebatesInterlanguageReplayFence": {
+			"value": false,
+			"description": "Independent opt-in for a reviewed two-wiki visibility fence. False by default. Requires paired native guards, a private shared directory and distinct live approvals. Does not authorize any retained representation or serving path."
+		},
+		"WikidebatesNativeGraphIndirectFileRetention": {
+			"value": false,
+			"description": "False by default. An explicit matching file replay security epoch approves dependency retention only after the complete dynamic renderer, media, interface and extension sources have been reviewed. Requires paired stores and hard native event hooks."
+		},
+		"WikidebatesNativeGraphFileReplayReview": {
+			"value": false,
+			"description": "Independent anonymous file replay security epoch and explicit legacy source approvals. Disabled by default. Ordinary software releases preserve the epoch; security revocation rotates it and withdraws predecessor approvals. Not a graph or parser certification."
+		},
+		"WikidebatesNativeGraphLiteralFileClassReview": {
+			"value": false,
+			"description": "Independent literal French argument file class review; disabled by default. Separate read epoch and exact new-publication approval. No global, indirect, legacy or shared-profile approval."
+		},
+		"WikidebatesNativeGraphStandardProfileTransition": {
+			"value": false,
+			"description": "Separately reviewed canonical exact V3 sources for standard-profile transition. Disabled by default. Exact original runtime source tuples and security epoch; no re-signing or page scope expansion."
+		},
+		"WikidebatesGenericAuthNavigation": {
+			"value": false,
+			"description": "Opt-in stable anonymous navigation links for login, signup and mobile options on ordinary public article views. Restore the native return URL on activation. No cache invalidation or authentication policy change."
+		},
+		"WikidebatesNativeGraphStandardVectorProfile": {
+			"value": false,
+			"description": "Explicitly reviewed standard anonymous default Vector profile for canonical FR/EN views. Disabled by default; incompatible requests render normally. Does not authorize historical file replay."
+		},
+		"WikidebatesNativeGraphHtmlProfileReview": {
+			"value": false,
+			"description": "Independent finite anonymous HTML request-cohort approval bound to the current reviewed graph contract and renderer environment. Disabled by default; unknown requests retain exact variants."
+		},
+		"WikidebatesInterlanguageHtmlReplay": {
+			"value": false,
+			"description": "Disabled by default. Independently reviewed private direct-pair transport descriptor for the strict isolated interlanguage file handoff. Requires exact pair and local visibility approvals."
+		},
+		"WikidebatesInterlanguageHtmlPublication": {
+			"value": false,
+			"description": "Disabled by default. Allow an exact-profile anonymous Article miss to publish a new original positive direct-pair file under the independently reviewed private transport and both visibility fences. No independent deadline, standard-profile or Reading approval."
+		},
+		"WikidebatesInterlanguageDurableFileReplay": {
+			"value": false,
+			"description": "Disabled by default. Separate explicit review of all local and foreign sources for direct-pair durable files, equal to the current local security epoch. Requires the ordinary global indirect and independent-deadline approvals, exact transport review, live pair leases and durable Store companion. Never promotes an old strict envelope."
+		},
+		"WikidebatesInterlanguageReadingReplay": {
+			"value": false,
+			"description": "Disabled by default. Separate local security epoch approval for durable positive-pair Reading derivation and native JSON replay; requires the reviewed native API boundary and all HTML/pair approvals."
+		},
+		"WikidebatesInterlanguageSharedProfileReview": {
+			"value": false,
+			"description": "Disabled by default. Separate explicit review of positive direct-pair HTML under the existing native standard Vector and Minerva profiles. Must equal the current local security epoch and requires the global all-source review. No exact-file migration or optional-cohort promotion."
 		}
 	},
 	"manifest_version": 2,
@@ -1123,6 +1400,8 @@
 	"APIModules": {
 		"wikidebatesargumentmap": "MediaWiki\\Extension\\DebatePHP\\ApiArgumentMap",
 		"wikidebateslinkpreview": "MediaWiki\\Extension\\Wikidebates\\ApiLinkPreview",
+		"wikidebateswikipediapreview": "MediaWiki\\Extension\\Wikidebates\\ApiWikipediaPreview",
+		"wikidebatesrecentdebates": "MediaWiki\\Extension\\Wikidebates\\ApiRecentDebateExpansion",
 		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment",
 		"wikidebatesgroupedcompletion": "MediaWiki\\Extension\\Wikidebates\\Search\\ApiGroupedCompletion",
 		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates",
@@ -1134,6 +1413,7 @@
 		"wikidebatesArgumentDescendants": "MediaWiki\\Extension\\Wikidebates\\ArgumentDescendantRefreshJob"
 	},
 	"SpecialPages": {
+		"MetadataResults": "MediaWiki\\Extension\\Wikidebates\\Search\\SpecialMetadataResults",
 		"AddArgument": "MediaWiki\\Extension\\Wikidebates\\SpecialAddArgument",
 		"UpdateArgumentTitles": "MediaWiki\\Extension\\Wikidebates\\SpecialUpdateArgumentTitles"
 	}

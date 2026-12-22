@@ -18,13 +18,15 @@ final class ReferenceExtractor {
 		return $config[$language] ?? null;
 	}
 
-	private static function name( string $name ): string {
+	/** Shared canonical template-name mapping; no expansion. */
+	public static function name( string $name ): string {
 		$name = mb_strtolower( trim( str_replace( '_', ' ', $name ) ) );
 		$name = preg_replace( '/^(?:template|modèle)\s*:\s*/u', '', $name );
 		return preg_replace( '/\s+/u', ' ', $name );
 	}
 
-	private static function parameters( array $template ): array {
+	/** Shared literal named-parameter extraction (last occurrence wins). */
+	public static function parameters( array $template ): array {
 		$result = [];
 		foreach ( array_slice( $template['parts'], 1 ) as $part ) {
 			$equals = TemplateSyntax::equalsOffset( $part );

@@ -738,7 +738,7 @@ class ArgumentRenderer {
 	}
 
 	protected function renderDebateParentsBoxes($pv = null, ?array &$cats = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
-		if (!($this->hasSMW())) {
+		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}
 		$this->ensureDebateParents($pv, $cache, $PF);
@@ -764,7 +764,7 @@ class ArgumentRenderer {
 	}
 
 	protected function renderArgumentParentsBoxes($pv = null, ?array &$cats = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
-		if (!($this->hasSMW())) {
+		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}
 		$this->ensureArgumentParents($pv, $cache, $PF);
@@ -782,7 +782,13 @@ class ArgumentRenderer {
 	}
 
 	protected function renderDebatesParentsBottom($pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
-		if (!($this->hasSMW())) {
+		if ($cache?->navigationUnavailable) {
+			// The reading fragment ends at this structural boundary even
+			// when parent navigation is unavailable. The explicit state is
+			// not a successful empty parent list or orphan classification.
+			return '<h2 id="Parent_debates" data-wk-graph-navigation="unavailable" style="display:none;"></h2>';
+		}
+		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}
 		$this->ensureDebateCards($pv, $cache, $lang, $PF);
@@ -799,6 +805,10 @@ class ArgumentRenderer {
 	}
 
 	protected function renderInitializationBlock($args = null, $pv = null, ?array &$cats = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null) {
+		if ($cache?->navigationUnavailable && $this->context instanceof MediaWikiContext) {
+			return '<div class="warningbox navigation-not-searchable wk-graph-navigation-unavailable">' .
+				htmlspecialchars($this->context->parentNavigationUnavailableMessage(), ENT_QUOTES) . '</div>';
+		}
 		if (!empty($cache->breadcrumbDebates) || !empty($cache->justificationParents) || !empty($cache->objectionParents)) {
 			return '';
 		}
@@ -813,7 +823,7 @@ class ArgumentRenderer {
 		if ($publicationDate === null || substr($publicationDate, 0, 10) === $this->context->currentDate()) {
 			// The initial render may precede the automatic parent edit and its SMW
 			// index. A delayed parser-cache write must never preserve that orphan.
-			$this->pendingInitialization = $this->hasSMW() && preg_match('/^.+@[1-9][0-9]*$/D', $initRaw) === 1;
+			$this->pendingInitialization = $this->hasParentNavigation($cache) && preg_match('/^.+@[1-9][0-9]*$/D', $initRaw) === 1;
 			return $orphanBanner;
 		}
 		$cats[] = '[[Category:' . $PF['cat_uninitialized'] . ']]';
@@ -821,7 +831,7 @@ class ArgumentRenderer {
 		$initType = trim($parts[0], NativeText::ASCII_WHITESPACE);
 		$parentId = trim($parts[1] ?? '', NativeText::ASCII_WHITESPACE);
 		$parentPage = '';
-		if (preg_match('/([0-9]+)/', $parentId, $matches) && $this->context->smwAvailable()) {
+		if (preg_match('/([0-9]+)/', $parentId, $matches) && $this->hasParentNavigation($cache)) {
 			try {
 				$parentPage = $this->context->titleByPageId((int)$matches[1]) ?? '';
 			} catch (\Throwable $error) {
@@ -847,10 +857,6 @@ class ArgumentRenderer {
 		}
 		$prefix = $initType . '[99]';
 		$queryParts = [$prefix . '[' . $this->L($lang, 'params', 'page') . ']=' . $title];
-		$displayedTitleParam = trim($this->L($lang, 'params', 'displayed_title'), NativeText::ASCII_WHITESPACE);
-		if ($displayedTitleParam !== '') {
-			$queryParts[] = $prefix . '[' . $displayedTitleParam . ']=' . $title;
-		}
 		$qs = implode('&', $queryParts);
 		$warnTitle = sprintf($PF['init_warning_title'] ?? '%s', $formName);
 		$warnIntro = $PF['init_warning_intro'];
@@ -888,6 +894,36 @@ class ArgumentRenderer {
 		if ($cache === null || $cache->breadcrumbChains !== null) {
 			return;
 		}
+		// One optional complete observation supplies all four parent roles
+		// and both breadcrumb lists. Null preserves the existing SMW path.
+		if ($this->context instanceof NativeParentNavigationContext) {
+			$navigation = $this->context->readParentNavigation(
+				$pv['rawTitle'], $lang === null || $lang === false ? 'fr' : $lang);
+			if ($navigation !== null) {
+				$navigation->populate($cache);
+				$cache->nativeNavigation = true;
+				foreach ($cache->breadcrumbChains as $chain) {
+					if ($this->breadcrumbLenByteSafe($chain) > 4) {
+						$cats[] = '[[Category:' . $this->L($lang, 'categories', 'breadcrumb_too_long') . ']]';
+						break;
+					}
+				}
+				return;
+			}
+		}
+		if (!$this->hasSMW() && $this->context instanceof MediaWikiContext &&
+			$this->context->reviewedNavigationRequired()) {
+			// A refused or unsupported read is not proof of orphanhood.
+			$cache->navigationUnavailable = true;
+			$cache->breadcrumbChains = [];
+			$cache->breadcrumbDebates = [];
+			return;
+		}
+		$this->ensureLegacyBreadcrumbSelection($pv, $cache, $cats, $lang, $PF);
+	}
+
+	/** The legacy breadcrumb reader is also used for isolated SMW writes. */
+	private function ensureLegacyBreadcrumbSelection($pv, ParentRelations $cache, ?array &$cats, $lang, array $PF): void {
 		$cache->breadcrumbChains = [];
 		$cache->breadcrumbDebates = [];
 		if (!$this->hasSMW()) {
@@ -1259,8 +1295,16 @@ class ArgumentRenderer {
 
 	protected function setSemanticData($args = null, $pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null, $maps = null, $rawB = null, $rawW = null, $rawV = null) {
 		$props = [];
-		$props[$PF['prop_arg_name']] = $pv['rawTitle'];
 		if ($this->hasSMW()) {
+			// During the coexistence pilot, SQL is an HTML/SEO reader only.
+			// SMW's parser function can schedule persistence from parser
+			// output, so never feed a different native parent or chain into
+			// the legacy store, even on a nominal page-view parse.
+			if ($cache?->nativeNavigation) {
+				$cache = new ParentRelations();
+				$legacyCategories = [];
+				$this->ensureLegacyBreadcrumbSelection($pv, $cache, $legacyCategories, $lang, $PF);
+			}
 			$this->ensureDebateParents($pv, $cache, $PF);
 			$this->ensureArgumentParents($pv, $cache, $PF);
 			{
@@ -1344,22 +1388,9 @@ class ArgumentRenderer {
 				SemanticProperties::add($props, $this->smwPropRef($PF, $property), $values, true);
 			}
 		}
-		{
-			if (((($args['sections'] ?? null) !== null && ($args['sections'] ?? null) !== false) && (($args['sections'] ?? null) !== ''))) {
-				$lst = [];
-				foreach ($this->csvValues(($args['sections'] ?? null), ',') as $_ => $r) {
-					$r = $this->safeRubriqueValue($r);
-					if (($r !== '')) {
-						$lst[] = $r;
-					}
-				}
-				$lst = $this->uniqueStrings($lst);
-				if ((((count($lst) > 0) && ($PF['prop_section'] !== null && $PF['prop_section'] !== false)) && ($PF['prop_section'] !== ''))) {
-					$props[$PF['prop_section']] = $lst;
-				}
-			}
+		if ($props !== []) {
+			$this->smwSetSafe($props);
 		}
-		$this->smwSetSafe($props);
 	}
 
 	protected function seoL($lang = null, $key = null, ...$rest) {
@@ -1775,7 +1806,6 @@ class ArgumentRenderer {
 		$PF['cat_has_detailed_debate'] = $this->L($lang, 'categories', 'has_detailed_debate');
 		$PF['cat_content_to_transfer'] = $this->L($lang, 'categories', 'content_to_transfer');
 		$PF['cat_no_authors'] = $this->L($lang, 'categories', 'authors_missing');
-		$PF['prop_arg_name'] = $this->L($lang, 'props', 'arg_page_name');
 		$PF['prop_keyword'] = $this->L($lang, 'props', 'keyword');
 		$PF['prop_detailed_debate'] = $this->L($lang, 'props', 'detailed_debate');
 		$PF['prop_author'] = $this->L($lang, 'props', 'author');
@@ -1790,7 +1820,6 @@ class ArgumentRenderer {
 		$PF['prop_breadcrumb'] = $this->L($lang, 'props', 'breadcrumb');
 		$PF['prop_parent_debate'] = $this->L($lang, 'props', 'parent_debate');
 		$PF['prop_parent_argument'] = $this->L($lang, 'props', 'parent_argument');
-		$PF['prop_section'] = $this->L($lang, 'props', 'section');
 		$PF['cat_initialized'] = $this->L($lang, 'categories', 'initialized');
 		$PF['cat_uninitialized'] = $this->L($lang, 'categories', 'uninitialized');
 		$PF['init_warning_title'] = $this->L($lang, 'text', 'init_warning_title');
@@ -1985,6 +2014,9 @@ class ArgumentRenderer {
 		return implode('', $pieces);
 	}
 
+	private function hasParentNavigation(?ParentRelations $cache): bool {
+		return ($cache?->nativeNavigation ?? false) || $this->hasSMW();
+	}
 	protected function hasSMW() { return $this->context->smwAvailable(); }
 	protected function vset($name, $value) { $this->context->variableSet($name, $value === false ? 'false' : NativeText::field($value)); }
 	protected function vget($name) { return $this->context->variableGet($name); }

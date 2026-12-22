@@ -150,6 +150,95 @@ async function checkSkin( browser, enabled ) {
 			}
 			console.log( 'PASS implicit default namespace profile, explicit advanced filters and native fallback' );
 		}
+		if ( !enabled ) {
+			const portal = origin + '/index.php?' + new URLSearchParams( {
+				title: 'WD metadata portal', useskin: skin
+			} );
+			assert.equal( ( await page.goto( portal, { waitUntil: 'domcontentloaded' } ) ).status(), 200 );
+			const cloud = page.locator( '.wk-metadata-cloud' );
+			await cloud.locator( 'svg.wk-metadata-cloud-svg' ).waitFor( { state: 'visible' } );
+			assert.equal( await cloud.count(), 1 );
+			assert.deepEqual( await cloud.locator( '.wk-metadata-cloud-links li a' ).allTextContents(),
+				[ 'alpha', 'beta', 'shared' ] );
+			const tags = await cloud.locator( 'svg a' ).evaluateAll( links => links.map( link => ( {
+				text: link.textContent, href: link.getAttribute( 'href' )
+			} ) ) );
+			assert.ok( tags.length > 0 && tags.length <= 3 );
+			for ( const tag of tags ) {
+				assert.ok( [ 'alpha', 'beta', 'shared' ].includes( tag.text ) );
+				const url = new URL( tag.href );
+				assert.equal( url.origin, origin );
+				assert.ok( Array.from( url.searchParams.values() ).includes( 'wd-cloud,' + tag.text ) );
+			}
+			const fallback = cloud.locator( 'details.wk-metadata-cloud-fallback' );
+			if ( !await fallback.evaluate( element => element.open ) ) {
+				await fallback.locator( 'summary' ).click();
+			}
+			assert.equal( await fallback.locator( 'li a:visible' ).count(), 3 );
+			const resultsUrl = ( offset ) => origin + '/index.php?' + new URLSearchParams( {
+				title: 'Special:MetadataResults', type: 'arguments', keywords: 'wd-cloud',
+				offset: String( offset ), useskin: skin
+			} );
+			const resultsResponse = await page.goto( resultsUrl( 0 ) );
+			assert.equal( resultsResponse.status(), 200 );
+			assert.deepEqual( await page.locator( '.wk-metadata-results .hover-map a' ).allTextContents(),
+				[ 'WD metadata cloud alpha', 'WD metadata cloud beta' ] );
+			assert.ok( /private|no-store|no-cache/.test( resultsResponse.headers()[ 'cache-control' ] || '' ) );
+			assert.equal( ( await page.goto( resultsUrl( 1 ) ) ).status(), 200 );
+			assert.equal( await page.locator( '.wk-metadata-results' ).count(), 0 );
+			const noJs = await browser.newContext( { javaScriptEnabled: false } );
+			try {
+				const fallbackPage = await noJs.newPage();
+				assert.equal( ( await fallbackPage.goto( portal ) ).status(), 200 );
+				assert.equal( await fallbackPage.locator( '.wk-metadata-cloud-links li a:visible' ).count(), 3 );
+			} finally {
+				await noJs.close();
+			}
+			console.log( 'PASS native metadata cloud, link targets, no-JS fallback and further-results route' );
+			const helpUrl = origin + '/index.php?' + new URLSearchParams( {
+				title: 'WD native help', useskin: skin
+			} );
+			assert.equal( ( await page.goto( helpUrl ) ).status(), 200 );
+			const note = page.locator( '#wd-help-note' );
+			const trigger = note.locator( 'button.wk-native-help-trigger' );
+			await trigger.waitFor( { state: 'visible' } );
+			assert.equal( await trigger.getAttribute( 'aria-label' ), language === 'fr' ? 'Aide' : 'Help' );
+			const panel = note.locator( '.wk-help-content' );
+			assert.equal( await panel.isVisible(), false );
+			await trigger.focus();
+			await trigger.press( 'Enter' );
+			await panel.waitFor( { state: 'visible' } );
+			assert.equal( await panel.evaluate( el => el.matches( ':popover-open' ) ), true );
+			const link = panel.getByText( 'help link', { exact: true } );
+			assert.equal( await link.isVisible(), true );
+			const bounds = await panel.boundingBox();
+			const viewport = page.viewportSize();
+			assert.ok( bounds.x >= 0 && bounds.y >= 0 &&
+				bounds.x + bounds.width <= viewport.width + 1 &&
+				bounds.y + bounds.height <= viewport.height + 1 );
+			await link.focus();
+			await link.press( 'Escape' );
+			assert.equal( await panel.isVisible(), false );
+			assert.equal( await trigger.evaluate( el => el === document.activeElement ), true );
+			const banner = page.locator( '#wd-help-banner' );
+			await banner.locator( 'button.wk-native-help-trigger' ).click();
+			await banner.locator( '.wk-help-content' ).waitFor( { state: 'visible' } );
+			await banner.locator( 'button.wk-native-help-trigger' ).click();
+			assert.equal( await banner.locator( '.wk-help-content' ).isVisible(), false );
+			assert.equal( await page.evaluate( () => mw.loader.getState( 'ext.smw.tooltip' ) ), null );
+			const noHelpJs = await browser.newContext( { javaScriptEnabled: false } );
+			try {
+				const fallbackPage = await noHelpJs.newPage();
+				assert.equal( ( await fallbackPage.goto( helpUrl ) ).status(), 200 );
+				await fallbackPage.locator( '#wd-help-note button.wk-native-help-trigger' ).click();
+				assert.equal( await fallbackPage.locator( '#wd-help-note .wk-help-content a' ).isVisible(), true );
+				await fallbackPage.locator( '#wd-help-banner button.wk-native-help-trigger' ).click();
+				assert.equal( await fallbackPage.locator( '#wd-help-banner .wk-help-content' ).isVisible(), true );
+			} finally {
+				await noHelpJs.close();
+			}
+			console.log( 'PASS native help popovers and accessible no-JS content without SMW' );
+		}
 		console.log( `PASS ${language}/${skin} ${enabled ? 'enabled' : 'disabled'}: real API, ResourceLoader and native browser search` );
 	} finally {
 		await context.close();
@@ -159,6 +248,10 @@ async function checkSkin( browser, enabled ) {
 (async () => {
 	const browser = await chromium.launch( { headless: true, args: [ '--no-sandbox' ] } );
 	try {
+		if ( mobile && process.env.WD_NATIVE_MINERVA_MENU_TEST === '1' ) {
+			await require( './minervaMenu.cjs' ).checkMinervaMenu( browser, origin, language );
+		}
+		await require( './authNavigation.cjs' ).checkAuthNavigation( browser, origin, language, skin, root );
 		await checkSkin( browser, false );
 		fs.writeFileSync( path.join( root, 'enabled' ), '1', { flag: 'wx', mode: 0o600 } );
 		await checkSkin( browser, true );

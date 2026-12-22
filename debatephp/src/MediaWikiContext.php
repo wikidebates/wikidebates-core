@@ -2,6 +2,8 @@
 namespace MediaWiki\Extension\DebatePHP;
 
 use MediaWiki\Extension\Wikidebates\ArgumentEntryPoint;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationPilot;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\Seo\PublicationDate;
 use MediaWiki\Json\FormatJson;
 use MediaWiki\MediaWikiServices;
@@ -11,7 +13,7 @@ use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
 
 /** MediaWiki 1.43 legacy parser boundary. No recursive parse/reset of the current Parser. */
-final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext, DebateAssessmentContext {
+final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext, DebateAssessmentContext, NativeParentNavigationContext {
 	private Parser $parser;
 	private PPFrame $caller;
 	private PPFrame $module;
@@ -32,6 +34,23 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		$this->module = $caller->newChild($nodes, $title);
 		$this->i18n = I18n::bundled(true);
 	}
+	public function readParentNavigation( string $title, string $language ): ?ParentNavigation {
+		return $this->argumentMode ?
+			GraphNavigationPilot::read( $this->parser, $this->caller, $title, $language ) : null;
+	}
+	public function reviewedNavigationRequired(): bool {
+		// The cold projection is never public HTML. Its expiry is needed
+		// to certify observations independently of the current read seal.
+		if (!GraphReadReview::enabled() ||
+			$this->parser->getOptions()->getRenderReason() === 'wikidebates-argument-map') { return false; }
+		$this->parser->getOutput()->updateCacheExpiry(0);
+		$this->caller->setVolatile();
+		return true;
+	}
+	public function parentNavigationUnavailableMessage(): string {
+		return wfMessage('wikidebates-graph-navigation-unavailable')
+			->inLanguage(MediaWikiServices::getInstance()->getContentLanguage())->plain();
+	}
 	/** Read a full map through the same shared list reader as the hover API. */
 	public function readArgumentMap(string $page, string $language): string {
 		$title = Title::newFromText($page);
@@ -43,12 +62,16 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		}
 		$result = ArgumentMapCache::newFromServices()->readForParser($this->parser, $title);
 		return $result['status'] === 'candidate' && $result['data']['language'] === $language
-			? ArgumentMapMarkup::full($result['data']) : '';
+			? ArgumentMapMarkup::full( MediaWikiDisplayedTitles::resolve( $this->parser, $result['data'] ) ) : '';
+	}
+
+	public function resolveArgumentDisplayedTitles( array $columns ): array {
+		return MediaWikiDisplayedTitles::resolve( $this->parser, $columns );
 	}
 
 	public const DEBATE_TOPIC_PROPERTY = 'wikidebates-debate-topic';
 
-	/** Record a complete native topic projection, without changing semantic reads/writes. */
+	/** Record the native topic projection owned by MediaWiki LinksUpdate. */
 	public function recordDebateTopic( string $topic ): void {
 		$title = $this->parser->getTitle();
 		if ( !$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ) {
@@ -315,6 +338,10 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 	}
 
 	public function smwSet(array $data): void {
+		$data = SemanticProperties::withoutIndexedMetadata( $data );
+		if ( $data === [] ) {
+			return;
+		}
 		if (!$this->smwAvailable()) { $this->telemetry?->problem('semantic', 'service-unavailable'); return; }
 		$started = $this->telemetry?->start();
 		$failed = true;

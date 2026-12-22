@@ -32,11 +32,11 @@
 				content: D.getElementById( UI_IDS.contentId )
 			};
 
-			if ( !root.hasAttribute( 'data-wk-reading-activity' ) ) {
+			if ( ui.left && ui.left.isConnected ) {
 				wkReadingBindLeftSheet( ui );
 				wkReadingBindSiblingSwipeMinerva( ui );
-				wkReadingBindTitleFade( ui );
 			}
+			wkReadingBindTitleFade( ui );
 
 			return ui;
 		}
@@ -44,6 +44,7 @@
 		root = D.createElement( 'div' );
 		root.id = UI_IDS.rootId;
 		var activity = !!( options && options.activity );
+		var showNavigation = !activity || options.siblings === true;
 		if ( activity ) root.setAttribute( 'data-wk-reading-activity', '' );
 
 		var panel = D.createElement( 'div' );
@@ -71,22 +72,20 @@
 
 		panel.appendChild( content );
 		root.appendChild( panel );
-		if ( !activity ) root.appendChild( left );
+		if ( showNavigation ) root.appendChild( left );
 
 		body.insertBefore( root, body.firstChild );
 
 		var ui2 = { root: root, panel: panel, left: left, stack: stack, siblings: siblings, content: content };
 
-		var header = ensureH1Dom( ui2 );
-		if ( activity ) {
-			header.querySelector( '.wk-reading-h1__title' ).textContent = options.title;
-			header.style.setProperty( '--wk-reading-title-opacity', '1' );
-		} else {
-			updateH1Actions( ui2 );
+		ensureH1Dom( ui2 );
+		if ( !activity ) updateH1Actions( ui2 );
+		if ( showNavigation ) {
 			wkReadingBindLeftSheet( ui2 );
-			wkReadingBindSiblingSwipeMinerva( ui2 );
-			wkReadingBindTitleFade( ui2 );
+			if ( activity ) ui2._wkLeftSetAvailable( false );
 		}
+		wkReadingBindSiblingSwipeMinerva( ui2 );
+		wkReadingBindTitleFade( ui2 );
 
 		return ui2;
 	}
@@ -95,27 +94,6 @@
 		if ( !target ) return false;
 		var root = D.getElementById( UI_IDS.rootId );
 		return !!( root && root.contains( target ) );
-	}
-
-	function applyContentTypeClass( ui, chain ) {
-		if ( !ui ) return;
-
-		var panel = D.getElementById( UI_IDS.panelId );
-		if ( !panel ) return;
-
-		panel.classList.remove( 'is-pro', 'is-con' );
-
-		if ( !chain || !chain.length ) return;
-
-		for ( var i = chain.length - 1; i >= 0; i-- ) {
-			var it = chain[ i ];
-			if ( !it || !it.page ) continue;
-
-			if ( it.type === 'contre' ) panel.classList.add( 'is-con' );
-			else if ( it.type === 'pour' ) panel.classList.add( 'is-pro' );
-
-			break;
-		}
 	}
 
 	function getParseParams() {
@@ -134,7 +112,13 @@
 		isClickInsideReading: isClickInsideReading,
 		updateH1Actions: updateH1Actions,
 		prependH1: prependH1,
-		applyContentTypeClass: applyContentTypeClass,
+		applyContentTypeClass: function ( ui, chain ) { WK.readingActions.applyContentTypeClass( ui, chain ); },
+		setActivityHeading: M.header.setActivityHeading,
+		onFragmentReady: function ( ui, openSeq ) {
+			if ( typeof ui.content._wkScheduleSiblingPrefetch === 'function' ) {
+				ui.content._wkScheduleSiblingPrefetch( openSeq );
+			}
+		},
 		getParseParams: getParseParams,
 		closeUi: closeUi
 	};

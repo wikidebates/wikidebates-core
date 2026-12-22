@@ -61,6 +61,17 @@ function revision( string $title, array $headers ): ?array {
 		'comment' => $rev['comment'] ];
 }
 
+/** These literal fixtures have no graph certificate. Test the actual source role, not an unreviewed breadcrumb. */
+function nativeLiteralRelation( string $source, string $role, string $target ): bool {
+	return preg_match( '~\{\{\s*' . preg_quote( $role, '~' ) . '\s*\|\s*page\s*=\s*' .
+		preg_quote( $target, '~' ) . '\s*(?:\||\}\})~u', $source ) === 1;
+}
+
+function assertNativeSourceView( array $view, string $summary, string $stage ): void {
+	ensure( $view['status'] === 200 && str_contains( $view['body'], $summary ),
+		'Current readable argument content in source-only lab: ' . $stage );
+}
+
 function document( string $html ): DOMXPath {
 	$dom = new DOMDocument();
 	ensure( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET ), 'HTTP response contains parseable HTML' );
@@ -213,9 +224,16 @@ try {
 		usleep( 100000 );
 	}
 	ensure( $ready, 'Disposable server is listening' );
+	if ( getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1' ) {
+		ensure( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1', 'Net summary suite uses the minimal native lab' );
+		$browser = proc_open( [ 'node', __DIR__ . '/netSummaryBrowser.cjs' ], [ STDIN, STDOUT, STDERR ], $pipes );
+		ensure( is_resource( $browser ) && proc_close( $browser ) === 0,
+			'Actual PageForms summary adapter and persisted revision comments' );
+		return;
+	}
 
 	$editor = loginEditor( 'ArgumentHttpEditor' );
-	if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) {
+	if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' && getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ) {
 		$browser = proc_open( [ 'node', __DIR__ . '/moveTitleBrowser.cjs' ], [ STDIN, STDOUT, STDERR ], $pipes );
 		ensure( is_resource( $browser ) && proc_close( $browser ) === 0,
 			'Real browser renames through the multiline field on both skins' );
@@ -224,7 +242,144 @@ try {
 			'Real Page Forms bibliography tokens on both skins' );
 	}
 	verifyFailedCreation( $lang, $editor );
-	if ( getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1' ) {
+
+	// Real action=edit requests on all HTTP lab variants, including MariaDB
+	// with full native rendering. The new graph guard must refuse the revision, not just hide
+	// a UI control. Successful additions exercise the primary drift check.
+	$cycleEditor = loginEditor( 'ArgumentHttpCycleEditor' );
+	$cycleToken = jsonRequest( [ 'action' => 'query', 'meta' => 'tokens' ], $cycleEditor )['query']['tokens']['csrftoken'];
+	$cycleA = 'WD HTTP cycle guard first';
+	$cycleB = 'WD HTTP cycle guard second';
+	$cycleMissing = 'WD HTTP cycle guard absent';
+	$cycleSummary = $lang === 'fr' ? 'résumé' : 'summary';
+	$cycleJust = 'justifications';
+	$cycleObj = 'objections';
+	$cycleEdit = static function ( string $name, string $text, ?int $base = null ) use ( $cycleEditor, $cycleToken ): array {
+		$data = [
+			'action' => 'edit', 'title' => $name, 'text' => $text,
+			'token' => $cycleToken, 'errorformat' => 'raw',
+		];
+		if ( $base !== null ) {
+			$data['baserevid'] = $base;
+		}
+		$response = request( [ 'api' => 1, 'format' => 'json', 'formatversion' => 2 ],
+			false, $cycleEditor, $data );
+		ensure( $response['status'] === 200, 'Cycle fixture API responds normally' );
+		return json_decode( $response['body'], true, 512, JSON_THROW_ON_ERROR );
+	};
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleSummary . '=HTTP graph fixture}}' );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Create first argument through ordinary API' );
+	$cycleResult = $cycleEdit( $cycleB, '{{Argument|' . $cycleObj . '={{Objection|page=' . $cycleA . '}}}}' );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Create verified ordinary argument edge' );
+	$cycleBefore = revision( $cycleA, $cycleEditor );
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleJust . '={{Justification|page=' . $cycleB . '}}}}',
+		$cycleBefore['revid'] );
+	ensure( str_contains( json_encode( $cycleResult, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Real API returns the specific cycle error: ' . json_encode( $cycleResult ) );
+	ensure( revision( $cycleA, $cycleEditor ) === $cycleBefore, 'Cyclic API edit cannot change the page or revision' );
+	$cycleResult = $cycleEdit( $cycleA, '{{Argument|' . $cycleJust . '={{Justification|page=' . $cycleMissing . '}}}}',
+		$cycleBefore['revid'] );
+	ensure( ( $cycleResult['edit']['result'] ?? '' ) === 'Success', 'Safe missing target accepted by ordinary API' );
+	$cycleResult = $cycleEdit( $cycleMissing, '{{Argument|' . $cycleObj . '={{Objection|page=' . $cycleA . '}}}}' );
+	ensure( str_contains( json_encode( $cycleResult, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Creation of a previously missing target cannot introduce a cycle' );
+	ensure( revision( $cycleMissing, $cycleEditor ) === null, 'Refused creation leaves the target missing' );
+	// Retargeting an alias changes the effective graph without editing an
+	// argument. Exercise this with actual saved revisions, including an
+	// intermediate redirect and a previously missing destination.
+	$aliasA = 'WD HTTP cycle redirect source';
+	$aliasB = 'WD HTTP cycle redirect old target';
+	$aliasC = 'WD HTTP cycle redirect safe target';
+	$aliasName = 'WD HTTP cycle redirect alias';
+	$aliasIntermediate = 'WD HTTP cycle redirect intermediate';
+	$aliasMissing = 'WD HTTP cycle redirect missing alias';
+	$aliasOrdinary = 'WD HTTP cycle redirect ordinary terminal';
+	$aliasInitial = [
+		$aliasB => '{{Argument}}',
+		$aliasC => '{{Argument}}',
+		$aliasOrdinary => 'Ordinary public content, not an argument.',
+		$aliasName => '#REDIRECT [[' . $aliasB . ']]',
+		$aliasIntermediate => '#REDIRECT [[' . $aliasName . ']]',
+		$aliasA => '{{Argument|justifications={{Justification|page=' . $aliasIntermediate . '}}' .
+			'{{Justification|page=' . $aliasMissing . '}}}}',
+	];
+	foreach ( $aliasInitial as $name => $sourceText ) {
+		$created = $cycleEdit( $name, $sourceText );
+		ensure( ( $created['edit']['result'] ?? '' ) === 'Success',
+			'Create ordinary redirect fixture: ' . $name . ' ' . json_encode( $created ) );
+	}
+	$aliasBefore = revision( $aliasName, $cycleEditor );
+	$aliasSourceBefore = revision( $aliasA, $cycleEditor );
+	foreach ( [
+		'#REDIRECT [[' . $aliasA . ']]',
+		'{{Argument|objections={{Objection|page=' . $aliasA . '}}}}',
+	] as $cycleText ) {
+		$rejected = $cycleEdit( $aliasName, $cycleText, $aliasBefore['revid'] );
+		ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+			'Redirect retarget or conversion to argument cannot close a cycle through an intermediate alias: ' .
+			json_encode( $rejected ) );
+		ensure( revision( $aliasName, $cycleEditor ) === $aliasBefore,
+			'Refused alias change preserves its exact previous revision' );
+	}
+	$rejected = $cycleEdit( $aliasMissing, '#REDIRECT [[' . $aliasA . ']]' );
+	ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Creating a redirect at a missing argument target cannot create a cycle: ' . json_encode( $rejected ) );
+	ensure( revision( $aliasMissing, $cycleEditor ) === null, 'Refused alias creation leaves the title absent' );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasC . ']]', $aliasBefore['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success', 'Safe retarget to an argument is accepted' );
+	$aliasCurrent = revision( $aliasName, $cycleEditor );
+	ensure( $aliasCurrent['revid'] !== $aliasBefore['revid'], 'Safe redirect change creates its own revision' );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasOrdinary . ']]', $aliasCurrent['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success',
+		'Retargeting to ordinary public content is not treated as an argument cycle: ' . json_encode( $accepted ) );
+	ensure( revision( $aliasA, $cycleEditor ) === $aliasSourceBefore, 'Alias edits do not rewrite the referencing argument' );
+	// Restore the valid argument terminal to keep the graph usable for
+	// subsequent fixture renders.
+	$aliasCurrent = revision( $aliasName, $cycleEditor );
+	$accepted = $cycleEdit( $aliasName, '#REDIRECT [[' . $aliasC . ']]', $aliasCurrent['revid'] );
+	ensure( ( $accepted['edit']['result'] ?? '' ) === 'Success', 'Restore the legitimate argument terminal' );
+	$aliasTarget = revision( $aliasC, $cycleEditor );
+	$rejected = $cycleEdit( $aliasC, '#REDIRECT [[' . $aliasA . ']]', $aliasTarget['revid'] );
+	ensure( str_contains( json_encode( $rejected, JSON_THROW_ON_ERROR ), 'wikidebates-argument-relation-cycle' ),
+		'Converting an existing argument to a redirect cannot close the cycle: ' . json_encode( $rejected ) );
+	ensure( revision( $aliasC, $cycleEditor ) === $aliasTarget, 'Refused argument conversion does not change the target' );
+	echo "OK: real API redirect retarget, alias conversion and missing redirect cycles ($lang)\n";
+
+	if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
+		foreach ( [ 'source', 'target', 'control' ] as $suffix ) {
+			$created = $cycleEdit( 'WD HTTP cycle lock ' . $suffix,
+				'{{Argument|' . $cycleSummary . '=Independent lock fixture}}' );
+			ensure( ( $created['edit']['result'] ?? '' ) === 'Success', 'Create real MariaDB lock fixture ' . $suffix );
+		}
+		$source = revision( 'WD HTTP cycle lock source', $cycleEditor );
+		$linked = $cycleEdit( 'WD HTTP cycle lock source',
+			'{{Argument|justifications={{Justification|page=WD HTTP cycle lock target}}' .
+			'{{Justification|page=WD HTTP cycle lock missing}}}}', $source['revid'] );
+		ensure( ( $linked['edit']['result'] ?? '' ) === 'Success',
+			'The safe real MariaDB graph edit succeeds: ' . json_encode( $linked ) );
+		$probe = json_decode( file_get_contents( $root . '/graph-lock-probe.json' ), true, 512, JSON_THROW_ON_ERROR );
+		ensure( $probe === [ 'target' => 'locked', 'control' => 'available', 'missing' => 'locked', 'native_transaction' => true ],
+			'Consulted row remains locked through revision insertion, unrelated row does not: ' . json_encode( $probe ) );
+		$connection = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+			'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+		$connection->beginTransaction();
+		try {
+			$released = $connection->query( "SELECT page_id FROM page WHERE page_namespace = 0 AND page_title = 'WD_HTTP_cycle_lock_target' FOR UPDATE NOWAIT" );
+			ensure( (int)$released->fetchColumn() > 0, 'Graph lock released at native commit' );
+		} finally {
+			$connection->rollBack();
+		}
+		ensure( revision( 'WD HTTP cycle lock missing', $cycleEditor ) === null,
+			'The rolled-back missing-key probe creates no wiki page' );
+		$created = $cycleEdit( 'WD HTTP cycle lock missing', '{{Argument}}' );
+		ensure( ( $created['edit']['result'] ?? '' ) === 'Success',
+			'Missing title can be created normally after the source commit' );
+		echo "OK: independent MariaDB lock probe at native save and after commit ($lang)\n";
+		require __DIR__ . '/cycleRace.php';
+	}
+	echo 'OK: real API cycle prevention and missing-target creation (' . $lang . ")\n";
+
+	if ( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) === '1' ) {
 		$roles = $lang === 'fr' ? [ 'Argument pour', 'Argument contre', 'Justification', 'Objection' ] :
 			[ 'Pro argument', 'Con argument', 'Justification', 'Objection' ];
 		$summary = $lang === 'fr' ? 'résumé' : 'summary';
@@ -259,6 +414,10 @@ try {
 				$banner->textContent === $prefixes[$index] . $parentName . '.' &&
 				$startDoc->query( './/a[@title="' . $parentName . '"]', $banner )->length === 1,
 				'Correct localized prospective parent banner for ' . $role . ' in ' . $skinName );
+			$hover = $startDoc->query( './/span[@class="hover-map" and not(@data-argument) and not(@data-debate)]' .
+				'/a[@href and @title="' . $parentName . '"]', $banner );
+			ensure( $hover->length === 1,
+				'Parent banner uses the existing full map hover without a current argument: ' . $role . ' in ' . $skinName );
 			// reviewed represents the explicit choice to create after searching.
 			$handoff = redirectParams( request( $entry + [
 				'q' => $childName, 'reviewed' => $childName, 'intent' => 'create',
@@ -275,21 +434,19 @@ try {
 			// Follow the actual redirect before making any revision lookup, purge,
 			// API request, reload, or job-run request. No client JS executes.
 			$view = request( $destination + [ 'useskin' => $skinName ], $mobile, $editor );
-			$kind = $index % 2 === 0 ? 'is-pro' : 'is-against';
-			$xpath = '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"' .
-				$kind . '")]//a[@title="' . $parentName . '"]';
-			ensure( $view['status'] === 200 && document( $view['body'] )->query( $xpath )->length > 0,
-				'First redirected HTML already shows the actual parent in ' . $skinName . ': ' . $role );
+			assertNativeSourceView( $view, 'HTTP semantic creation fixture', 'first redirected view: ' . $role );
 			$second = request( $destination + [ 'useskin' => $skinName ], $mobile, [] );
-			ensure( $second['status'] === 200 && document( $second['body'] )->query( $xpath )->length > 0,
-				'Anonymous view also shows the correct parent: ' . $role );
+			assertNativeSourceView( $second, 'HTTP semantic creation fixture', 'first anonymous view: ' . $role );
 			$child = revision( $childName, $editor );
 			$linked = revision( $parentName, $editor );
 			ensure( $child !== null && $linked['revid'] !== $parent['revid'] &&
-				str_contains( $linked['text'], '|page=' . $childName ),
-				'Real semantic creation persists both source revisions: ' . $role );
+				nativeLiteralRelation( $linked['text'], $role, $childName ),
+				'Real native creation persists both source revisions and exact role: ' . $role );
+			$childLabel = $lang === 'fr' ? 'titre-affiché' : 'displayed-title';
+			ensure( !str_contains( $linked['text'], '|'. $childLabel . '=' . $childName ),
+				'Automatic attachment does not duplicate the displayed title: ' . $role );
 		}
-		// Exercise the real rename POST with SMW loaded, too. Give the
+		// Exercise the real rename POST with native rendering, too. Give the
 		// renamed child a second parent so the internal API saves twice in
 		// the same request, as it does on the production special page.
 		$oldName = 'WD semantic HTTP child 0';
@@ -306,46 +463,90 @@ try {
 			'createonly' => '1', 'token' => $token,
 		] );
 		ensure( $extra['edit']['result'] === 'Success', 'Second real semantic parent created' );
+		$legacy = revision( $parentDebate, $editor );
+		$legacyText = $legacy['text'];
+		foreach ( [ $oldName, 'WD semantic HTTP child 1' ] as $legacyName ) {
+			$needle = "|page=$legacyName\n}}";
+			ensure( substr_count( $legacyText, $needle ) === 1, 'Expected one automatic relation before seeding historical labels' );
+			$legacyText = str_replace( $needle, "|page=$legacyName\n|$labelField=$legacyName\n}}", $legacyText );
+		}
+		$legacyEdit = jsonRequest( [], $editor, [
+			'action' => 'edit', 'title' => $parentDebate, 'text' => $legacyText,
+			'baserevid' => $legacy['revid'], 'token' => $token,
+		] );
+		ensure( $legacyEdit['edit']['result'] === 'Success', 'Historical explicit labels seeded for the existing rename tests' );
+		$automaticParent = 'WD semantic automatic rename debate';
+		$automaticEdit = jsonRequest( [], $editor, [
+			'action' => 'edit', 'title' => $automaticParent,
+			'text' => '{{' . $debateTemplate . "\n|$field={{" . $roles[0] . "\n|page=$oldName\n}}\n}}",
+			'createonly' => '1', 'token' => $token,
+		] );
+		ensure( $automaticEdit['edit']['result'] === 'Success', 'Automatic rename fixture created' );
+		$automaticBefore = revision( $automaticParent, $editor );
+		$selectedAutomatic = 'WD semantic selected automatic rename debate';
+		$createdAutomatic = jsonRequest( [], $editor, [
+			'action' => 'edit', 'title' => $selectedAutomatic, 'text' => $automaticBefore['text'],
+			'createonly' => '1', 'token' => $token,
+		] );
+		ensure( $createdAutomatic['edit']['result'] === 'Success', 'Second automatic parent created' );
+		$selectedAutomaticBefore = revision( $selectedAutomatic, $editor );
+		$automaticWarm = request( [ 'title' => str_replace( ' ', '_', $automaticParent ) ], false, [] );
+		ensure( $automaticWarm['status'] === 200, 'Automatic parent warmed before move' );
 		$before = [];
 		foreach ( [ $parentDebate, $secondParent ] as $parent ) {
 			$before[$parent] = revision( $parent, $editor );
 		}
 		$move = moveArgument( $oldName, $newName, $editor );
-		// The native move must already have restored the relation, even
-		// before the optional follow-up (or if the editor ignores it).
-		$assertParents = static function ( array $view, array $parents, string $stage ): void {
-			$dom = document( $view['body'] );
-			ensure( $view['status'] === 200, 'Renamed argument renders: ' . $stage . '; HTTP ' . $view['status'] );
-			foreach ( $parents as $name ) {
-				ensure( $dom->query( '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument")]//a[@title="' . $name . '"]' )->length > 0,
-					'Renamed argument has parent on first view: ' . $stage . ' / ' . $name );
-			}
-			ensure( !str_contains( $view['body'], 'Argument orphelin' ) &&
-				!str_contains( $view['body'], 'Orphan argument' ), 'No orphan banner: ' . $stage );
-		};
-		$assertParents( request( [ 'title' => str_replace( ' ', '_', $newName ) ], false, $editor ), array_keys( $before ), 'native move' );
+		// In this lab the actual reviewed graph is absent. Its first-view
+		// relation assertions live in argumentGraphLinkHttp.php and the
+		// reviewed HTTP rename suite, never in the retired SMW fallback.
+		assertNativeSourceView( request( [ 'title' => str_replace( ' ', '_', $newName ) ], false, $editor ),
+			'HTTP semantic creation fixture', 'native move' );
+		ensure( revision( $automaticParent, $editor ) === $automaticBefore,
+			'Automatic parent source is unchanged by the native move' );
 		$dom = document( $move['body'] );
 		$values = formFields( $dom, 'wk-rename-form' );
 		$actualIds = array_map( 'intval', $values['parents'] ?? [] );
-		$expectedIds = array_column( $before, 'pageid' );
+		$expectedIds = [ ...array_column( $before, 'pageid' ), $automaticBefore['pageid'], $selectedAutomaticBefore['pageid'] ];
 		sort( $actualIds );
 		sort( $expectedIds );
-		ensure( $actualIds === $expectedIds, 'Both real semantic parents are offered' );
+		ensure( $actualIds === $expectedIds, 'Explicit and automatic parents are all offered' );
+		$values['parents'] = array_values( array_filter( $values['parents'],
+			static fn ( $id ) => (int)$id !== $automaticBefore['pageid'] ) );
 		$action = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->getAttribute( 'action' );
 		parse_str( (string)parse_url( $action, PHP_URL_QUERY ), $query );
 		$saved = request( $query, false, $editor, $values );
 		$destination = redirectParams( $saved );
 		ensure( $saved['status'] === 303 && str_replace( '_', ' ', $destination['title'] ?? '' ) === $newName,
-			'Real SMW multi-parent rename confirmation commits and redirects' );
+			'Native multi-parent rename confirmation commits and redirects' );
 		// Follow the actual 303, without an API read, manual purge or reload.
-		$assertParents( request( $destination, false, $editor ), array_keys( $before ), 'confirmation redirect' );
-		$assertParents( request( $destination, false, [] ), array_keys( $before ), 'anonymous cached view' );
+		assertNativeSourceView( request( $destination, false, $editor ), 'HTTP semantic creation fixture', 'confirmation redirect' );
+		assertNativeSourceView( request( $destination, false, [] ), 'HTTP semantic creation fixture', 'anonymous view' );
 		foreach ( $before as $parent => $record ) {
 			$after = revision( $parent, $editor );
 			ensure( $after['revid'] !== $record['revid'] &&
 				$after['text'] === str_replace( "|page=$oldName\n|$labelField=$oldName", "|page=$newName\n|$labelField=$newName", $record['text'] ),
-				'Real SMW rename updates the exact displayed title and target: ' . $parent );
+				'Native rename updates the exact displayed title and target: ' . $parent );
 		}
+		ensure( revision( $automaticParent, $editor ) === $automaticBefore,
+			'Unselected automatic parent is not rewritten by confirmation' );
+		$selectedAfter = revision( $selectedAutomatic, $editor );
+		ensure( $selectedAfter['text'] === str_replace( "|page=$oldName\n", "|page=$newName\n", $selectedAutomaticBefore['text'] ),
+			'Selected automatic title updates only its literal page' );
+		$assertLocalLabel = static function ( string $parent, string $display, string $target ) use ( $editor ): void {
+			foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+				$view = request( [ 'title' => $parent, 'useskin' => $skin ], $skin === 'minerva', $editor );
+				$doc = document( $view['body'] );
+				$links = $doc->query( '//a[@title="' . $target . '"]' );
+				$found = false;
+				foreach ( $links as $link ) {
+					$found = $found || trim( $link->textContent ) === $display;
+				}
+				ensure( $view['status'] === 200 && $found, 'Actual renderer preserves literal display and link: ' . $skin . ' / ' . $parent );
+			}
+		};
+		$assertLocalLabel( $automaticParent, $oldName, $oldName );
+		$assertLocalLabel( $selectedAutomatic, $newName, $newName );
 		// A customized displayed title must not be changed, and the move
 		// still needs the same native semantic/cache treatment.
 		$customOld = 'WD semantic HTTP child 1';
@@ -362,11 +563,11 @@ try {
 		$customMove = moveArgument( $customOld, $customNew, $editor, true );
 		ensure( document( $customMove['body'] )->query( '//form[@id="wk-rename-form"]' )->length === 0,
 			'No follow-up proposal for a customized label' );
-		$assertParents( request( [ 'title' => str_replace( ' ', '_', $customNew ), 'useskin' => 'minerva' ], true, $editor ),
-			[ $parentDebate ], 'customized label native move' );
+		assertNativeSourceView( request( [ 'title' => str_replace( ' ', '_', $customNew ), 'useskin' => 'minerva' ], true, $editor ),
+			'HTTP semantic creation fixture', 'customized label native move' );
 		ensure( revision( $parentDebate, $editor ) === $customBefore,
 			'Custom parent is untouched until daily maintenance' );
-		echo 'Verified existing real SMW direct multi-parent rename, native and confirmed first views (' . $lang . ")\n";
+		echo 'Verified native direct multi-parent rename, committed source and readable first views (' . $lang . ")\n";
 		// Existing children keep their revisions. Warm their anonymous parser
 		// output in separate HTTP requests, then exercise the actual attachment
 		// POST and follow the redirect with no reload or intervening purge.
@@ -384,16 +585,13 @@ try {
 			$parent = revision( $parentName, $editor );
 			$child = revision( $childName, $editor );
 			$selection = $child['pageid'] . ':' . $child['revid'];
-			$kind = $newRoleIndex % 2 === 0 ? 'is-pro' : 'is-against';
-			$xpath = '//div[contains(@class,"bandeau-en-tete") and contains(@class,"wk-icon-argument") and contains(@class,"' .
-				$kind . '")]//a[@title="' . $parentName . '"]';
-			$oldKind = $index % 2 === 0 ? 'is-pro' : 'is-against';
-			$oldXpath = str_replace( $kind, $oldKind, $xpath );
+			$originalTarget = $index === 1 ? $customOld : $childName;
+			ensure( nativeLiteralRelation( $parent['text'], $role, $originalTarget ) &&
+				!nativeLiteralRelation( $parent['text'], $newRole, $childName ),
+				'Exact original role only before attachment: ' . $role );
 			for ( $round = 0; $round < 2; $round++ ) {
-				$warm = request( [ 'title' => $childName, 'useskin' => $skinName ], $mobile );
-				$doc = document( $warm['body'] );
-				ensure( $warm['status'] === 200 && $doc->query( $oldXpath )->length > 0 &&
-					$doc->query( $xpath )->length === 0, 'Existing child view has original role only before attachment' );
+				assertNativeSourceView( request( [ 'title' => $childName, 'useskin' => $skinName ], $mobile ),
+					'HTTP semantic creation fixture', 'warm existing child' );
 			}
 			$entry = [
 				'title' => $lang === 'fr' ? 'Spécial:AjouterArgument' : 'Special:AddArgument',
@@ -412,21 +610,27 @@ try {
 			$parentView = request( $destination + [ 'useskin' => $skinName ], $mobile, $editor );
 			ensure( $parentView['status'] === 200, 'First redirected parent is readable' );
 			foreach ( [ [], $editor ] as $headers ) {
-				$view = request( [ 'title' => $childName, 'useskin' => $skinName ], $mobile, $headers );
-				$doc = document( $view['body'] );
-				ensure( $view['status'] === 200 && $doc->query( $xpath )->length > 0 &&
-					$doc->query( $oldXpath )->length > 0,
-					'First existing-child view includes both roles after attachment: ' . $role );
+				assertNativeSourceView( request( [ 'title' => $childName, 'useskin' => $skinName ], $mobile, $headers ),
+					'HTTP semantic creation fixture', 'readable existing child after attachment: ' . $role );
 			}
+			$afterParent = revision( $parentName, $editor );
 			ensure( revision( $childName, $editor ) === $child &&
-				revision( $parentName, $editor )['revid'] !== $parent['revid'],
-				'Actual attachment writes only the parent, not the existing child' );
+				$afterParent['revid'] !== $parent['revid'] &&
+				nativeLiteralRelation( $afterParent['text'], $newRole, $childName ) &&
+				( nativeLiteralRelation( $afterParent['text'], $role, $originalTarget ) ||
+					nativeLiteralRelation( $afterParent['text'], $role, $childName ) ),
+				'Actual attachment writes only the parent and preserves both literal roles' );
 		}
 		require __DIR__ . '/renameTargets.php';
+		$keptAutomatic = revision( $automaticParent, $editor );
+		ensure( $keptAutomatic['text'] === str_replace( "|page=$oldName\n",
+			"|page=$newName\n|$labelField=$oldName\n", $automaticBefore['text'] ),
+			'Daily maintenance canonicalizes the unselected automatic relation and pins its former label' );
+		$assertLocalLabel( $automaticParent, $oldName, $newName );
 		if ( getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb' ) {
 			require __DIR__ . '/renameActualRace.php';
 		}
-		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' genuine semantic creation, rename and attachment HTTP assertions (' . $lang . ")\n";
+		echo 'OK: ' . count( $GLOBALS['checks'] ) . ' native source, redirect, transaction and attachment HTTP assertions (no graph authority) (' . $lang . ")\n";
 		return;
 	}
 	$other = loginEditor( 'ArgumentHttpOtherEditor' );
@@ -694,8 +898,8 @@ try {
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
 	$formNode = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 );
 	$heading = $lang === 'fr' ? 'Renommer le titre affiché dans les pages parentes' : 'Rename the displayed title in parent pages';
-	$intro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans les pages ci-dessous :' :
-		'You can also rename the displayed title in the pages below:';
+	$intro = $lang === 'fr' ? 'Choisissez les pages où actualiser le titre affiché. Les autres conserveront leur titre ; leurs liens seront actualisés par la maintenance.' :
+		'Choose which pages should display the new title. Other pages keep their displayed title; maintenance will update their links.';
 	ensure( $formNode && str_contains( $formNode->textContent, $heading ) &&
 		str_contains( $formNode->textContent, $intro ), 'Compact proposal uses the requested heading and plural introduction' );
 	ensure( !str_contains( $formNode->textContent, $oldName ) &&
@@ -719,7 +923,7 @@ try {
 		' and contains(@class,"oo-ui-flaggedElement-progressive")]/button[@type="submit"]' )->length === 1,
 		'Confirmation uses a native primary progressive submit button' );
 	ensure( trim( $dom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
-		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour les pages' : 'Update the pages' ),
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Actualiser les titres affichés' : 'Update displayed titles' ),
 		'Plural confirmation label has no number' );
 	ensure( $dom->query( '//form[@id="wk-rename-form"]//*[contains(@class,"oo-ui-checkboxInputWidget")]' .
 		'/input[@name="parents[]" and @checked]' )->length === 8,
@@ -778,7 +982,9 @@ try {
 			"|page=$newName\n|$labelField=A contextual label\n",
 			str_replace( $exactBlock, $correctedBlock, $before[$debateName]['text'] ) ) &&
 		$after[$debateName]['revid'] !== $before[$debateName]['revid'],
-		'All direct targets updated, while customized labels, unrelated and missing-page blocks stay byte-identical' );
+		'All direct targets updated, while customized labels, unrelated and missing-page blocks stay byte-identical: ' .
+		json_encode( [ 'before' => $before[$debateName], 'after' => $after[$debateName],
+			'report' => substr( strip_tags( $applied['body'] ), 0, 8000 ) ], JSON_UNESCAPED_UNICODE ) );
 	ensure( $after[$aliasName]['text'] === str_replace( "|page=WD HTTP rename alias\n|$labelField=$oldName\n", $correctedBlock, $before[$aliasName]['text'] ) &&
 		$after[$aliasName]['revid'] !== $before[$aliasName]['revid'],
 		'Explicit alias is resolved and replaced by the canonical target in the same revision' );
@@ -833,7 +1039,7 @@ try {
 	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore,
 		'Empty selection leaves the parent for maintenance' );
 	ensure( trim( $mobileDom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
-		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour la page' : 'Update the page' ),
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Actualiser le titre affiché' : 'Update displayed title' ),
 		'Singular confirmation label has no number' );
 	$successOld = 'WD HTTP rename success argument';
 	$successNew = 'WD HTTP rename success corrected';
@@ -844,8 +1050,8 @@ try {
 	$successDom = document( $successMoved['body'] );
 	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0,
 		'One eligible parent needs no select-all control' );
-	$singleIntro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans la page ci-dessous :' :
-		'You can also rename the displayed title in the page below:';
+	$singleIntro = $lang === 'fr' ? 'Choisissez les pages où actualiser le titre affiché. Les autres conserveront leur titre ; leurs liens seront actualisés par la maintenance.' :
+		'Choose which pages should display the new title. Other pages keep their displayed title; maintenance will update their links.';
 	ensure( str_contains( $successDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->textContent, $singleIntro ),
 		'Compact singular introduction uses locale-correct colon spacing' );
 	$successValues = formFields( $successDom, 'wk-rename-form' );

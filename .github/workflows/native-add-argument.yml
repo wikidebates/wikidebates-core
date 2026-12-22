@@ -24,10 +24,7 @@
 				"modules/features/addArgument.css",
 				"tests/js/add-argument.test.cjs",
 				"tests/browser/add-argument.test.cjs",
-				"tests/fullstackArgumentCreationSemantic.php",
 				"debatephp/src/Hooks.php",
-				"tests/argumentCreationSemanticFixtures.php",
-				"tests/auditArgumentAttachmentSemantic.php",
 				"src/ArgumentDescendantRefreshJob.php",
 				"modules/features/moveTitle.js",
 				"modules/features/moveTitle.css",
@@ -36,7 +33,10 @@
 				"src/ApiArgumentCandidates.php",
 				"tests/semanticCandidates.php",
 				"maintenance/BenchmarkSemanticArguments.php",
-				"maintenance/CanonicalizeArgumentTargets.php"
+				"maintenance/CanonicalizeArgumentTargets.php",
+				"tests/nativeRelationRefresh.php",
+				"tests/argumentCreationNativeFixtures.php",
+				"tests/fullstackArgumentCreationNative.php"
 			]
 		},
 		"push": {
@@ -65,10 +65,7 @@
 				"modules/features/addArgument.css",
 				"tests/js/add-argument.test.cjs",
 				"tests/browser/add-argument.test.cjs",
-				"tests/fullstackArgumentCreationSemantic.php",
 				"debatephp/src/Hooks.php",
-				"tests/argumentCreationSemanticFixtures.php",
-				"tests/auditArgumentAttachmentSemantic.php",
 				"src/ArgumentDescendantRefreshJob.php",
 				"modules/features/moveTitle.js",
 				"modules/features/moveTitle.css",
@@ -77,7 +74,10 @@
 				"src/ApiArgumentCandidates.php",
 				"tests/semanticCandidates.php",
 				"maintenance/BenchmarkSemanticArguments.php",
-				"maintenance/CanonicalizeArgumentTargets.php"
+				"maintenance/CanonicalizeArgumentTargets.php",
+				"tests/nativeRelationRefresh.php",
+				"tests/argumentCreationNativeFixtures.php",
+				"tests/fullstackArgumentCreationNative.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -93,7 +93,10 @@
 				{
 					"name": "Start a fresh loopback MariaDB service only for MariaDB jobs",
 					"if": "matrix.database == 'mariadb'",
-					"run": "set -euo pipefail\ndocker run --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http mariadb:11.4@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476 --innodb-snapshot-isolation=OFF\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1"
+					"run": "set -euo pipefail\ndocker run --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http \"$WD_ARGUMENT_MARIADB_IMAGE\" --innodb-snapshot-isolation=OFF\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1",
+					"env": {
+						"WD_ARGUMENT_MARIADB_IMAGE": "${{ matrix.image }}"
+					}
 				},
 				{
 					"uses": "actions/checkout@v7.0.1"
@@ -159,17 +162,16 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
-					"name": "Production SMW 7.4.1",
-					"with": {
-						"repository": "SemanticMediaWiki/SemanticMediaWiki",
-						"ref": "7.4.1",
-						"path": ".add-argument-lab/mediawiki/extensions/SemanticMediaWiki"
-					}
+					"name": "Install isolated MediaWiki dependencies",
+					"run": "mv .add-argument-lab/farm/extensions/PageFormsWikidebates .add-argument-lab/mediawiki/extensions/\ncomposer install --working-dir=.add-argument-lab/mediawiki --no-interaction --prefer-dist --no-progress"
 				},
 				{
-					"name": "Install isolated MediaWiki dependencies",
-					"run": "mv .add-argument-lab/farm/extensions/PageFormsWikidebates .add-argument-lab/mediawiki/extensions/\ncomposer install --working-dir=.add-argument-lab/mediawiki --no-interaction --prefer-dist --no-progress\nphp -r '$p=\".add-argument-lab/mediawiki/extensions/SemanticMediaWiki/composer.json\"; $data=json_decode(file_get_contents($p), true, 512, JSON_THROW_ON_ERROR); unset($data[\"require-dev\"]); file_put_contents($p, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . \"\\n\");'\ncomposer install --working-dir=.add-argument-lab/mediawiki/extensions/SemanticMediaWiki --no-dev --no-interaction --prefer-dist --no-progress"
+					"name": "Verify native relationship refresh without SMW or SRF",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "php tests/nativeRelationRefresh.php fr\nphp tests/nativeRelationRefresh.php en",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"name": "Exercise the actual FormEdit flow in both content languages",
@@ -180,7 +182,7 @@
 					"if": "matrix.database == 'sqlite'"
 				},
 				{
-					"uses": "actions/setup-node@v7.1.0",
+					"uses": "actions/setup-node@v7.2.0",
 					"with": {
 						"node-version": "22",
 						"cache": "npm",
@@ -208,37 +210,29 @@
 					"if": "matrix.database == 'sqlite'"
 				},
 				{
-					"name": "Verify first view before asynchronous indexing in both languages",
+					"name": "Verify exact committed source roles before POSTSEND (FR/EN)",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
 					},
-					"run": "php tests/fullstackArgumentCreationSemantic.php fr\nphp tests/fullstackArgumentCreationSemantic.php en",
+					"run": "php tests/fullstackArgumentCreationNative.php fr\nphp tests/fullstackArgumentCreationNative.php en",
 					"if": "matrix.database == 'sqlite'"
 				},
 				{
-					"name": "Follow the actual FormEdit redirect with real SMW, no browser reload",
+					"name": "Native FormEdit redirect, source roles, cache invalidation and multi-parent rename",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
-						"WD_ARGUMENT_HTTP_SEMANTIC": "1"
+						"WD_ARGUMENT_HTTP_NATIVE_FULL": "1"
 					},
 					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en",
 					"if": "matrix.database == 'sqlite'"
 				},
 				{
-					"name": "Audit existing-argument inheritance and failed initialization with real SMW",
-					"env": {
-						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
-					},
-					"run": "php tests/auditArgumentAttachmentSemantic.php fr\nphp tests/auditArgumentAttachmentSemantic.php en",
-					"if": "matrix.database == 'sqlite'"
-				},
-				{
-					"name": "Real SMW HTTP creation and combined rename on disposable MariaDB",
+					"name": "Native HTTP creation, combined rename and locking on disposable MariaDB",
 					"if": "matrix.database == 'mariadb'",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
-						"WD_ARGUMENT_HTTP_SEMANTIC": "1",
-						"WD_ARGUMENT_HTTP_DB": "mariadb"
+						"WD_ARGUMENT_HTTP_DB": "mariadb",
+						"WD_ARGUMENT_HTTP_NATIVE_FULL": "1"
 					},
 					"run": "php tests/argumentHttp/run.php \"${{ matrix.language }}\""
 				},
@@ -254,20 +248,37 @@
 					"include": [
 						{
 							"database": "sqlite",
-							"language": "both"
+							"language": "both",
+							"server_label": ""
 						},
 						{
 							"database": "mariadb",
-							"language": "fr"
+							"language": "fr",
+							"server_label": " / 11.4",
+							"image": "public.ecr.aws/docker/library/mariadb:11.4"
 						},
 						{
 							"database": "mariadb",
-							"language": "en"
+							"language": "en",
+							"server_label": " / 11.4",
+							"image": "public.ecr.aws/docker/library/mariadb:11.4"
+						},
+						{
+							"database": "mariadb",
+							"language": "fr",
+							"server_label": " / 11.8",
+							"image": "public.ecr.aws/docker/library/mariadb:11.8"
+						},
+						{
+							"database": "mariadb",
+							"language": "en",
+							"server_label": " / 11.8",
+							"image": "public.ecr.aws/docker/library/mariadb:11.8"
 						}
 					]
 				}
 			},
-			"name": "PageForms / ${{ matrix.database }} / ${{ matrix.language }}"
+			"name": "PageForms / ${{ matrix.database }} / ${{ matrix.language }}${{ matrix.server_label }}"
 		}
 	}
 }

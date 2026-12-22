@@ -13,14 +13,14 @@ if ( !$wdArgumentLab || !str_starts_with( basename( $wdArgumentLab ), 'wd-argume
 
 $wdArgumentDb = getenv( 'WD_ARGUMENT_HTTP_DB' ) ?: 'sqlite';
 if ( !in_array( $wdArgumentDb, [ 'sqlite', 'mariadb' ], true ) ||
-	( $wdArgumentDb === 'mariadb' && getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ) ) {
-	throw new RuntimeException( 'Only SQLite or the isolated semantic MariaDB service is supported' );
+	( $wdArgumentDb === 'mariadb' && getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ) ) {
+	throw new RuntimeException( 'Only SQLite or the isolated full native MariaDB service is supported' );
 }
 
 define( 'MW_CONFIG_CALLBACK', 'wdArgumentHttpSettings' );
 function wdArgumentHttpSettings( $settings ): void {
 	$root = getenv( 'WD_ARGUMENT_HTTP_ROOT' );
-	$semantic = getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) === '1';
+	$nativeFull = getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) === '1';
 	$maria = getenv( 'WD_ARGUMENT_HTTP_DB' ) === 'mariadb';
 	$settings->overrideConfigValues( [
 		'Server' => 'http://127.0.0.1:8080',
@@ -37,12 +37,12 @@ function wdArgumentHttpSettings( $settings ): void {
 		'SQLiteDataDir' => $root,
 		'SecretKey' => 'disposable-addargument-test-only',
 		'CacheDirectory' => $root,
-		// During semantic fixture setup, do not cache positive job-queue hints.
+		// During full native fixture setup, do not cache positive job-queue hints.
 		// Real HTTP requests still use the persistent SQL-backed main cache.
-		'MainCacheType' => $semantic && PHP_SAPI === 'cli' ? CACHE_NONE : CACHE_DB,
+		'MainCacheType' => $nativeFull && PHP_SAPI === 'cli' ? CACHE_NONE : CACHE_DB,
 		'SessionCacheType' => CACHE_DB,
 		'MessageCacheType' => CACHE_NONE,
-		'ParserCacheType' => $semantic ? CACHE_DB : CACHE_NONE,
+		'ParserCacheType' => $nativeFull ? CACHE_DB : CACHE_NONE,
 		'DefaultSkin' => 'vector-2022',
 		'JobRunRate' => 0,
 		'ShowExceptionDetails' => true,
@@ -50,7 +50,8 @@ function wdArgumentHttpSettings( $settings ): void {
 			'exception' => $root . '/exceptions.log',
 			'error' => $root . '/exceptions.log',
 		],
-		'WikidebatesReadingFragments' => $semantic,
+		'WikidebatesReadingFragments' => $nativeFull,
+		'WikidebatesNetEditSummaries' => getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1',
 		'WikidebatesReadingCacheDirectory' => $root . '/reading-cache',
 		'WikidebatesCachePreparationDirectory' => false,
 	] );
@@ -58,12 +59,6 @@ function wdArgumentHttpSettings( $settings ): void {
 	wfLoadSkin( 'MinervaNeue' );
 	wfLoadExtension( 'MobileFrontend' );
 	wfLoadExtension( 'PageFormsWikidebates' );
-	if ( $semantic ) {
-		$GLOBALS['smwgConfigFileDir'] = $root;
-		$GLOBALS['smwgEnabledDeferredUpdate'] = true;
-		$GLOBALS['smwgEnableUpdateJobs'] = true;
-		wfLoadExtension( 'SemanticMediaWiki' );
-	}
 	wfLoadExtension( 'Wikidebates', dirname( __DIR__, 2 ) . '/extension.json' );
 
 	// Reject only the automatic parent save, after the new child passed every
@@ -81,10 +76,75 @@ function wdArgumentHttpSettings( $settings ): void {
 		};
 	}
 
+	// Probe the actual transaction after PageUpdater has inserted the source
+	// revision, but before MediaWiki commits it. A second connection must not
+	// acquire the consulted target row; an unrelated row stays available.
+	if ( PHP_SAPI === 'cli-server' && $nativeFull && $maria ) {
+		$GLOBALS['wgHooks']['RevisionFromEditComplete'][] = static function (
+			$page, $revision, $baseRevision, $user, $tags
+		) use ( $root ): void {
+			if ( $page->getTitle()->getText() !== 'WD HTTP cycle lock source' ) {
+				return;
+			}
+			$content = $revision->getContent( \MediaWiki\Revision\SlotRecord::MAIN );
+			if ( !$content instanceof \MediaWiki\Content\WikitextContent ||
+				!str_contains( $content->getText(), '|page=WD HTTP cycle lock target' ) ) {
+				return;
+			}
+			$probe = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+				'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+			$results = [];
+			foreach ( [ 'target', 'control' ] as $suffix ) {
+				$probe->beginTransaction();
+				try {
+					$query = $probe->prepare( 'SELECT page_id FROM page WHERE page_namespace = 0 AND page_title = ? FOR UPDATE NOWAIT' );
+					$query->execute( [ 'WD_HTTP_cycle_lock_' . $suffix ] );
+					if ( !$query->fetchColumn() ) {
+						throw new RuntimeException( 'Missing graph lock fixture' );
+					}
+					$results[$suffix] = 'available';
+				} catch ( PDOException $e ) {
+					if ( (int)( $e->errorInfo[1] ?? 0 ) !== 1205 ) {
+						throw $e;
+					}
+					$results[$suffix] = 'locked';
+				} finally {
+					if ( $probe->inTransaction() ) {
+						$probe->rollBack();
+					}
+				}
+			}
+			// A missing title also participates in the proof. In REPEATABLE
+			// READ, a locking read of its unique key must prevent a new
+			// page from occupying the key until the native edit commits.
+			// Only the disposable lab attempts this raw row insert, always
+			// rolling it back; it is not a wiki page creation mechanism.
+			$probe->exec( 'SET SESSION innodb_lock_wait_timeout = 1' );
+			$probe->beginTransaction();
+			try {
+				$insert = $probe->prepare( 'INSERT INTO page (page_namespace, page_title, page_random, page_touched, page_latest, page_len) VALUES (0, ?, 0.5, ?, 0, 0)' );
+				$insert->execute( [ 'WD_HTTP_cycle_lock_missing', gmdate( 'YmdHis' ) ] );
+				$results['missing'] = 'available';
+			} catch ( PDOException $e ) {
+				if ( (int)( $e->errorInfo[1] ?? 0 ) !== 1205 ) {
+					throw $e;
+				}
+				$results['missing'] = 'locked';
+			} finally {
+				if ( $probe->inTransaction() ) {
+					$probe->rollBack();
+				}
+			}
+			$results['native_transaction'] = \MediaWiki\MediaWikiServices::getInstance()
+				->getConnectionProvider()->getPrimaryDatabase()->trxLevel() > 0;
+			file_put_contents( $root . '/graph-lock-probe.json', json_encode( $results, JSON_THROW_ON_ERROR ) );
+		};
+	}
+
 	// Real MariaDB race: a second committed connection changes page_touched
 	// after the native edit has established a repeatable-read snapshot and
 	// before PageUpdater locks the page row. No exception is fabricated.
-	if ( PHP_SAPI === 'cli-server' && $semantic && $maria ) {
+	if ( PHP_SAPI === 'cli-server' && $nativeFull && $maria ) {
 		$GLOBALS['wgHooks']['EditPage::attemptSave'][] = static function ( $editPage ) use ( $root ): bool {
 			$title = $editPage->getTitle();
 			$name = $title->getText();
@@ -127,7 +187,7 @@ function wdArgumentHttpSettings( $settings ): void {
 
 	// Only the disposable lab may intentionally leave an atomic section open.
 	// Inject the fault in the real edit path, after the rename has succeeded.
-	if ( PHP_SAPI === 'cli-server' && !$semantic ) {
+	if ( PHP_SAPI === 'cli-server' && !$nativeFull ) {
 		$GLOBALS['wgHooks']['EditFilterMergedContent'][] = static function ( $context ) use ( $root ): bool {
 			$title = $context->getTitle()->getText();
 			if ( $title === 'WD HTTP rename fault parent' ) {

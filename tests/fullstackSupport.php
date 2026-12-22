@@ -127,6 +127,66 @@ function fsAssertNoRetiredNumberFields(array $snapshot, string $where): void {
 	}
 }
 
+/** Canonical page titles are now supplied by native MediaWiki identity. */
+function fsRetiredTitleKeys(): array {
+	return array_fill_keys([
+		'Argument_page_name', "Nom_de_page_d'argument", 'Debate_name', 'Nom_de_débat'
+	], true);
+}
+
+function fsAssertNoRetiredTitleFields(array $snapshot, string $where): void {
+	same([], array_intersect_key($snapshot['properties'], fsRetiredTitleKeys()),
+		'No retired title fields: ' . $where);
+	foreach ($snapshot['subobjects'] as $name => $child) {
+		fsAssertNoRetiredTitleFields($child, $where . '/' . $name);
+	}
+}
+
+/** The section choices now use native categories only. */
+function fsRetiredSectionKeys(): array {
+	return array_fill_keys( [ 'Rubrique', 'Section' ], true );
+}
+
+function fsAssertNoRetiredSections( array $snapshot, string $where ): void {
+	same( [], array_intersect_key( $snapshot['properties'], fsRetiredSectionKeys() ),
+		'No retired section fields: ' . $where );
+	foreach ( $snapshot['subobjects'] as $name => $child ) {
+		fsAssertNoRetiredSections( $child, $where . '/' . $name );
+	}
+}
+
+/** Debate topics now use the native page property only. */
+function fsRetiredTopicKeys(): array {
+	return array_fill_keys( [ 'Sujet_de_débat', 'Debate_topic' ], true );
+}
+
+function fsAssertNoRetiredTopics( array $snapshot, string $where ): void {
+	same( [], array_intersect_key( $snapshot['properties'], fsRetiredTopicKeys() ),
+		'No retired topic fields: ' . $where );
+	foreach ( $snapshot['subobjects'] as $name => $child ) {
+		fsAssertNoRetiredTopics( $child, $where . '/' . $name );
+	}
+}
+
+/** The seven bibliographic and keyword fields now live in the native metadata index. */
+function fsRetiredMetadataKeys(): array {
+	return array_fill_keys( [
+		'Mot-clé', 'Keyword', 'Auteur', 'Author',
+		"Nom_d'ouvrage", 'Work_name', "Nom_d'article", 'Article_name',
+		"Maison_d'édition", 'Publishing_house',
+		"Lieu_d'édition", 'Place_of_publication',
+		'Nom_de_site_Internet', 'Website_name',
+	], true );
+}
+
+function fsAssertNoRetiredMetadata( array $snapshot, string $where ): void {
+	same( [], array_intersect_key( $snapshot['properties'], fsRetiredMetadataKeys() ),
+		'No retired native metadata fields: ' . $where );
+	foreach ( $snapshot['subobjects'] as $name => $child ) {
+		fsAssertNoRetiredMetadata( $child, $where . '/' . $name );
+	}
+}
+
 /** Semantic fields removed from the pro/con web reference sections. */
 function fsRetiredSideAuthorKeys(): array {
 	return array_fill_keys(['Auteur_pour', 'Auteur_contre', 'Pro_author', 'Con_author'], true);

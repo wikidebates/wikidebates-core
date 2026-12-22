@@ -78,7 +78,7 @@ $labelledUpdater->setContent( SlotRecord::MAIN, new WikitextContent(
 $labelledUpdater->saveRevision( CommentStoreComment::newUnsavedComment( 'Create child sharing an existing label' ) );
 check( $labelledUpdater->wasSuccessful(), 'Labelled child created' );
 $linkedText = $services->getWikiPageFactory()->newFromTitle( $protectedTitle )->getContent( SlotRecord::MAIN )->getText();
-$expectedBlock = "{{Pro argument\n|page=Wikidebates labelled child\n|displayed-title=Wikidebates labelled child\n}}";
+$expectedBlock = "{{Pro argument\n|page=Wikidebates labelled child\n}}";
 same( str_replace( "\n|unrelated=", "\n" . $expectedBlock . "\n|unrelated=", $protectedText ), $linkedText,
 	'Real save hook adds the missing target without altering comments, literals, unrelated fields or suffix' );
 echo "OK: real MediaWiki parent save with comments, nowiki and an unrelated displayed title\n";

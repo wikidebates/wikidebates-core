@@ -9,7 +9,7 @@ const read = ( file ) => JSON.parse( fs.readFileSync( path.join( root, file ), '
 const modules = read( 'extension.json' ).ResourceModules;
 
 for ( const userLanguage of [ 'en', 'fr', 'fr-ca', 'fr-fr', 'de' ] ) {
-	test( 'lazy form messages produce a translated summary before submit: ' + userLanguage, async ( t ) => {
+	test( 'lazy form catalogue retains translated net summary messages: ' + userLanguage, async ( t ) => {
 		const language = userLanguage.startsWith( 'fr' ) ? 'fr' : 'en';
 		const catalog = { ...read( 'i18n/' + language + '.json' ), ...read( 'i18n/compat/' + language + '.json' ) };
 		const env = await environment( '<div class="mw-special-FormEdit"><form id="pfForm">' +
@@ -29,16 +29,10 @@ for ( const userLanguage of [ 'en', 'fr', 'fr-ca', 'fr-fr', 'de' ] ) {
 		env.run( 'modules/features/editForm.js' );
 		await tick();
 		const value = 'New $2 & subject';
-		env.$( '.zone-sujet-debat' ).val( value ).trigger( 'input' );
-		const form = env.window.document.getElementById( 'pfForm' );
-		let summary;
-		form.addEventListener( 'submit', ( event ) => {
-			event.preventDefault();
-			summary = env.$( '[name=wpSummary]' ).val();
-		} );
-		form.dispatchEvent( new env.window.Event( 'submit', { bubbles: true, cancelable: true } ) );
-		assert.equal( summary, 'Manual note + /* ' + catalog[ 'wk-summary-section-debate-subject' ] + ' */ ' +
-			catalog[ 'wk-summary-subject-mod' ].replace( '$1', () => value ) );
-		assert.doesNotMatch( summary, /wk-summary-/ );
+		const key = 'wk-summary-net-reference-modify';
+		assert.equal( env.window.Wikidebates.wkMsg( key, value ), catalog[ key ].replace( '$1', () => value ) );
+		env.$( '.zone-sujet-debat' ).val( value ).trigger( 'input' ).trigger( 'change' );
+		await tick();
+		assert.equal( env.$( '[name=wpSummary]' ).val(), 'Manual note', 'Core must not generate a competing summary' );
 	} );
 }

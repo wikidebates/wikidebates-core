@@ -112,23 +112,15 @@
 		} );
 	}
 
-	function init( root ) {
-		if ( typeof WK.wkOnce === 'function' ) {
-			if ( !WK.wkOnce( 'wk:frCollapsible:init' ) ) {
-				/*	Déjà initialisé : mais on (re)scan le root courant */
-				try { bindFrCollapsible( $( root || D ) ); } catch ( e0 ) {}
-				return;
-			}
-		}
-		try { bindFrCollapsible( $( root || D ) ); } catch ( e ) {}
-		mw.hook( 'wikipage.content' ).add( function ( $content ) {
-			var el = ( $content && $content[ 0 ] ) ? $content[ 0 ] : D;
-			try { bindFrCollapsible( $( el ) ); } catch ( e2 ) {}
+	function init() {
+		if ( !WK.wkOnce( 'wk:frCollapsible:init' ) ) return;
+		WK.wkBindContentScan( function ( root ) {
+			bindFrCollapsible( $( root ) );
 		} );
 	}
 
 	WK.bindFrCollapsible = bindFrCollapsible;
 
-	init( D );
+	init();
 
 }() );

@@ -140,6 +140,7 @@ namespace {
 	require __DIR__ . '/bootstrap.php';
 	require __DIR__ . '/../../src/AutoParentLink.php';
 	require __DIR__ . '/../../src/ArgumentEntryPoint.php';
+	require __DIR__ . '/../../src/ArgumentGraph/GraphNavigationPilot.php';
 	require __DIR__ . '/semantic_api_double.php';
 	use MediaWiki\Extension\DebatePHP\{Hooks,MediaWikiContext};
 	use MediaWiki\Parser\{Parser,PPFrame};
@@ -156,6 +157,7 @@ namespace {
 	$f = new PPFrame(['summary' => 'inherited', 'keywords' => 'mot']);
 	$c = new MediaWikiContext($p, $f, [$node('summary', 'A=B|C'), $node('creation-date', ' 2025-01-01 ')], true, null, 'Argument');
 	$check($f->childTitle === 'Module:Argument', 'Wrong module frame');
+	$check($c->readParentNavigation('Argument de démonstration', 'fr') === null, 'Disabled native navigation falls back without database access');
 	$check($p->fetched === [], 'Runtime must not read Lua pages');
 	$check($c->arguments()['summary'] === 'A=B|C', 'Expanded delimiters changed parameter boundaries');
 	$check($c->arguments()['keywords'] === 'mot', 'Parent arguments missing');
@@ -257,6 +259,20 @@ namespace {
 	$c->smwSet($write);
 	$check(SemanticApiDouble::$write === ['prop=0', 'prop=A|B=C', 'prop=é', 'prop=0', 'zero=0'], 'SMW writes preserve ordered values, delimiters and zero, omit missing properties');
 	$check($write['prop'] === ['0', 'A|B=C', 'é', '0'] && array_key_exists('missing', $write), 'Native SMW write leaves caller data unchanged');
+	$metadata = array_fill_keys( [
+		'Mot-clé', 'Keyword', 'Auteur', 'Author',
+		"Nom d'ouvrage", 'Work name', "Nom d'article", 'Article name',
+		"Maison d'édition", 'Publishing house',
+		"Lieu d'édition", 'Place of publication',
+		'Nom de site Internet', 'Website name',
+	], [ '0', 'A|B=C' ] );
+	$c->smwSet( $metadata + [ 'Argument pour' => [ 'First', 'Second' ], 'Parent debate' => 'Parent' ] );
+	$check( SemanticApiDouble::$write === [ 'Argument pour=First', 'Argument pour=Second', 'Parent debate=Parent' ],
+		'Native metadata retirement does not change relation values or order' );
+	$c->smwSet( $metadata );
+	$check( SemanticApiDouble::$write === [ 'Argument pour=First', 'Argument pour=Second', 'Parent debate=Parent' ],
+		'Metadata-only write does not call the legacy store' );
+	$check( count( $metadata ) === 14, 'Retirement leaves input unchanged' );
 	$event = $events[0];
 	$check($event['semantic']['debate-parents']['read']['calls'] === 1, 'Executed SMW calls counted once');
 	$check($event['semantic_cache_hits']['argument-parents']['query'] === 1, 'Shared query hit attributed to its requesting origin');

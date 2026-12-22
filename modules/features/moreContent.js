@@ -23,10 +23,14 @@
 			if ( ( mode !== 'modified' && mode !== 'created' ) ||
 				!/^[1-9][0-9]{0,9}(,[1-9][0-9]{0,9})*$/.test( ids ) ||
 				ids.split( ',' ).length > ( mode === 'modified' ? 6 : 15 ) ) return;
+			var snapshot = ids.split( ',' );
+			if ( new Set( snapshot ).size !== snapshot.length || snapshot.some( function ( id ) { return Number( id ) > 4294967295; } ) ) return;
+			// Keep the legacy expression as the internal expansion key and for
+			// older already-loaded JS; the current transport only sends mode/IDs.
 			var nativeQuery = WK_OPEN + '#recentdebates:' + mode + '|view=extra|ids=' + ids + WK_CLOSE;
 			// Reuse the nonpersistent recent-contribution bucket and retry UI.
 			WK.wkExpandWikitext( this, 'more-content-wrapper', 'more-content-drop',
-				nativeQuery, 'latest', 'wk-recent-debates-extra' );
+				nativeQuery, 'latest', 'wk-recent-debates-extra', { mode: mode, ids: ids } );
 		} );
 	}
 

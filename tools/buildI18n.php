@@ -32,12 +32,81 @@ $browser = array_keys(array_filter($messages, static fn($key) => str_starts_with
 $browser = array_merge($browser, array_keys($map['browser_aliases']));
 sort($browser);
 $summaries = array_values(array_filter($browser, static fn($key) => str_starts_with($key, 'wk-summary-')));
-$assessment = array_values(array_filter($browser, static fn($key) => str_starts_with($key, 'wk-assessment-')));
 $common = array_values(array_filter($browser, static fn($key) =>
 	!str_starts_with($key, 'wk-summary-') && !str_starts_with($key, 'wk-assessment-')));
-// Private questionnaire messages are lazy: only its launch module loads them.
-$manifest['ResourceModules']['ext.wikidebates.assessment.launch']['messages'] = $assessment;
+// The page loads only launcher messages. The private questionnaire's own
+// messages arrive with its runtime, strictly after the user's click.
+$launchMessages = [
+	'wk-assessment-debate-resume',
+	'wk-assessment-debate-start',
+	'wk-assessment-debate-unavailable',
+	'wk-assessment-hosted-error',
+	'wk-assessment-hosted-title'
+];
+$runtimeMessages = [
+	'wk-assessment-con',
+	'wk-assessment-confirm',
+	'wk-assessment-debatable',
+	'wk-assessment-founded',
+	'wk-assessment-hosted-advice1',
+	'wk-assessment-hosted-advice2',
+	'wk-assessment-hosted-advice3',
+	'wk-assessment-hosted-advice4',
+	'wk-assessment-hosted-adviceintro',
+	'wk-assessment-hosted-banner',
+	'wk-assessment-hosted-completed',
+	'wk-assessment-hosted-details',
+	'wk-assessment-hosted-evaluate',
+	'wk-assessment-hosted-formula',
+	'wk-assessment-hosted-history-analysis',
+	'wk-assessment-hosted-history-analysis-51',
+	'wk-assessment-hosted-history-analysis-61',
+	'wk-assessment-hosted-history-analysis-71',
+	'wk-assessment-hosted-history-analysis-81',
+	'wk-assessment-hosted-history-analysis-91',
+	'wk-assessment-hosted-history-analysis-tie',
+	'wk-assessment-hosted-history-detail-foundation',
+	'wk-assessment-hosted-history-detail-importance',
+	'wk-assessment-hosted-history-detail-unknown',
+	'wk-assessment-hosted-history-result',
+	'wk-assessment-hosted-history-zero',
+	'wk-assessment-hosted-pointcount',
+	'wk-assessment-hosted-reading-cachemiss',
+	'wk-assessment-hosted-reading-cacheunavailable',
+	'wk-assessment-hosted-reading-error',
+	'wk-assessment-hosted-side',
+	'wk-assessment-hosted-step1',
+	'wk-assessment-hosted-step2',
+	'wk-assessment-hosted-summary',
+	'wk-assessment-important',
+	'wk-assessment-justifications',
+	'wk-assessment-little',
+	'wk-assessment-none',
+	'wk-assessment-noweight',
+	'wk-assessment-objections',
+	'wk-assessment-oneside',
+	'wk-assessment-previous',
+	'wk-assessment-pro',
+	'wk-assessment-progress',
+	'wk-assessment-reading-loading',
+	'wk-assessment-reading-retry',
+	'wk-assessment-reset',
+	'wk-assessment-results',
+	'wk-assessment-rounding',
+	'wk-assessment-some',
+	'wk-assessment-tie',
+	'wk-assessment-unfounded',
+	'wk-assessment-unknown',
+	'wk-assessment-very',
+	'wk-assessment-weights'
+];
+foreach (array_merge($launchMessages, $runtimeMessages) as $key) {
+	if (!in_array($key, $browser, true)) { throw new RuntimeException('Unknown assessment message: ' . $key); }
+}
+$manifest['ResourceModules']['ext.wikidebates.assessment.launch']['messages'] = $launchMessages;
+$manifest['ResourceModules']['ext.wikidebates.assessment.runtime']['messages'] = $runtimeMessages;
 $manifest['ResourceModules']['ext.wikidebates.assessment.launch']['class'] = 'MediaWiki\\Extension\\Wikidebates\\I18nModule';
+$manifest['ResourceModules']['ext.wikidebates.assessment.runtime']['class'] = 'MediaWiki\\Extension\\Wikidebates\\I18nModule';
 $manifest['ResourceModules']['ext.wikidebates.common.i18n']['messages'] = $common;
 $manifest['ResourceModules']['ext.wikidebates.common.i18n']['class'] = 'MediaWiki\\Extension\\Wikidebates\\I18nModule';
 $manifest['ResourceModules']['ext.wikidebates.features.editForm']['messages'] = $summaries;

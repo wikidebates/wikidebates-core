@@ -6,9 +6,12 @@ MediaWiki 1.43 / PHP 8.4 / SMW 7.4.1, French and English.
 
 The native move leaves its redirects intact. Only parents chosen for a
 displayed-title change are edited immediately. A selected parent gets one
-revision: the explicit displayed titles equal to the old title change, and
-the verified literal targets of that same argument are canonicalized.
-Other explicit labels, warnings and unrelated source are preserved.
+revision: automatic labels follow the rewritten literal target, explicit
+labels exactly equal to the old title change, and verified targets of that
+same argument are canonicalized. Other explicit labels, warnings and
+unrelated source are preserved. The renderer never follows a redirect to
+derive an automatic displayed title: the literal page parameter is the
+fallback. A redirect still works as a link and as a graph relationship.
 Unselected parents, Skip, an abandoned proposal, API moves and parents
 with no eligible displayed title are left to maintenance. The renamed
 argument itself is never edited by the follow-up.
@@ -56,9 +59,11 @@ save stdout/stderr in a private dated log. Schedule only after the
 experimental results and the production preview have been reviewed.
 No cron installation, merge or deployment is part of this change.
 
-The writer does not change a displayed-title parameter (including an empty
-or absent parameter), warnings, or redirects. An empty or missing displayed
-title naturally falls back to the new canonical page name in the renderer.
+The writer preserves existing nonempty displayed titles, warnings and
+redirects. Before replacing an alias with the canonical page, it fills an
+empty or missing displayed title with the old literal page parameter so
+that choosing Skip, or leaving a page unselected, survives maintenance.
+The old address must remain a valid redirect until canonicalization.
 It refuses ambiguous duplicate parameters, invalid or nonargument leaves,
 self references and redirect loops/overlong chains. It uses the same
 literal template scanner as interactive renaming, and resolves all remaining
@@ -80,3 +85,14 @@ An interrupted or refused edit remains eligible for a subsequent run if its
 current source still contains a resolvable redirect. Inspect nonzero exits,
 recorded attempts/results and MediaWiki deferred-update logs; a committed
 edit with a refresh problem is not an invitation to rewrite its revision.
+
+## Native graph responsiveness
+
+The HTTP response does not poll the graph worker after a committed edit.
+A dirty graph closes graph-dependent navigation and cache admission, not
+ordinary article rendering. The editorial continuation can still send a
+bounded coalesced wakeup hint. An exceptional stamp invalidated during
+render retains the existing fail-closed response; no unverified graph
+navigation is published. Graph mutation capture, repair, cycle checks and
+cache admission are unchanged. Review FR/EN runtime seals and cache
+compatibility before changing the deployed code.

@@ -78,11 +78,19 @@ assert not used - keys - names['site']['en'].keys() - mapping['browser_aliases']
 manifest = read('extension.json')
 expected = sorted([key for key in keys if key.startswith('wk-')] + list(mapping['browser_aliases']))
 modules = manifest['ResourceModules']
-assessment_messages = sorted(key for key in expected if key.startswith('wk-assessment-'))
-assert modules['ext.wikidebates.assessment.launch']['messages'] == assessment_messages
+assessment_messages = {key for key in expected if key.startswith('wk-assessment-')}
+launch = modules['ext.wikidebates.assessment.launch']
+runtime = modules['ext.wikidebates.assessment.runtime']
+assert launch['messages'] == ["wk-assessment-debate-resume","wk-assessment-debate-start","wk-assessment-debate-unavailable","wk-assessment-hosted-error","wk-assessment-hosted-title"]
+assert runtime['messages'] == sorted(set(runtime['messages']))
+assert set(launch['messages']).isdisjoint(runtime['messages'])
+assert set(launch['messages'] + runtime['messages']) <= assessment_messages
+assert 'ext.wikidebates.assessment.runtime' not in launch['dependencies']
+assert 'ext.wikidebates.assessment.player' not in launch['dependencies']
+assert 'ext.wikidebates.assessment.model' not in launch['dependencies']
 assert modules['ext.wikidebates.common.i18n']['messages'] == [key for key in expected if not key.startswith(('wk-summary-', 'wk-assessment-'))]
 assert modules['ext.wikidebates.features.editForm']['messages'] == [key for key in expected if key.startswith('wk-summary-')]
-for name in ['ext.wikidebates.common.i18n', 'ext.wikidebates.features.editForm', 'ext.wikidebates.assessment.launch']:
+for name in ['ext.wikidebates.common.i18n', 'ext.wikidebates.features.editForm', 'ext.wikidebates.assessment.launch', 'ext.wikidebates.assessment.runtime']:
 	assert modules[name]['class'] == 'MediaWiki\\Extension\\Wikidebates\\I18nModule', name
 for language in ['en', 'fr']:
 	assert modules['ext.wikidebates.i18n.' + language]['messages'] == expected, 'Legacy module must remain complete'

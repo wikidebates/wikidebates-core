@@ -1,5 +1,5 @@
 {
-	"name": "Native search HTTP and Vector browser integration",
+	"name": "Native search HTTP and Wikidebates skin browser integration",
 	"on": {
 		"pull_request": {
 			"paths": [
@@ -34,12 +34,15 @@
 		"contents": "read"
 	},
 	"jobs": {
-		"vector-search-http": {
+		"search-http": {
 			"runs-on": "ubuntu-24.04",
 			"timeout-minutes": 20,
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -55,7 +58,8 @@
 					"with": {
 						"repository": "wikimedia/mediawiki",
 						"ref": "1.43.12",
-						"path": ".native-search-lab/mediawiki"
+						"path": ".native-search-lab/mediawiki",
+						"persist-credentials": false
 					}
 				},
 				{
@@ -63,11 +67,34 @@
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-vector",
 						"ref": "d34758b7ee897f5da392dd5cb192e369c1155471",
-						"path": ".native-search-lab/mediawiki/skins/Vector"
-					}
+						"path": ".native-search-lab/mediawiki/skins/Vector",
+						"persist-credentials": false
+					},
+					"if": "matrix.skin == 'vector-2022'"
 				},
 				{
-					"uses": "actions/setup-node@v7.1.0",
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikidebates/MinervaNeue",
+						"ref": "4df3b593b4639e88267ee6f7ceb04e83f6dcbad3",
+						"path": ".native-search-lab/mediawiki/skins/MinervaNeue",
+						"persist-credentials": false
+					},
+					"name": "Exact Wikidebates Minerva Farm pin (2026-12-13)",
+					"if": "matrix.skin == 'minerva'"
+				},
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
+						"ref": "94c64a5191a02c72674688ea862331309cd3fe7d",
+						"path": ".native-search-lab/mediawiki/extensions/MobileFrontend",
+						"persist-credentials": false
+					},
+					"if": "matrix.skin == 'minerva'"
+				},
+				{
+					"uses": "actions/setup-node@v7.2.0",
 					"with": {
 						"node-version": "22",
 						"cache": "npm",
@@ -79,14 +106,38 @@
 					"run": "composer install --working-dir=.native-search-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
 				},
 				{
-					"name": "Actual HTTP API and Vector search with feature disabled/enabled in both languages",
+					"name": "Actual HTTP API and skin search, with Minerva menu parity, in both languages",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.native-search-lab/mediawiki",
-						"WD_NATIVE_SEARCH_DISPOSABLE": "1"
+						"WD_NATIVE_SEARCH_DISPOSABLE": "1",
+						"WD_NATIVE_MINERVA_MENU_TEST": "${{ matrix.menu }}",
+						"WD_SEARCH_SKIN": "${{ matrix.skin }}"
 					},
-					"run": "bash tests/nativeSearchHttp/run.sh fr vector-2022\nbash tests/nativeSearchHttp/run.sh en vector-2022"
+					"run": "bash tests/nativeSearchHttp/run.sh fr \"$WD_SEARCH_SKIN\"\nbash tests/nativeSearchHttp/run.sh en \"$WD_SEARCH_SKIN\""
 				}
-			]
+			],
+			"name": "${{ matrix.job }}",
+			"strategy": {
+				"fail-fast": false,
+				"matrix": {
+					"include": [
+						{
+							"job": "vector-search-http",
+							"skin": "vector-2022",
+							"menu": "0"
+						},
+						{
+							"job": "minerva-search-http",
+							"skin": "minerva",
+							"menu": "1"
+						}
+					]
+				}
+			}
 		}
+	},
+	"concurrency": {
+		"group": "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}",
+		"cancel-in-progress": "${{ github.event_name == 'pull_request' }}"
 	}
 }

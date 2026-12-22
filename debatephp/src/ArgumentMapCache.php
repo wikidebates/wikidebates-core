@@ -24,7 +24,7 @@ use Wikimedia\Rdbms\IDBAccessObject;
  * a semantic fallback.
  */
 final class ArgumentMapCache {
-	private const FORMAT = 5;
+	private const FORMAT = 6;
 	private const MAX_TTL = 86400;
 	/** Request-local recursion guard, never shared across requests. */
 	private static array $building = [];

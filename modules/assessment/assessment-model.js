@@ -3,6 +3,8 @@
 const pageName = require('./argument-titles.js').pageName;
 const foundationValues = Object.freeze({unfounded:0.01,debatable:1,founded:2,unknown:0});
 const importanceValues = Object.freeze([0,1,2,4,6]);
+const importanceKeys = Object.freeze(['none','little','some','important','very']);
+const prepared = new WeakSet();
 const own = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
 const exact = (o,keys) => o && typeof o==='object' && !Array.isArray(o) &&
     Object.keys(o).length===keys.length && keys.every(k=>own(o,k));
@@ -26,6 +28,22 @@ function validate(data) {
     if (bytes(JSON.stringify(data))>32768) throw new Error('Oversize assessment');
     return data;
 }
+// Share the owned, deeply frozen snapshot between the builder, session and
+// player. Ordinary caller-owned objects are always validated and copied.
+function prepareDefinition(definition) {
+    if(prepared.has(definition))return definition;
+    const data=JSON.parse(JSON.stringify(validate(definition)));
+    function freeze(value){
+        if(value&&typeof value==='object'){
+            Object.values(value).forEach(freeze);
+            Object.freeze(value);
+        }
+        return value;
+    }
+    freeze(data);
+    prepared.add(data);
+    return data;
+}
 const needsImportance = f => f==='debatable'||f==='founded';
 function points(f,i) {
     if (!own(foundationValues,f) || (needsImportance(f) && !importanceValues.includes(i)) ||
@@ -38,11 +56,12 @@ function shares(pro,con) {
     return total===0?null:{pro:Math.round(pro/total*100),con:Math.round(con/total*100)};
 }
 function session(definition) {
-    const data=JSON.parse(JSON.stringify(validate(definition)));
+    const data=prepareDefinition(definition);
     const states=new Map(data.arguments.map(a=>[a.id,{foundation:null,importance:null}]));
     const get=k=>{if(!states.has(k))throw new Error('Unknown argument');return states.get(k);};
     const complete=s=>s.foundation!==null&&(!needsImportance(s.foundation)||s.importance!==null);
     return {
+        definition:data,
         read:k=>({...get(k)}),
         setFoundation(k,v) {
             if(v!==null&&(typeof v!=='string'||!own(foundationValues,v)))throw new Error('Invalid foundation');
@@ -55,7 +74,15 @@ function session(definition) {
             s.importance=v;
         },
         complete:k=>complete(get(k)),
-        progress:()=>Array.from(states.values()).filter(complete).length,
+        progress:()=>{
+            let count=0;
+            for(const s of states.values())if(complete(s))count++;
+            return count;
+        },
+        allComplete:()=>{
+            for(const s of states.values())if(!complete(s))return false;
+            return true;
+        },
         clear:()=>states.forEach(s=>{s.foundation=null;s.importance=null;}),
         clearArgument(k){ const s=get(k);s.foundation=null;s.importance=null; },
         snapshot:()=>data.arguments.map(a=>({id:a.id,...get(a.id)})),
@@ -70,7 +97,7 @@ function session(definition) {
             data.arguments.forEach((a,i)=>Object.assign(get(a.id),replacement[i]));
         },
         summary() {
-            if(!Array.from(states.values()).every(complete))return null;
+            for(const s of states.values())if(!complete(s))return null;
             const totals={pro:0,con:0};
             const rows=data.arguments.map(a=>{
                 const s=get(a.id), weight=points(s.foundation,s.importance);
@@ -81,4 +108,4 @@ function session(definition) {
         }
     };
 }
-module.exports={validate,needsImportance,points,shares,session,foundationValues,importanceValues,exact,titles:require('./argument-titles.js')};
+module.exports={validate,prepareDefinition,needsImportance,points,shares,session,foundationValues,importanceValues,importanceKeys,exact,titles:require('./argument-titles.js')};

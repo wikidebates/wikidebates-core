@@ -1,18 +1,74 @@
 # Extraits préparés pour le mode lecture
 
 L’API `action=wikidebatesreading` reste le point d’accès du lecteur, de ses
-préchargements et de ses aperçus. Pour une demande anonyme éligible, elle cherche,
-dans cet ordre : l’extrait valide, le fichier natif Vector valide, le fichier
-MinervaFileCache valide, puis le rendu MediaWiki par ApiParse et son parser cache.
-Elle conserve l’extrait obtenu. Un fichier absent ne déclenche jamais une requête
-HTTP destinée à construire un autre fichier complet.
+préchargements et de ses aperçus. Le cache d’extraits est distinct du cache
+HTML complet et du ParserCache. Depuis Core #439, la nouvelle voie commune
+est disponible sur approbation explicite, y compris pour les lecteurs
+connectés. La fusion ou l’installation du code ne vaut pas activation.
+
+## Voie commune Lecture : ordre des sources et limites (#398, #439)
+
+`$wgWikidebatesReadingSharedFragments` vaut `false` par défaut. La voie
+interactive commune exige notamment le cache Lecture actif, la revue du
+rendu natif, son contrat configuré, la langue du contenu, l’origine canonique,
+un GET compatible et un titre principal accessible publiquement. Elle
+cherche dans cet ordre, sans nouveau parsing entre les niveaux :
+
+1. Fragment Lecture déjà admis.
+2. Fichier HTML Vector canonique admis.
+3. Fichier HTML Minerva canonique admis (profil mobile mutualisé s’il est
+   actif).
+4. ParserOutput public canonique existant, actuellement admis par le
+   ParserCache. Ce niveau n'appelle ni le parseur ni ApiParse sur un miss.
+5. Rendu MediaWiki normal si toutes les sources utilisables manquent.
+
+Les contrôles de concurrence, de preuve et de visibilité peuvent imposer un
+repli plus tôt. Le ParserCache est consulté avec les options anonymes
+canoniques et les transformations publiques revues ; un hook ou une
+provenance non compatible entraîne un refus, non une nouvelle preuve
+inventée. Une source HTML doit satisfaire ses propres contrôles. Un fragment
+dérivé conserve la provenance page-view, distincte de celle d'ApiParse.
+Le réemploi des HTML durables V3 et l'échéance indépendante des nouvelles
+publications dépendent d'une approbation séparée.
+
+Un lecteur connecté conserve sa session et ses droits. Sa requête peut
+utiliser ou extraire des octets publics déjà admis ; son rendu personnalisé
+n'est jamais publié dans le fichier commun. Les réponses de l'API restent
+privées et, lorsque la revue du graphe est active, sans durée de cache HTTP.
+Le partage de fragments ne partage ni les pages complètes connectées,
+ni les menus, ni les notifications, ni les tokens.
+
+En cas d'absence des quatre niveaux, le navigateur connecté compatible
+peut négocier `publicfill=1`. Le serveur ne renvoie
+`public-render-required` qu'après les contrôles d'autorité publique et
+d'identité ; il libère le verrou de remplissage avant la deuxième requête.
+Le navigateur effectue au plus une requête Lecture publique de même origine,
+sans credentials et sans redirection. Si celle-ci est refusée, incohérente,
+en erreur, ou dépasse dix secondes (corps compris), il revient une fois
+au chemin privé ordinaire. L'annulation côté navigateur ne garantit pas
+l'arrêt d'un travail déjà engagé par le serveur. Il n'y a pas de boucle
+HTTP côté serveur ni de demande de construction d'une page HTML complète
+pour ce remplissage. Le préchauffage de fond ne bénéficie pas de ce
+repli interactif : il diffère le fragment s'il manque une source admissible.
+
+Cette fonctionnalité ne modifie pas à elle seule l'autorisation de
+conservation durable générale, les époques de sécurité ni le périmètre des
+profils. Les tests de laboratoire Core/Farm et de navigateur sont distincts
+de la recette HTTP réelle et de l'observation FPM/CLI de production.
+Avant activation, suivre les conditions de la
+[conservation durable](durable-anonymous-file-replay.md) et la feuille de
+route [#398](https://github.com/wikidebates/wikidebates-core/issues/398).
+Ne pas purger les caches, tourner CacheEpoch, relancer un remplissage
+massif ni élargir le rejeu V3 pour installer cette seule fonctionnalité.
 
 ## Installation et configuration
 
 Mettre à jour Wikidebates ; aucun `update.php` n’est nécessaire. Le cache d’extraits
 est actif par défaut et ne nécessite pas MinervaFileCache. Pour bénéficier de la
-seconde source, installer aussi [MinervaFileCache](../extensions/MinervaFileCache/README.md).
-Activer le cache natif et choisir Vector comme habillage par défaut :
+source HTML mobile, installer aussi [MinervaFileCache](../extensions/MinervaFileCache/README.md).
+Exemple historique d'installation initiale avec Vector par défaut (ne pas
+appliquer à une ferme existante pour activer #439 ; les TTL et chemins en
+place restent inchangés) :
 
 ```php
 $wgUseFileCache = true;
@@ -33,23 +89,36 @@ Ne pas exposer les fichiers directement : l’API vérifie toujours les droits.
 
 | Paramètre Wikidebates | Défaut | Rôle |
 | --- | --- | --- |
-| `WikidebatesReadingFragments` | `true` | Active les extraits partagés ; `false` conserve l’API avec rendu MediaWiki |
+| `WikidebatesReadingFragments` | `true` | Active le cache d’extraits ; `false` conserve l’API avec rendu MediaWiki |
+| `WikidebatesReadingSharedFragments` | `false` | Voie interactive commune, y compris pour les lecteurs connectés ; opt-in distinct |
 | `WikidebatesReadingCacheDirectory` | `false` | Répertoire privé temporaire automatique ou chemin existant |
-| `WikidebatesReadingCacheTTL` | `2592000` | Conservation maximale en secondes, plafonnée à 30 jours |
+| `WikidebatesReadingCacheTTL` | `0` | TTL fichier en secondes ; zéro n'impose pas de limite propre au store, sans supprimer les échéances de provenance et les contrôles de sécurité |
 | `WikidebatesReadingCacheEpoch` | `'2'` | Version du format d’extrait |
 | `WikidebatesReadingPrewarm` | `true` | Autorise la commande de préparation et les jobs explicites |
-| `WikidebatesReadingArgumentCategory` | `'Arguments'` | Catégorie parcourue par la commande |
+| `WikidebatesReadingArgumentCategory` | `null` | Catégorie de préparation ; à défaut, message `wikidebates-reading-argument-category` de la langue du contenu |
 
-Les expirations ne sont **jamais prolongées** au-delà de celles des sources.
-Le fichier natif n’a pas d’expiration pour le contenu dynamique : son utilisation
-exige donc aussi un enregistrement valide du parser cache anonyme. L’âge du
-fichier et la durée du ParserOutput limitent la conservation ; MinervaFileCache
-conserve maintenant aussi l’échéance du ParserOutput lors de l’écriture.
-Une source ancienne conservée cinq minutes reste limitée à cinq minutes.
-La configuration du parser cache ci-dessus supprime son plafond général plus
-court, mais les réductions nécessaires aux contenus dynamiques, les sorties non
-conservables et les nonce restent respectés. Trente jours est un maximum, jamais
-une garantie de durée ni une instruction de conserver tous les contenus aussi longtemps.
+### Échéances et provenance
+
+Pour les publications strictes certifiées, l'échéance de la preuve source
+borne toujours le fichier. Un HTML durable V3 admis peut fournir un nouveau
+fragment durable, au plus jusqu'à l'échéance du fichier HTML d'origine (et
+sous réserve du TTL Lecture). Le fragment garde les témoins historiques de
+cette publication ; aucune réécriture, prolongation ou nouvelle signature
+du fichier HTML source n'est effectuée.
+
+Un ParserOutput canonique actuellement admissible est une preuve fraîche
+de publication, pas nécessairement la durée du futur fragment. Si la
+politique V3 globale et l'échéance indépendante sont explicitement
+autorisées pour la même époque de sécurité, un **nouveau** fragment scellé
+peut utiliser le TTL fichier configuré, même si ce TTL dépasse la durée
+restante du ParserCache. En l'absence de sceau valide ou d'approbation,
+la borne de la source reste applicable. Un ancien fichier n'acquiert
+pas rétroactivement une durée plus longue.
+
+La durée de 30 jours dans l'exemple ci-dessus est un choix de configuration,
+pas le plafond général du code. Un TTL fichier nul ne supprime ni les
+échéances de provenance applicables ni l'invalidation de la révision
+propre, la révocation de sécurité et les contrôles de droits.
 
 ## Contenu commun et sécurité
 
@@ -70,21 +139,36 @@ dépendent plus d’un masquage CSS des blocs repliables Minerva. Une transforma
 mobile différée non réversible est refusée comme source, avec repli sur ApiParse.
 Les transformations de section définies par le contenu lui-même ne sont pas supprimées.
 
-Les utilisateurs connectés gardent le rendu de leur contexte, sans fichiers
-partagés. Cookies, session persistante, authentification HTTP, messages personnels,
-paramètres de rendu inconnus, requêtes Range/AJAX et demandes sans cache empêchent
-également la réutilisation. Les droits et les révisions supprimées sont contrôlés
-avant lecture, y compris à chaque étape d’une redirection. Les veto de cache des
-extensions restent vérifiés pour les sources ; seul le veto MobileFrontend connu
-contre le cache natif mobile est ignoré dans cet adaptateur MediaWiki 1.43.
+Sans l'opt-in de la voie commune, les lecteurs connectés gardent leur
+rendu ordinaire. L'exception de relecture pour certains cookies externes
+reste séparément revue. Avec l'opt-in, seules les sources publiques décrites
+plus haut peuvent servir aux lecteurs connectés : les droits propres à la
+requête et la visibilité anonyme sur PRIMARY sont contrôlés, y compris
+les révisions supprimées et les redirections. Authentification HTTP,
+Range, paramètres incompatibles ou demande explicite sans cache interdisent
+la voie interactive commune. Une requête AJAX de même origine n'est pas
+en elle-même une preuve de personnalisation. Ne pas relâcher les veto de
+source ou les contrôles de session pour obtenir un HIT.
 
 ## Invalidation et préparation quotidienne
 
-Éditions, purges, dépendances, `page_touched`, révisions et `CacheEpoch` invalident
-les extraits. Une modification du rendu commun doit avancer `CacheEpoch` pour
-invalider aussi les fichiers complets, et l’époque Minerva si son rendu change.
-L’époque des extraits seule invalide leurs fichiers, sans purger leurs sources.
-Les verrous et générations empêchent une publication commencée avant invalidation.
+Une nouvelle révision propre doit invalider le fichier concerné. Dans le
+chemin strict historique, une évolution des dépendances, du `page_touched`
+ou du contrat de rendu peut aussi empêcher son admission. Les politiques
+V3 séparément approuvées permettent de conserver les fichiers originaux
+lors de changements ordinaires sans transformer cette conservation en
+autorisation de réutiliser un ParserOutput périmé. Les suppressions,
+déplacements, restrictions de visibilité, révocations et contrôles
+d'intégrité restent applicables. Les verrous et générations empêchent
+une publication commencée avant une invalidation incompatible.
+Ne pas avancer les époques ni purger les fichiers complets lors d'une
+mise à jour ordinaire pour laquelle la politique durable est prévue.
+
+Les procédures de lanceur, curseur et cron ci-dessous sont des références
+de préparation historique. Elles ne constituent pas une autorisation de
+redémarrer des tâches de remplissage : pour la préparation coordonnée
+actuelle, suivre [les opérations de maintenance](cache-maintenance-operations.md)
+et #398.
 
 Aucune édition ne programme désormais un rendu d’extrait. Les demandes réelles
 remplissent les absences ; une page complète déjà rendue peut préparer l’extrait
@@ -211,10 +295,71 @@ du stockage laisse le repli MediaWiki disponible ; journal : `WikidebatesReading
 
 ## Validation et mesures
 
-`source` vaut `fragment-cache`, `vector-file`, `minerva-file` ou `parser` dans
-la réponse API. Aucun diagnostic technique n’est ajouté à l’interface du lecteur.
+`source` vaut notamment `fragment-cache`, `vector-file`, `minerva-file`,
+`parser-cache` ou `parser` dans la réponse API. Le signal de négociation
+`public-render-required` n'est pas une réponse HTML finale. Aucun diagnostic technique n’est ajouté à l’interface du lecteur.
 Les [tests](../tests/readingFragments/README.md) forcent les deux sources réelles,
 comparent leur contenu et contrôlent droits, sessions, invalidations et navigation.
 Voir la [mesure locale comparative](reading-file-source-benchmark.md) pour les
 latences, CPU, mémoire et limites. Le gain de 79 % de l’ancienne étude Minerva
 ne s’applique pas à cette stratégie.
+
+## Expérience d'admission des cookies externes (désactivée par défaut)
+
+Le relevé public #620 (douze lectures), puis #623 (six lectures), constate
+systématiquement des cookies et une réponse `parser`. L'inventaire isolé
+du navigateur anonyme dans le dépôt privé a identifié une protection
+Cloudflare et deux cookies de mesure d'audience. Ce dernier relevé du
+stockage navigateur ne constitue pas encore une preuve de l'en-tête PHP
+effectif ni de l'indépendance de tous les hooks du site.
+
+Le paramètre expérimental `$wgWikidebatesReadingReviewedCookieNames` est une liste
+vide par défaut. Seuls des noms exacts de ces familles externes, approuvés
+individuellement, peuvent être configurés ; aucune étoile, aucun préfixe
+générique ni apprentissage automatique. Toute occurrence inattendue,
+ambiguë ou dupliquée, ainsi que tout nom utilisé par MediaWiki ou une
+extension pour faire varier son cache, interdit la réutilisation.
+
+Cette voie ne retire ni ne modifie les cookies, ne remplace ni ne contourne
+Cloudflare, n'autorise aucun accès et n'active aucun cache HTTP partagé.
+Avec ce seul opt-in historique, elle lit un extrait public préexistant,
+sans initialiser de stockage ni publier. Depuis #439, si la voie commune
+est aussi explicitement activée, une demande interactive dont les cookies
+ont été admis peut en outre dériver un fragment depuis une source publique
+indépendamment certifiée (HTML ou ParserCache). Aucune capture de son
+rendu personnalisé n'est autorisée. En cas de refus, le chemin ordinaire
+reste disponible. La publication HTML complète reste inchangée.
+
+Le paramètre entre dans l'empreinte de configuration revue du graphe.
+Ne pas l'activer en production sur la seule foi de tests synthétiques :
+il faut inventorier les en-têtes effectivement reçus, vérifier les
+fournisseurs de session, les cookies de variation et les hooks de
+configuration indépendamment, puis effectuer le déploiement revu
+FR/EN et les canaries. Les tests loopback n'utilisent que des valeurs
+fictives et ne démontrent pas le fonctionnement d'un proxy tiers.
+
+## Certificats SQL renouvelés et cookie de chronologie (candidat #398)
+
+Les nouvelles preuves de rendu version 2 séparent la date de validité de
+l'observation SQL initiale de l'expiration du HTML. Le cache ne bénéficie
+jamais d'une autorisation héritée : chaque lecture dépendante du graphe
+revérifie le certificat SQL **actuel**, la même génération, le journal vide,
+les identités, les permissions et la fraîcheur des nœuds. Une révocation
+explicite avance la génération ; une ancienne preuve v1 n'est pas réadmise.
+Les expirations propres au parseur et à la source HTML demeurent applicables,
+y compris pour un fragment API certifié v2 avec TTL Lecture nul. Pas de
+nouveau plafond de cinq minutes. Aucun cache HTTP partagé n'est ouvert.
+
+Avec la liste externe opt-in existante, `cpPosIndex` peut être admis pour
+la seule relecture d'un fragment existant si le wiki a exactement un
+serveur SQL et si les load balancers observés ne comportent aucune réplique
+streaming. Le format natif du cookie est contrôlé, les noms inconnus et
+les collisions avec les cookies de variation restent exclus. Ce cookie
+n'est pas ajouté à la liste externe et ne doit pas être effacé ou ignoré
+par MediaWiki. Cette exception seule ne permet aucune publication ; la dérivation publique
+de #439 requiert en plus l'opt-in commun et ses contrôles.
+
+Cette étape ne résout pas la rotation de génération lors des réparations
+ou des renouvellements de projections : #398 suit séparément la preuve
+nécessaire pour éviter des invalidations globales injustifiées. Ne pas
+redémarrer de remplissage massif sur la seule base de ce changement.

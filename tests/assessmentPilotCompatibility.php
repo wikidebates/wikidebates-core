@@ -58,5 +58,16 @@ namespace {
             throw new \RuntimeException( $label );
         }
     }
-    echo count( $cases ) . " assessment pilot compatibility cases passed\n";
+    foreach ( [
+        [ ['wd_kind' => 'argument'], false ],
+        [ ['wd_kind' => 'debate'], true ],
+        [ null, true ],
+        [ [], true ],
+        [ ['wd_kind' => 'unknown'], true ],
+    ] as [ $data, $expected ] ) {
+        if ( Hooks::renderedTypeAllows( $data ) !== $expected ) {
+            throw new \RuntimeException( 'Rendered-page type gate' );
+        }
+    }
+    echo count( $cases ) . " assessment pilot compatibility cases and five rendered-type cases passed\n";
 }

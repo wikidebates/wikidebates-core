@@ -6,6 +6,7 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Installer\DatabaseUpdater;
 use MediaWiki\Logger\LoggerFactory;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Extension\Wikidebates\Search\MetadataIndex;
 use OutputPage;
 use Skin;
 use Wikimedia\Rdbms\IDBAccessObject;
@@ -16,6 +17,10 @@ final class BibliographyHooks {
 		$updater->addExtensionTable(
 			ReferenceIndex::TABLE,
 			dirname( __DIR__, 2 ) . "/sql/$type/bibliography.sql"
+		);
+		$updater->addExtensionTable(
+			MetadataIndex::TABLE,
+			dirname( __DIR__, 2 ) . "/sql/$type/page-metadata.sql"
 		);
 	}
 
@@ -47,6 +52,15 @@ final class BibliographyHooks {
 					ReferenceIndex::refresh( $pageId, $language );
 				} catch ( \Throwable $e ) {
 					self::logFailure( $e );
+				}
+				// Independent transaction and failure boundary. An unavailable
+				// or failed shadow metadata index cannot disable bibliography.
+				try {
+					MetadataIndex::refresh( $pageId, $language );
+				} catch ( \Throwable $e ) {
+					LoggerFactory::getInstance( 'WikidebatesMetadata' )->warning(
+						'Unable to refresh page metadata ({type}).', [ 'type' => get_class( $e ) ]
+					);
 				}
 			}, DeferredUpdates::POSTSEND, ReferenceIndex::database() );
 		} catch ( \Throwable $e ) {

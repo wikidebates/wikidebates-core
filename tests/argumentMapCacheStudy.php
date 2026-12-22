@@ -46,7 +46,9 @@ function fsArgumentMapCacheStudy(): array {
 				$stored = fsArgumentMapPreprocessStored($title);
 				same('candidate', $stored['status'], 'Structured cache benchmark fixture');
 				$data = $stored['structured'];
-				fsAssertNoRetiredMapFields(fsStored($title->getPrefixedText()), $title->getPrefixedText());
+				if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+					fsAssertNoRetiredMapFields( fsStored( $title->getPrefixedText() ), $title->getPrefixedText() );
+				}
 				$identity = AnonymousCacheSafety::forTitle($title);
 				$page = $services->getPageStore()->getPageById($identity['pageId'], IDBAccessObject::READ_LATEST);
 				$revision = $services->getRevisionLookup()->getRevisionById($identity['revisionId']);
@@ -67,7 +69,7 @@ function fsArgumentMapCacheStudy(): array {
 						$projectionTimes[$method][] = (hrtime(true) - $started) / 1000000;
 						same(['status' => 'candidate', 'data' => $data], ArgumentMapProjection::fromOutput($result),
 							'Map-only and full article parse produce the same ordered lists');
-						if ($method === 'map_only') {
+						if ( $method === 'map_only' && !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
 							// SMW's parser hook can attach a SemanticData container
 							// even without a native annotation. Assert actual values.
 							$semantic = $result->getExtensionData(\SMW\ParserData::DATA_ID);
@@ -186,7 +188,10 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	fsSave($template, 'WD FS native map item⟬Original label⟬⟭');
 	fsSave($title->getPrefixedText(), $source);
 	fsFlush();
-	$before = fsStored($title->getPrefixedText());
+	$snapshot = static fn () => defined( 'WD_TEST_NATIVE_ONLY' )
+		? AnonymousCacheSafety::forTitle( $title )
+		: fsStored( $title->getPrefixedText() );
+	$before = $snapshot();
 	$revision = AnonymousCacheSafety::forTitle($title)['revisionId'];
 	$nested = ArgumentMapProjection::parse('{{#debate:render|lang=en|pro-arguments={{#argumentmap:render|WD FS native map other}}}}',
 		$title, $revision, ParserOptions::newFromAnon());
@@ -201,7 +206,7 @@ function fsNativeArgumentMapCacheLifecycle(ArgumentMapCache $cache): array {
 	same('candidate', $first['status'], 'Real persisted page builds a native map on a cold miss');
 	same('projection', $first['origin'], 'Cold native projection uses an isolated map-only parse');
 	same('Original label', $first['data']['left'][0]['title'], 'Cold parse extracts the current title label');
-	same($before, fsStored($title->getPrefixedText()), 'Cold read leaves the stored SMW data unchanged');
+	same( $before, $snapshot(), 'Cold read leaves persisted page state unchanged' );
 	check(!$services->getJobQueueGroup()->queuesHaveJobs(), 'Cold read schedules no jobs');
 	same('wan', $cache->read($title)['origin'], 'Cold parse seeds compact shared cache');
 	$warm = $cache->read($title);
@@ -338,10 +343,15 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 	$title = Title::newFromText($page);
 	$identity = AnonymousCacheSafety::forTitle($title);
 	$i18n = I18n::bundled();
-	$without = fsStored($page);
-	fsAssertNoRetiredMapFields($without, $page);
-	$relation = str_replace(' ', '_', $i18n->message('Debate.props', 'en', 'arg_pro'));
-	check(isset($without['properties'][$relation]), 'Real Page-valued pro argument relation is persisted');
+	$snapshot = static fn () => defined( 'WD_TEST_NATIVE_ONLY' )
+		? AnonymousCacheSafety::forTitle( $title )
+		: fsStored( $page );
+	$without = $snapshot();
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+		fsAssertNoRetiredMapFields( $without, $page );
+		$relation = str_replace( ' ', '_', $i18n->message( 'Debate.props', 'en', 'arg_pro' ) );
+		check( isset( $without['properties'][$relation] ), 'Real Page-valued pro argument relation is persisted' );
+	}
 	$result = $cache->read($title);
 	same('candidate', $result['status'], 'A page with no stored map fields still builds a map');
 	same('projection', $result['origin'], 'Cold read uses source, not a previous map or ParserCache seed');
@@ -375,9 +385,11 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 		}
 	}
 	check($dependency, 'Dedicated debate registers the actual source revision');
-	$articleData = fsSnapshot($article->getExtensionData(\SMW\ParserData::DATA_ID));
-	$dedicatedProperty = str_replace(' ', '_', $i18n->message('Argument.props', 'en', 'detailed_debate'));
-	check(isset($articleData['properties'][$dedicatedProperty]), 'Real Page-valued dedicated debate relation is retained');
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+		$articleData = fsSnapshot($article->getExtensionData(\SMW\ParserData::DATA_ID));
+		$dedicatedProperty = str_replace(' ', '_', $i18n->message('Argument.props', 'en', 'detailed_debate'));
+		check(isset($articleData['properties'][$dedicatedProperty]), 'Real Page-valued dedicated debate relation is retained');
+	}
 
 	$missing = Title::newFromText('WD FS missing dedicated debate map');
 	$missingSource = str_replace($page, $missing->getPrefixedText(), $consumerSource);
@@ -410,9 +422,9 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 	check(str_contains($createdOutput->getRawText(), 'encart-debat-detaille') &&
 		str_contains($createdOutput->getRawText(), 'Newly available debate label'),
 		'An initially absent dedicated debate becomes visible when created');
-	same($without, fsStored($page), 'Reading the new map does not restore retired semantic fields');
+	same( $without, $snapshot(), 'Reading the new map preserves persisted page state' );
 	fsFlush();
 	return ['cold_projection' => true, 'wan_hit' => true, 'typed_api_bold' => true,
 		'dedicated_debate' => true, 'dedicated_dependency' => true, 'missing_target_dependency' => true, 'missing_target_creation' => true,
-		'remaining_semantic_fields_preserved' => true];
+		'persisted_page_state_preserved' => true];
 }
