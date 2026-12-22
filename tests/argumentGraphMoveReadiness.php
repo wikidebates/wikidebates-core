@@ -13,6 +13,11 @@ function expect( bool $value, string $label ): void {
 	}
 }
 
+// The web-facing compatibility entry point must not touch the runtime or wait.
+class_alias( stdClass::class, 'MediaWiki\\Title\\Title' );
+expect( !Readiness::awaitAfterCommit( new \MediaWiki\Title\Title(), 1, 1 ),
+	'Editorial exit does not attempt graph readiness or perform SQL' );
+
 $now = 0.0;
 $calls = 0;
 $clock = static function () use ( &$now ): float { return $now; };

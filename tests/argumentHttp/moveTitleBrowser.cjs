@@ -106,8 +106,8 @@ async function main() {
 					const boxes = page.locator( '#wk-rename-form input[name="parents[]"]' );
 					const submit = page.locator( '#wk-rename-submit button' );
 					const label = submit.locator( '.oo-ui-labelElement-label' );
-					const singular = lang === 'fr' ? 'Mettre à jour la page' : 'Update the page';
-					const plural = lang === 'fr' ? 'Mettre à jour les pages' : 'Update the pages';
+					const singular = lang === 'fr' ? 'Actualiser le titre affiché' : 'Update displayed title';
+					const plural = lang === 'fr' ? 'Actualiser les titres affichés' : 'Update displayed titles';
 					assert.equal( await boxes.count(), count );
 					assert.equal( await label.textContent(), count === 1 ? singular : plural );
 					for ( const box of await boxes.all() ) {

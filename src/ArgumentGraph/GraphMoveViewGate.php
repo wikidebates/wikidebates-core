@@ -18,7 +18,7 @@ use Wikimedia\Rdbms\ILoadBalancer;
 /**
  * An editorial continuation, not a graph repair or cache authority.
  * The successful write is never replayed. A slow or absent wakeup worker
- * must not make the contributor see an incomplete first article.
+ * must not block source content. Only the graph navigation may be unavailable.
  */
 final class GraphMoveViewGate {
 	private const SESSION = 'wikidebates-post-move-view';
@@ -112,12 +112,12 @@ final class GraphMoveViewGate {
 			( $record['user'] ?? null ) !== $user || ( $record['title'] ?? null ) !== $title->getDBkey() ) {
 			return null;
 		}
+		if ( $record['retry_until'] <= time() ) {
+			unset( $targets[self::key( $title )] );
+			$session->set( self::SESSION, $targets ?: null );
+			return null;
+		}
 		if ( !empty( $record['parent'] ) && empty( $record['started'] ) ) {
-			if ( $record['retry_until'] <= time() ) {
-				unset( $targets[self::key( $title )] );
-				$session->set( self::SESSION, $targets ?: null );
-				return null;
-			}
 			$record['started'] = true;
 			$targets[self::key( $title )] = $record;
 			$session->set( self::SESSION, $targets );
@@ -136,7 +136,7 @@ final class GraphMoveViewGate {
 		}
 	}
 
-	/** Article::view has authorized the read. Avoid parsing during a dirty fence. */
+	/** Article::view has authorized the read. Notify once, then render normally. */
 	public static function onArticleViewHeader( $article, &$outputDone, &$useParserCache ): void {
 		if ( $outputDone || !( $record = self::target( $article->getContext() ) ) ) {
 			return;
@@ -171,8 +171,10 @@ final class GraphMoveViewGate {
 		} catch ( \Throwable $error ) {
 			// A temporary failure is not completion of this editorial continuation.
 		}
-		self::showWait( $out, $record );
-		$outputDone = true;
+		// Render the committed article immediately. The native graph reader
+		// remains fail-closed and marks missing navigation as uncacheable.
+		$out->disableClientCache();
+		$out->lowerCdnMaxage( 0 );
 		$useParserCache = false;
 	}
 
@@ -260,7 +262,16 @@ final class GraphMoveViewGate {
 			self::forget( $out, $record );
 			return;
 		}
-		self::showWait( $out, $record, true );
+		$out->disableClientCache();
+		$out->lowerCdnMaxage( 0 );
+		// No navigation proof means the ordinary renderer has withheld that
+		// part. Leave the source article and its explicit unavailable marker.
+		// A proof that became stale DURING rendering is different: do not
+		// expose that stale navigation. Keep the existing rare fail-closed path.
+		if ( is_array( $stamp ) && !str_contains( $out->getHTML(), 'wk-graph-navigation-unavailable' ) &&
+			!str_contains( $out->getHTML(), 'data-wk-graph-navigation="unavailable"' ) ) {
+			self::showWait( $out, $record, true );
+		}
 	}
 
 	/** No sleeping PHP worker, repeated POST, global purge or cached error page. */
