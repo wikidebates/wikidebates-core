@@ -33,9 +33,12 @@ final class CachePreparationCoordinator {
 	public static function isExcludedPage($primary, int $id, int $revision): bool {
 		$row = $primary->selectRow('page', ['page_namespace', 'page_content_model'],
 			['page_id' => $id, 'page_latest' => $revision], __METHOD__);
-		// Flow boards have a separate renderer, not the reviewed article HTML pipeline.
+		// Flow boards and user CSS/JS are not reviewed article HTML.
+		// Use the PRIMARY content model, never a filename or a generic BYPASS.
 		return $row && (self::isExcludedNamespace((int)$row->page_namespace) ||
-			$row->page_content_model === 'flow-board');
+			$row->page_content_model === 'flow-board' ||
+			((int)$row->page_namespace === NS_USER &&
+				in_array($row->page_content_model, ['css', 'javascript'], true)));
 	}
 
 	/**
