@@ -457,6 +457,7 @@ try {
 		}
 	} );
 	same( 'reconciled-candidates', $result['status'], 'Prepared batch consumed by real verified writer' );
+	same( false, $result['equivalent_checkpoint'], 'Multi-chunk transition never carries global checkpoint forward' );
 	same( 'indexed', $result['planner_mode'], 'No ordinary full-scan plan for scoped producer' );
 	check( $intermediate > 0, 'At least one real intermediate publication' );
 	same( null, Publication::load( $db, $contract, time() ), 'Final chunk removes publication' );
@@ -558,6 +559,10 @@ try {
 
 	// The production maintenance entry point itself, not just its
 	// explicit preparation API, must consume the prepared local batch.
+	$previousUntil = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
+		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+		->caller( __METHOD__ )->fetchField();
+	$commit();
 	$save( $childTitle, '{{Argument|text=Second actual source change}}' );
 	$cold( $child->getPageId() );
 	$cold( $parent->getPageId() );
@@ -573,7 +578,17 @@ try {
 	same( 0, $report['planner_matching'], 'Ordinary full-scan comparison bypassed' );
 	same( 0, $report['scope_guard_refusals'], 'No guard refusal for intact proof' );
 	same( [], Journal::pending( $db ), 'Actual pass drains journal' );
+	same( 1, $report['equivalent_checkpoints'], 'Content-only edit retains the exact reviewed baseline' );
 	$commit();
+	check( Journal::matchesFence( $db, $contract, time() ), 'Global navigation available BEFORE whole-graph assessment' );
+	$carriedUntil = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
+		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+		->caller( __METHOD__ )->fetchField();
+	check( $carriedUntil <= $previousUntil && $carriedUntil > time(), 'No extension of previous approved deadline' );
+	$commit();
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(), 'global', $registered );
+	}
 	$checkpoint();
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
@@ -589,6 +604,9 @@ try {
 			static function ( string $event, array $data ): void {},
 			[ 'language' => $language, 'contract' => $contract ], $observation );
 		same( 'processed', $pass['status'], 'Actual repair after parent removes child' );
+		same( 0, $pass['dependency_observation']['equivalent_checkpoints'], 'Changed topology uses full checkpoint assessment' );
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Changed edge never carries old baseline forward' );
+		$commit();
 		$checkpoint();
 		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
 			'removed', $registered );
