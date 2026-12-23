@@ -26,7 +26,7 @@
 		}
 	},
 	"Hooks": {
-		"LocalisationCacheRecacheFallback": "MediaWiki\\\\Extension\\\\Wikidebates\\\\SiteMessageOverrides::onLocalisationCacheRecacheFallback",
+		"LocalisationCacheRecacheFallback": "MediaWiki\\Extension\\Wikidebates\\SiteMessageOverrides::onLocalisationCacheRecacheFallback",
 		"SpecialSearchProfiles": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchProfiles",
 		"SpecialSearchResults": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchResults",
 		"ShowSearchHit": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypePresentation::onShowSearchHit",
