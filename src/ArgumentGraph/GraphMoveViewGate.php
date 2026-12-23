@@ -180,7 +180,7 @@ final class GraphMoveViewGate {
 				if ( GraphScopedNavigationProof::enabledForContract( $contract ) ) {
 					$scope = GraphScopedNavigationProof::load( $db, $contract, time() );
 					if ( $scope !== null && isset( $scope['index_seal'] ) &&
-						!in_array( $record['id'], $scope['impact'], true ) ) {
+						!in_array( $record['id'], GraphScopedNavigationProof::incomingImpact( $scope ), true ) ) {
 						$useParserCache = false;
 						return;
 					}
