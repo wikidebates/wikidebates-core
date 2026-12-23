@@ -11,6 +11,7 @@ use Wikimedia\Rdbms\IDatabase;
  */
 final class GraphChangeJournal {
 	public const TABLE = 'wk_argument_graph_change';
+	public const MAX_QUARANTINE_ENTRIES = 100;
 	private const CONTROL = [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ];
 
 	public static function initialize( IDatabase $db ): void {
@@ -110,11 +111,21 @@ final class GraphChangeJournal {
 		if ( $limit < 1 || $limit > 500 ) {
 			throw new \InvalidArgumentException( 'Invalid journal batch size' );
 		}
-		$rows = $db->newSelectQueryBuilder()
+		return self::readPendingRange( $db, 'wagc_namespace <> -1', $limit );
+	}
+
+	/** Internal fixed predicates only; a locking read must use the current transaction. */
+	private static function readPendingRange( IDatabase $db, string $range, int $limit, bool $lock = false ): array {
+		$query = $db->newSelectQueryBuilder()
 			->select( [ 'wagc_namespace', 'wagc_title', 'wagc_page', 'wagc_generation', 'wagc_token' ] )
-			->from( self::TABLE )->where( 'wagc_namespace <> -1' )
+			->from( self::TABLE )->where( $range )
 			->orderBy( [ 'wagc_namespace', 'wagc_title', 'wagc_page' ] )
-			->limit( $limit )->caller( __METHOD__ )->fetchResultSet();
+			->limit( $limit )->caller( __METHOD__ );
+		if ( $lock ) {
+			self::requireTransaction( $db );
+			$query->forUpdate();
+		}
+		$rows = $query->fetchResultSet();
 		$result = [];
 		foreach ( $rows as $row ) {
 			$token = $row->wagc_token === null ? '' : $db->decodeBlob( $row->wagc_token );
@@ -243,6 +254,16 @@ final class GraphChangeJournal {
 	 * metadata and source/runtime completeness remain separate checks.
 	 */
 	public static function lockCleanEpoch( IDatabase $db, int $epoch ): string {
+		$boundary = self::lockReviewedEpoch( $db, $epoch );
+		if ( $boundary !== 'locked' ) {
+			return $boundary;
+		}
+		$pending = self::firstPendingLocked( $db );
+		return $pending === null ? 'locked' : ( $pending < 0 ? 'global-pending' : 'pending' );
+	}
+
+	/** Shared current control-row observation, with the original isolation requirements. */
+	private static function lockReviewedEpoch( IDatabase $db, int $epoch ): string {
 		self::requireTransaction( $db );
 		if ( $epoch < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid expected repair epoch' );
@@ -256,11 +277,42 @@ final class GraphChangeJournal {
 			( $server['isolation_mode'] ?? null ) !== 'REPEATABLE-READ' ) {
 			return 'unsupported-isolation';
 		}
-		if ( self::epoch( $db, true ) !== $epoch ) {
-			return 'superseded-epoch';
+		return self::epoch( $db, true ) === $epoch ? 'locked' : 'superseded-epoch';
+	}
+
+	/**
+	 * Read-only quarantine audit boundary. Compare the exact observed
+	 * tokens, not merely the number of entries or the repair epoch.
+	 * On success the control row and BOTH complete dirty ranges are
+	 * locked until the transaction ends. The limit is deliberately one
+	 * larger than the maximum accepted set so an accepted range is never
+	 * truncated. The global range is acquired first, as in clean audits.
+	 * This does not acknowledge, certify, or grant any reader authority.
+	 */
+	public static function lockQuarantineEpoch( IDatabase $db, int $epoch, array $expected ): string {
+		if ( !array_is_list( $expected ) || !$expected ||
+			count( $expected ) > self::MAX_QUARANTINE_ENTRIES ||
+			( $expected[0]['namespace'] ?? null ) !== -2 ) {
+			throw new \InvalidArgumentException( 'Expected bounded exact quarantined journal' );
 		}
-		$pending = self::firstPendingLocked( $db );
-		return $pending === null ? 'locked' : ( $pending < 0 ? 'global-pending' : 'pending' );
+		foreach ( $expected as $position => $entry ) {
+			self::identity( $entry );
+			if ( ( $position > 0 && $entry['namespace'] < 0 ) ||
+				!is_string( $entry['token'] ?? null ) || !preg_match( '/^[0-9a-f]{32}$/D', $entry['token'] ) ) {
+				throw new \InvalidArgumentException( 'Invalid quarantine observation' );
+			}
+		}
+		$boundary = self::lockReviewedEpoch( $db, $epoch );
+		if ( $boundary !== 'locked' ) {
+			return $boundary;
+		}
+		$limit = self::MAX_QUARANTINE_ENTRIES + 1;
+		$global = self::readPendingRange( $db, 'wagc_namespace < -1', $limit, true );
+		if ( $global !== [ $expected[0] ] ) {
+			return 'superseded-quarantine';
+		}
+		$local = self::readPendingRange( $db, 'wagc_namespace >= 0', $limit, true );
+		return $local === array_slice( $expected, 1 ) ? 'quarantine-locked' : 'superseded-quarantine';
 	}
 
 	private static function storeCheckpoint( IDatabase $db, int $epoch, string $contract,

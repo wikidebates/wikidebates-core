@@ -6,7 +6,16 @@
 				"main"
 			]
 		},
-		"pull_request": null
+		"pull_request": null,
+		"workflow_dispatch": {
+			"inputs": {
+				"static_tooltip_benchmark": {
+					"description": "Measure native static tooltip output",
+					"type": "boolean",
+					"default": false
+				}
+			}
+		}
 	},
 	"permissions": {
 		"contents": "read"
@@ -122,7 +131,8 @@
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
 					},
-					"run": "set -euo pipefail\nmkdir -p \"$RUNNER_TEMP/static-tooltip-benchmark\"\nfor opcache in 0 1; do\n  php -d opcache.enable_cli=$opcache tests/staticTooltipBenchmark.php | tee \"$RUNNER_TEMP/static-tooltip-benchmark/opcache-$opcache.json\"\ndone\n"
+					"run": "set -euo pipefail\nmkdir -p \"$RUNNER_TEMP/static-tooltip-benchmark\"\nfor opcache in 0 1; do\n  php -d opcache.enable_cli=$opcache tests/staticTooltipBenchmark.php | tee \"$RUNNER_TEMP/static-tooltip-benchmark/opcache-$opcache.json\"\ndone\n",
+					"if": "${{ (github.event_name == 'workflow_dispatch' && inputs.static_tooltip_benchmark) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'bench/static-tooltip-output') }}"
 				},
 				{
 					"name": "Archive static tooltip benchmark samples",
@@ -131,7 +141,8 @@
 						"name": "static-tooltip-output-benchmark",
 						"path": "${{ runner.temp }}/static-tooltip-benchmark",
 						"if-no-files-found": "error"
-					}
+					},
+					"if": "${{ (github.event_name == 'workflow_dispatch' && inputs.static_tooltip_benchmark) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'bench/static-tooltip-output') }}"
 				},
 				{
 					"name": "Pinned WikiSEO 2.7.0 checkout (PHP 8.4 only)",
