@@ -426,7 +426,7 @@ final class GraphTraversal {
 		$nodes = $adjacency = $observed = [];
 		$direct = self::emptyRoles();
 		$count = 0;
-		$impact = $publishedScope === null ? [] : array_fill_keys( $publishedScope['impact'], true );
+		$impact = $publishedScope === null ? [] : array_fill_keys( GraphScopedNavigationProof::incomingImpact( $publishedScope ), true );
 		$deadline = $publishedScope['valid_until'] ?? PHP_INT_MAX;
 		foreach ( $rows as $row ) {
 			if ( ++$count > $maxRows ) {
