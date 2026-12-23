@@ -253,13 +253,15 @@ final class ArgumentGraphScopedEvidence {
 		// Use the very same bounded content/slot/blob witness as for
 		// positive inputs. A redirect flag or cached redirect target alone
 		// cannot establish that the source has no native outgoing edges.
-		foreach ( $redirectNames as $name ) {
+		$redirects = [];
+		foreach ( $redirectNames as $id => $name ) {
 			$value = $content( $name );
 			$target = $value && $value->isRedirect() ? $value->getRedirectTarget() : null;
 			if ( !$target || $target->getNamespace() !== NS_MAIN || $target->isExternal() ||
 				$target->getFragment() !== '' || !$target->canExist() ) {
 				return self::unavailable( 'redirect-source-content' );
 			}
+			$redirects[$id] = $excludedRows[$id] + [ 'target' => $target->getDBkey() ];
 		}
 		$terminal = [];
 		$resolved = [];
@@ -359,6 +361,6 @@ final class ArgumentGraphScopedEvidence {
 			return self::unavailable( 'superseded' );
 		}
 		return [ 'status' => 'verified', 'sources' => count( $seen ), 'inputs' => count( $public ),
-			'edges' => $edges, 'valid_until' => $validUntil, 'authoritative' => false ];
+			'edges' => $edges, 'valid_until' => $validUntil, 'redirects' => $redirects, 'authoritative' => false ];
 	}
 }

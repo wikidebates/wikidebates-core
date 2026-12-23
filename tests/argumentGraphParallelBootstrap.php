@@ -58,6 +58,14 @@ foreach (array_slice($argv, 2) as $arg) {
 		in_array('--delay-ms=250', $argv, true)) {
 		continue;
 	}
+	// Admit only the new negative massive-reconstruction test in this
+	// disposable fixture; the real CLI must reject the missing helper.
+	if ($arg === '--regime=massive' && $argv[1] === 'Wikidebates:prepareParallelCaches' &&
+		in_array('--full-sweep', $argv, true) && in_array('--execute', $argv, true) &&
+		in_array('--reviewed-graph', $argv, true) && !in_array('--trial', $argv, true) &&
+		getenv('WD_FARM_DEPLOY_LOCK_MODE') === false && getenv('WD_FARM_DEPLOY_LOCK_FD') === false) {
+		continue;
+	}
 	// The collected-trial fixture starts a new supervisor cycle. These flags
 	// are accepted only by that guarded disposable maintenance command.
 	if ($argv[1] === 'Wikidebates:prepareParallelCaches' &&

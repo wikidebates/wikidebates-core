@@ -101,11 +101,25 @@ final class GraphParentNavigation {
 			$fence = static fn ( int $at ): string => $scope === null ?
 				GraphChangeJournal::fencePredicate( $db, $contract, $at, $epoch ) :
 				GraphScopedNavigationProof::predicate( $db, $id, $contract, $scope, $at, true );
+			// A sealed directional publication proves the current identity
+			// of each positive source independently of its old outgoing rows.
+			// Match exactly this identity, not merely the page ID or title.
+			// All other reached nodes keep the ordinary revision/touch fence.
+			$current = $scope['directional']['current'] ?? [];
+			$except = $current ? ' AND p.page_id NOT IN (' . implode( ',', array_column( $current, 'id' ) ) . ')' : '';
+			$identity = [ '(p.page_latest=g.wagp_revision AND p.page_touched=g.wagp_touched AND p.page_title=g.wagp_title' . $except . ')' ];
+			foreach ( $current as $entry ) {
+				$identity[] = '(' . $db->makeList( [
+					'p.page_id' => $entry['id'], 'p.page_latest' => $entry['revision'],
+					'p.page_touched' => $entry['touched'], 'p.page_title' => $entry['title'],
+				], IDatabase::LIST_AND ) . ')';
+			}
+			$identityCondition = '(' . implode( ' OR ', $identity ) . ')';
 			$witness = [];
 			foreach ( array_chunk( array_keys( $walk['nodes'] ), 500 ) as $ids ) {
 				$seen = [];
 				$rows = $db->newSelectQueryBuilder()
-					->select( [ 'g.wagp_page', 'g.wagp_revision', 'g.wagp_title', 'g.wagp_kind',
+					->select( [ 'g.wagp_page', 'wagp_revision' => 'p.page_latest', 'wagp_title' => 'p.page_title', 'g.wagp_kind',
 						'g.wagp_valid_until' ] )
 					->from( GraphStore::PAGES, 'g' )
 					->join( 'page', 'p', 'p.page_id=g.wagp_page' )
@@ -115,8 +129,7 @@ final class GraphParentNavigation {
 						'g.wagp_format' => ArgumentMapProjection::DATA_KEY, 'g.wagp_status' => 'candidate',
 						'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0,
 						'p.page_content_model' => 'wikitext', 'r.rev_deleted' => 0,
-						'p.page_latest=g.wagp_revision', 'p.page_title=g.wagp_title',
-						'p.page_touched=g.wagp_touched', 'p.page_latest>0',
+						$identityCondition, 'p.page_latest>0',
 						'g.wagp_valid_until>' . $db->addQuotes( time() ),
 						$fence( time() ),
 					] )->caller( __METHOD__ )->fetchResultSet();

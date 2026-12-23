@@ -153,17 +153,24 @@
 			e.preventDefault();
 			e.stopPropagation();
 			var state = WK.WK_READING && WK.WK_READING.state;
-			if ( pending && state && pending.sequence === state._wkOpenSeq ) return;
-			var href = state && state.h1Links && state.h1Links.detailHref;
+			var detail = menu.querySelector( '.wk-h1-menu__detail' );
+			var activity = h1.closest( '[data-wk-reading-activity]' );
+			function currentHref() {
+				return activity ? detail && detail.getAttribute( 'href' ) :
+					state && state.h1Links && state.h1Links.detailHref;
+			}
+			var href = currentHref();
+			if ( pending && state && pending.sequence === state._wkOpenSeq && pending.href === href ) return;
 			if ( !href || href === '#' ) return;
 			var text;
 			try { text = new URL( href, W.location.href ).href; } catch ( error ) { return; }
 			var sequence = state._wkOpenSeq;
 			function current() {
 				return h1.isConnected && D.documentElement.classList.contains( 'wk-reading-active' ) &&
-					WK.WK_READING.state._wkOpenSeq === sequence;
+					WK.WK_READING.state._wkOpenSeq === sequence &&
+					( !activity || ( detail.isConnected && currentHref() === href ) );
 			}
-			var request = { sequence: sequence };
+			var request = { sequence: sequence, href: href };
 			pending = request;
 			copy.setAttribute( 'aria-disabled', 'true' );
 			copyText( text, function () { return current() && !menu.hidden; } ).then( function ( copied ) {

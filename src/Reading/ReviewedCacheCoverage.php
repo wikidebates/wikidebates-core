@@ -28,17 +28,17 @@ final class ReviewedCacheCoverage {
 		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
 			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88',
 			'3c30abcec399bd37b0c0d02fe74b752af077a66e', 'c859dd16cedf82f458a3a1b8b18c84cd079c4f6a',
-			'7e8cd8f7cda276379ac611c521e0858c9cb5dec4'],
+			'7e8cd8f7cda276379ac611c521e0858c9cb5dec4', '487eda3b7dc5b02c931d14405540fba3505d1e03'],
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-		GraphHtmlCache::class => '3de6729a6e443e5e00e5fdfc1614ba20cd5a39de',
+		GraphHtmlCache::class => '90b703c23c65c41730dfe6b6ac8f16d85f58792b',
 		GraphHtmlProfile::class => '988ab059746de06a18d48026fe175d1ef0efe105',
 		GraphFileRetention::class => '78867a16d7f4825425ec1d40e9ed2f19ad456ceb',
-		FragmentService::class => '75ee5922981ac24603dbc065c8b442e5f479ee93',
+		FragmentService::class => '86c303b6141c571478bbbcfadf28b86e92080a62',
 		RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
-		FragmentStore::class => 'bccf5163fb6724818ec7fbb8d05898d1829bb3dd',
-		FileTransclusionWitness::class => 'a7ea040f0f106257cda07adc77a5bba15df7f68e',
+		FragmentStore::class => 'f032fee9f909f568ed41f0b71b13caa5575f14c6',
+		FileTransclusionWitness::class => '519deda5230c6aef34d101c3e08e69ab2c93eabe',
 		FileSecurityFence::class => 'cf55f23ad17060a3140e65c7f99a47c23a28c1f0',
 		FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
 		LiteralFileReplayReview::class => 'b64f965e86811abcd059f52fd04bc794609872ad',
@@ -46,13 +46,13 @@ final class ReviewedCacheCoverage {
 		LiteralArgumentFileClass::class => 'be198c239a42e5f8290b2ea8f880321498791cce',
 		FilePublicationSeal::class => '4f83c3a75ed7582d0d71f9ded2721836aef0c966',
 		FileReplayIdentity::class => '5b521f0d3d4279ed1743054fae4b6fdb3f41a6e9',
-		VectorCacheEligibility::class => '7bcb236ed6fbcd56442a9c2dd4c04690897213d7',
+		VectorCacheEligibility::class => 'a0607c4a255768163fcafd41eec233a38b6b82fe',
 		AnonymousCacheSafety::class => 'aabbd675829cd63e32fa96fb117a4851c8b09b68',
 		ArgumentCategory::class => '635fed3d0dff7fa5fe1ccc4b35b272e4c20d46c6',
 		GraphPreparationWindow::class => 'b078c23bbf761aa7b30292a2b140f2635be0d99e',
 		InterlanguageHtmlReplay::class => 'f3ce18e5c18e3886df200b21cf7362c6700ef874',
 		InterlanguageHtmlEnvelope::class => '9ac8b924e24ba928044e81ee8ce12a0183db9434',
-		InterlanguageReadingReplay::class => 'd9d9434a4fb8252c247bdde6d8eeecb354e6d6aa',
+		InterlanguageReadingReplay::class => '1e72365044ecc53ad4a630f8139191f2462141e6',
 		InterlanguageReadingEnvelope::class => 'af507e3a3789bc15cf170b4bd49da2417aa5e03c',
 		InterlanguageReplayFence::class => 'a658ab9af928c161f4d9ca059adec49a3b30ea3c',
 		InterlanguageHtmlPublication::class => '4501711d4149ed1d15e68cf3e37bf918262d8dda',
@@ -131,18 +131,20 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][4], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][5], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][6], $blobs[FileHooks::class][2]],
+			[$blobs[HtmlStore::class][7], $blobs[FileHooks::class][2]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}
 	}
 
 	/** The caller releases this lock before any SQL proof validation. */
-	private static function snapshot(object $store, string $page, string $variant, array $identity): array {
+	private static function snapshot(object $store, string $page, string $variant, array $identity,
+		bool $replacement = false): array {
 		$class = get_class($store);
 		$dir = self::invoke($class, 'pageDirectory', $store, $page, false);
 		$path = $store instanceof HtmlStore
-			? self::invoke($class, 'variantPath', null, $dir, $variant, $identity)
-			: $dir . '/' . hash('sha256', $variant) . '.cache';
+			? self::invoke($class, 'variantPath', null, $dir, $variant, $identity, ...($replacement ? [true] : []))
+			: self::invoke($class, 'variantPath', null, $dir, $variant, $replacement);
 		clearstatcache();
 		if (!is_file($path)) { return ['missing', null]; }
 		// Existing lock only; a missing, contested or corrupt lock never
@@ -327,6 +329,16 @@ final class ReviewedCacheCoverage {
 				((!$pairIsolation || ($entry['retention']['version'] ?? null) === 3) &&
 					self::invoke(GraphHtmlCache::class, 'admits', null, $entry, $title, $identity) ? 'admitted' : 'proof-refused')
 				: $state;
+			if ($result[$name] !== 'admitted' && GraphHtmlCache::replacementEnabled($config, $title)) {
+				[$secondState, $second] = self::snapshot($html, $key, $variant, $identity, true);
+				if ($secondState === 'candidate' &&
+					self::invoke(GraphHtmlCache::class, 'admits', null, $second, $title, $identity)) {
+					$entry = $second;
+					$result[$name] = 'admitted';
+				} elseif (in_array($secondState, ['busy', 'unavailable'], true)) {
+					$result[$name] = $secondState;
+				}
+			}
 			if ($result[$name] !== 'admitted' && $pairObservation['state'] === 'unavailable') {
 				$result[$name] = 'unavailable';
 			}
@@ -365,6 +377,16 @@ final class ReviewedCacheCoverage {
 			$result['reading'] = $state === 'candidate' ?
 				(self::invoke(FragmentService::class, 'graphEntryAdmitted', null, $entry, true, $title, $identity, $variant) ?
 					'admitted' : 'proof-refused') : $state;
+			if ($store && $result['reading'] !== 'admitted' && GraphHtmlCache::replacementEnabled($config, $title)) {
+				[$secondState, $second] = self::snapshot($store, $key, $variant, $identity, true);
+				if ($secondState === 'candidate' && self::invoke(FragmentService::class, 'graphEntryAdmitted', null,
+					$second, true, $title, $identity, $variant)) {
+					$entry = $second;
+					$result['reading'] = 'admitted';
+				} elseif (in_array($secondState, ['busy', 'unavailable'], true)) {
+					$result['reading'] = $secondState;
+				}
+			}
 			if ($result['reading'] === 'admitted') {
 				$durability['reading'] = self::durabilityForAdmitted($entry, $title, 'reading');
 			} elseif ($pairObservation['state'] === 'unavailable') {

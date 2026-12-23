@@ -3,6 +3,10 @@
 namespace MediaWiki\Extension\Wikidebates\Reading;
 
 use MediaWiki\Extension\MinervaFileCache\TargetedHttpPacing;
+use MediaWiki\Extension\MinervaFileCache\Prewarm;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\MediaWikiServices;
+use MediaWiki\Title\Title;
 
 /**
  * Sequential, bounded subprocesses for a single page. No shell is involved.
@@ -28,6 +32,86 @@ final class CachePreparationCommands {
 			throw new \InvalidArgumentException('Invalid private cache preparation runner configuration');
 		}
 		$this->entrypoint = $path;
+	}
+
+	/**
+	 * Positive local evidence is a scheduling hint under the caller's page
+	 * lock, identity checks and graph window. A miss or exception uses the
+	 * unchanged targeted command; no refusal is promoted to a success.
+	 */
+	public static function preferLocal(string $phase, callable $probe, callable $fallback): array {
+		try {
+			$status = $probe();
+			$accepted = match ($phase) {
+				'vector' => ['LOCAL_HIT'],
+				'minerva' => ['LOCAL_HIT', 'android=LOCAL_HIT;iphone=LOCAL_HIT'],
+				'reading' => ['already-valid'],
+				default => []
+			};
+			if (in_array($status, $accepted, true)) { return ['ok' => true, 'status' => $status]; }
+		} catch (\Throwable $error) {
+			// Unavailable local services must never acknowledge a page.
+		}
+		return $fallback();
+	}
+
+	public function prepareReviewed(string $phase, int $pageId): array {
+		return self::preferLocal($phase, fn() => $this->reviewedLocalHit($phase, $pageId),
+			fn() => $this->prepare($phase, $pageId));
+	}
+
+	private function reviewedLocalHit(string $phase, int $id): ?string {
+		$services = MediaWikiServices::getInstance();
+		$config = $services->getMainConfig();
+		if (PHP_SAPI !== 'cli' || !GraphReadReview::enabled() ||
+			!$config->get('UseFileCache') || !$config->get('WikidebatesNativeGraphHtmlCacheReuse') ||
+			!$config->get('MinervaFileCacheEnabled') || !$config->get('MinervaFileCacheDebugHeaders') ||
+			!$config->get('WikidebatesReadingFragments') || !$config->get('WikidebatesReadingPrewarm')) {
+			return null;
+		}
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$row = $db->selectRow('page', ['page_id', 'page_namespace', 'page_title',
+			'page_latest', 'page_touched', 'page_is_redirect', 'page_content_model'],
+			['page_id' => $id], __METHOD__);
+		// Keep non-main, special handlers, redirects and ambiguous identities
+		// on the established child path, including its explicit skip policies.
+		if (!$row || (int)$row->page_namespace !== NS_MAIN || (int)$row->page_is_redirect !== 0 ||
+			$row->page_content_model === 'flow-board') { return null; }
+		$title = Title::makeTitleSafe((int)$row->page_namespace, (string)$row->page_title);
+		if (!$title || VectorCacheEligibility::hasSmwSpecialArticle($title->getNamespace())) { return null; }
+		$public = AnonymousCacheSafety::forTitle($title);
+		$revision = (int)$row->page_latest;
+		$touched = (string)$row->page_touched;
+		if ($public === null || $public['pageId'] !== $id || $public['revisionId'] !== $revision ||
+			$public['touched'] !== $touched) { return null; }
+		$url = $title->getFullURL();
+		if (!VectorCacheEligibility::reviewedSameOrigin((string)$config->get('Server'), $url)) { return null; }
+		$status = null;
+		if ($phase === 'vector') {
+			$skin = (string)$config->get('DefaultSkin');
+			if (in_array($skin, ['vector', 'vector-2022'], true) &&
+				in_array(NS_MAIN, $services->getNamespaceInfo()->getContentNamespaces(), true) &&
+				GraphHtmlCache::prewarmLocalHit($title, $id, $revision, $touched, $skin, $url,
+					VectorCacheEligibility::REVIEWED_DESKTOP_UA)) {
+				$status = 'LOCAL_HIT';
+			}
+		} elseif ($phase === 'minerva') {
+			$devices = GraphHtmlProfile::mobileDevices($config, $this->minervaDevices);
+			foreach ($devices as $device) {
+				if (!GraphHtmlCache::prewarmLocalHit($title, $id, $revision, $touched, 'minerva', $url,
+					Prewarm::userAgent($device))) { return null; }
+			}
+			$status = count($devices) === 1 ? 'LOCAL_HIT' : 'android=LOCAL_HIT;iphone=LOCAL_HIT';
+		} elseif ($phase === 'reading') {
+			// Same anonymous warming context and admission path as targeted CLI,
+			// with source lookup, parser fallback and publication disabled.
+			$job = new WarmFragmentsJob($title, [], false, true);
+			if ($job->run() && ($job->getPreparation()['status'] ?? null) === 'already-valid') {
+				$status = 'already-valid';
+			}
+		}
+		return $status !== null &&
+			AnonymousCacheSafety::matchesFingerprint($id, $revision, $public['fingerprint']) ? $status : null;
 	}
 
 	/** @return array{ok:bool,status:string} */

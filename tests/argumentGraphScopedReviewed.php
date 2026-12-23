@@ -11,6 +11,7 @@ putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
 define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
 define( 'WD_TEST_GRAPH_RESTRICTED_IDENTITY', true );
+define( 'WD_TEST_MIGRATION_RC_DIAGNOSTICS', true );
 $httpEnabled = getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
 if ( $httpEnabled ) {
 	define( 'WD_TEST_GRAPH_PANEL_SKIN', true );
@@ -92,6 +93,17 @@ $flush = static function () use ( $commit ): void {
 	DeferredUpdates::doUpdates();
 	$commit();
 };
+// The disposable installer has never seen these built-in change tags.
+// MediaWiki 1.43 allocates first-use tag IDs on a separate autocommit
+// connection; MariaDB snapshot isolation can then reject the count update
+// in the native RecentChanges transaction (1020). Initialize the native
+// definitions before the fixture edits, as on an already-used wiki.
+// Keep automatic tagging and the exact native RecentChanges assertion on.
+$commit();
+foreach ( [ 'mw-new-redirect', 'mw-manual-revert' ] as $nativeTag ) {
+	check( $services->getChangeTagDefStore()->acquireId( $nativeTag ) > 0, 'Native fixture tag definition exists' );
+}
+$commit();
 $user = User::newSystemUser( 'WD reviewed scope fixture', [ 'steal' => false ] );
 check( $user !== null, 'Fixture user exists' );
 $services->getUserGroupManager()->addUserToGroup( $user, 'sysop' );
@@ -128,10 +140,12 @@ foreach ( $config['types'] as $type ) {
 }
 $childTitle = Title::newFromText( 'WD reviewed affected child' );
 $parentTitle = Title::newFromText( 'WD reviewed affected parent' );
+$rootTitle = Title::newFromText( 'WD reviewed ancestor' );
 $independentTitle = Title::newFromText( 'WD reviewed independent child' );
 $independentParentTitle = Title::newFromText( 'WD reviewed independent parent' );
 $child = $save( $childTitle, '{{Argument}}' );
 $parent = $save( $parentTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected child}}}}' );
+$root = $save( $rootTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected parent}}}}' );
 $independent = $save( $independentTitle, '{{Argument}}' );
 $independentParent = $save( $independentParentTitle,
 	'{{Argument|justifications={{Justification|page=WD reviewed independent child}}}}' );
@@ -171,6 +185,14 @@ $historyLatest = $import( $historySourceTitle, '20010103000000',
 $historyDestination = $import( $historyDestinationTitle, '20010102000000', '{{Argument|text=Destination retained}}' );
 same( $historyFirst->getPageId(), $historyLatest->getPageId(), 'Historical and current source share page' );
 check( $historyFirst->getId() !== $historyLatest->getId(), 'Historical source is not current' );
+
+$moveChildTitle = Title::newFromText( 'WD reviewed move child' );
+$moveSourceTitle = Title::newFromText( 'WD reviewed move source' );
+$moveParentTitle = Title::newFromText( 'WD reviewed move parent' );
+$moveDestination = Title::newFromText( 'WD reviewed moved argument' );
+$moveChild = $save( $moveChildTitle, '{{Argument}}' );
+$moveSource = $save( $moveSourceTitle, '{{Argument|justifications={{Justification|page=WD reviewed move child}}}}' );
+$moveParent = $save( $moveParentTitle, '{{Argument|justifications={{Justification|page=WD reviewed move source}}}}' );
 same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['status'], 'Reviewed literal models' );
 $commit();
 $owner = new GraphInstallation( $db, $token );
@@ -180,9 +202,10 @@ $failed = true;
 try {
 	$owner->configure();
 	$installed = $owner->install();
-	foreach ( [ $child, $parent, $independent, $independentParent,
-		$redirectChild, $redirectSource, $missingChild, $missingSource,
-		$historyOldChild, $historyNewChild, $historyLatest, $historyDestination ] as $revision ) {
+	foreach ( [ $child, $parent, $root, $independent, $independentParent,
+			$redirectChild, $redirectSource, $missingChild, $missingSource,
+			$moveChild, $moveSource, $moveParent,
+			$historyOldChild, $historyNewChild, $historyLatest, $historyDestination ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -539,14 +562,17 @@ try {
 	$reference = $prepare();
 	$loaded = Publication::load( $db, $contract, time() );
 	$commit();
-	check( isset( $loaded['index_seal'] ), 'Only sealed publication used for actual reader' );
+	check( isset( $loaded['index_seal'], $loaded['directional'] ), 'Sealed directional proof for a body-only change' );
+	same( [], Publication::incomingImpact( $loaded ), 'Body-only revision has no incoming navigation impact' );
+	check( Journal::pending( $db ) !== [], 'Navigation proof does not acknowledge the still pending repair' );
+	$commit();
 	if ( $httpLab !== null ) {
 		// Refresh the actual private publication between slow independent
 		// requests; the production deadline is never extended by HTTP.
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'scoped', $registered, $prepare );
 		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
-			'closed', $registered, $prepare );
+			'scoped', $registered, $prepare );
 		$httpLab->setFlag( 'deny-parent', true );
 		try {
 			$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
@@ -567,8 +593,12 @@ try {
 			'Scoped HTML cannot become a neutral/global cache proof' );
 		check( $showsParent( $api( $isRegistered ) ), 'Real current ApiParse displays independent parent' );
 	}
-	check( str_contains( $render( $childTitle, $updated->getId() )->getText(), 'wk-graph-navigation-unavailable' ),
-		'Affected subject never consumes old relations' );
+	$reference = $prepare();
+	$bodyOnly = $render( $childTitle, $updated->getId() );
+	check( str_contains( $bodyOnly->getText(), $parentTitle->getPrefixedText() ) ||
+		str_contains( $bodyOnly->getText(), $parentTitle->getDBkey() ), 'Edited argument still displays its parent before repair' );
+	check( !str_contains( $bodyOnly->getText(), 'wk-graph-navigation-unavailable' ), 'No unavailable marker for unchanged incoming relations' );
+	same( 0, $bodyOnly->getCacheExpiry(), 'Directional HTML is never shared-cacheable' );
 	// Refresh the actual publication rather than attributing an expired
 	// fixture to a permission veto on a slow CI runner.
 	$reference = $prepare();
@@ -692,6 +722,7 @@ try {
 		}
 	} );
 	same( 'reconciled-candidates', $result['status'], 'Prepared batch consumed by real verified writer' );
+	same( false, $result['equivalent_checkpoint'], 'Multi-chunk transition never carries global checkpoint forward' );
 	same( 'indexed', $result['planner_mode'], 'No ordinary full-scan plan for scoped producer' );
 	check( $intermediate > 0, 'At least one real intermediate publication' );
 	same( null, Publication::load( $db, $contract, time() ), 'Final chunk removes publication' );
@@ -793,6 +824,10 @@ try {
 
 	// The production maintenance entry point itself, not just its
 	// explicit preparation API, must consume the prepared local batch.
+	$previousUntil = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
+		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+		->caller( __METHOD__ )->fetchField();
+	$commit();
 	$save( $childTitle, '{{Argument|text=Second actual source change}}' );
 	$cold( $child->getPageId() );
 	$cold( $parent->getPageId() );
@@ -808,22 +843,55 @@ try {
 	same( 0, $report['planner_matching'], 'Ordinary full-scan comparison bypassed' );
 	same( 0, $report['scope_guard_refusals'], 'No guard refusal for intact proof' );
 	same( [], Journal::pending( $db ), 'Actual pass drains journal' );
+	same( 1, $report['equivalent_checkpoints'], 'Content-only edit retains the exact reviewed baseline' );
 	$commit();
+	check( Journal::matchesFence( $db, $contract, time() ), 'Global navigation available BEFORE whole-graph assessment' );
+	$carriedUntil = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
+		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+		->caller( __METHOD__ )->fetchField();
+	check( $carriedUntil <= $previousUntil && $carriedUntil > time(), 'No extension of previous approved deadline' );
+	$commit();
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(), 'global', $registered );
+	}
 	$checkpoint();
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'global', $registered );
 		// Actual edge removal must change the first complete view; do not
 		// accept a formerly cached parent or an unavailable placeholder.
-		$save( $parentTitle, '{{Argument}}' );
-		$cold( $parent->getPageId() );
-		$cold( $child->getPageId() );
+		$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}',
+			$rootTitle->getPrefixedText(), $httpLab->scopedLogin( $readerName, $password ),
+			static function () use ( $commit, $cold, $parent, $child, $root, $prepare, $db, $contract ): void {
+				$commit();
+				$cold( $parent->getPageId() );
+				$cold( $child->getPageId() );
+				$cold( $root->getPageId() );
+				$prepare();
+				check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+					'Actual first editorial view takes place before graph repair, not after global fence' );
+				$commit();
+			} );
+		$reference = $prepare();
+		$directional = Publication::load( $db, $contract, time() );
+		$commit();
+		check( isset( $directional['directional'] ) &&
+			in_array( $child->getPageId(), Publication::incomingImpact( $directional ), true ) &&
+			!in_array( $parent->getPageId(), Publication::incomingImpact( $directional ), true ),
+			'Removing an outgoing edge affects the child, not the edited parent' );
+		$httpLab->scopedViews( $parentTitle->getPrefixedText(), $rootTitle->getPrefixedText(),
+			'scoped', $registered, $prepare );
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
+			'closed', $registered, $prepare );
 		$began = hrtime( true );
 		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
 			static fn () => $owner->verifyInstalled( $contract ),
 			static function ( string $event, array $data ): void {},
 			[ 'language' => $language, 'contract' => $contract ], $observation );
 		same( 'processed', $pass['status'], 'Actual repair after parent removes child' );
+		same( 0, $pass['dependency_observation']['equivalent_checkpoints'], 'Changed topology uses full checkpoint assessment' );
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Changed edge never carries old baseline forward' );
+		$commit();
 		$checkpoint();
 		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
 			'removed', $registered );
@@ -831,8 +899,88 @@ try {
 			'language' => $language, 'repair_and_views_ms' => round( ( hrtime( true ) - $began ) / 1e6, 2 ),
 			'first_complete_views' => true,
 		], JSON_THROW_ON_ERROR ) . "\n";
+		// Genuine MovePage: preserve logical identities and use the new
+		// title for the moved argument and its child's parent banner.
+		$services->getUserGroupManager()->addUserToGroup( $reader, 'sysop' );
+		$commit();
+		$httpLab->directionalEditorialMove( $moveSourceTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			$moveParentTitle->getPrefixedText(), $httpLab->scopedLogin( $readerName, $password ),
+			static function () use (
+				$commit, $cold, $moveChild, $moveSource, $moveParent, $moveDestination, $prepare, $db, $contract
+			): void {
+				$commit();
+				foreach ( [ $moveSource, $moveParent, $moveChild ] as $revision ) {
+					$cold( $revision->getPageId() );
+				}
+				$prepare();
+				$scope = Publication::load( $db, $contract, time() );
+				check( isset( $scope['directional'] ) && count( $scope['directional']['aliases'] ) === 1,
+					'Actual move has a verified fresh old-title alias' );
+				same( [], Publication::incomingImpact( $scope ), 'Move preserves all logical incoming relations' );
+				$titles = array_column( $scope['directional']['current'], 'title', 'id' );
+				same( $moveDestination->getDBkey(), $titles[$moveSource->getPageId()], 'Moved ID has current title' );
+				check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+					'Actual first renamed view precedes graph repair' );
+				$commit();
+			} );
+		$httpLab->scopedViews( $moveChildTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			'scoped', $registered, $prepare );
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Actual rename metadata repair' );
+		same( [], Journal::pending( $db ), 'Rename repair drains exact journal' );
+		$commit();
+		$checkpoint();
+		$httpLab->scopedViews( $moveChildTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			'global', $registered );
 		echo "WD_GRAPH_SCOPED_HTTP=PASS $language mysql\n";
 		// Keep the same HTTP/cache session for the later history recovery.
+	}
+
+	// The native Core staging workflow also exercises a true move when
+	// the Farm-only HTTP harness is disabled. No synthetic page-row update.
+	if ( !$httpEnabled ) {
+		$moveStatus = $services->getMovePageFactory()->newMovePage( $moveSourceTitle, $moveDestination )
+			->move( $user, 'Fixture directional move', true );
+		check( $moveStatus->isOK(), 'Native fixture move with redirect' );
+		$flush();
+		foreach ( [ $moveSource, $moveParent, $moveChild ] as $revision ) {
+			$cold( $revision->getPageId() );
+		}
+		$reference = $prepare();
+		$scope = Publication::load( $db, $contract, time() );
+		check( isset( $scope['directional'] ) && count( $scope['directional']['aliases'] ) === 1,
+			'Actual move has a verified fresh old-title alias' );
+		same( [], Publication::incomingImpact( $scope ), 'Actual rename preserves typed topology' );
+		check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+			'Native move is still pending' );
+		$commit();
+		$current = $services->getRevisionLookup()->getRevisionByTitle( $moveDestination, 0, IDBAccessObject::READ_LATEST );
+		check( $current && $current->getPageId() === $moveSource->getPageId(), 'Native move preserves the exact page ID' );
+		$commit();
+		foreach ( [ [ $moveDestination, $current, $moveParentTitle ], [ $moveChildTitle, $moveChild, $moveDestination ] ] as $case ) {
+			$reference = $prepare();
+			$output = $render( $case[0], $case[1]->getId() );
+			check( str_contains( $output->getText(), $case[2]->getPrefixedText() ) ||
+				str_contains( $output->getText(), $case[2]->getDBkey() ), 'Actual current parent title before rename repair' );
+			check( !str_contains( $output->getText(), 'wk-graph-navigation-unavailable' ),
+				'Actual native move does not block unrelated incoming navigation' );
+			same( 0, $output->getCacheExpiry(), 'Native move proof is not cacheable' );
+		}
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Actual native rename repair' );
+		same( [], Journal::pending( $db ), 'Actual rename repair drains journal' );
+		same( 1, $pass['dependency_observation']['equivalent_checkpoints'], 'Pure move retains reviewed baseline' );
+		$commit();
+		check( Journal::matchesFence( $db, $contract, time() ), 'Global read ready before full assessment after pure move' );
+		$commit();
+		$checkpoint();
+		echo "WD_GRAPH_DIRECTIONAL_MOVE=PASS $language mysql\n";
 	}
 
 	// A real ordinary repair must still work with SELECT revoked.
@@ -1015,6 +1163,141 @@ try {
 	echo "WD_GRAPH_QUARANTINE_HISTORY_RECOVERY=PASS $language mysql\n";
 	$httpLab?->close();
 	$httpLab = null;
+
+
+	// Real graph gate + native reviewed migration on the same restricted
+	// disposable MariaDB fixture. No synthetic health success callback,
+	// no production checkpoint or write entrypoint is introduced.
+	$refresh = static function () use ( $db, $owner, $contract, $commit, $observation, $language, $checkpoint ): void {
+		$result = ArgumentGraphMaintenancePass::run( $db, 2, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $result['status'], 'Actual migration fixture repair' );
+		same( [], Journal::pending( $db ), 'Actual worker acknowledges exact tokens' );
+		$commit();
+		$checkpoint();
+	};
+	$target = $independentTitle->getText();
+	$label = $config['childDisplayTitleParam'];
+	$oldText = '{{Argument|justifications={{Justification|page=' . $target . '|' . $label . '=' . $target . '}}}}';
+	$newText = '{{Argument|justifications={{Justification|page=' . $target . '}}}}';
+	$seed = $save( $independentParentTitle, $oldText );
+	$cold( $seed->getPageId() );
+	$cold( $independent->getPageId() );
+	$refresh();
+	$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
+	// Dedicated registered bot in this disposable database only.
+	$bot = User::newSystemUser( 'Wikirobot', [ 'steal' => false ] );
+	check( $bot !== null, 'Disposable migration bot exists' );
+	$services->getUserGroupManager()->addUserToGroup( $bot, 'bot' );
+	$botContext = new RequestContext();
+	$botContext->setUser( $bot );
+	$commit();
+	$writer = new \MediaWiki\Extension\Wikidebates\ArgumentTargetMaintenance( $botContext, false, true );
+	$cursor = $seed->getPageId() - 1;
+	$preview = $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 );
+	same( 1, $preview['candidate_removals'], 'Exact direct label eligible in certified graph' );
+	$gate = new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki );
+	check( !$gate( 'after', $seed->getPageId(), $seed->getId() ), 'Unbound after observation refused' );
+	same( [ 'reason' => 'wrong-phase' ], $gate->diagnostic(), 'Unbound gate diagnostic' );
+	$wrong = new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki );
+	check( !$wrong( 'before', $seed->getPageId(), $seed->getId() + 1 ), 'Wrong source revision refused' );
+	same( 'source-not-current-certified-candidate', $wrong->diagnostic()['reason'], 'Precise refusal for wrong source revision' );
+	same( null, $wrong->beforeEvidence(), 'Refusal never creates a before proof' );
+	same( [ 'status' => 'not-saved', 'revision' => $seed->getId() ],
+		$writer->inspectDisplayedTitleAttempt( $preview['pages'][0] ), 'Read-only recovery sees exactly old revision' );
+	$events = [];
+	$result = $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1, $preview['review_sha256'],
+		$gate, static function ( array $event ) use ( &$events ): void { $events[] = $event; } );
+	if ( $result['status'] !== 'post-save-health-refused' ) {
+		// MediaWiki intentionally catches deferred exceptions outside PHPUnit.
+		// This guarded disposable lab has only synthetic pages and accounts.
+		fwrite( STDERR, 'WD_MIGRATION_RESULT=' . json_encode( $events, JSON_THROW_ON_ERROR ) . "\n" );
+		foreach ( [ 'exception', 'DeferredUpdates' ] as $channel ) {
+			$logfile = $temporary . '/migration-' . $channel . '.log';
+			if ( is_file( $logfile ) ) {
+				fwrite( STDERR, "WD_MIGRATION_LOG $channel\n" . substr( file_get_contents( $logfile ), -24000 ) . "\n" );
+			}
+		}
+	}
+	same( 'post-save-health-refused', $result['status'], 'A committed migration waits for a new certified graph' );
+	same( 1, $result['saved'], 'Committed edit counted' );
+	same( $cursor, $result['resume_after'], 'No advancement before graph repair and proof' );
+	same( [ 'attempt', 'result' ], array_column( $events, 'type' ), 'Exact committed edit receipt' );
+	$newRevision = $events[1]['new_revision'];
+	$recordedBefore = $gate->beforeEvidence();
+	check( $recordedBefore !== null, 'Durable before observation available after stopped save' );
+	same( [ 'status' => 'committed', 'revision' => $newRevision ],
+		$writer->inspectDisplayedTitleAttempt( $events[0] ), 'Recovery identifies exact native bot commit' );
+	$reopenedGate = new \MediaWiki\Extension\Wikidebates\ArgumentTitleMigrationGraphGate( $wiki );
+	check( !$reopenedGate->verifyRecordedAfter( $recordedBefore, $seed->getPageId(), $newRevision ),
+		'Recovery does not accept a dirty graph' );
+	check( $newRevision > $seed->getId(), 'Real native revision advanced' );
+	$revision = $services->getRevisionLookup()->getRevisionById( $newRevision, IDBAccessObject::READ_LATEST );
+	same( $seed->getId(), $revision->getParentId(), 'Exact native predecessor' );
+	same( $newText, $revision->getContent( SlotRecord::MAIN )->getText(), 'Exact omitted label, no other edit' );
+	same( 'Wikirobot', $revision->getUser()->getName(), 'Exact migration author' );
+	same( $bot->getId(), $revision->getUser()->getId(), 'Exact registered bot identity' );
+	same( $language === 'fr' ? 'Suppression du paramètre « titre-affiché » identique au nom de la page (simplification du wikicode)' :
+		'Removal of the "displayed-title" parameter identical to the page name (wikitext simplification)', $revision->getComment()->text, 'Exact migration summary in wiki language' );
+	// Use a fresh primary observation of the exact native edit (not a
+	// categorization row associated with the same revision). RecentChange
+	// notification is native POSTSEND work, so finish the ordinary deferred
+	// updates at this disposable CLI request boundary before inspection.
+	$flush();
+	$rcDb = $services->getConnectionProvider()->getPrimaryDatabase();
+	$rcFlags = $rcDb->newSelectQueryBuilder()
+		->select( 'rc_bot' )->from( 'recentchanges' )->where( [
+			'rc_source' => 'mw.edit', 'rc_cur_id' => $seed->getPageId(),
+			'rc_this_oldid' => $newRevision, 'rc_last_oldid' => $seed->getId(),
+		] )->caller( __METHOD__ )->fetchFieldValues();
+	if ( array_map( 'intval', $rcFlags ) !== [ 1 ] ) {
+		// Distinguish no native RC record from a mismatched source, parent
+		// or flag. Only the disposable fixture's scalar identifiers are logged.
+		$rows = [];
+		foreach ( $rcDb->newSelectQueryBuilder()
+			->select( [ 'rc_cur_id', 'rc_this_oldid', 'rc_last_oldid', 'rc_source', 'rc_bot' ] )
+			->from( 'recentchanges' )->where( [ 'rc_cur_id' => $seed->getPageId() ] )
+			->orderBy( 'rc_id', 'DESC' )->limit( 20 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+			$rows[] = (array)$row;
+		}
+		fwrite( STDERR, 'WD_MIGRATION_RC_DIAGNOSTIC=' . json_encode( [
+			'page' => $seed->getPageId(), 'old_revision' => $seed->getId(),
+			'new_revision' => $newRevision, 'recentchanges' => $rows,
+		], JSON_THROW_ON_ERROR ) . "\n" );
+	}
+	same( [ 1 ], array_map( 'intval', $rcFlags ), 'Exactly one native edit recentchanges row is bot-marked' );
+	$commit();
+	check( Journal::pending( $db ) !== [], 'Native capture must record the title-only edit' );
+	$commit();
+	$cold( $seed->getPageId() );
+	$cold( $independent->getPageId() );
+	$refresh();
+	check( $reopenedGate->verifyRecordedAfter( $recordedBefore, $seed->getPageId(), $newRevision ),
+		'Independent reopened gate validates durable before evidence' );
+	// Simulate provenance from a predecessor deployment; the current proof
+	// still must pass every live contract, parser and storage check.
+	$previousDeployment = array_replace( $recordedBefore, [ 'contract' => hash( 'sha256', 'previous deployment' ) ] );
+	check( $reopenedGate->verifyRecordedAfter( $previousDeployment, $seed->getPageId(), $newRevision ),
+		'Recovery accepts an independently certified unchanged projection after a contract renewal' );
+	$previousDeployment['edges'] = hash( 'sha256', 'different edges' );
+	check( !$reopenedGate->verifyRecordedAfter( $previousDeployment, $seed->getPageId(), $newRevision ),
+		'Recovery still refuses changed edges across deployments' );
+	same( 'projection-changed', $reopenedGate->diagnostic()['reason'], 'Changed projection diagnostic' );
+	check( !$reopenedGate->verifyRecordedAfter( $recordedBefore, $seed->getPageId(), $newRevision + 1 ),
+		'Recovery refuses other revision' );
+	check( $gate( 'after', $seed->getPageId(), $newRevision ), 'Fresh independently witnessed graph is equivalent: ' . $gate->lastStatus() );
+	same( 'after-verified', $gate->lastStatus(), 'Actual post-edit proof completed' );
+	same( [ 'reason' => 'verified' ], $gate->diagnostic(), 'Successful proof diagnostic' );
+	same( 'candidate', $read()['status'], 'Unchanged child has complete current parent navigation' );
+	$commit();
+	same( 0, $writer->previewDisplayedTitleBatch( $wiki, $cursor, 1 )['candidate_removals'], 'Clean source has no residual candidate' );
+	same( 'review-mismatch', $writer->executeReviewedDisplayedTitleBatch( $wiki, $cursor, 1,
+		$preview['review_sha256'], $gate, static function (): void { throw new RuntimeException( 'Replay attempted a write' ); } )['status'],
+		'No duplicate revision after recovery' );
+	$commit();
+	echo "WD_REDUNDANT_TITLE_NATIVE_GRAPH_GATE=PASS $language mysql\n";
 
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );

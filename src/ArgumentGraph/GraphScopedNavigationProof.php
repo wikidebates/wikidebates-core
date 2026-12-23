@@ -41,6 +41,12 @@ final class GraphScopedNavigationProof {
 				return null;
 			}
 		}
+		if ( array_key_exists( 'directional', $witness ) ) {
+			$keys[] = 'directional';
+			if ( !isset( $witness['index_seal'] ) || isset( $witness['continuation'] ) ) {
+				return null;
+			}
+		}
 		$continued = array_key_exists( 'continuation', $witness );
 		if ( $continued ) {
 			$keys[] = 'continuation';
@@ -65,6 +71,44 @@ final class GraphScopedNavigationProof {
 			$seen[$id] = true;
 			$previous = $id;
 		}
+		if ( array_key_exists( 'directional', $witness ) ) {
+			$d = $witness['directional'];
+			if ( !is_array( $d ) || array_keys( $d ) !== [ 'affected', 'current', 'aliases' ] ||
+				!is_array( $d['affected'] ) || !array_is_list( $d['affected'] ) ||
+				count( $d['affected'] ) > self::MAX_IMPACT ||
+				!is_array( $d['current'] ) || !array_is_list( $d['current'] ) ||
+				!$d['current'] || count( $d['current'] ) > 10 || !is_array( $d['aliases'] ) ||
+				!array_is_list( $d['aliases'] ) || count( $d['aliases'] ) > 1 ) {
+				return null;
+			}
+			$previous = 0;
+			foreach ( $d['affected'] as $id ) {
+				if ( !self::validId( $id ) || $id <= $previous || !isset( $seen[$id] ) ) {
+					return null;
+				}
+				$previous = $id;
+			}
+			$previous = 0;
+			$currentIds = [];
+			foreach ( $d['current'] as $entry ) {
+				if ( !is_array( $entry ) || array_keys( $entry ) !== [ 'id', 'revision', 'touched', 'title' ] ||
+					!self::validId( $entry['id'] ) || $entry['id'] <= $previous || !isset( $seen[$entry['id']] ) ||
+					!self::validId( $entry['revision'] ) || !is_string( $entry['touched'] ) ||
+					!preg_match( '/^[0-9]{14}$/D', $entry['touched'] ) || !is_string( $entry['title'] ) ||
+					$entry['title'] === '' || strlen( $entry['title'] ) > 255 || str_contains( $entry['title'], "\0" ) ||
+					preg_match( '//u', $entry['title'] ) !== 1 ) {
+					return null;
+				}
+				$previous = $entry['id'];
+				$currentIds[$entry['id']] = true;
+			}
+			foreach ( $d['aliases'] as $alias ) {
+				if ( !self::validId( $alias ) || !isset( $seen[$alias] ) || isset( $currentIds[$alias] ) ) {
+					return null;
+				}
+				$currentIds[$alias] = true;
+			}
+		}
 		if ( $continued ) {
 			$c = $witness['continuation'];
 			if ( !is_array( $c ) || array_keys( $c ) !== [ 'origin_epoch', 'remaining' ] ||
@@ -87,7 +131,8 @@ final class GraphScopedNavigationProof {
 				$entry['namespace'] !== NS_MAIN || !is_string( $entry['title'] ) || $entry['title'] === '' ||
 				strlen( $entry['title'] ) > 255 || str_contains( $entry['title'], "\0" ) ||
 				preg_match( '//u', $entry['title'] ) !== 1 || !self::validId( $entry['page'] ) ||
-				!isset( $seen[$entry['page']] ) || !is_string( $entry['token'] ) ||
+				!isset( $seen[$entry['page']] ) ||
+				( isset( $currentIds ) && !isset( $currentIds[$entry['page']] ) ) || !is_string( $entry['token'] ) ||
 				!preg_match( '/^[0-9a-f]{32}$/D', $entry['token'] ) ) {
 				return null;
 			}
@@ -103,6 +148,11 @@ final class GraphScopedNavigationProof {
 			return null;
 		}
 		return strlen( $payload ) <= self::MAX_BYTES ? $payload : null;
+	}
+
+	/** Only call with a validated private publication (or its producer witness). */
+	public static function incomingImpact( array $witness ): array {
+		return $witness['directional']['affected'] ?? $witness['impact'];
 	}
 
 	/**
@@ -242,7 +292,7 @@ final class GraphScopedNavigationProof {
 			$witness['contract'] !== $contract || $witness['valid_until'] <= $now ||
 			$witness['valid_until'] > $now + self::MAX_AGE ||
 			( isset( $witness['continuation'] ) && !$requirePublication ) ||
-			( $subject !== null && ( !self::validId( $subject ) || in_array( $subject, $witness['impact'], true ) ) ) ) {
+			( $subject !== null && ( !self::validId( $subject ) || in_array( $subject, self::incomingImpact( $witness ), true ) ) ) ) {
 			return '1=0';
 		}
 		$table = $db->tableName( GraphChangeJournal::TABLE );

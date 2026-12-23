@@ -79,7 +79,7 @@ final class ParallelBackfillTrialMeasurements {
 		if (!is_array($row) || array_keys($row) !== ['type', 'page_id', 'state'] ||
 			$row['type'] !== self::TYPE || !is_int($row['page_id']) || $row['page_id'] < 1 ||
 			!in_array($row['state'], ['complete', 'acknowledged', 'skipped-nonpublic',
-				'skipped-cache-policy', 'deferred'], true)) {
+				'skipped-cache-policy', 'skipped-out-of-scope', 'discarded-out-of-scope', 'deferred'], true)) {
 			$this->problem = 'invalid-page-event';
 			return;
 		}
@@ -88,7 +88,7 @@ final class ParallelBackfillTrialMeasurements {
 		$prepared = in_array($state, ['complete', 'acknowledged'], true);
 		$flags = $prepared ? self::PREPARED : 0;
 		if ($worker === 'queue') {
-			if ($state !== 'acknowledged') {
+			if (!in_array($state, ['acknowledged', 'discarded-out-of-scope'], true)) {
 				$this->problem = 'invalid-queue-event';
 				return;
 			}
@@ -110,7 +110,7 @@ final class ParallelBackfillTrialMeasurements {
 			$key = $prepared ? 'completed' : ($state === 'deferred' ? 'deferred' : 'skipped');
 			$this->counts[$key]++;
 		}
-		if ($state === 'acknowledged') { $this->counts['queue_acknowledged']++; }
+		if (in_array($state, ['acknowledged', 'discarded-out-of-scope'], true)) { $this->counts['queue_acknowledged']++; }
 		$this->pages[$id] = ($this->pages[$id] ?? 0) | $flags;
 	}
 

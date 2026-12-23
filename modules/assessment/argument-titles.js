@@ -1,7 +1,7 @@
 'use strict';
 // The server's reading API owns all disk-cache, visibility, redirect and expiry checks.
 // No response, assessment ID, current page title or coefficients are sent.
-const forbidden = /[:#<>\[\]{}|\u0000-\u001f\u007f]/u;
+const forbidden = /[#<>\[\]{}|\u0000-\u001f\u007f]/u;
 function pageName(value) {
     if (typeof value !== 'string' || new TextEncoder().encode(value).length > 255 ||
         !value.trim() || forbidden.test(value)) throw new Error('invalid argument title');

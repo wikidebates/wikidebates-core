@@ -6,7 +6,10 @@ require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCoordinator.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationResults.php';
 require dirname(__DIR__, 2) . '/src/Reading/VectorCacheEligibility.php';
 require dirname(__DIR__, 2) . '/src/Reading/GraphHtmlCache.php';
+require dirname(__DIR__, 2) . '/src/Reading/ReconstructionGraphWindow.php';
 require dirname(__DIR__, 2) . '/src/Reading/CachePreparationCommands.php';
+require dirname(__DIR__, 2) . '/src/Reading/DailyCacheDeferral.php';
+require dirname(__DIR__, 2) . '/src/Reading/ParallelBackfillFailures.php';
 
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
@@ -105,6 +108,11 @@ try {
 		['BYPASS; reason=header-set-cookie', [], 'RETRY_REVIEWED_COOKIE_UNOBSERVED'],
 		['BYPASS; reason=graph-proof', [], 'RETRY_REVIEWED_GRAPH_PROOF'],
 		['BYPASS; reason=parser-proof-mixed', [], 'RETRY_REVIEWED_PARSER_PROOF'],
+		['BYPASS; reason=retained-file', [], 'RETRY_REVIEWED_RETAINED_FILE'],
+		['BYPASS; reason=security-fence', [], 'RETRY_REVIEWED_SECURITY_FENCE'],
+		['BYPASS; reason=vector-profile', [], 'RETRY_REVIEWED_PROFILE'],
+		['BYPASS; reason=profile-changed', [], 'RETRY_REVIEWED_PROFILE'],
+		['BYPASS; reason=retained-file; detail=DO_NOT_LOG_FIXTURE', [], 'RETRY_REVIEWED_BYPASS'],
 		['BYPASS; reason=parser-expiry', [], 'RETRY_REVIEWED_PARSER_EXPIRY'],
 		['BYPASS; reason=parser-deadline-elapsed', [], 'RETRY_REVIEWED_PARSER_DEADLINE'],
 		['BYPASS; reason=not-stored', [], 'RETRY_REVIEWED_NOT_STORED'],
@@ -206,6 +214,125 @@ try {
 		static fn(): array => ['ok' => true, 'status' => 'REUSED'], $public)['state'] === 'acknowledged' &&
 		$reopened->current(21) === null, 'An expired delay permits real preparation and exact acknowledgement');
 
+	// The daily and parallel cursors must not immediately repeat a known
+	// refusal just because the renderer found the page outside the queue.
+	$scanQueue = new CachePreparationQueue($root, 'scan-cooldown');
+	$scanFailures = new \MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFailures($scanQueue);
+	$scanDeferral = new \MediaWiki\Extension\Wikidebates\Reading\DailyCacheDeferral($scanQueue, $scanFailures);
+	$scanCoordinator = new CachePreparationCoordinator($scanQueue);
+	$scanLatest = static fn(): int => 100;
+	$scanResult = $scanCoordinator->processUnqueued(31, 100, $scanLatest,
+		static fn(): array => ['ok' => false, 'status' => 'RETRY_REVIEWED_RETAINED_FILE'], $public);
+	$check($scanResult['state'] === 'retry' && $scanQueue->current(31) === null,
+		'A scan refusal is not a cache success or an edit acknowledgement');
+	$check($scanDeferral->enqueue(31, $scanLatest, 'RETRY_REVIEWED_RETAINED_FILE', true, $scanResult) &&
+		CachePreparationQueue::retryDeferred($scanQueue->current(31)) &&
+		$scanFailures->summary()['open'] === 1,
+		'The first daily refusal is durably queued with its failure and cooldown');
+	$scanQueue = new CachePreparationQueue($root, 'scan-cooldown');
+	$check($scanQueue->pending(10, true, true) === [] &&
+		count($scanQueue->pending(10, true)) === 1,
+		'Worker restart preserves the cooldown without losing the queued page');
+	$scanResult['pageId'] = 32;
+	$check($scanQueue->enqueueAfterScanFailure(32, 100, $scanResult) &&
+		CachePreparationQueue::retryDeferred($scanQueue->current(32)),
+		'Parallel deferral can publish the same atomic retry marker');
+	$scanResult['pageId'] = 33;
+	$check($scanQueue->enqueueAfterScanFailure(33, 101, $scanResult) &&
+		!CachePreparationQueue::retryDeferred($scanQueue->current(33)),
+		'A newer primary revision must not inherit the previous revision refusal');
+	$scanQueue->enqueue(34, 100);
+	$originalScanRequest = $scanQueue->current(34);
+	$scanResult['pageId'] = 34;
+	$check(!$scanQueue->enqueueAfterScanFailure(34, 100, $scanResult) &&
+		$scanQueue->current(34) === $originalScanRequest,
+		'An edit or restoration that arrived during a scan keeps its exact generation and remains due');
+	$scanResult['pageId'] = 35;
+	$scanResult['phases'] = ['minerva' => 'HTTP_429'];
+	$check($scanQueue->enqueueAfterScanFailure(35, 100, $scanResult) &&
+		!CachePreparationQueue::retryDeferred($scanQueue->current(35)),
+		'Transient service failures do not inherit page-local scheduling policy');
+	$scanResult['pageId'] = 36;
+	$scanResult['phases'] = ['vector' => 'RETRY_REVIEWED_PARSER_EXPIRY'];
+	$scanResult['state'] = 'graph-deferred';
+	$check($scanQueue->enqueueAfterScanFailure(36, 100, $scanResult) &&
+		!CachePreparationQueue::retryDeferred($scanQueue->current(36)),
+		'A graph refusal does not establish a page-local cooldown');
+
+	// The bounded direct batch can leave due records for the daily scan.
+	$scanCoordinator = new CachePreparationCoordinator($scanQueue);
+	$scanQueue->enqueue(37, 100);
+	$due = $scanQueue->current(37);
+	$check($scanQueue->deferRetry($due, 'RETRY_REVIEWED_RETAINED_FILE', time() - 901),
+		'Fixture uses an expired marker');
+	$reject = static fn(): array => ['ok' => false, 'status' => 'RETRY_REVIEWED_RETAINED_FILE'];
+	$check($scanCoordinator->processUnqueued(37, 100, $scanLatest, $reject, $public)['state'] === 'retry' &&
+		CachePreparationQueue::retryDeferred($scanQueue->current(37)) &&
+		$scanQueue->current(37)['generation'] === $due['generation'],
+		'An actual daily retry renews the expired delay without changing generation');
+	$scanQueue->enqueue(38, 100);
+	$oldScanGeneration = $scanQueue->current(38)['generation'];
+	$restoreDuringScan = static function () use ($scanQueue, $scanLatest, $reject): array {
+		$scanQueue->recordRestoredPage(38, $scanLatest);
+		return $reject();
+	};
+	$check($scanCoordinator->processUnqueued(38, 100, $scanLatest, $restoreDuringScan, $public)['state'] === 'retry' &&
+		$scanQueue->current(38)['generation'] !== $oldScanGeneration &&
+		!CachePreparationQueue::retryDeferred($scanQueue->current(38)),
+		'A same-revision restoration during the scan must remain due');
+	$scanQueue->enqueue(39, 100);
+	$primary = 100;
+	$currentPrimary = static function () use (&$primary): int { return $primary; };
+	$changeDuringScan = static function () use (&$primary, $reject): array {
+		$primary = 101;
+		return $reject();
+	};
+	$check($scanCoordinator->processUnqueued(39, 100, $currentPrimary, $changeDuringScan, $public)['state'] === 'retry' &&
+		!CachePreparationQueue::retryDeferred($scanQueue->current(39)),
+		'A changed primary revision must not receive the old retry marker');
+
+	// A full queue of expired page-local refusals must not starve older
+	// unattempted work merely because it appears later in the directory.
+	$fairQueue = new CachePreparationQueue($root, 'fair-due');
+	$fixtureNow = time();
+	for ($id = 1; $id <= 61; $id++) {
+		$fairQueue->enqueue($id, 100);
+		$record = $fairQueue->current($id);
+		$record['queuedAt'] = $fixtureNow - ($id === 61 ? 1800 : 3600);
+		$fixturePath = $root . '/' . hash('sha256', 'fair-due') . '/' . $id . '.json';
+		file_put_contents($fixturePath, json_encode($record, JSON_THROW_ON_ERROR));
+		if ($id !== 61) {
+			$check($fairQueue->deferRetry($record, 'RETRY_REVIEWED_BYPASS', $fixtureNow - 1000),
+				'An expired reviewed refusal remains an exact-generation pending request');
+		}
+	}
+	$fairQueue = new CachePreparationQueue($root, 'fair-due');
+	$firstBatch = array_column($fairQueue->pending(50, true, true), 'pageId');
+	$check(count($firstBatch) === 50 && $firstBatch[0] === 61 && !in_array(60, $firstBatch, true),
+		'An older unattempted edit precedes even expired refusals; bounded batch is deterministic');
+	$fairCoordinator = new CachePreparationCoordinator($fairQueue);
+	$attempted = $fairQueue->current(61);
+	$vectorRefuses = static fn(string $phase): array =>
+		['ok' => false, 'status' => 'RETRY_REVIEWED_PARSER_PROOF'];
+	$check($fairCoordinator->process($attempted, static fn(): int => 100, $vectorRefuses, $public)['state'] === 'retry' &&
+		CachePreparationQueue::retryDeferred($fairQueue->current(61)),
+		'A reviewed Vector parser refusal cools down but is not acknowledged');
+	$check($fairQueue->current(61)['generation'] === $attempted['generation'] &&
+		!in_array(61, array_column($fairQueue->pending(50, true, true), 'pageId'), true),
+		'The persisted marker keeps the original generation and lets other work advance');
+
+	// A full reconstruction may acquire a new page generation, never a new contract.
+	$windowClass = \MediaWiki\Extension\Wikidebates\Reading\ReconstructionGraphWindow::class;
+	$oldFence = ['contract' => 'contract-a', 'epoch' => 7];
+	$newFence = ['contract' => 'contract-a', 'epoch' => 8];
+	$otherFence = ['contract' => 'contract-b', 'epoch' => 8];
+	$check($windowClass::matchesExpected($oldFence, $oldFence, false) &&
+		!$windowClass::matchesExpected($newFence, $oldFence, false) &&
+		$windowClass::matchesExpected($newFence, $oldFence, true) &&
+		!$windowClass::matchesExpected($otherFence, $oldFence, true) &&
+		!$windowClass::matchesExpected(null, $oldFence, true),
+		'Rolling page admission accepts only a clean new generation of the original contract');
+
 	// Exercise the real queue and coordinator with a changing graph window.
 	// An unavailable seal must not mark a page prepared, or issue any GET.
 	$guardQueue = new CachePreparationQueue($root, 'reviewed-fr');
@@ -249,6 +376,10 @@ try {
 	$check($guarded->process($original, $latest, $guardPrepare, $identity)['state'] === 'acknowledged' &&
 		$guardQueue->current(11) === null && $guardCalls === CachePreparationCoordinator::PHASES,
 		'Next clean generation resumes the same record with all normal checks');
+	$guardCalls = [];
+	$check($guarded->processUnqueued(12, 100, $latest, $guardPrepare, $identity)['state'] === 'complete' &&
+		$guardCalls === CachePreparationCoordinator::PHASES,
+		'Next clean generation rechecks the interrupted historical page from its unchanged frontier');
 
 	$scanCalls = [];
 	$scanPrepare = static function (string $phase, int $id) use (&$scanCalls): array {

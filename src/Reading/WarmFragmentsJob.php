@@ -14,7 +14,8 @@ class WarmFragmentsJob extends \Job {
 		return $this->preparation;
 	}
 
-	public function __construct($title, array $params = []) {
+	public function __construct($title, array $params = [], private bool $repairReplacement = false,
+		private bool $existingOnly = false) {
 		parent::__construct('wikidebatesWarmReading', $title, $params);
 		$this->removeDuplicates = true;
 	}
@@ -26,7 +27,7 @@ class WarmFragmentsJob extends \Job {
 		// Never prepare shared HTML inside an authenticated/personalized web job.
 		$main = RequestContext::getMain();
 		if ($main->getUser()->isRegistered() || $main->getRequest()->getHeader('Cookie')) { return true; }
-		try { FragmentService::store(); }
+		try { if (!$this->existingOnly) { FragmentService::store(); } }
 		catch (\Throwable $e) {
 			FragmentService::log($e);
 			$this->preparation = ['status' => 'not-stored', 'source' => null];
@@ -41,19 +42,22 @@ class WarmFragmentsJob extends \Job {
 		$context->setUser($services->getUserFactory()->newAnonymous());
 		$context->setLanguage($services->getContentLanguage());
 		$context->setTitle($this->title);
+		$previousWarming = ReadingHooks::$warming;
 		ReadingHooks::$warming = true;
 		try {
 			// A short web fill can finish while nightly preparation reaches the
 			// same page. Retry only in this background preparation, never in
 			// the ordinary visitor request path.
 			for ($attempt = 0; $attempt < 4; $attempt++) {
-				$pair = InterlanguageReadingReplay::prepare($context, $this->title);
+				$pair = InterlanguageReadingReplay::prepare($context, $this->title, $this->existingOnly);
 				if ($pair !== null) {
 					$this->preparation = $pair;
 					break;
 				}
-				FragmentService::read($context, $this->title->getPrefixedText(), 'vector', null, $this->preparation, false);
-				if (($this->preparation['status'] ?? null) !== 'busy') { break; }
+				FragmentService::read($context, $this->title->getPrefixedText(), 'vector', null,
+					$this->preparation, false, repairReplacement: $this->repairReplacement,
+					existingOnly: $this->existingOnly);
+				if ($this->existingOnly || ($this->preparation['status'] ?? null) !== 'busy') { break; }
 				if ($attempt < 3) { usleep(200000); }
 			}
 		} catch (\PermissionsError $e) { return true; }
@@ -63,7 +67,7 @@ class WarmFragmentsJob extends \Job {
 			$this->setLastError(get_class($e));
 			return false;
 		}
-		finally { ReadingHooks::$warming = false; }
+		finally { ReadingHooks::$warming = $previousWarming; }
 		return true;
 	}
 }
