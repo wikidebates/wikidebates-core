@@ -138,7 +138,7 @@ final class GraphEditorialMutation {
 					$subjects = [];
 					if ( $kind === $config['argumentTemplate'] ) {
 						$subjects[$id] = [
-							'title' => $title, 'id' => $id, 'revision' => $revision, 'parent' => true,
+							'title' => $title, 'id' => $id, 'revision' => $revision, 'parent' => false,
 						];
 					}
 					// Compare literal, public old/new source relations. These

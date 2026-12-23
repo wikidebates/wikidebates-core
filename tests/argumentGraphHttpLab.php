@@ -4471,6 +4471,23 @@ PHP;
 	}
 
 
+	/** The first response may wait, but it must never be an incomplete article. */
+	private function pendingEditorView( array $response ): void {
+		same( 503, $response['status'], 'Pending editorial view is not an article response' );
+		check( str_contains( $response['cache_control'], 'no-store' ), 'Pending view is private and not cacheable' );
+		same( '1', $response['retry_after'], 'Automatic retry has a one-second interval' );
+		$this->content( $response, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+			[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		$dom = new DOMDocument();
+		check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $response['body'], LIBXML_NONET ),
+			'Parse actual editorial continuation' );
+		$xpath = new DOMXPath( $dom );
+		same( 1, $xpath->query( '//meta[@http-equiv="refresh" and @content="1"]' )->length,
+			'Browser automatically retries the same GET, never the saving POST' );
+		same( 0, $xpath->query( '//div[contains(@class,"bandeau-en-tete")]' )->length,
+			'No incomplete or stale parent banners in the waiting response' );
+	}
+
 	/** Only the disposable loopback wiki; preserve its actual authenticated session. */
 	private function editorialRequest( string $path, array &$cookies, ?array $post = null ): array {
 		$parsed = parse_url( $path );
@@ -4533,6 +4550,57 @@ PHP;
 			'Actual scoped HTTP reader authenticated' );
 		check( $cookies !== [], 'Authenticated reader has real session cookies' );
 		return $cookies;
+	}
+
+	/** Genuine native move with its redirect; first saved-page GET before repair. */
+	public function directionalEditorialMove( string $from, string $to, string $parent, array $cookies,
+		callable $publish ): void {
+		$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => 'Special:MovePage', 'target' => $from, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		if ( in_array( $form['status'], [ 302, 303 ], true ) ) {
+			$form = $this->editorialRequest( $form['location'], $cookies );
+		}
+		same( 200, $form['status'], 'Actual native move form' );
+		[ $action, $fields ] = self::editorialForm( $form['body'], 'movepage' );
+		$fields['wpNewTitleMain'] = $to;
+		$fields['wpNewTitleNs'] = '0';
+		$fields['wpLeaveRedirect'] = '1';
+		$fields['wpReason'] = 'Disposable directional move';
+		unset( $fields['wpMovetalk'], $fields['wpMovesubpages'], $fields['wpFixRedirects'] );
+		$moved = $this->editorialRequest( $action, $cookies, $fields );
+		same( 200, $moved['status'], 'Actual native move response' );
+		$publish();
+		$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $to, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		same( 200, $view['status'], 'First renamed article before graph repair' );
+		$this->content( $view, [ $parent ], [
+			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
+		] );
+	}
+
+	/** The first saved-page GET can use the directional proof before repair. */
+	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
+		callable $publish ): void {
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		$saved = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $source,
+			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+			'summary' => 'Directional graph fixture',
+		] );
+		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
+		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
+		$publish();
+		$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $title, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		same( 200, $view['status'], 'First editorial GET succeeds before outgoing-edge repair' );
+		$this->content( $view, [ $parent ], [
+			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
+		] );
 	}
 
 	/**
@@ -4688,10 +4756,8 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => $skin,
 			] ), $cookies );
-			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+			$this->pendingEditorView( $pending );
 			check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
-			$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 			$next = $this->moveHintStamp();
 			if ( $skin === 'vector-2022' ) {
 				check( $next !== $hint, 'First matching pending GET re-notifies the private observer' );
@@ -4719,10 +4785,8 @@ PHP;
 				$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $to, 'useskin' => $skin,
 				] ), $cookies );
-				same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+				$this->pendingEditorView( $pending );
 				check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
-				$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 				$next = $this->moveHintStamp();
 				if ( $skin === 'vector-2022' ) {
 					check( $next !== $hint, 'Parent rewrite has its own new notification budget' );
@@ -4738,14 +4802,13 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'minerva',
 			] ), $cookies );
-			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
-			$this->content( $pending, [ 'wk-graph-navigation-unavailable' ], [ 'wk-graph-post-move-wait' ] );
+			$this->pendingEditorView( $pending );
 			$next = $this->moveHintStamp();
 			check( $hint !== $next, 'Previously unannounced late SQL mutation is re-notified' );
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'vector-2022',
 			] ), $cookies );
-			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+			$this->pendingEditorView( $pending );
 			same( $next, $this->moveHintStamp(), 'Second distinct token is also de-duplicated' );
 			$repairAfterMove();
 			foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
@@ -4858,10 +4921,8 @@ PHP;
 		};
 		$pending = function ( string $title, string $skin ) use ( $view ): void {
 			$result = $view( $title, $skin );
-			same( 200, $result['status'], 'Committed source article opens while graph is pending: ' . $title );
+			$this->pendingEditorView( $result );
 			check( str_contains( $result['cache_control'], 'no-store' ), 'Parent wait is private and not cacheable' );
-			$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		};
 		$ready = function ( string $title, string $skin, array $required ) use ( $view ): void {
 			$result = $view( $title, $skin );
@@ -4918,7 +4979,7 @@ PHP;
 	/** Actual API save followed by the native browser undo, without an active observer. */
 	public function nativeSaveUndoViews( string $title, string $editor, string $password,
 		string $modifiedSource, callable $inspectSaved, callable $repair, array $required,
-		array $related = [] ): void {
+		array $related = [], bool $sourceForm = false ): void {
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
 		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
@@ -4929,17 +4990,21 @@ PHP;
 			'Actual disposable undo editor authenticated' );
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
 		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
-		$view = function ( string $skin ) use ( $title, &$cookies ): array {
+		$redirectPath = null;
+		$view = function ( string $skin ) use ( $title, &$cookies, &$redirectPath ): array {
+			if ( $redirectPath !== null ) {
+				parse_str( (string)parse_url( $redirectPath, PHP_URL_QUERY ), $query );
+				return $this->editorialRequest( $redirectPath .
+					( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) ), $cookies );
+			}
 			return $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $title, 'useskin' => $skin,
 			] ), $cookies );
 		};
 		$pending = function ( string $skin ) use ( $view ): void {
 			$result = $view( $skin );
-			same( 200, $result['status'], 'Committed source article opens while graph is pending' );
+			$this->pendingEditorView( $result );
 			check( str_contains( $result['cache_control'], 'no-store' ), 'Editorial continuation is private' );
-			$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		};
 		$ready = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
@@ -4953,14 +5018,11 @@ PHP;
 				$result = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $name, 'useskin' => $skin,
 				] ), $cookies );
-				same( 200, $result['status'],
-					'Direct old/new child continuation: ' . $name );
 				if ( $waiting ) {
-					check( str_contains( $result['cache_control'], 'no-store' ), 'Child continuation is private' );
-					$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
+					$this->pendingEditorView( $result );
 					continue;
 				}
+				same( 200, $result['status'], 'Direct old/new child continuation: ' . $name );
 				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
 				$dom = new DOMDocument();
 				check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $result['body'], LIBXML_NONET ),
@@ -4978,13 +5040,38 @@ PHP;
 		};
 
 		$hint = $this->moveHintStamp();
-		$saved = $this->editorialRequest( '/api.php', $cookies, [
-			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
-			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
-			'summary' => 'Disposable native save before actual undo',
-		] );
-		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
-		same( 'Success', $edit['result'] ?? null, 'Actual native API edit commits' );
+		if ( $sourceForm ) {
+			$currentRevision = function () use ( $title, &$cookies ): int {
+				$path = '/api.php?' . http_build_query( [
+					'action' => 'query', 'prop' => 'revisions', 'rvprop' => 'ids',
+					'titles' => $title, 'format' => 'json', 'formatversion' => 2,
+				] );
+				$reply = $this->editorialRequest( $path, $cookies );
+				return (int)json_decode( $reply['body'], true, 512, JSON_THROW_ON_ERROR )
+					['query']['pages'][0]['revisions'][0]['revid'];
+			};
+			$before = $currentRevision();
+			$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'action' => 'edit', 'useskin' => 'vector-2022',
+			] ), $cookies );
+			same( 200, $form['status'], 'Actual native source edit form opens' );
+			[ $action, $fields ] = self::editorialForm( $form['body'], 'editform' );
+			check( isset( $fields['wpTextbox1'], $fields['wpEditToken'] ), 'Actual native textarea and token exist' );
+			$fields['wpTextbox1'] = $modifiedSource;
+			$fields['wpSave'] = '1';
+			$saved = $this->editorialRequest( $action, $cookies, $fields );
+			check( in_array( $saved['status'], [ 302, 303 ], true ), 'Native source save redirects' );
+			$redirectPath = $saved['location'];
+			$edit = [ 'oldrevid' => $before, 'newrevid' => $currentRevision() ];
+		} else {
+			$saved = $this->editorialRequest( '/api.php', $cookies, [
+				'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
+				'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+				'summary' => 'Disposable native save before actual undo',
+			] );
+			$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+			same( 'Success', $edit['result'] ?? null, 'Actual native API edit commits' );
+		}
 		check( (int)$edit['oldrevid'] > 0 && (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Exact new saved revision' );
 		$inspectSaved( false, (int)$edit['newrevid'] );
 		check( $hint !== $this->moveHintStamp(), 'Native edit signals observer after commit' );
@@ -5005,6 +5092,7 @@ PHP;
 		$hint = $this->moveHintStamp();
 		$undone = $this->editorialRequest( $action, $cookies, $fields );
 		check( in_array( $undone['status'], [ 302, 303 ], true ), 'Native undo saves once and redirects' );
+		$redirectPath = $undone['location'];
 		$inspectSaved( true, (int)$edit['newrevid'] );
 		check( $hint !== $this->moveHintStamp(), 'Actual native undo signals observer after commit' );
 		$pending( 'minerva' );
@@ -5071,14 +5159,12 @@ PHP;
 			same( $title, str_replace( '_', ' ', $query['title'] ?? '' ), 'Real form redirect targets the saved argument' );
 			$inspectSaved( $summary );
 			check( $hint !== $this->moveHintStamp(), 'Ordinary form save signals the observer after commit' );
-			$viewPath = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => $skin ] );
+			$viewPath = $saved['location'] . ( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) );
 			// No worker is active here. A real PageForms POST must still
 			// retain the same private continuation as a native source edit.
 			$pending = $this->editorialRequest( $viewPath, $cookies );
-			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+			$this->pendingEditorView( $pending );
 			check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
-			$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 			$repair();
 			$ready = $this->editorialRequest( $viewPath, $cookies );
 			same( 200, $ready['status'], 'Ordinary form first complete article is available' );
@@ -5240,11 +5326,9 @@ PHP;
 				}
 				foreach ( $pendingPaths as $pendingPath ) {
 					$closed = $this->editorialRequest( $pendingPath, $cookies );
-					same( 200, $closed['status'], 'Committed source article opens while graph is pending' );
+					$this->pendingEditorView( $closed );
 					check( str_contains( $closed['cache_control'], 'no-store' ),
 						'Pending argument link continuation is private' );
-					$this->content( $closed, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 				}
 				$repair();
 			} else {

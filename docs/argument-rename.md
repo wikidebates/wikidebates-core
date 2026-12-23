@@ -88,11 +88,51 @@ edit with a refresh problem is not an invitation to rewrite its revision.
 
 ## Native graph responsiveness
 
-The HTTP response does not poll the graph worker after a committed edit.
-A dirty graph closes graph-dependent navigation and cache admission, not
-ordinary article rendering. The editorial continuation can still send a
-bounded coalesced wakeup hint. An exceptional stamp invalidated during
-render retains the existing fail-closed response; no unverified graph
-navigation is published. Graph mutation capture, repair, cycle checks and
-cache admission are unchanged. Review FR/EN runtime seals and cache
-compatibility before changing the deployed code.
+The saving POST never polls the graph worker or repeats a successful
+write. For creation, reuse, ordinary source/form saves, undo, rollback
+and moves, the session-local editorial continuation admits the article
+only when the actual current navigation has been rendered and checked.
+A ready global or reviewed unaffected scoped read has no artificial
+delay. During pending work a private non-storable response retries the
+same authorized GET every second for at most 120 seconds, with a bounded
+coalesced wakeup hint to the existing worker. A missing or superseded
+render proof also takes this continuation. No stale parent banners or
+incomplete successful article are shown. On a longer failure the saved
+edit is preserved and the terminal response explains the condition.
+
+A sealed, complete positive local batch of at most ten existing sources
+can now publish a directional reverse-navigation proof before repair.
+Its impact starts at the old/new changed typed children, not at every
+edited source, and includes the old descendant closure (including cycles
+and the suffix of paths with newly added edges). The exact current public
+identity of every affected source is independently verified; unchanged
+incoming paths can use the old graph without waiting for outgoing writes.
+The read remains private, uncacheable, bound to all dirty tokens and the
+index seal, and is re-observed before the editorial GET is released.
+One native move can use the same path when its fresh old-title redirect
+has no old graph state and the independently verified redirect bytes
+name the new title of the same stable positive page ID. Resolved typed
+edges are compared by their terminal IDs; the current titles are used
+for permissions, rendering and root selection. A pure rename with
+identical ordered logical edges and dependency bytes can also carry
+forward the old bounded checkpoint in the verified final transaction.
+No directional proof is carried into multi-chunk continuation. Creation,
+moves without a proved fresh alias, unresolved targets, kind changes,
+other exclusions, larger or ambiguous batches and unavailable proof
+retain the ordinary conservative path.
+The private observer must still prepare and publish the proof: this is
+not an unconditional immediate read or a guarantee of worker latency.
+
+Ordinary article reads outside that continuation are unchanged. Mutation
+capture still journals even body-only revisions and touches: matching
+literal relation fields alone do not prove equivalence of the full
+expanded graph. This change does not waive revision or visibility checks
+or authorize graph repair in a web request. For a complete single-chunk
+positive reviewed batch with equivalent topology and unchanged dependency
+bytes, the verified private writer may carry forward the unexpired global
+checkpoint at the new repair epoch, after checking exact current evidence,
+acknowledging all tokens, synchronizing the index and locking clean dirty
+ranges. This never renews the checkpoint lifetime, nor avoids journaling
+or private verification. Ambiguous, structural and larger batches retain
+ordinary full assessment. Review FR/EN runtime seals and cache compatibility
+before deployment.

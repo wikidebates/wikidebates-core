@@ -1292,7 +1292,7 @@ try {
 					'Native save and undo have actual distinct committed revisions' );
 				check( Journal::pending( $db, 1 ) !== [], 'Native operation closes the journal before repair' );
 				$commit();
-			}, $repairForRename, [ $parentViewA, $parentViewB, $parentViewRoot ] );
+			}, $repairForRename, [ $parentViewA, $parentViewB, $parentViewRoot ], sourceForm: true );
 		$commit();
 
 		// Existing public argument, ordinary form (no VisualEditor or
