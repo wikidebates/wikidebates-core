@@ -104,6 +104,12 @@ Ordinary article reads outside that continuation are unchanged. Mutation
 capture still journals even body-only revisions and touches: matching
 literal relation fields alone do not prove equivalence of the full
 expanded graph. This change does not waive revision or visibility checks
-or authorize graph repair in a web request. Faster proof-preserving
-publication for such edits is a separate optimization under #403.
-Review FR/EN runtime seals and cache compatibility before deployment.
+or authorize graph repair in a web request. For a complete single-chunk
+positive reviewed batch with equivalent topology and unchanged dependency
+bytes, the verified private writer may carry forward the unexpired global
+checkpoint at the new repair epoch, after checking exact current evidence,
+acknowledging all tokens, synchronizing the index and locking clean dirty
+ranges. This never renews the checkpoint lifetime, nor avoids journaling
+or private verification. Ambiguous, structural and larger batches retain
+ordinary full assessment. Review FR/EN runtime seals and cache compatibility
+before deployment.
