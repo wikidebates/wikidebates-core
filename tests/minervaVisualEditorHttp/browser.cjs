@@ -19,6 +19,7 @@ async function main() {
 		const page = await context.newPage();
 		const errors = [];
 		const transportFailures = [];
+		const apiConversions = [];
 		page.on( 'pageerror', error => errors.push( String( error ) ) );
 		page.on( 'console', message => {
 			if ( message.type() === 'error' ) errors.push( message.text() );
@@ -26,8 +27,21 @@ async function main() {
 		page.on( 'requestfailed', request => transportFailures.push(
 			request.method() + ' ' + new URL( request.url() ).pathname + ': ' + request.failure()?.errorText ) );
 		page.on( 'response', response => {
+			const request = response.request();
+			const pathname = new URL( response.url() ).pathname;
 			if ( response.status() >= 400 ) transportFailures.push(
-				response.status() + ' ' + new URL( response.url() ).pathname );
+				response.status() + ' ' + pathname );
+			if ( request.method() === 'POST' && pathname === '/api.php' ) {
+				const params = new URLSearchParams( request.postData() || '' );
+				response.json().then( data => {
+					apiConversions.push( {
+						action: params.get( 'action' ), from: params.get( 'from' ),
+						to: params.get( 'to' ), title: params.get( 'title' ),
+						status: response.status(), error: data.error, errors: data.errors,
+						returnedHtml: typeof data[ 'veforall-parsoid-utils' ]?.content === 'string'
+					} );
+				} ).catch( error => apiConversions.push( { parseError: String( error ) } ) );
+			}
 		} );
 		const url = origin + '/index.php?' + new URLSearchParams( {
 			title: 'Special:FormEdit', form: 'WDVE', target: 'WD VE target', useskin: 'minerva'
@@ -94,7 +108,7 @@ async function main() {
 				};
 			} );
 			console.error( 'MINERVA_VE_ACTIVATION_DIAGNOSTICS ' + JSON.stringify( {
-				diagnostics, errors, transportFailures
+				diagnostics, errors, transportFailures, apiConversions
 			} ) );
 			throw error;
 		}
