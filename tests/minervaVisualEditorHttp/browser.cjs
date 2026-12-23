@@ -97,6 +97,8 @@ async function main() {
 			const diagnostics = await page.evaluate( () => {
 				const field = jQuery( '#pfForm textarea.visualeditor' );
 				return {
+					configuredTargetName: mw.config.get( 'wgPageFormsTargetName' ),
+					pageName: mw.config.get( 'wgPageName' ),
 					states: Object.fromEntries( [ 'ext.veforall.main', 'ext.veforall.core',
 						'ext.veforall.core.mobile', 'ext.visualEditor.core.mobile' ].map( name =>
 						[ name, mw.loader.getState( name ) ] ) ),
