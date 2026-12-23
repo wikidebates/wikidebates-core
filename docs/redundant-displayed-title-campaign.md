@@ -143,3 +143,47 @@ groupe de terminal et peuvent terminer sans interruption. Attendre le reçu
 SIGKILL pour un arrêt ordinaire. Le registre natif reste la seule référence
 de reprise ; utiliser la récupération documentée si une tentative reste en
 suspens. Une session déjà terminée ne redémarre pas le scan.
+
+## Préparation des caches différée aux crons
+
+Après le pilote réel, l'opérateur peut remplacer `--auto-cache` par
+`--defer-cache` dans le parcours autonome. Les deux options sont exclusives.
+Le rédacteur conserve la prévisualisation exacte, le CAS, Wikirobot, le
+journal durable, les preuves indépendantes du graphe avant/après, la santé
+du serveur et la vérification native de la révision et du RC bot. Il exige
+toujours d'avoir observé le record de cache direct de la nouvelle révision.
+Il n'attend toutefois plus sa disparition et ne lance aucun worker de cache.
+Le reçu `verified-cache-deferred` signifie que la modification est vérifiée
+mais que la préparation du cache est encore confiée aux crons ordinaires.
+`verified` conserve son sens précédent si le record a déjà disparu.
+
+La limite historique de 100 records cache ne s'applique pas dans ce mode
+explicitement choisi : la file peut croître et se résorber après le scan.
+Les records legacy bloqués, les incompatibilités de révision/schema, la
+charge, la santé des crons et les refus du graphe restent bloquants. Les
+crons ne sont ni arrêtés ni accélérés. Une ancienne demande directe pour
+la même page peut être remplacée par la nouvelle révision via le hook
+normal, jamais par un acquittement manuel. Les lots restent unitaires et
+la cadence dépend toujours du renouvellement du graphe. Ce mode ne garantit
+pas une couverture cache complète à la fin du scan.
+
+~~~sh
+nohup python3 -u extensions/Wikidebates/maintenance/runRedundantTitleCampaign.py \
+	--run-all fr --approve-policy redundant-literal-titles-v1 \
+	--pilot-verified --defer-cache \
+	>> "$HOME/files/redundant-title.log" 2>&1 < /dev/null &
+~~~
+
+Si une tentative est déjà en suspens, l'opérateur peut explicitement adopter
+le même mode pour sa récupération, sans rejouer l'édition :
+
+~~~sh
+python3 -B extensions/Wikidebates/maintenance/runRedundantTitleMigration.py \
+	--wiki fr --recover --defer-cache
+~~~
+
+La récupération exige les mêmes preuves natives et de graphe ainsi que le
+record cache exact observé. Un échec ne permet pas de sauter la page.
+Le mode strict reste disponible sans cette option. Après `scan-complete`,
+observer le drainage de la file par les crons et vérifier la couverture
+séparément, avant de clôturer le ticket #479.
