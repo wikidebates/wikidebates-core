@@ -1348,6 +1348,62 @@ try {
 				],
 			] );
 		$commit();
+
+		// Native rollback is distinct from the edit-form undo. Each real
+		// API/Web route needs a fresh baseline by the fixture author,
+		// not by the reverting editor. Only the disposable account gets
+		// the rollback right, and only for these scenarios.
+		$groups = $services->getUserGroupManager();
+		$groups->addUserToGroup( $editor, 'sysop' );
+		$commit();
+		try {
+			foreach ( [ 'api', 'web' ] as $reversion ) {
+				$rollbackParent = 'WD native ' . $reversion . ' rollback parent';
+				$rollbackRoot = 'WD native ' . $reversion . ' rollback debate';
+				fsSave( $rollbackParent, $argument( $field( 'Justification', $parentViewNew ) ) );
+				fsSave( $rollbackRoot, $debate( $field( $roles[0], $rollbackParent ) ) );
+				fsFlush();
+				$commit();
+				$repairForRename();
+				$rollbackBefore = $linkSnapshot( $rollbackParent );
+				$rollbackFormer = $linkSnapshot( $parentViewNew );
+				$rollbackNew = $linkSnapshot( $orphan );
+				check( $rollbackBefore && $rollbackFormer && $rollbackNew, 'Exact rollback fixture identities' );
+				$rollbackModified = str_replace( '|page=' . $parentViewNew, '|page=' . $orphan, $rollbackBefore['text'] );
+				check( $rollbackModified !== $rollbackBefore['text'], 'Rollback fixture changes actual direct relation' );
+				$httpLab->nativeSaveUndoViews( $rollbackParent, $editorName, $password, $rollbackModified,
+					static function ( bool $reverted, int $savedRevision ) use (
+						$linkSnapshot, $rollbackParent, $parentViewNew, $orphan, $rollbackBefore, $rollbackModified,
+						$rollbackFormer, $rollbackNew, $db, $commit
+					): void {
+						$commit();
+						$current = $linkSnapshot( $rollbackParent );
+						check( $current && $current['id'] === $rollbackBefore['id'], 'Same parent identity during rollback' );
+						same( $reverted ? $rollbackBefore['text'] : $rollbackModified, $current['text'],
+							'Rollback restores exact original relation source' );
+						check( $reverted ? $current['revision'] > $savedRevision : $current['revision'] === $savedRevision,
+							'Distinct committed rollback revision' );
+						same( $rollbackFormer, $linkSnapshot( $parentViewNew ), 'Former child source unchanged by rollback' );
+						same( $rollbackNew, $linkSnapshot( $orphan ), 'New child source unchanged by rollback' );
+						check( Journal::pending( $db, 1 ) !== [], 'Real rollback path requires reviewed repair' );
+						$commit();
+					}, $repairForRename, [ $rollbackRoot ], [
+						[
+							$parentViewNew => [ 'present' => [ $parentViewA, $parentViewB ], 'absent' => [ $rollbackParent ] ],
+							$orphan => [ 'present' => [ $rollbackParent ], 'absent' => [] ],
+						],
+						[
+							$parentViewNew => [ 'present' => [ $parentViewA, $parentViewB, $rollbackParent ], 'absent' => [] ],
+							$orphan => [ 'present' => [], 'absent' => [ $rollbackParent ] ],
+						],
+					], $reversion );
+				$commit();
+			}
+		} finally {
+			$groups->removeUserFromGroup( $editor, 'sysop' );
+			$commit();
+		}
+
 	}
 
 	// Destructive operations must not turn a closed or quarantined graph

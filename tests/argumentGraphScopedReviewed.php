@@ -45,6 +45,8 @@ if ( $httpEnabled ) {
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyObservationInstallation.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphNavigationImpact.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointAssessment.php';
+require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphCheckpointCycle.php';
 
 use MediaWiki\Api\ApiMain;
 use MediaWiki\CommentStore\CommentStoreComment;
@@ -186,6 +188,22 @@ $historyDestination = $import( $historyDestinationTitle, '20010102000000', '{{Ar
 same( $historyFirst->getPageId(), $historyLatest->getPageId(), 'Historical and current source share page' );
 check( $historyFirst->getId() !== $historyLatest->getId(), 'Historical source is not current' );
 
+// Separate connected native lifecycle: debate -> deleted/restored
+// argument -> surviving child -> surviving descendant.
+$lifecycleSourceTitle = Title::newFromText( 'WD reviewed lifecycle source' );
+$lifecycleChildTitle = Title::newFromText( 'WD reviewed lifecycle child' );
+$lifecycleLeafTitle = Title::newFromText( 'WD reviewed lifecycle descendant' );
+$lifecycleRootTitle = Title::newFromText( 'WD reviewed lifecycle debate' );
+$lifecycleLeaf = $save( $lifecycleLeafTitle, '{{Argument}}' );
+$lifecycleChild = $save( $lifecycleChildTitle,
+	'{{Argument|justifications={{Justification|page=' . $lifecycleLeafTitle->getPrefixedText() . '}}}}' );
+$lifecycleText = '{{Argument|justifications={{Justification|page=' . $lifecycleChildTitle->getPrefixedText() . '}}}}';
+$lifecycleSource = $save( $lifecycleSourceTitle, $lifecycleText );
+$lifecyclePro = $config['types'][$language === 'fr' ? 'Argument pour' : 'Pro argument'];
+$lifecycleRoot = $save( $lifecycleRootTitle,
+	'{{' . $config['debateTemplate'] . '|' . $lifecyclePro['parameter'] . '={{' .
+	$lifecyclePro['template'] . '|page=' . $lifecycleSourceTitle->getPrefixedText() . '}}}}' );
+
 $moveChildTitle = Title::newFromText( 'WD reviewed move child' );
 $moveSourceTitle = Title::newFromText( 'WD reviewed move source' );
 $moveParentTitle = Title::newFromText( 'WD reviewed move parent' );
@@ -203,9 +221,10 @@ try {
 	$owner->configure();
 	$installed = $owner->install();
 	foreach ( [ $child, $parent, $root, $independent, $independentParent,
-			$redirectChild, $redirectSource, $missingChild, $missingSource,
-			$moveChild, $moveSource, $moveParent,
-			$historyOldChild, $historyNewChild, $historyLatest, $historyDestination ] as $revision ) {
+		$redirectChild, $redirectSource, $missingChild, $missingSource,
+		$moveChild, $moveSource, $moveParent,
+		$historyOldChild, $historyNewChild, $historyLatest, $historyDestination,
+		$lifecycleLeaf, $lifecycleChild, $lifecycleSource, $lifecycleRoot ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -729,6 +748,142 @@ try {
 	same( [], Journal::pending( $db ), 'All exact original tokens acknowledged only by writer' );
 	$commit();
 	$checkpoint();
+
+	// Real MediaWiki delete/undelete, including incoming and outgoing
+	// relations and a transitive descendant. Unlike the fixture's initial
+	// baseline, subsequent publication MUST use the same checkpoint cycle
+	// as reviewed maintenance, never a fixture checkpoint or journal reset.
+	$lifecycleRead = static function ( Title $title, RevisionRecord $revision ) use (
+		$language, $contract, $context
+	): array {
+		return GraphParentNavigation::observeCurrent( $revision->getPageId(), $title->getDBkey(),
+			$revision->getId(), $language, $contract, viewer: $context->getAuthority() );
+	};
+	$lifecycleCurrent = static function ( bool $present, ?RevisionRecord $source ) use (
+		$lifecycleRead, $lifecycleChildTitle, $lifecycleChild, $lifecycleLeafTitle, $lifecycleLeaf,
+		$lifecycleSourceTitle, $lifecycleRootTitle, $lifecycleRoot, $db, $commit,
+		$httpLab, $registered, $independentTitle, $independentParentTitle
+	): void {
+		$childReading = $lifecycleRead( $lifecycleChildTitle, $lifecycleChild );
+		$leafReading = $lifecycleRead( $lifecycleLeafTitle, $lifecycleLeaf );
+		foreach ( [ $childReading, $leafReading ] as $reading ) {
+			same( 'candidate', $reading['status'], 'Recovered current navigation, not a closed or stale view' );
+			check( !($reading['scoped'] ?? false), 'Completed lifecycle uses ordinary current global authority' );
+			same( $present ? [ $lifecycleRootTitle->getPrefixedText() ] : [],
+				$reading['navigation']->breadcrumbDebates, 'Exact current transitive debate navigation' );
+			$witness = array_column( $reading['cache_witness'], 'id' );
+			if ( $present ) {
+				check( $source !== null && in_array( $source->getPageId(), $witness, true ),
+					'Current witness binds restored physical identity' );
+			}
+		}
+		same( $present ? [ $lifecycleSourceTitle->getPrefixedText() ] : [],
+			$childReading['navigation']->justificationParents, 'Exact direct parent after native lifecycle' );
+		same( [ $lifecycleChildTitle->getPrefixedText() ], $leafReading['navigation']->justificationParents,
+			'Descendant keeps its unchanged direct parent' );
+		foreach ( [ $lifecycleChild, $lifecycleLeaf, $lifecycleRoot ] as $revision ) {
+			$latest = $db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
+				->where( [ 'page_id' => $revision->getPageId() ] )->caller( __METHOD__ )->fetchField();
+			same( $revision->getId(), (int)$latest, 'Unaffected source revision was not edited to recover navigation' );
+		}
+		$commit();
+		if ( $httpLab !== null ) {
+			$httpLab->scopedViews( $lifecycleChildTitle->getPrefixedText(), $lifecycleSourceTitle->getPrefixedText(),
+				$present ? 'global' : 'removed', $registered );
+			$httpLab->scopedViews( $lifecycleLeafTitle->getPrefixedText(), $lifecycleRootTitle->getPrefixedText(),
+				$present ? 'global' : 'removed', $registered );
+			$httpLab->scopedViews( $lifecycleLeafTitle->getPrefixedText(), $lifecycleChildTitle->getPrefixedText(),
+				'global', $registered );
+			$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+				'global', $registered );
+		}
+	};
+	$lifecycleGuard = static fn () => $owner->verifyInstalled( $contract );
+	$lifecycleRepair = static function ( string $operation, int $pageId ) use (
+		$db, $language, $contract, $commit, $lifecycleGuard, $observation, $prepare, $read, $lifecycleRead,
+		$lifecycleChildTitle, $lifecycleChild, $lifecycleLeafTitle, $lifecycleLeaf, $lifecycleSourceTitle,
+		$lifecycleRootTitle, $httpLab, $registered, $independentTitle, $independentParentTitle
+	): array {
+		$pending = Journal::pending( $db, 101 );
+		check( $pending !== [] && count( $pending ) <= 100 && min( array_column( $pending, 'namespace' ) ) >= 0,
+			'Actual ordinary ' . $operation . ' captured locally without global quarantine' );
+		check( in_array( $pageId, array_column( $pending, 'page' ), true ), 'Native changed identity recorded' );
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Native lifecycle closes old global fence' );
+		$commit();
+		same( 'unavailable', $lifecycleRead( $lifecycleChildTitle, $lifecycleChild )['status'],
+			'No stale parent navigation before local repair' );
+		$prepare();
+		check( $read()['scoped'] ?? false, 'Independent component is actually available with a local proof' );
+		same( 'unavailable', $lifecycleRead( $lifecycleChildTitle, $lifecycleChild )['status'],
+			'Affected child cannot use the independent proof' );
+		same( 'unavailable', $lifecycleRead( $lifecycleLeafTitle, $lifecycleLeaf )['status'],
+			'Affected transitive descendant cannot use the independent proof' );
+		if ( $httpLab !== null ) {
+			$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+				'scoped', $registered, $prepare );
+			$httpLab->scopedViews( $lifecycleChildTitle->getPrefixedText(), $lifecycleSourceTitle->getPrefixedText(),
+				'closed', $registered, $prepare );
+			$httpLab->scopedViews( $lifecycleLeafTitle->getPrefixedText(), $lifecycleRootTitle->getPrefixedText(),
+				'closed', $registered, $prepare );
+		}
+		$began = hrtime( true );
+		$pass = ArgumentGraphMaintenancePass::run( $db, 3, 0, 0, $commit, $lifecycleGuard,
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Existing maintenance recovers native ' . $operation . ': ' .
+			json_encode( array_intersect_key( $pass, array_flip( [ 'status', 'reason', 'journal_pending_observed' ] ) ),
+				JSON_THROW_ON_ERROR ) );
+		same( [], Journal::pending( $db ), 'Exact tokens drained by the reviewed writer, not the fixture' );
+		$commit();
+		$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300, $pass, $commit, $lifecycleGuard );
+		check( $seal['checkpoint_written'] === true && $seal['status'] === 'checkpoint-written',
+			'Actual compact checkpoint assessment after ' . $operation . ': ' .
+			json_encode( array_intersect_key( $seal, array_flip( [
+				'status', 'reason', 'structural_gaps', 'terminal_coverage', 'unresolved_sample_count',
+			] ) ), JSON_THROW_ON_ERROR ) );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Current graph fence restored by real checkpoint cycle' );
+		$commit();
+		return [
+			'pending' => count( $pending ),
+			'indexed' => $pass['dependency_observation']['planner_indexed'],
+			'scope_published' => $pass['dependency_observation']['scope_published'],
+			'repair_checkpoint_ms' => round( ( hrtime( true ) - $began ) / 1e6, 3 ),
+		];
+	};
+	$lifecycleCurrent( true, $lifecycleSource );
+	$deleted = $services->getDeletePageFactory()->newDeletePage(
+		$services->getWikiPageFactory()->newFromTitle( $lifecycleSourceTitle ), $user
+	)->forceImmediate( true )->deleteUnsafe( 'Disposable native connected argument deletion' );
+	check( $deleted->isOK(), 'Real connected argument deleted' );
+	$flush();
+	Title::clearCaches();
+	$missing = $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+		->where( [ 'page_namespace' => NS_MAIN, 'page_title' => $lifecycleSourceTitle->getDBkey() ] )
+		->caller( __METHOD__ )->fetchField();
+	same( false, $missing, 'Current source is physically absent after actual deletion' );
+	$commit();
+	$deletionReport = $lifecycleRepair( 'delete', $lifecycleSource->getPageId() );
+	$lifecycleCurrent( false, null );
+	$restored = $services->getUndeletePageFactory()->newUndeletePage(
+		$services->getWikiPageFactory()->newFromTitle( $lifecycleSourceTitle ), $user
+	)->undeleteUnsafe( 'Disposable native connected argument restoration' );
+	check( $restored->isOK(), 'Real connected argument restored' );
+	$flush();
+	Title::clearCaches();
+	$restoredRevision = $services->getRevisionLookup()->getRevisionByTitle(
+		$lifecycleSourceTitle, 0, IDBAccessObject::READ_LATEST );
+	check( $restoredRevision instanceof RevisionRecord, 'Actual restored current revision exists' );
+	same( $lifecycleSource->getId(), $restoredRevision->getId(), 'Native restore retains exact archived revision' );
+	same( $lifecycleText, $restoredRevision->getContent( SlotRecord::MAIN )->getText(), 'Exact restored literal relations' );
+	$commit();
+	$restorationReport = $lifecycleRepair( 'restore', $restoredRevision->getPageId() );
+	$lifecycleCurrent( true, $restoredRevision );
+	echo 'WD_GRAPH_NATIVE_LIFECYCLE_RECOVERY ' . json_encode( [
+		'language' => $language, 'http' => $httpLab !== null,
+		'page_id_reused' => $restoredRevision->getPageId() === $lifecycleSource->getPageId(),
+		'delete' => $deletionReport, 'restore' => $restorationReport,
+	], JSON_THROW_ON_ERROR ) . "\n";
+	echo "WD_GRAPH_NATIVE_LIFECYCLE_RECOVERY=PASS $language mysql\n";
 
 	// A previously positive source becomes a real public wikitext
 	// redirect. Its old descendants remain affected; unrelated pages
