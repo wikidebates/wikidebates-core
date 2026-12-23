@@ -16,6 +16,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 	private const WAIT_SECONDS = 180;
 	private const MAX_WAIT_SECONDS = 900;
 	private int $postSaveWait = self::WAIT_SECONDS;
+	private bool $deferCache = false;
 	private string $farm;
 	private string $language;
 	private string $wiki;
@@ -39,6 +40,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 		$this->addOption( 'diagnose', 'Read-only readiness for the exact durable cursor and selected batch; no approval or page edit.' );
 		$this->addOption( 'post-save-wait', 'Bounded post-save proof wait: 180–900 seconds (default 180). Apply only.', false, true );
 		$this->addOption( 'recover', 'Verify an unresolved attempt; never re-edit it.' );
+		$this->addOption( 'defer-cache', 'Require the exact native queue receipt, but leave cache preparation to the ordinary crons.' );
 		$this->addOption( 'restart-scan', 'Explicitly begin another scan after a completed scan.' );
 	}
 
@@ -149,7 +151,7 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 			}
 			$stage = 'cache-queue-summary';
 			$summary = $this->queue->summary();
-			if ( $summary['total'] > self::MAX_QUEUE || $summary['legacy_blocked'] !== 0 ) {
+			if ( ( !$this->deferCache && $summary['total'] > self::MAX_QUEUE ) || $summary['legacy_blocked'] !== 0 ) {
 				return $this->healthRefusal( 'cache-queue-not-ready', [
 					'total' => $summary['total'], 'legacy_blocked' => $summary['legacy_blocked'],
 				] );
@@ -171,7 +173,10 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 		} catch ( Throwable $error ) {
 			return $this->healthRefusal( 'page-cache-observation-failed' );
 		}
-		if ( $entry !== null ) {
+		// In deferred mode the new direct-edit revision supersedes an older
+		// direct request. The exact new record must still be observed after save.
+		if ( $entry !== null && ( !$this->deferCache || $entry['revisionId'] > $revision ||
+			!in_array( $entry['schema'], [ 1, 2 ], true ) ) ) {
 			return $this->healthRefusal( 'page-cache-pending', [
 				'schema' => $entry['schema'], 'revision' => $entry['revisionId'],
 				'retry_reason' => $entry['retryReason'] ?? null,
@@ -215,11 +220,12 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 					$state['pending'] = $pending;
 					$this->record( [ 'type' => 'queue-observed', 'id' => $id, 'revision' => $revision ], $state );
 				}
-				$this->healthDiagnostic = [ 'reason' => $entry !== null ? 'post-save-cache-pending' :
+				$this->healthDiagnostic = [ 'reason' => $entry !== null && !$this->deferCache ? 'post-save-cache-pending' :
 					( !$pending['queue_observed'] ? 'post-save-cache-never-observed' : 'post-save-graph-checking' ) ];
-				$graphReady = $entry === null && $pending['queue_observed'] &&
+				$cacheReady = ( $entry === null || $this->deferCache ) && $pending['queue_observed'];
+				$graphReady = $cacheReady &&
 					$this->gate->verifyRecordedAfter( $pending['graph'], $id, $revision );
-				if ( $entry === null && $pending['queue_observed'] && !$graphReady ) {
+				if ( $cacheReady && !$graphReady ) {
 					$this->healthRefusal( 'graph-after-refused', [ 'graph' => $this->gate->diagnostic() ] );
 				}
 				if ( $graphReady && $this->hostHealthy() ) {
@@ -227,15 +233,21 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 					if ( $native !== [ 'status' => 'committed', 'revision' => $revision ] ) {
 						return $this->healthRefusal( 'post-save-native-proof-refused' );
 					}
-					if ( $this->queue->current( $id ) !== null ) {
+					$entry = $this->queue->current( $id );
+					if ( $entry !== null && !$this->deferCache ) {
 						return $this->healthRefusal( 'post-save-cache-reappeared' );
+					}
+					if ( $entry !== null && ( $entry['revisionId'] !== $revision ||
+						!in_array( $entry['schema'], [ 1, 2 ], true ) ) ) {
+						return $this->healthRefusal( 'post-save-cache-record-mismatch' );
 					}
 					if ( !$this->gate->verifyRecordedAfter( $pending['graph'], $id, $revision ) ) {
 						return $this->healthRefusal( 'post-save-final-graph-refused', [ 'graph' => $this->gate->diagnostic() ] );
 					}
 					$state['cursor'] = $id;
 					$state['pending'] = null;
-					$this->record( [ 'type' => 'verified', 'id' => $id, 'revision' => $revision ], $state );
+					$this->record( [ 'type' => $entry !== null ? 'verified-cache-deferred' : 'verified',
+						'id' => $id, 'revision' => $revision ], $state );
 					return true;
 				}
 			} catch ( Throwable $error ) {
@@ -248,6 +260,11 @@ final class MigrateRedundantDisplayedTitles extends Maintenance {
 
 	public function execute() {
 		try {
+			$this->deferCache = $this->hasOption( 'defer-cache' );
+			if ( $this->deferCache && ( $this->hasOption( 'post-save-wait' ) ||
+				!( $this->hasOption( 'apply' ) || $this->hasOption( 'recover' ) || $this->hasOption( 'diagnose' ) ) ) ) {
+				$this->fail( 'Deferred cache mode requires apply, recover or diagnose, without extended cache wait.' );
+			}
 			$services = MediaWikiServices::getInstance();
 			$this->wiki = WikiMap::getCurrentWikiId();
 			$this->language = $services->getContentLanguage()->getCode();

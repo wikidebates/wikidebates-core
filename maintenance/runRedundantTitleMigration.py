@@ -36,7 +36,12 @@ def parse_args(argv=None):
     operation.add_argument("--apply", type=approval)
     operation.add_argument("--recover", action="store_true")
     operation.add_argument("--restart-scan", action="store_true")
-    return parser.parse_args(argv)
+    parser.add_argument("--defer-cache", action="store_true",
+                        help="Leave an exactly observed cache receipt for ordinary crons")
+    args = parser.parse_args(argv)
+    if args.defer_cache and not (args.apply or args.recover or args.diagnose):
+        parser.error("--defer-cache requires --apply, --recover or --diagnose")
+    return args
 
 
 def build_invocation(farm, args):
@@ -62,6 +67,8 @@ def build_invocation(farm, args):
         command.append("--recover")
     elif args.restart_scan:
         command.append("--restart-scan")
+    if args.defer_cache:
+        command.append("--defer-cache")
     env = {"MW_INSTALL_PATH": str(farm), "WD_GRAPH_BASE_SETTINGS": str(base),
            "WD_GRAPH_SERVER": ""}
     return command, env

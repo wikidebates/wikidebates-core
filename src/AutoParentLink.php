@@ -423,7 +423,7 @@ class AutoParentLink {
 				try {
 					$subjects = [ [
 						'title' => $child, 'id' => $childRevision->getPageId(),
-						'revision' => $childRevisionId, 'parent' => true,
+						'revision' => $childRevisionId, 'parent' => $savedParentRevisionId !== null,
 					] ];
 					if ( $savedParentRevisionId !== null &&
 						$parentRevision->getId() === $savedParentRevisionId &&
@@ -431,7 +431,7 @@ class AutoParentLink {
 						$config['types'][$type]['parentTemplate'] === $config['argumentTemplate'] ) {
 						$subjects[] = [
 							'title' => $parent, 'id' => $parentRevision->getPageId(),
-							'revision' => $savedParentRevisionId, 'parent' => true,
+							'revision' => $savedParentRevisionId, 'parent' => false,
 						];
 					}
 					GraphMoveViewGate::rememberMany( RequestContext::getMain(), $subjects );

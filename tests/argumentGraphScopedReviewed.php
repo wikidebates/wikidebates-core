@@ -138,10 +138,12 @@ foreach ( $config['types'] as $type ) {
 }
 $childTitle = Title::newFromText( 'WD reviewed affected child' );
 $parentTitle = Title::newFromText( 'WD reviewed affected parent' );
+$rootTitle = Title::newFromText( 'WD reviewed ancestor' );
 $independentTitle = Title::newFromText( 'WD reviewed independent child' );
 $independentParentTitle = Title::newFromText( 'WD reviewed independent parent' );
 $child = $save( $childTitle, '{{Argument}}' );
 $parent = $save( $parentTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected child}}}}' );
+$root = $save( $rootTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected parent}}}}' );
 $independent = $save( $independentTitle, '{{Argument}}' );
 $independentParent = $save( $independentParentTitle,
 	'{{Argument|justifications={{Justification|page=WD reviewed independent child}}}}' );
@@ -155,6 +157,13 @@ $redirectSource = $save( $redirectSourceTitle,
 $missingChild = $save( $missingChildTitle, '{{Argument}}' );
 $missingSource = $save( $missingSourceTitle,
 	'{{Argument|justifications={{Justification|page=WD reviewed missing child}}}}' );
+$moveChildTitle = Title::newFromText( 'WD reviewed move child' );
+$moveSourceTitle = Title::newFromText( 'WD reviewed move source' );
+$moveParentTitle = Title::newFromText( 'WD reviewed move parent' );
+$moveDestination = Title::newFromText( 'WD reviewed moved argument' );
+$moveChild = $save( $moveChildTitle, '{{Argument}}' );
+$moveSource = $save( $moveSourceTitle, '{{Argument|justifications={{Justification|page=WD reviewed move child}}}}' );
+$moveParent = $save( $moveParentTitle, '{{Argument|justifications={{Justification|page=WD reviewed move source}}}}' );
 same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['status'], 'Reviewed literal models' );
 $commit();
 $owner = new GraphInstallation( $db, $token );
@@ -164,8 +173,8 @@ $failed = true;
 try {
 	$owner->configure();
 	$installed = $owner->install();
-	foreach ( [ $child, $parent, $independent, $independentParent,
-		$redirectChild, $redirectSource, $missingChild, $missingSource ] as $revision ) {
+	foreach ( [ $child, $parent, $root, $independent, $independentParent,
+		$redirectChild, $redirectSource, $missingChild, $missingSource, $moveChild, $moveSource, $moveParent ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -304,14 +313,17 @@ try {
 	$reference = $prepare();
 	$loaded = Publication::load( $db, $contract, time() );
 	$commit();
-	check( isset( $loaded['index_seal'] ), 'Only sealed publication used for actual reader' );
+	check( isset( $loaded['index_seal'], $loaded['directional'] ), 'Sealed directional proof for a body-only change' );
+	same( [], Publication::incomingImpact( $loaded ), 'Body-only revision has no incoming navigation impact' );
+	check( Journal::pending( $db ) !== [], 'Navigation proof does not acknowledge the still pending repair' );
+	$commit();
 	if ( $httpLab !== null ) {
 		// Refresh the actual private publication between slow independent
 		// requests; the production deadline is never extended by HTTP.
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'scoped', $registered, $prepare );
 		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
-			'closed', $registered, $prepare );
+			'scoped', $registered, $prepare );
 		$httpLab->setFlag( 'deny-parent', true );
 		try {
 			$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
@@ -332,8 +344,12 @@ try {
 			'Scoped HTML cannot become a neutral/global cache proof' );
 		check( $showsParent( $api( $isRegistered ) ), 'Real current ApiParse displays independent parent' );
 	}
-	check( str_contains( $render( $childTitle, $updated->getId() )->getText(), 'wk-graph-navigation-unavailable' ),
-		'Affected subject never consumes old relations' );
+	$reference = $prepare();
+	$bodyOnly = $render( $childTitle, $updated->getId() );
+	check( str_contains( $bodyOnly->getText(), $parentTitle->getPrefixedText() ) ||
+		str_contains( $bodyOnly->getText(), $parentTitle->getDBkey() ), 'Edited argument still displays its parent before repair' );
+	check( !str_contains( $bodyOnly->getText(), 'wk-graph-navigation-unavailable' ), 'No unavailable marker for unchanged incoming relations' );
+	same( 0, $bodyOnly->getCacheExpiry(), 'Directional HTML is never shared-cacheable' );
 	// Refresh the actual publication rather than attributing an expired
 	// fixture to a permission veto on a slow CI runner.
 	$reference = $prepare();
@@ -457,6 +473,7 @@ try {
 		}
 	} );
 	same( 'reconciled-candidates', $result['status'], 'Prepared batch consumed by real verified writer' );
+	same( false, $result['equivalent_checkpoint'], 'Multi-chunk transition never carries global checkpoint forward' );
 	same( 'indexed', $result['planner_mode'], 'No ordinary full-scan plan for scoped producer' );
 	check( $intermediate > 0, 'At least one real intermediate publication' );
 	same( null, Publication::load( $db, $contract, time() ), 'Final chunk removes publication' );
@@ -558,6 +575,10 @@ try {
 
 	// The production maintenance entry point itself, not just its
 	// explicit preparation API, must consume the prepared local batch.
+	$previousUntil = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
+		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+		->caller( __METHOD__ )->fetchField();
+	$commit();
 	$save( $childTitle, '{{Argument|text=Second actual source change}}' );
 	$cold( $child->getPageId() );
 	$cold( $parent->getPageId() );
@@ -573,22 +594,55 @@ try {
 	same( 0, $report['planner_matching'], 'Ordinary full-scan comparison bypassed' );
 	same( 0, $report['scope_guard_refusals'], 'No guard refusal for intact proof' );
 	same( [], Journal::pending( $db ), 'Actual pass drains journal' );
+	same( 1, $report['equivalent_checkpoints'], 'Content-only edit retains the exact reviewed baseline' );
 	$commit();
+	check( Journal::matchesFence( $db, $contract, time() ), 'Global navigation available BEFORE whole-graph assessment' );
+	$carriedUntil = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
+		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+		->caller( __METHOD__ )->fetchField();
+	check( $carriedUntil <= $previousUntil && $carriedUntil > time(), 'No extension of previous approved deadline' );
+	$commit();
+	if ( $httpLab !== null ) {
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(), 'global', $registered );
+	}
 	$checkpoint();
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'global', $registered );
 		// Actual edge removal must change the first complete view; do not
 		// accept a formerly cached parent or an unavailable placeholder.
-		$save( $parentTitle, '{{Argument}}' );
-		$cold( $parent->getPageId() );
-		$cold( $child->getPageId() );
+		$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}',
+			$rootTitle->getPrefixedText(), $httpLab->scopedLogin( $readerName, $password ),
+			static function () use ( $commit, $cold, $parent, $child, $root, $prepare, $db, $contract ): void {
+				$commit();
+				$cold( $parent->getPageId() );
+				$cold( $child->getPageId() );
+				$cold( $root->getPageId() );
+				$prepare();
+				check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+					'Actual first editorial view takes place before graph repair, not after global fence' );
+				$commit();
+			} );
+		$reference = $prepare();
+		$directional = Publication::load( $db, $contract, time() );
+		$commit();
+		check( isset( $directional['directional'] ) &&
+			in_array( $child->getPageId(), Publication::incomingImpact( $directional ), true ) &&
+			!in_array( $parent->getPageId(), Publication::incomingImpact( $directional ), true ),
+			'Removing an outgoing edge affects the child, not the edited parent' );
+		$httpLab->scopedViews( $parentTitle->getPrefixedText(), $rootTitle->getPrefixedText(),
+			'scoped', $registered, $prepare );
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
+			'closed', $registered, $prepare );
 		$began = hrtime( true );
 		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
 			static fn () => $owner->verifyInstalled( $contract ),
 			static function ( string $event, array $data ): void {},
 			[ 'language' => $language, 'contract' => $contract ], $observation );
 		same( 'processed', $pass['status'], 'Actual repair after parent removes child' );
+		same( 0, $pass['dependency_observation']['equivalent_checkpoints'], 'Changed topology uses full checkpoint assessment' );
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Changed edge never carries old baseline forward' );
+		$commit();
 		$checkpoint();
 		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
 			'removed', $registered );
@@ -596,9 +650,89 @@ try {
 			'language' => $language, 'repair_and_views_ms' => round( ( hrtime( true ) - $began ) / 1e6, 2 ),
 			'first_complete_views' => true,
 		], JSON_THROW_ON_ERROR ) . "\n";
+		// Genuine MovePage: preserve logical identities and use the new
+		// title for the moved argument and its child's parent banner.
+		$services->getUserGroupManager()->addUserToGroup( $reader, 'sysop' );
+		$commit();
+		$httpLab->directionalEditorialMove( $moveSourceTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			$moveParentTitle->getPrefixedText(), $httpLab->scopedLogin( $readerName, $password ),
+			static function () use (
+				$commit, $cold, $moveChild, $moveSource, $moveParent, $moveDestination, $prepare, $db, $contract
+			): void {
+				$commit();
+				foreach ( [ $moveSource, $moveParent, $moveChild ] as $revision ) {
+					$cold( $revision->getPageId() );
+				}
+				$prepare();
+				$scope = Publication::load( $db, $contract, time() );
+				check( isset( $scope['directional'] ) && count( $scope['directional']['aliases'] ) === 1,
+					'Actual move has a verified fresh old-title alias' );
+				same( [], Publication::incomingImpact( $scope ), 'Move preserves all logical incoming relations' );
+				$titles = array_column( $scope['directional']['current'], 'title', 'id' );
+				same( $moveDestination->getDBkey(), $titles[$moveSource->getPageId()], 'Moved ID has current title' );
+				check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+					'Actual first renamed view precedes graph repair' );
+				$commit();
+			} );
+		$httpLab->scopedViews( $moveChildTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			'scoped', $registered, $prepare );
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Actual rename metadata repair' );
+		same( [], Journal::pending( $db ), 'Rename repair drains exact journal' );
+		$commit();
+		$checkpoint();
+		$httpLab->scopedViews( $moveChildTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			'global', $registered );
 		echo "WD_GRAPH_SCOPED_HTTP=PASS $language mysql\n";
 		$httpLab->close();
 		$httpLab = null;
+	}
+
+	// The native Core staging workflow also exercises a true move when
+	// the Farm-only HTTP harness is disabled. No synthetic page-row update.
+	if ( !$httpEnabled ) {
+		$moveStatus = $services->getMovePageFactory()->newMovePage( $moveSourceTitle, $moveDestination )
+			->move( $user, 'Fixture directional move', true );
+		check( $moveStatus->isOK(), 'Native fixture move with redirect' );
+		$flush();
+		foreach ( [ $moveSource, $moveParent, $moveChild ] as $revision ) {
+			$cold( $revision->getPageId() );
+		}
+		$reference = $prepare();
+		$scope = Publication::load( $db, $contract, time() );
+		check( isset( $scope['directional'] ) && count( $scope['directional']['aliases'] ) === 1,
+			'Actual move has a verified fresh old-title alias' );
+		same( [], Publication::incomingImpact( $scope ), 'Actual rename preserves typed topology' );
+		check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+			'Native move is still pending' );
+		$commit();
+		$current = $services->getRevisionLookup()->getRevisionByTitle( $moveDestination, 0, IDBAccessObject::READ_LATEST );
+		check( $current && $current->getPageId() === $moveSource->getPageId(), 'Native move preserves the exact page ID' );
+		$commit();
+		foreach ( [ [ $moveDestination, $current, $moveParentTitle ], [ $moveChildTitle, $moveChild, $moveDestination ] ] as $case ) {
+			$reference = $prepare();
+			$output = $render( $case[0], $case[1]->getId() );
+			check( str_contains( $output->getText(), $case[2]->getPrefixedText() ) ||
+				str_contains( $output->getText(), $case[2]->getDBkey() ), 'Actual current parent title before rename repair' );
+			check( !str_contains( $output->getText(), 'wk-graph-navigation-unavailable' ),
+				'Actual native move does not block unrelated incoming navigation' );
+			same( 0, $output->getCacheExpiry(), 'Native move proof is not cacheable' );
+		}
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Actual native rename repair' );
+		same( [], Journal::pending( $db ), 'Actual rename repair drains journal' );
+		same( 1, $pass['dependency_observation']['equivalent_checkpoints'], 'Pure move retains reviewed baseline' );
+		$commit();
+		check( Journal::matchesFence( $db, $contract, time() ), 'Global read ready before full assessment after pure move' );
+		$commit();
+		$checkpoint();
+		echo "WD_GRAPH_DIRECTIONAL_MOVE=PASS $language mysql\n";
 	}
 
 	// A real ordinary repair must still work with SELECT revoked.

@@ -117,6 +117,6 @@ foreach (['en', 'fr'] as $language) {
 		'class' => 'MediaWiki\\Extension\\Wikidebates\\I18nModule', 'messages' => $browser
 	];
 }
-$manifest['MessagesDirs'] = ['Wikidebates' => ['i18n', 'i18n/compat']];
+$manifest['MessagesDirs'] = ['Wikidebates' => ['i18n', 'i18n/compat', 'i18n/site-overrides']];
 $write($root . '/extension.json', $manifest);
 echo $check ? "Generated i18n files are current\n" : "Generated compatibility messages and ResourceLoader declarations\n";
