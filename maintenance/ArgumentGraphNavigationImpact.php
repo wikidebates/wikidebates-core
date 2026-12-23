@@ -27,7 +27,8 @@ final class ArgumentGraphNavigationImpact {
 	private function __construct( private readonly IDatabase $connection, private readonly array $witness,
 		private readonly GraphRepairBatch $batch, private readonly array $sourceIds,
 		private readonly ?ArgumentGraphDependencyObservationInstallation $installation = null,
-		private readonly ?ArgumentGraphDependencySeal $seal = null, private readonly array $planner = [] ) {
+		private readonly ?ArgumentGraphDependencySeal $seal = null, private readonly array $planner = [],
+		private readonly bool $equivalent = false ) {
 	}
 
 	public function __serialize(): array {
@@ -213,7 +214,7 @@ final class ArgumentGraphNavigationImpact {
 		return [ 'status' => 'prepared', 'authoritative' => false,
 			'impact_count' => count( $witness['impact'] ),
 			'reference' => new self( $db, $witness, $shared['batch'], array_keys( $shared['source_reasons'] ),
-				$installation, $seal, $planner ) ];
+				$installation, $seal, $planner, ( $shared['equivalent'] ?? false ) === true ) ];
 	}
 
 	/**
@@ -324,7 +325,9 @@ final class ArgumentGraphNavigationImpact {
 	 * prepared batch. Reuse the independently traced candidates, never a
 	 * new planner or caller-supplied source set. Keep the whole original
 	 * impact throughout intermediate chunks. The final chunk retires the
-	 * singleton; a new global seal still requires ordinary assessment.
+	 * singleton. Only a single, independently verified, topology-identical
+	 * reviewed batch can carry the old deadline forward; every other
+	 * transition still requires ordinary global assessment.
 	 * A refusal cannot acknowledge the unfinished batch.
 	 */
 	public function runPublishedFixture( int $chunkSize, ?callable $progress = null ): array {
@@ -349,6 +352,7 @@ final class ArgumentGraphNavigationImpact {
 		$remaining = $this->sourceIds;
 		$next = null;
 		$nextRemaining = [];
+		$carried = false;
 		$seal = $this->seal;
 		$guard = static function ( IDatabase $connection, int $before, array $ids, bool $final ) use (
 			&$current, &$remaining, $seal
@@ -370,7 +374,7 @@ final class ArgumentGraphNavigationImpact {
 			return $row !== false && (int)$row === $before && $current['valid_until'] > time();
 		};
 		$synchronize = function ( IDatabase $connection, int $before, int $after, array $ids ) use (
-			&$current, &$remaining, &$next, &$nextRemaining, $reviewedWriter, $seal
+			&$current, &$remaining, &$next, &$nextRemaining, &$carried, $reviewedWriter, $seal
 		): void {
 			if ( $reviewedWriter === null ) {
 				ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids );
@@ -405,6 +409,22 @@ final class ArgumentGraphNavigationImpact {
 			if ( $connection->affectedRows() !== 1 ) {
 				throw new RuntimeException( 'scope-publication-write-conflict' );
 			}
+			// The exact old baseline and complete indexed dirty set were
+			// locked by the guard. All new public projections have now been
+			// verified and the exact tokens acknowledged by the real writer.
+			// Admit only one fully equivalent chunk, never a partial repair,
+			// new baseline, extended lease or concurrent unprocessed edit.
+			$now = time();
+			if ( $reviewedWriter !== null && $this->equivalent && !$nextRemaining &&
+				$before === $this->witness['epoch'] && $ids === $this->sourceIds &&
+				$nextSeal !== null && $this->witness['valid_until'] > $now &&
+				Journal::lockCleanEpoch( $connection, $after ) === 'locked' ) {
+				$until = $this->witness['valid_until'];
+				$now = time();
+				if ( $until > $now ) {
+					$carried = Journal::checkpoint( $connection, $after, $this->witness['contract'], $until, $now );
+				}
+			}
 		};
 		$committed = static function ( array $report ) use (
 			&$current, &$remaining, &$next, &$nextRemaining, $progress
@@ -429,7 +449,74 @@ final class ArgumentGraphNavigationImpact {
 			], __METHOD__ );
 			\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 		}
-		return $result + $this->planner;
+		return $result + $this->planner + [ 'equivalent_checkpoint' => $carried ];
+	}
+
+	/**
+	 * Narrow direct-edge equivalence against the sealed old graph, in the
+	 * SAME consistent preparation snapshot. Revision/touched/expiry are
+	 * allowed to advance; kind, title, dependencies, ordered direct edge
+	 * identities and roles may not change. Target revision changes must
+	 * be backed by another exact positive candidate in this complete batch.
+	 * Redirects, exclusions, unresolved targets and larger batches fall back.
+	 * No hash-only equality and no literal-text shortcut.
+	 */
+	private static function equivalentTopology( IDatabase $db, array $prepared ): bool {
+		if ( !$prepared || count( $prepared ) > 10 ) {
+			return false;
+		}
+		$candidates = [];
+		foreach ( $prepared as $source ) {
+			$candidate = $source['candidate'] ?? null;
+			if ( !$candidate instanceof GraphCandidate ) {
+				return false;
+			}
+			$candidates[$source['id']] = $candidate;
+		}
+		foreach ( $candidates as $id => $candidate ) {
+			$expected = GraphStore::snapshotRows( $candidate );
+			$row = $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+				->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+			if ( !$row || (int)$row->wagp_valid_until <= time() || $row->wagp_status !== 'candidate' ) {
+				return false;
+			}
+			foreach ( [ 'wagp_page', 'wagp_title', 'wagp_kind', 'wagp_language',
+				'wagp_status', 'wagp_format', 'wagp_dependencies' ] as $field ) {
+				if ( (string)$row->$field !== (string)$expected['state'][$field] ) {
+					return false;
+				}
+			}
+			$old = [];
+			foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+				->where( [ 'wage_parent' => $id ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+				->limit( count( $expected['edges'] ) + 1 )->caller( __METHOD__ )->fetchResultSet() as $edge ) {
+				$old[] = GraphStore::edgeFromRow( $edge );
+			}
+			if ( count( $old ) !== count( $expected['edges'] ) ||
+				GraphStore::edgeHash( $old ) !== $row->wagp_edges_hash ) {
+				return false;
+			}
+			foreach ( $expected['edges'] as $i => $edge ) {
+				$before = $old[$i];
+				if ( $edge['wage_resolution'] !== 'argument' || $edge['wage_trace'] !== null ||
+					$before['wage_trace'] !== null || $edge['wage_child'] !== $edge['wage_target_page'] ||
+					!self::validId( $edge['wage_child'] ) || !self::validId( $edge['wage_target_revision'] ) ||
+					!self::validId( $before['wage_target_revision'] ) ) {
+					return false;
+				}
+				if ( $before['wage_target_revision'] !== $edge['wage_target_revision'] ) {
+					$target = $candidates[$edge['wage_child']] ?? null;
+					if ( !$target || $target->identity['revisionId'] !== $edge['wage_target_revision'] ) {
+						return false;
+					}
+				}
+				unset( $before['wage_target_revision'], $edge['wage_target_revision'] );
+				if ( $before !== $edge ) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness, ?array &$shared,
@@ -530,6 +617,7 @@ final class ArgumentGraphNavigationImpact {
 		if ( $evidence['status'] !== 'verified' ) {
 			return $evidence;
 		}
+		$shared['equivalent'] = $seal !== null && self::equivalentTopology( $db, $prepared );
 		$result = self::calculate( $proposed, static function ( array $frontier, int $limit ) use ( $db ): ?array {
 			$edges = [];
 			foreach ( $db->newSelectQueryBuilder()->select( [ 'wage_parent', 'wage_child', 'wage_resolution' ] )
