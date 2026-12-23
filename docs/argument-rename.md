@@ -100,6 +100,21 @@ render proof also takes this continuation. No stale parent banners or
 incomplete successful article are shown. On a longer failure the saved
 edit is preserved and the terminal response explains the condition.
 
+A sealed, complete positive local batch of at most ten existing sources
+can now publish a directional reverse-navigation proof before repair.
+Its impact starts at the old/new changed typed children, not at every
+edited source, and includes the old descendant closure (including cycles
+and the suffix of paths with newly added edges). The exact current public
+identity of every affected source is independently verified; unchanged
+incoming paths can use the old graph without waiting for outgoing writes.
+The read remains private, uncacheable, bound to all dirty tokens and the
+index seal, and is re-observed before the editorial GET is released.
+No proof is carried into multi-chunk continuation. Creation, title/kind
+changes, unresolved targets, exclusions, larger or ambiguous batches
+and unavailable proof retain the ordinary conservative path.
+The private observer must still prepare and publish the proof: this is
+not an unconditional immediate read or a guarantee of worker latency.
+
 Ordinary article reads outside that continuation are unchanged. Mutation
 capture still journals even body-only revisions and touches: matching
 literal relation fields alone do not prove equivalence of the full
