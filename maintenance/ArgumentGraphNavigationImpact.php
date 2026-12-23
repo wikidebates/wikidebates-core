@@ -398,6 +398,7 @@ final class ArgumentGraphNavigationImpact {
 			} else {
 				$witness = $this->witness;
 				$witness['epoch'] = $after;
+				unset( $witness['directional'] );
 				if ( $seal !== null ) {
 					$witness['index_seal'] = $nextSeal;
 				}
@@ -519,6 +520,85 @@ final class ArgumentGraphNavigationImpact {
 		return true;
 	}
 
+	/**
+	 * Directional proof for a complete small positive batch. The old
+	 * reverse graph of an identity-stable source remains usable unless
+	 * a changed typed edge can reach it (including through a cycle).
+	 * The exact new public identity is carried separately from old edges.
+	 * Other transitions retain the conservative original impact.
+	 */
+	private static function directionalImpact( IDatabase $db, array $prepared, array $changes,
+		callable $oldEdges ): ?array {
+		if ( !$prepared || count( $prepared ) > 10 ) {
+			return null;
+		}
+		$current = $seeds = [];
+		$relations = static function ( array $edges ): ?array {
+			$set = [];
+			foreach ( $edges as $edge ) {
+				if ( $edge['wage_resolution'] !== 'argument' || $edge['wage_trace'] !== null ||
+					$edge['wage_child'] !== $edge['wage_target_page'] ||
+					!self::validId( $edge['wage_child'] ) ) {
+					return null;
+				}
+				$set[$edge['wage_type'] . ':' . $edge['wage_child']] = $edge['wage_child'];
+			}
+			return $set;
+		};
+		foreach ( $prepared as $source ) {
+			$id = $source['id'];
+			$candidate = $source['candidate'];
+			if ( !$candidate instanceof GraphCandidate ) {
+				return null;
+			}
+			$state = GraphStore::snapshotRows( $candidate )['state'];
+			$row = $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+				->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+			if ( !$row || $row->wagp_status !== 'candidate' || (int)$row->wagp_valid_until <= time() ) {
+				return null;
+			}
+			foreach ( [ 'wagp_title', 'wagp_kind', 'wagp_language', 'wagp_format', 'wagp_status' ] as $field ) {
+				if ( (string)$row->$field !== (string)$state[$field] ) {
+					return null;
+				}
+			}
+			$old = [];
+			foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+				->where( [ 'wage_parent' => $id ] )->orderBy( [ 'wage_type', 'wage_position' ] )
+				->limit( self::MAX_ROWS + 1 )->caller( __METHOD__ )->fetchResultSet() as $edge ) {
+				$old[] = GraphStore::edgeFromRow( $edge );
+			}
+			if ( count( $old ) > self::MAX_ROWS || GraphStore::edgeHash( $old ) !== $row->wagp_edges_hash ) {
+				return null;
+			}
+			$before = $relations( $old );
+			$after = $relations( $candidate->edges );
+			if ( $before === null || $after === null ) {
+				return null;
+			}
+			foreach ( array_diff_key( $before, $after ) + array_diff_key( $after, $before ) as $child ) {
+				$seeds[$child] = [];
+			}
+			$current[$id] = [ 'id' => $id, 'revision' => $candidate->identity['revisionId'],
+				'touched' => $candidate->identity['touched'] ];
+		}
+		foreach ( $changes as $entry ) {
+			if ( !isset( $current[$entry['page']] ) ) {
+				return null;
+			}
+		}
+		// In the union of old and proposed graphs, every affected path
+		// starts at a changed child. Its suffix after the last newly added
+		// edge consists entirely of old edges. Seed both additions and
+		// removals; the existing bounded old-closure handles cycles.
+		$affected = $seeds ? self::calculate( $seeds, $oldEdges ) : [ 'status' => 'candidate', 'ids' => [] ];
+		if ( $affected['status'] !== 'candidate' ) {
+			return null;
+		}
+		ksort( $current, SORT_NUMERIC );
+		return [ 'affected' => $affected['ids'], 'current' => array_values( $current ) ];
+	}
+
 	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness, ?array &$shared,
 		?ArgumentGraphDependencySeal $seal = null ): array {
 		$witness = $shared = null;
@@ -618,7 +698,7 @@ final class ArgumentGraphNavigationImpact {
 			return $evidence;
 		}
 		$shared['equivalent'] = $seal !== null && self::equivalentTopology( $db, $prepared );
-		$result = self::calculate( $proposed, static function ( array $frontier, int $limit ) use ( $db ): ?array {
+		$oldEdges = static function ( array $frontier, int $limit ) use ( $db ): ?array {
 			$edges = [];
 			foreach ( $db->newSelectQueryBuilder()->select( [ 'wage_parent', 'wage_child', 'wage_resolution' ] )
 				->from( GraphStore::EDGES )->where( [ 'wage_parent' => $frontier, 'wage_child IS NOT NULL' ] )
@@ -629,7 +709,9 @@ final class ArgumentGraphNavigationImpact {
 				$edges[] = [ (int)$row->wage_parent, (int)$row->wage_child ];
 			}
 			return $edges;
-		} );
+		};
+		$result = self::calculate( $proposed, $oldEdges );
+		$directional = $seal === null ? null : self::directionalImpact( $db, $prepared, $changes, $oldEdges );
 		if ( $result['status'] !== 'candidate' ) {
 			return $result;
 		}
@@ -645,6 +727,9 @@ final class ArgumentGraphNavigationImpact {
 		];
 		if ( $seal !== null ) {
 			$witness['index_seal'] = $seal->plannedScopeWitness( $epoch );
+			if ( $directional !== null ) {
+				$witness['directional'] = $directional;
+			}
 		}
 		return $result + [
 			'observed_sources' => count( $prepared ), 'observed_tokens' => count( $changes ),
