@@ -10,30 +10,16 @@
 	var D = document;
 	var W = window;
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
-	var refTooltipsLoaded = false;
-
-	function wkLoadOnce( key, moduleName ) {
-		if ( typeof WK.wkOnce === 'function' ) {
-			if ( !WK.wkOnce( key ) ) return;
-		}
-		try { mw.loader.load( moduleName ); } catch ( e ) {}
-	}
-
-	function wkLoadIdleOnce( key, moduleName ) {
-		if ( typeof WK.wkOnce === 'function' ) {
-			if ( !WK.wkOnce( key ) ) return;
-		}
-		( WK.wkIdle || function ( fn ) { setTimeout( fn, 0 ); } )( function () {
-			try { mw.loader.load( moduleName ); } catch ( e ) {}
-		} );
-	}
+	var contentFeatures = [
+		{ selector: '.hover-map, .hover-wikipedia, .hover-link', module: 'ext.wikidebates.features.hover' }
+	];
 
 	function wkRemoveSomeTooltipsIn( root ) {
 		var el = root && root.nodeType ? root : D;
 		var nodes, i;
 
 		try {
-			nodes = el.querySelectorAll( '.hover-map a[title]' );
+			nodes = el.querySelectorAll( '.hover-map a[title], .hover-link a[title]' );
 		} catch ( e ) {
 			return;
 		}
@@ -43,28 +29,11 @@
 		}
 	}
 
-	function hasIn( root, selector ) {
-		try { return !!( root && ( ( root.matches && root.matches( selector ) ) || ( root.querySelector && root.querySelector( selector ) ) ) ); } catch ( e ) {}
-		return false;
-	}
-
 	function onContent( root ) {
-		var el = root && root.nodeType ? root : D;
-		var hasHover = hasIn( el, '.hover-map, .hover-wikipedia' );
-		var hasRef = !refTooltipsLoaded && hasIn( el, '.reference' );
-
-		/*	Hover (Vector only) */
-		if ( hasHover ) {
-			wkLoadIdleOnce( 'wk:vector:load:hover', 'ext.wikidebates.features.hover' );
-			( WK.wkIdle || function ( fn ) { setTimeout( fn, 0 ); } )( function () {
-				try { wkRemoveSomeTooltipsIn( el ); } catch ( e ) {}
-			} );
-		}
-
-		/*	Ref tooltips (Vector only) */
-		if ( hasRef ) {
-			refTooltipsLoaded = true;
-			wkLoadIdleOnce( 'wk:vector:load:refTooltips', 'ext.wikidebates.vector.refTooltips' );
+		WK.wkDetectFeatures( root, contentFeatures );
+		// These attributes can be inserted again after the hover module loads.
+		if ( WK.wkHasIn( root, '.hover-map a[title], .hover-link a[title]' ) ) {
+			WK.wkIdle( function () { wkRemoveSomeTooltipsIn( root ); } );
 		}
 	}
 
@@ -72,8 +41,10 @@
 		/*	NS0 view : Vector UI */
 		try {
 			if ( typeof WK.wkIsNs === 'function' && typeof WK.wkIsView === 'function' && WK.wkIsNs( 0 ) && WK.wkIsView() ) {
-				wkLoadOnce( 'wk:vector:load:headerButtons', 'ext.wikidebates.vector.headerButtons' );
-				wkLoadIdleOnce( 'wk:vector:load:ns0IdleTooltips', 'ext.wikidebates.vector.ns0.idleTooltips' );
+				var heading = D.getElementById( 'firstHeading' );
+				if ( !heading || !heading.hasAttribute( 'data-wk-native-header-ready' ) ) {
+					WK.wkLoadOnce( 'ext.wikidebates.vector.headerButtons' );
+				}
 			}
 		} catch ( e2 ) {}
 	}

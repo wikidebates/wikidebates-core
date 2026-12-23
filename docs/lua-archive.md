@@ -55,3 +55,19 @@ Sur le Core actuel, le chargement explicite de l'archive à l'étape 3 n'est
 plus nécessaire après retrait des extensions Lua. Les tests rejouent la
 migration sur le même instantané avec l'archive autonome, le Core seul et
 les deux chargements pour vérifier la transition.
+
+## Déplacement dans l'espace Archive
+
+Lorsque les espaces 3200/3201 sont configurés sur FR et EN, le gestionnaire
+inerte autorise aussi le modèle Scribunto dans `Archive:Module:…` uniquement.
+Le modèle historique, les révisions et leur visibilité ne sont pas convertis.
+Les espaces 828/829 et le gestionnaire doivent rester enregistrés, même vides.
+
+`Wikidebates:PlanLuaArchive` inventorie toutes les pages 828/829, vérifie la
+configuration, l'absence de moteur Lua, les collisions et la validité technique
+des déplacements. La commande ne modifie aucune page. Les discussions sont
+planifiées dans 3201, avec le même titre local `Module:…` que la page sujet.
+Utiliser la liste issue du plan avec le script natif `moveBatch --noredirects`.
+Relancer le planificateur avec `--verify=plan.json` pour vérifier les IDs de page,
+les révisions d'origine, les modèles et les empreintes des contenus courants.
+Une nouvelle révision de renommage est normale.

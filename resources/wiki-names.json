@@ -337,10 +337,6 @@
 			"fr": "Nom de débat",
 			"en": "Debate name"
 		},
-		"Debate.props.debate_number": {
-			"fr": "Numéro de débat",
-			"en": "Debate number"
-		},
 		"Debate.props.parent_debate": {
 			"fr": "Débat parent",
 			"en": "Parent debate"
@@ -396,14 +392,6 @@
 		"Debate.props.author": {
 			"fr": "Auteur",
 			"en": "Author"
-		},
-		"Debate.props.author_pro": {
-			"fr": "Auteur pour",
-			"en": "Pro author"
-		},
-		"Debate.props.author_con": {
-			"fr": "Auteur contre",
-			"en": "Con author"
 		},
 		"Debate.props.website_name": {
 			"fr": "Nom de site Internet",
@@ -730,14 +718,6 @@
 			"fr": "Objection",
 			"en": "Objection"
 		},
-		"Argument.props.arg_number": {
-			"fr": "Numéro d'argument",
-			"en": "Argument number"
-		},
-		"Argument.props.debate_number": {
-			"fr": "Numéro de débat",
-			"en": "Debate number"
-		},
 		"Argument.props.justif_list": {
 			"fr": "Liste des justifications",
 			"en": "Justification list"
@@ -991,7 +971,6 @@
 			"wk-menu-all-debates-page": "Portal:Debates",
 			"wk-menu-contributions-url": "/wiki/Portal:Contributions",
 			"wk-menu-bistro-url": "/wiki/Wikidebates:Village_pump",
-			"wk-tpl-more-content": "Additional content",
 			"wk-tpl-hover-wikipedia": "Wikipedia link hover",
 			"wk-tpl-latest-changes": "Recent contributions",
 			"wk-param-argument": "argument",
@@ -1006,6 +985,7 @@
 			"wk-form-summary": "Summary",
 			"wk-form-citations": "Quotes",
 			"wk-form-references": "References",
+			"wk-prop-hover-content": "Content to display",
 			"wikidebates-recent-changes-parent-property": "Parent debate",
 			"wikidebates-recent-changes-breadcrumb-property": "Breadcrumb"
 		},
@@ -1017,7 +997,6 @@
 			"wk-menu-all-debates-page": "Portail:Débats",
 			"wk-menu-contributions-url": "/wiki/Portail:Contributions",
 			"wk-menu-bistro-url": "/wiki/Wikid%C3%A9bats:Bistro",
-			"wk-tpl-more-content": "Contenu supplémentaire",
 			"wk-tpl-hover-wikipedia": "Survol de lien Wikipédia",
 			"wk-tpl-latest-changes": "Dernières contributions",
 			"wk-param-argument": "argument",
@@ -1032,6 +1011,7 @@
 			"wk-form-summary": "Résumé",
 			"wk-form-citations": "Citations",
 			"wk-form-references": "Références",
+			"wk-prop-hover-content": "Contenu à afficher",
 			"wikidebates-recent-changes-parent-property": "Débat parent",
 			"wikidebates-recent-changes-breadcrumb-property": "Fil d'Ariane"
 		}

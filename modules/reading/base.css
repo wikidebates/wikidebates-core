@@ -117,6 +117,7 @@ body.wk-reading-active {
 	z-index: 2;
 	display: flex;
 	align-items: flex-start;
+	flex-shrink: 0;
 	margin-right: var( --wk-reading-h1-margin-right );
 	padding: var( --wk-reading-h1-padding );
 	border-bottom: 1px solid var( --border-color-base, #a2a9b1 );
@@ -132,6 +133,31 @@ body.wk-reading-active {
 	line-height: var( --wk-reading-h1-title-line-height );
 	--wd-arg-icon-size: var( --wk-reading-h1-title-icon-size );
 	--wd-icon-top: var( --wk-reading-h1-title-icon-top );
+}
+
+/* The current argument's explicit contextual side wins over the site's
+   inherited list icon, in ordinary reading as well as hosted activities. */
+#wk-reading-mode .wk-reading-panel :is( .wk-reading-h1__title, .wk-reading-full-title ).wk-icon-argument.is-pro::before {
+	background-image: var( --wd-arg-icon-pro ) !important;
+}
+
+#wk-reading-mode .wk-reading-panel :is( .wk-reading-h1__title, .wk-reading-full-title ).wk-icon-argument.is-con::before {
+	background-image: var( --wd-arg-icon-con ) !important;
+}
+
+/* Plain reading headings have no icon gap. Both skins use the same token. */
+.wk-reading-h1__title:not( .wk-icon-argument ),
+.wk-reading-full-title:not( .wk-icon-argument ) {
+	--wk-reading-h1-title-padding-left: 0;
+}
+
+/* Shared delayed reading feedback; no separate assessment theme or animation. */
+.wk-reading-loading-indicator {
+	display: block;
+	inline-size: min( 5rem, 100% );
+	block-size: 0.4rem;
+	margin: 1em auto;
+	accent-color: var( --color-progressive, #36c );
 }
 
 .wk-reading-h1__actions {
@@ -225,9 +251,88 @@ li.wk-reading-siblings__item {
 	font-size: 85%;
 }
 
+/* In an activity a sibling selects an in-memory item, so it is a button
+   with the native reading list's text treatment, not a fake page link. */
+button.wk-reading-siblings__link {
+	appearance: none;
+	display: block;
+	max-inline-size: 100%;
+	border: 0;
+	background: transparent;
+	padding: 0;
+	font: inherit;
+	color: var( --color-link, var( --color-progressive, #36c ) );
+	text-align: start;
+	cursor: pointer;
+	white-space: normal;
+}
+button.wk-reading-siblings__link:hover {
+	text-decoration: underline;
+}
+.wk-reading-siblings__link,
+.wk-reading-siblings__current {
+	overflow-wrap: anywhere;
+}
+.wk-reading-siblings__link:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+}
+
+/* Assessment completion is neutral and independent of the argument's side.
+   Reserve the same trailing space on every assessment item. */
+.wk-reading-siblings__title--assessment {
+	position: relative;
+	padding-inline-end: 1.4em;
+}
+.wk-reading-siblings__completed {
+	position: absolute;
+	inset-inline-end: 0;
+	inset-block-start: 0.1em;
+	inline-size: 1em;
+	block-size: 1em;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var( --color-subtle, #54595d );
+	pointer-events: none;
+}
+.wk-reading-siblings__completed::before {
+	content: '';
+	box-sizing: border-box;
+	inline-size: 0.4em;
+	block-size: 0.7em;
+	border: solid currentColor;
+	border-width: 0 2px 2px 0;
+	transform: translateY( -0.1em ) rotate( 45deg );
+}
+
 #wk-reading-left {
 	padding: var( --wk-reading-left-padding );
 	background-color: var( --background-color-base, #fff );
+}
+
+#wk-reading-left[hidden],
+#wk-reading-stack[hidden] {
+	display: none;
+}
+
+/* Codex owns the palette and icon. This only harmonizes reading spacing. */
+.wk-reading-error {
+	margin-block: 1em;
+	overflow-wrap: anywhere;
+}
+.wk-reading-error .cdx-message__content {
+	min-inline-size: 0;
+}
+.wk-reading-error .cdx-message__content > p:first-child {
+	margin-block-start: 0;
+}
+.wk-reading-error .cdx-message__content > :last-child {
+	margin-block-end: 0;
+}
+.wk-reading-error .wk-reading-retry {
+	max-inline-size: 100%;
+	white-space: normal;
 }
 
 h2.wk-icon-before {
@@ -313,10 +418,21 @@ h2.wk-icon-before {
 #wk-reading-stack button:focus-visible,
 .wk-reading-h1 button:focus-visible,
 .wk-h1-menu a:focus-visible,
-.wk-copy-manual input:focus-visible,
-#wk-reading-content:focus-visible {
+.wk-copy-manual input:focus-visible {
 	outline: 2px solid var( --color-progressive, #36c );
 	outline-offset: -2px;
+}
+
+/* Focusable reading titles use the same keyboard indication in both modes. */
+.wk-reading-h1__title:focus-visible,
+.wk-reading-full-title:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 3px;
+}
+
+/* The reading region receives programmatic focus, not a control focus ring. */
+#wk-reading-content:focus {
+	outline: none;
 }
 
 .wk-h1-menu [aria-disabled="true"] {

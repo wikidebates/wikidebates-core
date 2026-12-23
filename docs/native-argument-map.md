@@ -257,17 +257,48 @@ et la révision d'une redirection mise en gras est enregistrée comme
 dépendance du parseur. Le cache HTML du navigateur conserve sa durée
 existante de 60 secondes.
 
-## Optimisation C : initialisation du parseur de projection
+## Optimisation B : certification groupée des dépendances
 
-Sous MediaWiki 1.43, ParserFactory installe les hooks lors de la construction
-et Parser::parse initialise déjà la page, les options, la révision et l'état.
-Le startExternalParse préalable réinitialisait une première fois le même
-parseur, avant la réinitialisation de parse. Il est supprimé. La projection
-conserve son parse normal et tous les effets des paramètres : on ne remplace
-pas getArguments par des lectures sélectives, car un paramètre sans rapport
-apparent avec la carte peut définir une variable lue ensuite par un libellé,
-contribuer aux dépendances ou rendre la projection non cachable.
-Le banc apparié charge uniquement en CI la classe historique exacte renommée,
-compare la projection, les dépendances, les options et l'éligibilité au cache,
-et mesure les temps du parse seul sur les mêmes révisions. Une fixture Variables
-vérifie l'effet d'un champ hors carte. Aucune couche historique en production.
+La lecture du sujet sur PRIMARY reste nécessaire avant la lecture WAN. Les
+modèles dépendants sont ensuite vérifiés par lots de 500 titres maximum sur
+PRIMARY, avec une jointure LEFT JOIN sur la révision courante. Une page qui
+existe mais dont la révision est masquée ou absente n'est jamais considérée
+comme une transclusion manquante. Les permissions anonymes et les empreintes
+restent exactement celles de la vérification individuelle. À la publication,
+la relecture du sujet est incluse dans le lot. Aucun changement de format WAN,
+de durée de conservation ni de politique d'invalidation. Les autres lecteurs
+AnonymousCacheSafety gardent leur interface individuelle.
+Le test d'intégration compare les identités et les temps des deux méthodes
+sur 3, 12 et 40 dépendances réelles. Les nombres de SELECT d'identité sont
+structurels ; les éventuelles requêtes des hooks de permission ne sont pas
+comptées. Les mesures sont CLI, pas des latences HTTP.
+
+## Étude D : durée de conservation des listes Redis
+
+Le plafond de production est porté de 3600 à 86400 s (24 h), le
+1er décembre 2026. La décision repose sur le banc MariaDB/Redis jetable
+(run 46537229543) et un sondage réel de 500 pages FR et 500 pages EN :
+989 projections stables, toutes valides plus de 24 h, aucune erreur.
+La taille sérialisée moyenne est de 665 octets en FR et 324 octets en EN.
+Le Redis observé utilisait 1,31 Gio sur 8 Gio, sans éviction cumulée.
+Les lectures WAN répétées prenaient environ 0,34 ms en médiane, contre
+5,2 à 5,3 ms pour la reconstruction. Ces observations ne mesurent ni
+le taux de HIT des cartes dans le trafic réel, ni la latence HTTP.
+
+La seule modification d'exécution concerne MAX_TTL. La durée stockée reste
+min(86400, validité restante du parseur). L'identité courante du sujet,
+les permissions anonymes et les empreintes des dépendances restent
+vérifiées à chaque lecture. Le format des clés est inchangé : les entrées
+créées avant le déploiement expirent normalement, puis sont renouvelées.
+Aucune purge, aucun préchargement massif, aucun changement de configuration
+Redis ou MediaWiki. Les anciennes révisions peuvent occuper davantage
+de mémoire jusqu'à expiration ; surveiller used_memory et evicted_keys.
+
+Le banc jetable vérifie désormais le TTL logique WAN, le TTL physique
+Redis et MEMORY USAGE des entrées réellement publiées, sans les réécrire.
+Le test d'intégration vérifie également qu'un ParserOutput de 120 s
+ne reçoit jamais une durée de conservation de 24 h. Les contrats existants
+vérifient toujours les modifications des pages et des modèles, les révisions
+masquées et les redirections. BenchmarkArgumentMap conserve les mesures
+de durée restante et de taille des listes ; les tailles sérialisées
+excluent les métadonnées et le surcoût Redis.

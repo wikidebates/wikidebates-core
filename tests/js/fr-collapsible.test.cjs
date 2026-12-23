@@ -12,6 +12,7 @@ test( 'a new collapsible section is initialized when it is the content root itse
 	const { window, $, run, close } = await environment( box( 'original' ) );
 	t.after( close );
 	run( 'modules/features/frCollapsible.js' );
+	await tick();
 	const root = $( box( 'new' ) ).appendTo( window.document.body );
 	window.mw.hook( 'wikipage.content' ).fire( root );
 	await tick();
@@ -30,6 +31,7 @@ test( 'initial and subsequent closures make descendants inert and restore focus 
 	const { window, $, run, close } = await environment( box( 'section' ) );
 	t.after( close );
 	run( 'modules/features/frCollapsible.js' );
+	await tick();
 	const content = $( '#section-content' );
 	const toggle = $( '#section-toggle' );
 	assert.equal( content.is( '[inert]' ), true );
@@ -50,10 +52,12 @@ test( 'sections missing markup are not marked bound and can initialize when comp
 	const { window, $, run, close } = await environment( '<section class="fr-collapsible" id="late"></section>' );
 	t.after( close );
 	run( 'modules/features/frCollapsible.js' );
+	await tick();
 	const root = $( '#late' );
 	assert.equal( !!root.data( 'fr-collapsible-bound' ), false );
 	root.append( '<div class="fr-collapsible-toggle"></div><div class="fr-collapsible-content"></div>' );
 	window.mw.hook( 'wikipage.content' ).fire( root );
+	await tick();
 	assert.equal( !!root.data( 'fr-collapsible-bound' ), true );
 } );
 
@@ -63,9 +67,32 @@ test( 'keyboard activation on a native button does not trigger a synthetic secon
 		'<div class="fr-collapsible-content"><a href="#nested">Nested</a></div></section>' );
 	t.after( close );
 	run( 'modules/features/frCollapsible.js' );
+	await tick();
 	const toggle = $( '.fr-collapsible-toggle' );
 	toggle[ 0 ].dispatchEvent( new window.KeyboardEvent( 'keydown', { key: 'Enter', bubbles: true } ) );
 	assert.equal( toggle.attr( 'aria-expanded' ), 'false', 'native button keydown is handled by the browser' );
 	toggle[ 0 ].click();
 	assert.equal( toggle.attr( 'aria-expanded' ), 'true' );
 } );
+
+
+test( 'collapsible feature uses the same content dispatch queue without duplicate initialization', async ( t ) => {
+	const {window,$,run,close}=await environment(box('original'));
+	t.after(close);
+	const D=window.document;
+	const scanned=[];
+	window.Wikidebates.wkBindContentScan(root=>scanned.push(root));
+	await tick();
+	run('modules/features/frCollapsible.js');
+	await tick();
+	assert.deepEqual(scanned,[D]);
+	assert.equal($('#original-toggle').attr('aria-expanded'),'false');
+	const outer=$('<div>'+box('late')+'</div>').appendTo(D.body);
+	window.mw.hook('wikipage.content').fire(outer.find('section'));
+	window.mw.hook('wikipage.content').fire(outer);
+	await tick();
+	assert.deepEqual(scanned,[D,outer[0]]);
+	assert.equal($('#late-toggle').attr('aria-expanded'),'false');
+	$('#late-toggle').trigger('click');
+	assert.equal($('#late-toggle').attr('aria-expanded'),'true');
+});

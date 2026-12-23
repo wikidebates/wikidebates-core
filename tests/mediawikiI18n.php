@@ -77,6 +77,12 @@ $saveMessage('wikidebates-common-labels-edit-label', 'en', 'Custom edit');
 foreach ([false, true] as $memoize) {
 	same('Custom edit', I18n::bundled($memoize)->message('Common.labels', 'en', 'edit_label'), 'Real MediaWiki namespace override reaches the renderer');
 }
+$saveMessage('wikidebates-common-text-quoted-text', 'en', '[$1]');
+foreach ([false, true] as $memoize) {
+	$messages = I18n::bundled($memoize);
+	same('[Title $1]', $messages->message('Common.text', 'en', 'quoted_text', 'Title $1'), 'Real MediaWiki quotation message override preserves literal parameter content');
+	same('« Title »', $messages->message('Common.text', 'fr', 'quoted_text', 'Title'), 'English quotation override does not affect French rendering');
+}
 $saveMessage('wikidebates-common-labels-arg-pro-label', 'en', 'A visitor-facing label');
 same('A visitor-facing label', I18n::bundled()->message('Common.labels', 'en', 'arg_pro_label'), 'Visible shared label is customizable');
 same('Pro argument', I18n::bundled()->message('Argument.props', 'en', 'arg_pro'), 'UI override cannot rename a semantic property');

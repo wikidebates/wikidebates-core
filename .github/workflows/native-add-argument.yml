@@ -23,7 +23,20 @@
 				"modules/features/addArgument.js",
 				"modules/features/addArgument.css",
 				"tests/js/add-argument.test.cjs",
-				"tests/browser/add-argument.test.cjs"
+				"tests/browser/add-argument.test.cjs",
+				"debatephp/src/Hooks.php",
+				"src/ArgumentDescendantRefreshJob.php",
+				"modules/features/moveTitle.js",
+				"modules/features/moveTitle.css",
+				"tests/browser/move-title.test.cjs",
+				"src/SemanticCandidateRanking.php",
+				"src/ApiArgumentCandidates.php",
+				"tests/semanticCandidates.php",
+				"maintenance/BenchmarkSemanticArguments.php",
+				"maintenance/CanonicalizeArgumentTargets.php",
+				"tests/nativeRelationRefresh.php",
+				"tests/argumentCreationNativeFixtures.php",
+				"tests/fullstackArgumentCreationNative.php"
 			]
 		},
 		"push": {
@@ -51,7 +64,20 @@
 				"modules/features/addArgument.js",
 				"modules/features/addArgument.css",
 				"tests/js/add-argument.test.cjs",
-				"tests/browser/add-argument.test.cjs"
+				"tests/browser/add-argument.test.cjs",
+				"debatephp/src/Hooks.php",
+				"src/ArgumentDescendantRefreshJob.php",
+				"modules/features/moveTitle.js",
+				"modules/features/moveTitle.css",
+				"tests/browser/move-title.test.cjs",
+				"src/SemanticCandidateRanking.php",
+				"src/ApiArgumentCandidates.php",
+				"tests/semanticCandidates.php",
+				"maintenance/BenchmarkSemanticArguments.php",
+				"maintenance/CanonicalizeArgumentTargets.php",
+				"tests/nativeRelationRefresh.php",
+				"tests/argumentCreationNativeFixtures.php",
+				"tests/fullstackArgumentCreationNative.php"
 			]
 		},
 		"workflow_dispatch": {}
@@ -65,16 +91,29 @@
 			"timeout-minutes": 20,
 			"steps": [
 				{
+					"name": "Start a fresh loopback MariaDB service only for MariaDB jobs",
+					"if": "matrix.database == 'mariadb'",
+					"run": "set -euo pipefail\ndocker run --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http \"$WD_ARGUMENT_MARIADB_IMAGE\" --innodb-snapshot-isolation=OFF\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1",
+					"env": {
+						"WD_ARGUMENT_MARIADB_IMAGE": "${{ matrix.image }}"
+					}
+				},
+				{
 					"uses": "actions/checkout@v7.0.1"
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
 					"with": {
 						"php-version": "8.4",
-						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl",
+						"extensions": "mbstring, intl, xml, pdo_sqlite, sqlite3, curl, mysqli, pdo_mysql",
 						"coverage": "none",
 						"tools": "composer"
 					}
+				},
+				{
+					"name": "Test bounded candidate partition, validation and fallback on PHP 8.4",
+					"run": "php -l src/SpecialAddArgument.php\nphp -l src/ApiArgumentCandidates.php\nphp -l maintenance/BenchmarkSemanticArguments.php\nphp tests/semanticCandidates.php",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"uses": "actions/checkout@v7.0.1",
@@ -127,20 +166,119 @@
 					"run": "mv .add-argument-lab/farm/extensions/PageFormsWikidebates .add-argument-lab/mediawiki/extensions/\ncomposer install --working-dir=.add-argument-lab/mediawiki --no-interaction --prefer-dist --no-progress"
 				},
 				{
+					"name": "Verify native relationship refresh without SMW or SRF",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
+					},
+					"run": "php tests/nativeRelationRefresh.php fr\nphp tests/nativeRelationRefresh.php en",
+					"if": "matrix.database == 'sqlite'"
+				},
+				{
 					"name": "Exercise the actual FormEdit flow in both content languages",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
 					},
-					"run": "php tests/fullstackArgumentCreation.php fr\nphp tests/fullstackArgumentCreation.php en"
+					"run": "php tests/fullstackArgumentCreation.php fr\nphp tests/fullstackArgumentCreation.php en",
+					"if": "matrix.database == 'sqlite'"
+				},
+				{
+					"uses": "actions/setup-node@v7.2.0",
+					"with": {
+						"node-version": "22",
+						"cache": "npm",
+						"cache-dependency-path": "tests/package-lock.json"
+					},
+					"if": "matrix.database == 'sqlite'"
+				},
+				{
+					"name": "Install locked browser dependencies",
+					"run": "npm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium",
+					"if": "matrix.database == 'sqlite'"
+				},
+				{
+					"name": "Exercise live suggestion disclosure and both skin layouts",
+					"run": "node --test tests/js/add-argument.test.cjs\nCHROMIUM_PATH=\"$(node -p \"require('./tests/node_modules/playwright-core').chromium.executablePath()\")\" node --test tests/browser/add-argument.test.cjs",
+					"if": "matrix.database == 'sqlite'"
 				},
 				{
 					"name": "Exercise real HTTP sessions, actual PageForms POST and both skins",
 					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
+						"WD_MOVE_TITLE_BROWSER": "1"
+					},
+					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en",
+					"if": "matrix.database == 'sqlite'"
+				},
+				{
+					"name": "Verify exact committed source roles before POSTSEND (FR/EN)",
+					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki"
 					},
-					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en"
+					"run": "php tests/fullstackArgumentCreationNative.php fr\nphp tests/fullstackArgumentCreationNative.php en",
+					"if": "matrix.database == 'sqlite'"
+				},
+				{
+					"name": "Native FormEdit redirect, source roles, cache invalidation and multi-parent rename",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
+						"WD_ARGUMENT_HTTP_NATIVE_FULL": "1"
+					},
+					"run": "php tests/argumentHttp/run.php fr\nphp tests/argumentHttp/run.php en",
+					"if": "matrix.database == 'sqlite'"
+				},
+				{
+					"name": "Native HTTP creation, combined rename and locking on disposable MariaDB",
+					"if": "matrix.database == 'mariadb'",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.add-argument-lab/mediawiki",
+						"WD_ARGUMENT_HTTP_DB": "mariadb",
+						"WD_ARGUMENT_HTTP_NATIVE_FULL": "1"
+					},
+					"run": "php tests/argumentHttp/run.php \"${{ matrix.language }}\""
+				},
+				{
+					"name": "Stop disposable MariaDB service",
+					"if": "always() && matrix.database == 'mariadb'",
+					"run": "docker rm -f wd-argument-http-db || true"
 				}
-			]
+			],
+			"strategy": {
+				"fail-fast": false,
+				"matrix": {
+					"include": [
+						{
+							"database": "sqlite",
+							"language": "both",
+							"server_label": ""
+						},
+						{
+							"database": "mariadb",
+							"language": "fr",
+							"server_label": " / 11.4",
+							"image": "public.ecr.aws/docker/library/mariadb:11.4"
+						},
+						{
+							"database": "mariadb",
+							"language": "en",
+							"server_label": " / 11.4",
+							"image": "public.ecr.aws/docker/library/mariadb:11.4"
+						},
+						{
+							"database": "mariadb",
+							"language": "fr",
+							"server_label": " / 11.8",
+							"image": "public.ecr.aws/docker/library/mariadb:11.8"
+						},
+						{
+							"database": "mariadb",
+							"language": "en",
+							"server_label": " / 11.8",
+							"image": "public.ecr.aws/docker/library/mariadb:11.8"
+						}
+					]
+				}
+			},
+			"name": "PageForms / ${{ matrix.database }} / ${{ matrix.language }}${{ matrix.server_label }}"
 		}
 	}
 }

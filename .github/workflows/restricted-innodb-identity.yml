@@ -1,0 +1,29 @@
+{
+	"name": "Restricted InnoDB identity feasibility (#403)",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"tests/sql/restrictedInnoDBIdentity.py",
+				".github/workflows/restricted-innodb-identity.yml"
+			]
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"proof": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 8,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1"
+				},
+				{
+					"name": "Test restricted metadata in disposable MariaDB",
+					"run": "python3 tests/sql/restrictedInnoDBIdentity.py"
+				}
+			]
+		}
+	}
+}

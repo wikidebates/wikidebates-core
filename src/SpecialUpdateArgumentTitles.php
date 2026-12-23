@@ -20,7 +20,12 @@ final class SpecialUpdateArgumentTitles extends UnlistedSpecialPage {
 		$out = $this->getOutput();
 		$out->setRobotPolicy( 'noindex,nofollow' );
 		$out->enableClientCache( false );
-		$result = ArgumentRename::apply( $this->getContext() );
+		ArgumentRename::apply( $this->getContext(), $this->showResult( ... ) );
+	}
+
+	/** Called synchronously for invalid/empty proposals, otherwise before output. */
+	private function showResult( ?array $result ): void {
+		$out = $this->getOutput();
 		if ( $result === null ) {
 			$out->addHTML( Html::element( 'p', [ 'class' => 'warningbox' ],
 				$this->msg( 'wikidebates-rename-title-invalid' )->text() ) );

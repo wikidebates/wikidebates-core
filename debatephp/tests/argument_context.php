@@ -15,6 +15,11 @@ class ArgumentTestContext implements ArgumentContext {
 	public function pageVars(): array { $t = $this->case['title']; return ['rawTitle'=>$t,'encoded'=>$this->uriEncode($t,'WIKI'),'pageUrl'=>$this->fullUrl($t),'pageId'=>'42']; }
 	public function dbKey(string $page): string { return str_replace(' ', '_', $page); }
 	public function titleInfo(string $text): ?array { return ['prefixedText' => str_replace('_', ' ', $text)]; }
+	public array $initializationLookups = [];
+	public function titleByPageId(int $pageId): ?string {
+		$this->initializationLookups[] = ['offset' => count($this->effects['ask']), 'id' => $pageId];
+		return $pageId === 123 ? ($this->case['init_rows'][0]['fulltext'] ?? null) : null;
+	}
 	public function shortDescription(string $text): string { return $this->preprocess('{{SHORTDESC: ' . $text . '}}'); }
 	public function htmlTag(string $name, string $content, array $attributes, bool $xml = false): string {
 		$attrs=$attributes;
@@ -85,6 +90,10 @@ class ArgumentTestContext implements ArgumentContext {
 		return '';
 	}
 	public function readSemantic(array $query, string $origin): SemanticReadResult {
+		if (preg_match('/(?:\[\[|\?)\s*(?:Argument page name|Nom de page d\'argument|Debate name|Nom de débat)\s*(?:::|=|\||$)/mu',
+			implode("\n", $query))) {
+			throw new LogicException('Renderer queries a retired semantic page title');
+		}
 		// Only the immutable oracle supplies answers keyed by historical queries.
 		$trace = isset($this->case['answers']) ? frozenParentTrace($query) : $query;
 		$key = implode("\n", $trace); $this->effects['ask'][] = $trace;
@@ -114,12 +123,68 @@ if ($actual !== ['Parent A', 'Parent & B', 'Parent C']) {
 	throw new LogicException('Parent title deduplication failed: ' . json_encode($actual));
 }
 set_error_handler(static function($severity, $message, $file, $line) { throw new ErrorException($message, 0, $severity, $file, $line); });
+// Keep every nearby root, or exactly one nearest root when all are too deep.
+// Exercise the actual renderer, including both semantic properties and the visible banner.
+$breadcrumbCases = [
+	'none' => [[], [], false],
+	'unique-near' => [['Debate A'], ['Debate A'], false],
+	'unique-deep' => [['Debate A⟭A⟭B⟭C'], ['Debate A⟭A⟭B⟭C'], true],
+	'boundary' => [['Debate A⟭A⟭B', 'Debate B⟭A⟭B⟭C'], ['Debate A⟭A⟭B'], false],
+	'several-near' => [['Debate B⟭A⟭B', 'Debate A', 'Debate C⟭A⟭B⟭C'],
+		['Debate B⟭A⟭B', 'Debate A'], false],
+	'all-deep' => [['Debate A⟭A⟭B⟭C⟭D', 'Debate B⟭A⟭B⟭C'], ['Debate B⟭A⟭B⟭C'], true],
+	'tie' => [['Debate B⟭A⟭B⟭C', 'Debate A⟭A⟭B⟭C'], ['Debate A⟭A⟭B⟭C'], true],
+	'tie-reversed' => [['Debate A⟭A⟭B⟭C', 'Debate B⟭A⟭B⟭C'], ['Debate A⟭A⟭B⟭C'], true],
+	'shortest-per-root' => [['Debate A⟭A⟭B⟭C⟭D', 'Debate B⟭A⟭B⟭C⟭E', 'Debate A⟭A⟭B⟭C'],
+		['Debate A⟭A⟭B⟭C'], true],
+	'descendant' => [['Debate A⟭A⟭B⟭C⟭Previous child'], ['Debate A⟭A⟭B⟭C⟭Previous child'], true],
+];
+foreach (['fr', 'en'] as $lang) {
+	foreach ($breadcrumbCases as $name => [$available, $selected, $tooLong]) {
+		$context = new class($lang, $available) extends ArgumentTestContext {
+			public function __construct(string $lang, private array $available) {
+				parent::__construct(['args' => ['lang' => $lang], 'title' => 'Current child']);
+			}
+			public function readSemantic(array $query, string $origin): SemanticReadResult {
+				$this->effects['ask'][] = $query;
+				return new SemanticReadResult($origin === 'breadcrumb'
+					? SemanticReadResult::values(array_map(static fn(string $chain): array => ['chain' => $chain],
+						$this->available))
+					: null);
+			}
+		};
+		$text = (new ArgumentRenderer($context))->render();
+		$properties = $context->effects['set'][0] ?? [];
+		$breadcrumb = $context->message('Argument.props', $lang, 'breadcrumb');
+		$parentDebate = $context->message('Argument.props', $lang, 'parent_debate');
+		$category = $context->message('Argument.categories', $lang, 'breadcrumb_too_long');
+		$expectedChains = array_map(static fn(string $chain): string => $chain . '⟭Current child', $selected);
+		$expectedDebates = array_map(static fn(string $chain): string => explode('⟭', $chain)[0], $selected);
+		$breadcrumbReads = array_filter($context->effects['ask'],
+			static fn(array $query): bool => str_ends_with($query[2] ?? '', '=chain'));
+		if (($properties[$breadcrumb] ?? []) !== $expectedChains ||
+			($properties[$parentDebate] ?? []) !== $expectedDebates ||
+			str_contains($text, 'class="bandeau-en-tete searchaux wk-icon-before wk-icon-parent"') !== ($selected !== []) ||
+			str_contains($text, '[[Category:' . $category . ']]') !== $tooLong ||
+			count($breadcrumbReads) !== 1) {
+			throw new LogicException('Breadcrumb selection failed: ' . $lang . '/' . $name);
+		}
+	}
+}
+require_once __DIR__ . '/frozenNumberTrace.php';
+require_once __DIR__ . '/frozenSectionTrace.php';
+require_once __DIR__ . '/frozenTitleTrace.php';
 $cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR); $out = [];
 foreach ($cases as $case) {
 	$row = [];
 	foreach ([ArgumentRenderer::class] as $renderer) {
 		$c = new ArgumentTestContext($case);
-		try { $r = new $renderer($c); $text = $r->render(); $c->effects['variables'] = (object)$c->effects['variables']; $row[] = ['text' => $text, 'effects' => $c->effects]; }
+		try { $r = new $renderer($c); $text = $r->render(); $c->effects['variables'] = (object)$c->effects['variables']; $row[] = ['text' => $text, 'effects' => $c->effects,
+			'frozen_effects' => frozenNumberEffects(
+				frozenSectionEffects(
+					frozenTitleEffects($c->effects, $case, $c->language($case['args']), true),
+					$case, $c->language($case['args'])),
+				$c->initializationLookups, $c->language($case['args']))]; }
 		catch (Throwable $e) { $row[] = ['error' => (string)$e]; }
 	}
 	$out[] = $row;

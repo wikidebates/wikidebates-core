@@ -125,19 +125,22 @@ class DebateRenderer {
 		return $this->context->htmlTag('a', $content, $attributes, true);
 	}
 
-	protected function wkAddDataGetButton($formName = null, $pageTitle = null, $label = null, $tooltip = null, ?array $query = null) {
-		$formName = NativeText::field($formName);
-		$pageTitle = NativeText::field($pageTitle);
-		$label = NativeText::field($label);
-		$tooltip = NativeText::field($tooltip);
-		if ((($formName === '') || ($pageTitle === ''))) {
+	protected function renderAssessmentSection(array $args, array $pv, string $lang): string {
+		if ($this->isProgress($lang, $args['progress'] ?? null, 'draft') ||
+			!($this->context instanceof DebateAssessmentContext) ||
+			!$this->context->usesPrivateAssessment()) {
 			return '';
 		}
-		$title = $this->wkAddDataPath($formName, $pageTitle);
-		$url = $this->context->fullUrl($title, $query ?? []) ?? 'nil';
-		$linkInner = ('<span class="wk-btn__icon" aria-hidden="true">➜</span>' . '<span class="wk-btn__label">' . $label . '</span>');
-		$link = ('[' . $url . ' ' . $linkInner . ']');
-		return ('<div class="wk-btn wk-auto-id mw-ui-button navigation-not-searchable"' . ($tooltip !== '' ? ' title="' . $this->escapeAttr($tooltip) . '"' : '') . '>' . $link . '</div>');
+		// Inert until the private launcher runs. Never generate a form URL
+		// or a page name containing the retired (ID) placeholder.
+		return '<h2 class="navigation-not-searchable noprint wk-icon-before wk-icon-selfeval">' .
+			$this->L($lang, 'text', 'self_eval_title') . '</h2>' .
+			'<div class="boite-info navigation-not-searchable noprint">' .
+			$this->L($lang, 'text', 'self_eval_blurb') .
+			'<div class="wk-assessment-start-placeholder" title="' .
+			$this->escapeAttr($this->L($lang, 'text', 'self_eval_start_tt')) .
+			'"><span class="wk-btn__label">' .
+			$this->L($lang, 'text', 'self_eval_start_label') . '</span></div></div>';
 	}
 
 	protected function runQueryLink($formName = null, $fieldLabel = null, $fieldName = null, $value = null, $linktext = null, $tooltip = null, ?array $extraParams = null) {
@@ -507,10 +510,10 @@ class DebateRenderer {
 		}
 		if (($article !== '')) {
 			if (($link !== '')) {
-				$out[] = (', « [' . $link . ' ' . $article . '] »');
+				$out[] = (', ' . $this->quotedText('[' . $link . ' ' . $article . ']', $lang));
 			}
 			else {
-				$out[] = (', « ' . $article . ' »');
+				$out[] = (', ' . $this->quotedText($article, $lang));
 			}
 		}
 		if (($work !== '')) {
@@ -613,20 +616,12 @@ class DebateRenderer {
 			$out[] = (', ' . $date);
 		}
 		$this->renderReferenceItemBanners($item['warnings'], $pv, $lang, $categories, $out);
-		if (($authors !== '')) {
-			$propKey = 'author';
-			if (($side === 'pro')) {
-				$propKey = 'author_pro';
-			}
-			else {
-				if (($side === 'con')) {
-					$propKey = 'author_con';
-				}
-			}
+		// Only neutral web references retain the generic semantic author property.
+		if ($authors !== '' && $side !== 'pro' && $side !== 'con') {
 			foreach (explode(',', $authors) as $a) {
 				$a = trim($a, NativeText::ASCII_WHITESPACE);
-				if (($a !== '')) {
-					SemanticProperties::add($smwPending, $this->smwProp($lang, $propKey), $a, true);
+				if ($a !== '') {
+					SemanticProperties::add($smwPending, $this->smwProp($lang, 'author'), $a, true);
 				}
 			}
 		}
@@ -946,8 +941,6 @@ class DebateRenderer {
 			}
 		}
 		$props = [];
-		$props[$this->smwProp($lang, 'debate_name')] = $pv['rawTitle'];
-		$props[$this->smwProp($lang, 'debate_number')] = $pv['pageId'];
 		$props[$this->smwProp($lang, 'breadcrumb')] = $pv['rawTitle'];
 		$props[$this->smwProp($lang, 'parent_debate')] = $pv['rawTitle'];
 		if ((count($pourPages) > 0)) {
@@ -974,12 +967,10 @@ class DebateRenderer {
 		$maps = $this->computeArgumentMapsFromArgs($args, $lang);
 		if ($this->context instanceof MediaWikiContext) {
 			$this->context->recordArgumentMap('debate', $lang, $maps['pro']['items'], $maps['con']['items']);
+			$this->context->recordDebateTopic( NativeText::field( $args['topic'] ?? null ) );
 		}
 		$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'debates') . ']]');
-		if (($args['topic'] ?? null) !== null && ($args['topic'] ?? null) !== false && trim(($args['topic'] ?? null), NativeText::ASCII_WHITESPACE) !== '') {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'debate_topic'), ($args['topic'] ?? null), false);
-		}
-		else {
+		if (($args['topic'] ?? null) === null || ($args['topic'] ?? null) === false || trim(($args['topic'] ?? null), NativeText::ASCII_WHITESPACE) === '') {
 			$cats[] = ('[[Category:' . $this->L($lang, 'categories', 'topic_missing') . ']]');
 		}
 		if (($args['expanded-topic'] ?? null) !== null && ($args['expanded-topic'] ?? null) !== false && trim(($args['expanded-topic'] ?? null), NativeText::ASCII_WHITESPACE) !== '') {
@@ -999,16 +990,7 @@ class DebateRenderer {
 		$pieces[] = $this->renderWikipediaLinks($args, $pv, $lang);
 		$pieces[] = $this->renderArgsList($args, $pv, $lang, 'pro', $maps, $cats);
 		$pieces[] = $this->renderArgsList($args, $pv, $lang, 'con', $maps, $cats);
-		if (!$this->isProgress($lang, ($args['progress'] ?? null), 'draft')) {
-			$target = ($this->L($lang, 'text', 'self_eval_ns_label') . ':' . $pv['rawTitle'] . ' (ID)');
-			$ns = $this->L($lang, 'text', 'self_eval_ns_label');
-			$f_debat = $this->L($lang, 'text', 'self_eval_debate_field');
-			$box = [];
-			$box[] = ('<h2 class="navigation-not-searchable noprint wk-icon-before wk-icon-selfeval">' . $this->L($lang, 'text', 'self_eval_title') . '</h2>');
-			$startBtn = $this->wkAddDataGetButton($this->L($lang, 'forms', 'self_eval_home_title'), $target, $this->L($lang, 'text', 'self_eval_start_label'), $this->L($lang, 'text', 'self_eval_start_tt'), [($ns . '[' . $f_debat . ']') => $pv['rawTitle']]);
-			$box[] = ('<div class="boite-info navigation-not-searchable noprint">' . $this->L($lang, 'text', 'self_eval_blurb') . $startBtn . '</div>');
-			$pieces[] = implode('', $box);
-		}
+		$pieces[] = $this->renderAssessmentSection($args, $pv, $lang);
 		[$references, $refRaw] = $this->renderReferences($args, $pv, $lang, $cats, $smwPending);
 		$pieces[] = $references;
 		$pieces[] = $this->renderConnexes($args, $pv, $cats, $lang);

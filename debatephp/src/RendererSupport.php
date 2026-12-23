@@ -9,6 +9,11 @@ namespace MediaWiki\Extension\DebatePHP;
 trait RendererSupport {
 	private ?DecodedReferences $decodedReferences = null;
 
+	/** Quote visible wikitext in the content language without changing its value. */
+	protected function quotedText(string $text, string $language): string {
+		return $this->context->message('Common.text', $language, 'quoted_text', $text);
+	}
+
 	protected function anchorId($s = null) {
 		return NativeText::anchorId($s);
 	}

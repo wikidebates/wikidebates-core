@@ -117,7 +117,10 @@
 		}
 
 		function open( keyboard ) {
-			if ( isOpen() ) return;
+			if ( left.hidden || btn.hidden ) return;
+			// A drag may already have applied the open class before committing.
+			// Always finish the accessibility state, even in that case.
+			if ( isOpen() && !left.inert ) return;
 			left.inert = false;
 			left.removeAttribute( 'aria-hidden' );
 			left.classList.add( 'is-open' );
@@ -140,6 +143,12 @@
 			if ( restoreFocus || hadFocus ) WK.readingActions.focus( btn );
 			left.inert = true;
 			left.setAttribute( 'aria-hidden', 'true' );
+		}
+
+		function setAvailable( available ) {
+			if ( !available ) close();
+			left.hidden = !available;
+			btn.hidden = !available;
 		}
 
 		function toggle( keyboard ) {
@@ -181,7 +190,7 @@
 					return;
 				}
 
-				var nav = t.closest ? t.closest( '.wk-reading__item, [data-page], [data-wk-page]' ) : null;
+				var nav = t.closest ? t.closest( '.wk-reading__item, [data-page], [data-wk-page], button.wk-reading-siblings__link' ) : null;
 				if ( nav ) close();
 			}, true );
 		}
@@ -277,7 +286,7 @@
 			left.addEventListener( 'touchcancel', onEnd, { passive: true } );
 		}
 
-		left._wkSheetControls = { _wkLeftOpen: open, _wkLeftClose: close, _wkLeftToggle: toggle };
+		left._wkSheetControls = { _wkLeftOpen: open, _wkLeftClose: close, _wkLeftToggle: toggle, _wkLeftSetAvailable: setAvailable };
 		Object.assign( ui, left._wkSheetControls );
 	}
 

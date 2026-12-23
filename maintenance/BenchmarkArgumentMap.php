@@ -59,12 +59,16 @@ class BenchmarkArgumentMap extends Maintenance {
 		$seen = [];
 		$errors = 0;
 		$unstable = 0;
+		$retention = ['candidate_pages' => 0, 'first_read_origins' => [],
+			'parser_ttl_at_most_1h' => 0, 'parser_ttl_1h_to_24h' => 0, 'parser_ttl_over_24h' => 0,
+			'serialized_list_bytes_total' => 0, 'serialized_list_bytes_max' => 0];
 		foreach ($pages as $page) {
 			$id = (int)$page->page_id;
 			$seen[] = $id;
 			$title = Title::makeTitle(NS_MAIN, $page->page_title);
 			try {
 				$first = null;
+				$firstCandidate = null;
 				$measurements = [];
 				$changed = false;
 				for ($round = 0; $round < $rounds; $round++) {
@@ -79,12 +83,25 @@ class BenchmarkArgumentMap extends Maintenance {
 					$first ??= $identity;
 					$changed = $changed || $identity !== $first;
 					$measurements[] = [$phase, $origin, $elapsed];
+					if ($round === 0 && $status === 'candidate') {
+						$firstCandidate = [$origin, $result['ttl'], strlen(serialize($result['data']))];
+					}
 				}
 				if ($changed) {
 					$unstable++;
 					$this->emit(['type' => 'unstable', 'page_id' => $id,
 						'note' => 'Status, data or dependencies changed during repeated reads; excluded from timings.']);
 					continue;
+				}
+				if ($firstCandidate !== null) {
+					[$origin, $ttl, $bytes] = $firstCandidate;
+					$retention['candidate_pages']++;
+					$retention['first_read_origins'][$origin] = ($retention['first_read_origins'][$origin] ?? 0) + 1;
+					$bucket = $ttl <= 3600 ? 'parser_ttl_at_most_1h' :
+						($ttl <= 86400 ? 'parser_ttl_1h_to_24h' : 'parser_ttl_over_24h');
+					$retention[$bucket]++;
+					$retention['serialized_list_bytes_total'] += $bytes;
+					$retention['serialized_list_bytes_max'] = max($retention['serialized_list_bytes_max'], $bytes);
 				}
 				foreach ($measurements as [$phase, $origin, $elapsed]) {
 					$timings[$phase][$origin][] = $elapsed;
@@ -105,6 +122,8 @@ class BenchmarkArgumentMap extends Maintenance {
 			'php' => PHP_VERSION, 'pages' => count($seen), 'rounds' => $rounds,
 			'resume_after' => $seen ? end($seen) : $after, 'missing_ids' => array_values(array_diff($ids, $seen)),
 			'errors' => $errors, 'unstable_pages' => $unstable, 'read_origins' => $counts, 'timings' => $timings,
+			'retention_sample' => $retention,
+			'retention_scope' => 'Stable candidate first reads only. Parser TTL is remaining validity, not storage TTL. Serialized list bytes exclude metadata, compression and Redis overhead. Sample origins are not a production traffic hit rate.',
 			'scope' => 'Real CLI native reads; first read is not necessarily cold. Normal shared cache entries may warm. No explicit purge, edit or semantic update; other parser functions may execute on a miss.']);
 		if ($errors || $unstable || array_diff($ids, $seen)) {
 			$this->fatalError('Incomplete or unstable benchmark.');

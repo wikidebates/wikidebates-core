@@ -16,8 +16,13 @@ use Wikimedia\Rdbms\IDBAccessObject;
 
 /** Attach one existing child, without modifying its content or revision. */
 final class ArgumentAttachment {
-	private const MAX_NODES = 250;
-	private const MAX_EDGES = 1500;
+	private static ?array $guardedEdit = null;
+
+	/** The scoped native edit filter already rechecks this exact plan. */
+	public static function isGuardedEdit( \MediaWiki\Title\Title $title, string $text ): bool {
+		return self::$guardedEdit !== null && self::$guardedEdit['title']->equals( $title ) &&
+			self::$guardedEdit['text'] === $text;
+	}
 
 	public static function selection( string $value ): ?array {
 		if ( !preg_match( '/^([1-9][0-9]*):([1-9][0-9]*)$/D', $value, $matches ) ) {
@@ -33,7 +38,9 @@ final class ArgumentAttachment {
 	 * Read a fresh, bounded graph and prepare the exact parent transformation.
 	 * No edits or side effects. An unverified branch fails closed.
 	 */
-	public static function prepare( IContextSource $context, int $parentId, string $type, string $selection ): array {
+	public static function prepare(
+		IContextSource $context, int $parentId, string $type, string $selection, ?array &$proof = null
+	): array {
 		$selected = self::selection( $selection );
 		if ( $selected === null ) {
 			return [ 'status' => 'invalid-child' ];
@@ -49,9 +56,15 @@ final class ArgumentAttachment {
 			return [ 'status' => 'invalid-child' ];
 		}
 		$config = $parent['config'];
+		$isArgument = $config['types'][$type]['order'] === 'argument';
+		$observed = $proof ?? [];
+		$trace = $isArgument || $proof !== null ? [] : null;
 		$child = ArgumentCandidates::resolveArgument(
-			$context, $page->getTitle(), $config, IDBAccessObject::READ_LATEST
+			$context, $page->getTitle(), $config, IDBAccessObject::READ_LATEST, $trace
 		);
+		if ( $trace !== null && !ArgumentCycleGuard::observeResolution( $observed, $child, $trace ) ) {
+			return [ 'status' => 'graph-unverified' ];
+		}
 		if ( $child['status'] !== 'argument' || $child['revision']->getPageId() !== $childId ||
 			$child['revision']->getId() !== $childRev ) {
 			return [ 'status' => 'invalid-child' ];
@@ -75,21 +88,36 @@ final class ArgumentAttachment {
 
 		// Memoize resolved titles within this validation, including redirection
 		// aliases and missing leaves. Limit work before making further DB reads.
-		$resolved = [];
+		[ $maxTitles, $maxEdges ] = ArgumentCycleGuard::limits();
+		$resolved = [ $child['title']->getDBkey() => $child ];
 		$edges = 0;
-		$resolve = static function ( string $name ) use ( $context, $config, &$resolved, &$edges ): array {
+		$traceRequired = $isArgument || $proof !== null;
+		$resolve = static function ( string $name ) use ( $context, $config, $maxTitles, $maxEdges,
+			$traceRequired, &$resolved, &$edges, &$observed ): array {
 			$title = ArgumentCandidates::title( $name );
-			if ( !$title || ++$edges > self::MAX_EDGES ) {
+			if ( !$title || ++$edges > $maxEdges ) {
 				return [ 'status' => 'invalid' ];
 			}
 			$key = $title->getDBkey();
 			if ( !isset( $resolved[$key] ) ) {
-				if ( count( $resolved ) >= self::MAX_NODES ) {
+				if ( count( $resolved ) >= $maxTitles ) {
 					return [ 'status' => 'invalid' ];
 				}
-				$resolved[$key] = ArgumentCandidates::resolveArgument(
-					$context, $title, $config, IDBAccessObject::READ_LATEST
+				$trace = $traceRequired ? [] : null;
+				$item = ArgumentCandidates::resolveArgument(
+					$context, $title, $config, IDBAccessObject::READ_LATEST, $trace
 				);
+				if ( $trace !== null && ( !ArgumentCycleGuard::observeResolution( $observed, $item, $trace ) ||
+					count( $observed ) > $maxTitles ) ) {
+					return [ 'status' => 'invalid' ];
+				}
+				$resolved[$key] = $item;
+				if ( $trace !== null && in_array( $item['status'], [ 'argument', 'missing' ], true ) ) {
+					foreach ( $trace as $step ) {
+						$resolved[$step['title']] ??= $item;
+					}
+					$resolved[$item['title']->getDBkey()] ??= $item;
+				}
 			}
 			return $resolved[$key];
 		};
@@ -105,7 +133,7 @@ final class ArgumentAttachment {
 
 		// Only argument-to-argument relations can form a cycle in this schema.
 		// Walk both justification and objection edges, not just the chosen role.
-		if ( $config['types'][$type]['order'] === 'argument' ) {
+		if ( $isArgument ) {
 			$pending = [ $child ];
 			$seen = [];
 			while ( $pending ) {
@@ -118,7 +146,7 @@ final class ArgumentAttachment {
 					continue;
 				}
 				$seen[$id] = true;
-				if ( count( $seen ) > self::MAX_NODES ) {
+				if ( count( $seen ) > $maxTitles ) {
 					return [ 'status' => 'graph-unverified' ];
 				}
 				foreach ( $config['types'] as $role => $map ) {
@@ -139,6 +167,9 @@ final class ArgumentAttachment {
 					}
 				}
 			}
+		}
+		if ( $proof !== null ) {
+			$proof = $observed;
 		}
 		return [ 'status' => 'insert', 'text' => $plan['text'], 'parent' => $parent, 'child' => $child ];
 	}
@@ -207,10 +238,14 @@ final class ArgumentAttachment {
 					if ( !$editContext->getTitle()->equals( $parentTitle ) ) {
 						return true;
 					}
-					$fresh = self::prepare( $context, $parentId, $type, $selection );
+					$proof = $plan['parent']['config']['types'][$type]['order'] === 'argument' ? [] : null;
+					$fresh = self::prepare( $context, $parentId, $type, $selection, $proof );
 					if ( !$content instanceof WikitextContent || $fresh['status'] !== 'insert' ||
 						$fresh['parent']['revision']->getId() !== $baseId ||
-						$fresh['text'] !== $plan['text'] || $content->getText() !== $plan['text'] ) {
+						$fresh['text'] !== $plan['text'] || $content->getText() !== $plan['text'] ||
+						( $proof !== null && !ArgumentCycleGuard::stage(
+							$parentTitle, $fresh['parent']['revision'], $fresh['text'], $fresh['parent']['config'], $proof
+						) ) ) {
 						$status->fatal( 'wikidebates-addargument-conflict' );
 						$status->value = EditPage::AS_HOOK_ERROR_EXPECTED;
 						return false;
@@ -239,11 +274,16 @@ final class ArgumentAttachment {
 			global $wgTitle, $wgRequest;
 			$oldTitle = $wgTitle;
 			$oldRequest = $wgRequest;
+			$oldGuardedEdit = self::$guardedEdit;
+			self::$guardedEdit = [ 'title' => $parentTitle, 'text' => $plan['text'] ];
 			try {
 				$api = new ApiMain( $editContext, true, true );
 				$api->execute();
 				$edit = $api->getResult()->getResultData( [ 'edit' ], [ 'Strip' => 'all' ] );
 				if ( ( $edit['result'] ?? '' ) === 'Success' && (int)( $edit['pageid'] ?? 0 ) === $parentId ) {
+					AutoParentLink::refreshLinkedArgument( $parentTitle, $plan['child']['title'],
+						(int)$plan['child']['revision']->getId(), $type, $parent['config'], true,
+						(int)( $edit['newrevid'] ?? 0 ) );
 					return [ 'status' => 'attached', 'parent' => $parent ];
 				}
 				return [ 'status' => 'edit-refused' ];
@@ -252,6 +292,8 @@ final class ArgumentAttachment {
 			} finally {
 				$wgTitle = $oldTitle;
 				$wgRequest = $oldRequest;
+				ArgumentCycleGuard::discard( $parentTitle );
+				self::$guardedEdit = $oldGuardedEdit;
 				$guard = null;
 			}
 		} finally {

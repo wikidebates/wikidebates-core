@@ -5,7 +5,7 @@ const fs = require( 'node:fs' );
 const path = require( 'node:path' );
 const { execFileSync } = require( 'node:child_process' );
 const { chromium } = require( 'playwright-core' );
-const { resourceModuleFiles } = require( './resourceModuleFiles.cjs' );
+const { resourceModuleFiles, parseModuleFiles } = require( './resourceModuleFiles.cjs' );
 
 const root = path.resolve( __dirname, '..' );
 const args = process.argv.slice( 2 );
@@ -98,7 +98,7 @@ async function study( browser, skin, trace, revision ) {
 		}, skin );
 		const read = ( file ) => revision ? execFileSync( 'git', [ 'show', revision + ':' + file ], { cwd: root, encoding: 'utf8' } ) :
 				fs.readFileSync( path.join( root, file ), 'utf8' );
-		for ( const file of [ 'modules/common/core.js', 'modules/common/parse.js',
+		for ( const file of [ 'modules/common/core.js', ...parseModuleFiles( read ),
 			...resourceModuleFiles( 'ext.wikidebates.reading.core', read ),
 			...resourceModuleFiles( 'ext.wikidebates.reading.ui.' + ( skin === 'minerva' ? 'minerva' : 'vector' ), read ) ] ) {
 			await page.addScriptTag( { content: read( file ) } );

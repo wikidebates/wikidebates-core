@@ -153,17 +153,24 @@
 			e.preventDefault();
 			e.stopPropagation();
 			var state = WK.WK_READING && WK.WK_READING.state;
-			if ( pending && state && pending.sequence === state._wkOpenSeq ) return;
-			var href = state && state.h1Links && state.h1Links.detailHref;
+			var detail = menu.querySelector( '.wk-h1-menu__detail' );
+			var activity = h1.closest( '[data-wk-reading-activity]' );
+			function currentHref() {
+				return activity ? detail && detail.getAttribute( 'href' ) :
+					state && state.h1Links && state.h1Links.detailHref;
+			}
+			var href = currentHref();
+			if ( pending && state && pending.sequence === state._wkOpenSeq && pending.href === href ) return;
 			if ( !href || href === '#' ) return;
 			var text;
 			try { text = new URL( href, W.location.href ).href; } catch ( error ) { return; }
 			var sequence = state._wkOpenSeq;
 			function current() {
 				return h1.isConnected && D.documentElement.classList.contains( 'wk-reading-active' ) &&
-					WK.WK_READING.state._wkOpenSeq === sequence;
+					WK.WK_READING.state._wkOpenSeq === sequence &&
+					( !activity || ( detail.isConnected && currentHref() === href ) );
 			}
-			var request = { sequence: sequence };
+			var request = { sequence: sequence, href: href };
 			pending = request;
 			copy.setAttribute( 'aria-disabled', 'true' );
 			copyText( text, function () { return current() && !menu.hidden; } ).then( function ( copied ) {
@@ -181,5 +188,128 @@
 		} );
 	}
 
-	WK.readingActions = { bindMenu: bindMenu, closeMenu: closeMenu, closeOpenMenus: closeOpenMenus, copyText: copyText, focus: focus };
+	// Both reading modes and skins share the heading and argument-side contract.
+	function sideOf( item ) {
+		return item && item.type === 'contre' ? 'con' : item && item.type === 'pour' ? 'pro' : null;
+	}
+
+	function setSide( ui, side ) {
+		if ( !ui || !ui.panel ) return;
+		ui.panel.classList.toggle( 'is-pro', side === 'pro' );
+		ui.panel.classList.toggle( 'is-con', side === 'con' );
+	}
+
+	function applyContentTypeClass( ui, chain ) {
+		var side = null;
+		for ( var i = ( chain || [] ).length - 1; i >= 0; i-- ) {
+			if ( chain[ i ] && chain[ i ].page ) {
+				side = sideOf( chain[ i ] );
+				break;
+			}
+		}
+		setSide( ui, side );
+	}
+
+	function setTitle( node, text, argument, side ) {
+		node.textContent = text;
+		node.classList.toggle( 'wk-icon-before', argument );
+		node.classList.toggle( 'wk-icon-argument', argument );
+		node.classList.toggle( 'is-pro', argument && side === 'pro' );
+		node.classList.toggle( 'is-con', argument && side === 'con' );
+		return node;
+	}
+
+	function ensurePanelHeading( ui ) {
+		var bar = ui.panel.querySelector( '.wk-reading-h1' );
+		if ( !bar ) {
+			bar = D.createElement( 'div' );
+			bar.className = 'wk-reading-h1';
+			ui.panel.insertBefore( bar, ui.content );
+		}
+		var title = bar.querySelector( '.wk-reading-h1__title' );
+		if ( !title ) {
+			title = D.createElement( 'div' );
+			title.className = 'wk-reading-h1__title';
+			bar.appendChild( title );
+		}
+		return title;
+	}
+
+	// Vector keeps its native persistent heading. Minerva uses its own
+	// full/compact title pair through the same reading adapter.
+	function setActivityHeading( ui, text, side ) {
+		if ( !ui || !ui.root || !ui.root.hasAttribute( 'data-wk-reading-activity' ) ) return null;
+		var argument = side === 'pro' || side === 'con';
+		var title = setTitle( ensurePanelHeading( ui ), text, argument, side );
+		title.title = text;
+		title.removeAttribute( 'aria-hidden' );
+		title.setAttribute( 'role', 'heading' );
+		title.setAttribute( 'aria-level', '1' );
+		title.tabIndex = -1;
+		setSide( ui, side );
+		return title;
+	}
+
+	// No flash on fast responses. Native progress is inserted only for a
+	// sustained wait; aria-busy is immediate and no visible text is inserted.
+	function beginLoading( target, label, isCurrent ) {
+		target.setAttribute( 'aria-busy', 'true' );
+		var timer = W.setTimeout( function () {
+			if ( !isCurrent() ) return;
+			var indicator = D.createElement( 'progress' );
+			indicator.className = 'wk-reading-loading-indicator';
+			indicator.setAttribute( 'aria-label', label );
+			target.appendChild( indicator );
+		}, 350 );
+		return function () {
+			W.clearTimeout( timer );
+			if ( !isCurrent() ) return;
+			target.removeAttribute( 'aria-busy' );
+			var indicator = target.querySelector( '.wk-reading-loading-indicator' );
+			if ( indicator ) indicator.remove();
+		};
+	}
+
+	// Same Codex message structure in reading and assessment; the latter
+	// deliberately supplies no external link. Content is always plain text.
+	function renderLoadError( target, text, retryLabel, retry, detail ) {
+		var notice = D.createElement( 'div' );
+		notice.className = 'wk-reading-error cdx-message cdx-message--block cdx-message--warning';
+		notice.setAttribute( 'role', 'alert' );
+		var icon = D.createElement( 'span' );
+		icon.className = 'cdx-message__icon';
+		icon.setAttribute( 'aria-hidden', 'true' );
+		var content = D.createElement( 'div' );
+		content.className = 'cdx-message__content';
+		var message = D.createElement( 'p' );
+		message.textContent = text;
+		content.appendChild( message );
+		if ( typeof retry === 'function' ) {
+			var button = D.createElement( 'button' );
+			button.type = 'button';
+			button.className = 'wk-reading-retry cdx-button cdx-button--size-large cdx-button--action-progressive';
+			button.textContent = retryLabel;
+			button.addEventListener( 'click', function () {
+				if ( !button.isConnected || button.disabled ) return;
+				button.disabled = true;
+				retry();
+			} );
+			content.appendChild( button );
+		}
+		if ( detail ) {
+			var paragraph = D.createElement( 'p' );
+			var link = D.createElement( 'a' );
+			link.href = detail.href;
+			link.textContent = detail.label;
+			paragraph.appendChild( link );
+			content.appendChild( paragraph );
+		}
+		notice.append( icon, content );
+		target.appendChild( notice );
+		return notice;
+	}
+
+	WK.readingActions = { renderLoadError: renderLoadError, bindMenu: bindMenu, closeMenu: closeMenu, closeOpenMenus: closeOpenMenus, copyText: copyText, focus: focus, setActivityHeading: setActivityHeading,
+		setTitle: setTitle, ensurePanelHeading: ensurePanelHeading, setSide: setSide,
+		sideOf: sideOf, applyContentTypeClass: applyContentTypeClass, beginLoading: beginLoading };
 }() );

@@ -4,6 +4,7 @@ namespace MediaWiki\Extension\Wikidebates;
 
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\IContextSource;
+use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
@@ -17,6 +18,11 @@ final class ArgumentCreation {
 	private const MARKER = 'wkaddargument';
 	private const PARENT = 'wkaddargumentparent';
 	private const RELATION = 'wkaddargumentrelation';
+	private const RECOVERY_SESSION_KEY = 'wikidebates-addargument-recoveries';
+	private const MAX_RECOVERIES = 5;
+
+	private static ?Title $activeTarget = null;
+	private static int $failedRevisionId = 0;
 
 	/** Scoped handlers live only during the explicitly marked FormEdit request. */
 	private static array $guards = [];
@@ -30,11 +36,11 @@ final class ArgumentCreation {
 		if ( $parent === null ) {
 			return [ 'status' => 'invalid-context' ];
 		}
-		$title = ArgumentCandidates::title( trim( $query ) );
+		$title = ArgumentCandidates::creationTitle( $query );
 		if ( $title === null ) {
 			return [ 'status' => 'invalid-title' ];
 		}
-		$exact = ArgumentCandidates::exact( $context, $title->getPrefixedText(), $parent );
+		$exact = ArgumentCandidates::exactForCreation( $context, $title->getPrefixedText(), $parent );
 		if ( $exact['status'] !== 'missing' ) {
 			return [ 'status' => $exact['status'] ];
 		}
@@ -71,7 +77,9 @@ final class ArgumentCreation {
 		return $form->getText();
 	}
 
-	public static function handoff( IContextSource $context, int $parentId, string $type, string $query ): array {
+	public static function handoff(
+		IContextSource $context, int $parentId, string $type, string $query, string $original = ''
+	): array {
 		$result = self::validate( $context, $parentId, $type, $query );
 		if ( $result['status'] !== 'missing' ) {
 			return $result;
@@ -89,7 +97,17 @@ final class ArgumentCreation {
 			self::RELATION => $type,
 			$config['argumentTemplate'] . '[' . $config['initializationParam'] . ']' => $type . '@' . $parentId,
 		];
+		$original = $original !== '' ? $original : $query;
+		if ( self::matchesCorrection( $original, $result['title'] ) ) {
+			$params[EditorialTitle::ORIGINAL] = $original;
+		}
 		return [ 'status' => 'form', 'url' => SpecialPage::getTitleFor( 'FormEdit' )->getLocalURL( $params ) ];
+	}
+
+	/** Validate the notice against native title identity, including first-letter case. */
+	private static function matchesCorrection( string $original, Title $target ): bool {
+		return EditorialTitle::hasRemovablePeriod( $original ) &&
+			ArgumentCandidates::creationTitle( $original )?->equals( $target ) === true;
 	}
 
 	private static function stop( SpecialPage $special, string $status, int $parentId, string $type, string $query ): bool {
@@ -113,6 +131,8 @@ final class ArgumentCreation {
 			return true;
 		}
 		self::$guards = [];
+		self::$activeTarget = null;
+		self::$failedRevisionId = 0;
 		$request = $special->getRequest();
 		if ( $request->getText( self::MARKER ) !== '1' ) {
 			return true;
@@ -131,7 +151,23 @@ final class ArgumentCreation {
 		}
 
 		$target = $result['title'];
+		// Never silently change the target of an already submitted form.
+		// GET handoffs (including an old bookmark) can be corrected safely.
+		$requested = ArgumentCandidates::title( $query );
+		if ( $request->wasPosted() && ( !$requested || !$requested->equals( $target ) ) ) {
+			return self::stop( $special, 'creation-conflict', $parentId, $type, $query );
+		}
+		$original = $request->getText( EditorialTitle::ORIGINAL ) ?: $query;
+		if ( !$request->wasPosted() && self::matchesCorrection( $original, $target ) ) {
+			$special->getOutput()->addHTML( Html::element( 'p', [
+				'class' => 'mw-message-box mw-message-box-notice', 'role' => 'status',
+				'id' => 'wk-title-period-notice',
+			], $special->msg( EditorialTitle::NOTICE )->text() ) );
+		}
 		$config = $result['parent']['config'];
+		if ( $request->wasPosted() ) {
+			self::$activeTarget = $target;
+		}
 		$special->getOutput()->enableClientCache( false );
 		$special->getOutput()->setRobotPolicy( 'noindex,nofollow' );
 
@@ -190,10 +226,94 @@ final class ArgumentCreation {
 		return true;
 	}
 
-	public static function onSpecialPageAfterExecute( $special, $subPage ): void {
-		if ( $special->getName() === 'FormEdit' ) {
-			self::$guards = [];
+	/** Called by the save hook only when automatic source attachment failed. */
+	public static function recordLinkFailure( Title $title, int $revisionId ): void {
+		if ( self::$activeTarget !== null && self::$activeTarget->equals( $title ) && $revisionId > 0 ) {
+			self::$failedRevisionId = $revisionId;
 		}
+	}
+
+	public static function onSpecialPageAfterExecute( $special, $subPage ): void {
+		if ( $special->getName() !== 'FormEdit' ) {
+			return;
+		}
+		$target = self::$activeTarget;
+		self::$guards = [];
+		$out = $special->getOutput();
+		// No deferred notice is needed for previews or rejected child saves.
+		if ( $target === null || !$out->getRedirect() ) {
+			self::$activeTarget = null;
+			self::$failedRevisionId = 0;
+			return;
+		}
+
+		// PageUpdater queues PageSaveComplete in PRESEND, after committing
+		// the child revision. SpecialPageAfterExecute generally runs earlier.
+		// Queue behind that update instead of forcing a transaction commit
+		// or examining the eventually consistent semantic store.
+		DeferredUpdates::addCallableUpdate( static function () use ( $special, $target ): void {
+			if ( self::$activeTarget !== $target ) {
+				return;
+			}
+			$revisionId = self::$failedRevisionId;
+			self::$activeTarget = null;
+			self::$failedRevisionId = 0;
+			if ( $revisionId > 0 && $special->getOutput()->getRedirect() ) {
+				self::redirectToRecovery( $special, $target, $revisionId );
+			}
+		}, DeferredUpdates::PRESEND, MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase() );
+	}
+
+	private static function redirectToRecovery( SpecialPage $special, Title $target, int $revisionId ): void {
+		$out = $special->getOutput();
+		$request = $special->getRequest();
+		$params = [
+			'parent' => $request->getInt( self::PARENT ),
+			'relation' => $request->getText( self::RELATION ),
+			'q' => $target->getPrefixedText(),
+		];
+		// A bounded, private, one-shot notice survives the normal POST redirect.
+		// A guessed or shared URL alone can never assert that a save occurred.
+		$session = $request->getSession();
+		$recoveries = $session->get( self::RECOVERY_SESSION_KEY, [] );
+		$recoveries[$revisionId] = $params;
+		$session->set( self::RECOVERY_SESSION_KEY, array_slice( $recoveries, -self::MAX_RECOVERIES, null, true ) );
+		if ( !$session->isPersistent() ) {
+			$session->persist();
+		}
+		$params['recover'] = $revisionId;
+		foreach ( [ 'useskin', 'uselang' ] as $key ) {
+			$value = $request->getText( $key );
+			if ( $value !== '' ) {
+				$params[$key] = $value;
+			}
+		}
+		$url = SpecialPage::getTitleFor( 'AddArgument' )->getFullURL( $params );
+		$out->redirect( $url, '303' );
+		// The production PageForms fork also emits X-Location during its save.
+		$request->response()->header( 'X-Location: ' . $url );
+	}
+
+	public static function consumeRecovery( IContextSource $context, int $parentId, string $type, string $query ): bool {
+		$request = $context->getRequest();
+		$revisionId = $request->getInt( 'recover' );
+		if ( $request->wasPosted() || $revisionId <= 0 ) {
+			return false;
+		}
+		$session = $request->getSession();
+		$recoveries = $session->get( self::RECOVERY_SESSION_KEY, [] );
+		if ( ( $recoveries[$revisionId] ?? null ) !== [
+			'parent' => $parentId, 'relation' => $type, 'q' => $query,
+		] ) {
+			return false;
+		}
+		unset( $recoveries[$revisionId] );
+		if ( $recoveries ) {
+			$session->set( self::RECOVERY_SESSION_KEY, $recoveries );
+		} else {
+			$session->remove( self::RECOVERY_SESSION_KEY );
+		}
+		return true;
 	}
 
 	/**

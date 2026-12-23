@@ -39,6 +39,9 @@ final class Hooks {
 			$started = $telemetry?->start();
 			try { $text = $renderer->render(); }
 			finally { $telemetry?->finish('render', $started); }
+			if ($renderer instanceof ArgumentRenderer && $renderer->hasPendingInitialization()) {
+				$parser->getOutput()->updateCacheExpiry(0);
+			}
 			return [Validator::cleanUp($text), 'noparse' => true, 'isHTML' => false];
 		} catch (\Throwable $e) {
 			$telemetry?->problem('render', 'exception', $e); throw $e;

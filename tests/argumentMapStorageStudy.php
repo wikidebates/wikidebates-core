@@ -13,8 +13,8 @@ final class ArgumentMapStorageStudy {
 		foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
 			$names[$key] = str_replace(' ', '_', $i18n->message('ArgumentMap.props', $lang, $key));
 		}
-		$names['debate_number'] = str_replace(' ', '_', $i18n->message('Debate.props', $lang, 'debate_number'));
-		$names['arg_number'] = str_replace(' ', '_', $i18n->message('Argument.props', $lang, 'arg_number'));
+		$names['debate_name'] = str_replace(' ', '_', $i18n->message('Debate.props', $lang, 'debate_name'));
+		$names['arg_page_name'] = str_replace(' ', '_', $i18n->message('Argument.props', $lang, 'arg_page_name'));
 		return $names;
 	}
 
@@ -63,13 +63,13 @@ final class ArgumentMapStorageStudy {
 			foreach ($names as $key => $name) {
 				$fields[$key] = $properties[$name] ?? [];
 			}
-			// The retained page number alone is not residual map storage.
+			// The retained page name alone is not residual map storage.
 			if (!array_filter(array_intersect_key($fields,
 				array_fill_keys(['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'], true)))) {
 				continue;
 			}
-			$hasDebate = $fields['debate_number'] !== [];
-			$hasArgument = $fields['arg_number'] !== [];
+			$hasDebate = $fields['debate_name'] !== [];
+			$hasArgument = $fields['arg_page_name'] !== [];
 			$kind = $hasDebate === $hasArgument ? null : ($hasDebate ? 'debate' : 'argument');
 			$bytes = static fn(array $values): int => array_sum(array_map(
 				static fn(array $value): int => strlen($value[1]), $values));

@@ -25,10 +25,12 @@ FR Portail:Contributions still has created and active previews to migrate.
 
 These preview calls already exist in the preceding release. Switch the homepage
 and any transcluded homepage templates first, then deploy this release and
-purge the homepage so its new expansion buttons are generated. Do not remove
-the generic Additional content / Contenu supplémentaire template globally:
-other wiki pages may still consume it. Inspect the live FR/EN wikitext and
-transclusions before deleting any old property definitions or templates.
+purge the homepage so its new expansion buttons are generated. The generic
+Additional content / Contenu supplémentaire button is retired: the French
+model only reads the retired semantic property through #show. Old data-page
+buttons no longer submit parse requests. Migrate any remaining wiki pages
+using those buttons and inspect FR/EN transclusions before deleting the
+legacy templates or property definitions.
 The extension no longer stores either retired field. Normal semantic refresh
 of the three portal pages removes their former values; no blanket database
 deletion is required. The actual live wiki edits are outside this repository.
@@ -89,20 +91,46 @@ writes the retired properties.
 
 The page-owned parser/HTML cache policy continues to apply. Purge the
 homepage after deployment; its snapshot remains until its own cache
-refreshes. The direct expansion uses the existing API parse queue, with no
-persistent browser success cache. Generic more-content buttons remain
-unchanged for nonportal callers. No new JS module, database table, cache
-layer, Variables, Arrays, Loops or nested #ask is required.
+refreshes. The direct expansion uses the existing concurrency/retry queue,
+but posts only mode and bounded IDs to action=wikidebatesrecentdebates.
+The server does not construct a parser for this route. The response is private
+with zero max-age and the latest bucket has no persistent browser success
+cache. Simultaneous identical requests may share pending work only; subsequent
+activations always revalidate on the server. Existing cached clients still use
+the parser function. Native failures are retryable, never silently replaced
+with a second generic parse request. Only native more-content buttons carrying
+recent debate IDs are handled; the old template name and its dedicated parse
+cache have been removed. No new JS module, database table, cache layer,
+Variables, Arrays, Loops or nested #ask is required.
 
 The integration workflow exercises the real FR/EN MediaWiki 1.43 / SMW 7.4.1
 parser, human-only ranking, creation timestamps, direct preview and
 nonoverlapping snapshot expansion, removal of old semantic values, and
-homepage category isolation. The browser regression suite tests native and
-generic expansion, malformed inputs and retry behavior. Compare the live
+homepage category isolation. The browser regression suite tests native
+expansion, malformed inputs and retry behavior; the Node suite also verifies
+that retired generic buttons issue no requests. Compare the live
 homepage output and cold/cache-hit timings after migration; direct reads
 avoid semantic HTML intermediates but also move ranking work to homepage
 cache misses.
 
+
+## Direct expansion API laboratory comparison (2026-12-08)
+
+Core c5e6f488f31fa5d221450d3c1281f2ca45a5901a, modern fullstack workflow
+48119123416: seven timed samples per route/mode/language after two warmup
+iterations, alternating route order. Exact expansion DOM parity and visibility
+revocation/restoration were checked in both languages.
+
+| Wiki | Mode | action=parse median (ms) | Native median (ms) |
+| --- | --- | ---: | ---: |
+| FR | modified | 3.077 | 0.686 |
+| FR | created | 3.501 | 0.859 |
+| EN | modified | 3.094 | 0.681 |
+| EN | created | 3.578 | 0.868 |
+
+These are in-process ApiMain measurements, not HTTP, network, overall page
+load or production latency. They justify switching the bounded expansion
+client only. The recent-contributions panel keeps its existing parse route.
 
 ## Read-only comparison on the live wiki
 

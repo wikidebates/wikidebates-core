@@ -4,8 +4,31 @@ require __DIR__ . '/bootstrap.php';
 if ( PHP_SAPI !== 'cli' || file_exists( $wdArgumentLab . '/wd_argument_http.sqlite' ) ) {
 	throw new RuntimeException( 'Refusing to initialize an existing database or non-CLI request' );
 }
-$db = new PDO( 'sqlite:' . $wdArgumentLab . '/wd_argument_http.sqlite' );
-$db->exec( file_get_contents( $wdArgumentInstall . '/maintenance/sqlite/tables-generated.sql' ) );
+if ( $wdArgumentDb === 'mariadb' ) {
+	// Fixed loopback CI service and an empty disposable schema only.
+	$db = new PDO( 'mysql:host=127.0.0.1;port=3307;dbname=wd_argument_http',
+		'wd_argument_http', 'disposable-argument-http', [ PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION ] );
+	$version = $db->query( 'SELECT VERSION()' )->fetchColumn();
+	if ( !str_contains( $version, 'MariaDB' ) || $db->query( 'SHOW TABLES' )->fetchColumn() !== false ) {
+		throw new RuntimeException( 'Expected an empty disposable MariaDB schema' );
+	}
+	$isolation = $db->query( 'SELECT @@tx_isolation' )->fetchColumn();
+	$snapshotIsolation = (int)$db->query( 'SELECT @@innodb_snapshot_isolation' )->fetchColumn();
+	if ( $isolation !== 'REPEATABLE-READ' ) {
+		throw new RuntimeException( 'Expected MariaDB REPEATABLE-READ' );
+	}
+	$schema = str_replace( [ '/*_*/', '/*$wgDBTableOptions*/' ], [ '', 'ENGINE=InnoDB, DEFAULT CHARSET=binary' ],
+		file_get_contents( $wdArgumentInstall . '/maintenance/tables-generated.sql' ) );
+	foreach ( preg_split( '/;\\s*(?:\\r?\\n|$)/', $schema ) as $statement ) {
+		if ( trim( $statement ) !== '' ) {
+			$db->exec( $statement );
+		}
+	}
+	echo "Disposable MariaDB $version; isolation=$isolation; innodb_snapshot_isolation=$snapshotIsolation\n";
+} else {
+	$db = new PDO( 'sqlite:' . $wdArgumentLab . '/wd_argument_http.sqlite' );
+	$db->exec( file_get_contents( $wdArgumentInstall . '/maintenance/sqlite/tables-generated.sql' ) );
+}
 $db = null;
 define( 'MEDIAWIKI', true );
 define( 'MW_ENTRY_POINT', 'cli' );
@@ -25,11 +48,33 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 
+check( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticMediaWiki' ) &&
+	!\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticResultFormats' ),
+	'HTTP lab must match the retired SMW/SRF production configuration' );
 $services = MediaWikiServices::getInstance();
+check( !\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::enabled(),
+	'This transactional HTTP fixture has no reviewed graph authority; reviewed UI runs separately' );
 $lang = $services->getContentLanguage()->getCode();
 $config = AutoParentLink::supportedConfig( $lang );
 $users = [];
-foreach ( [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ] as $name ) {
+$userNames = [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ];
+if ( $wdArgumentDb === 'mariadb' ) {
+	$userNames[] = 'ArgumentHttpConflictEditor';
+}
+if ( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ) {
+	// Keep the editorial punctuation moves within an independent user's
+	// native move rate limit. Do not relax MediaWiki's security limits.
+	$userNames[] = 'ArgumentHttpEditorialEditor';
+}
+if ( ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' || getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1' ) &&
+	getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ) {
+	// Keep the real browser moves separate from the HTTP rename rate limit.
+	$userNames[] = 'ArgumentHttpBrowserEditor';
+}
+// Keep the cycle suite's edit traffic independent of the existing rename and
+// creation suites; all accounts retain MediaWiki's ordinary permissions and limits.
+$userNames[] = 'ArgumentHttpCycleEditor';
+foreach ( $userNames as $name ) {
 	$user = $services->getUserFactory()->newFromName( $name );
 	check( !$user->isRegistered(), 'Fresh test user required' );
 	$user->addToDatabase();
@@ -39,6 +84,43 @@ foreach ( [ 'ArgumentHttpEditor', 'ArgumentHttpOtherEditor' ] as $name ) {
 	$auth->action = AuthManager::ACTION_CHANGE;
 	$services->getAuthManager()->changeAuthenticationData( $auth );
 	$users[] = $user;
+}
+if ( getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) === '1' ) {
+	// Native reviewed preview and writer share a registered fixture bot.
+	// This is an empty, guarded disposable database, never a live wiki.
+	$migrationBot = \MediaWiki\User\User::newSystemUser( 'Wikirobot', [ 'steal' => false ] );
+	check( $migrationBot !== null, 'Disposable reviewed preview bot exists' );
+	$services->getUserGroupManager()->addUserToGroup( $migrationBot, 'bot' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	require dirname( __DIR__ ) . '/fullstackSupport.php';
+	$fsUser = $users[0];
+	require dirname( __DIR__ ) . '/argumentCreationNativeFixtures.php';
+	$form = MessageCatalog::siteNames( $lang )['wk-reading-form-name'];
+	$initialization = $config['initializationParam'];
+	fsSave( Title::makeTitleSafe( PF_NS_FORM, $form )->getPrefixedText(),
+		'{{{for template|' . $config['argumentTemplate'] . "}}}\n{{{field|" . $initialization . "|hidden}}}\n" .
+		"{{{field|" . $summary . "|input type=textarea}}}\n{{{end template}}}\n{{{standard input|save}}}" );
+	fsSave( 'WD HTTP failed link parent', '{{' . $config['debateTemplate'] . '}}' );
+	fsFlush();
+	require __DIR__ . '/renameTargetsFixtures.php';
+	if ( $wdArgumentDb === 'mariadb' ) {
+		$raceChild = 'WD actual rename race argument';
+		$raceMap = array_values( $config['types'] )[0];
+		$raceLabel = $config['childDisplayTitleParam'];
+		fsSave( $raceChild, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Actual race fixture}}' );
+		fsFlush();
+		foreach ( [ 'a before', 'b transient', 'c persistent', 'd after' ] as $suffix ) {
+			$display = $raceChild;
+			fsSave( 'WD actual rename race ' . $suffix, '{{' . $config['debateTemplate'] .
+				"\n|" . $raceMap['parameter'] . '={{' . $raceMap['template'] .
+				"\n|page=$raceChild\n|$raceLabel=$display\n}}\n}}" );
+			fsFlush();
+		}
+		fsSave( $raceChild, '{{' . $config['argumentTemplate'] . '|' . $summary . '=Linked actual race fixture}}' );
+		fsFlush();
+	}
+	echo "Initialized native renderer and PageForms HTTP fixture: $lang\n";
+	return;
 }
 $save = static function ( Title $title, string $text ) use ( $services, $users ): void {
 	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $users[0] );
@@ -74,9 +156,20 @@ $save( Title::makeTitleSafe( PF_NS_FORM, $form ),
 	"{{{field|" . $summary . "|input type=textarea}}}\n{{{end template}}}\n" .
 	"{{{standard input|preview}}}\n{{{standard input|save}}}" );
 $save( Title::newFromText( 'WD HTTP parent debate' ), '{{' . $debate . '}}' );
+$save( Title::newFromText( 'WD HTTP failed link parent' ), '{{' . $debate . '}}' );
 $save( Title::newFromText( 'WD HTTP existing argument' ), '{{' . $template . '|' . $summary . '=Existing content}}' );
 $save( Title::newFromText( 'WD HTTP alias' ), '#REDIRECT [[WD HTTP existing argument]]' );
 $save( Title::newFromText( 'WD HTTP ordinary page' ), 'Not an argument.' );
+$save( Title::newFromText( 'Zygomatic otters inhabit peatlands.' ), '{{' . $template . '|' . $summary . '=Historical title}}' );
+$save( Title::newFromText( 'There are many examples, etc.' ), '{{' . $template . '|' . $summary . '=Abbreviated title}}' );
+$debateField = $config['orderDebate'][0];
+$save( Title::makeTitleSafe( PF_NS_FORM, 'WD editorial debate form' ),
+	'{{{for template|' . $debate . "}}}\n{{{field|" . $debateField . "|input type=text}}}\n" .
+	"{{{end template}}}\n{{{standard input|preview}}}\n{{{standard input|save}}}" );
+$save( Title::newFromText( 'WD editorial existing debate.' ), '{{' . $debate . '}}' );
+$save( Title::newFromText( 'WD editorial rename source' ), '{{' . $template . '|' . $summary . '=Editorial move}}' );
+$save( Title::newFromText( 'WD editorial debate move source' ), '{{' . $debate . '}}' );
+$save( Title::newFromText( 'WD ordinary rename source' ), 'Ordinary page outside editorial policy.' );
 $renameOld = 'WD HTTP rename old argument';
 $renameAlias = 'WD HTTP rename alias';
 $renameOther = 'WD HTTP rename unrelated argument';
@@ -111,6 +204,11 @@ $save( Title::newFromText( 'WD HTTP rename mixed parent' ),
 		$block( $roles[2], $renameOld, $renameOld ) . "\n|" . $roles[3]['parameter'] . "=\n" .
 		$block( $roles[3], $renameOld, $renameOld ) . "\n}}" );
 $save( Title::newFromText( 'WD HTTP rename custom parent' ), $parentText( $roles[0], $custom ) );
+// A reviewed alias can change target before the editorial confirmation.
+$retargetAlias = 'WD HTTP rename retarget alias';
+$save( Title::newFromText( $retargetAlias ), '#REDIRECT [[' . $renameOld . ']]' );
+$save( Title::newFromText( 'WD HTTP rename retarget parent' ),
+	$parentText( $roles[0], $block( $roles[0], $retargetAlias, $renameOld ) ) );
 $save( Title::newFromText( 'WD HTTP rename malformed parent' ), $parentText( $roles[0], $malformed ) );
 $save( Title::newFromText( 'WD HTTP rename ordinary backlink' ), '[[' . $renameOld . ']]' );
 $save( Title::newFromText( 'WD HTTP rename mobile parent' ),
@@ -124,6 +222,65 @@ $save( Title::newFromText( 'WD HTTP rename success parent' ), $parentText( $role
 foreach ( [ 'WD HTTP rename own only', 'WD HTTP rename own custom' ] as $name ) {
 	$value = $name === 'WD HTTP rename own custom' ? 'Customized name' : $name;
 	$save( Title::newFromText( $name ), '{{' . $template . "\n|$nameParam=$value\n|$summary=Rename fixture\n}}" );
+}
+$faultName = 'WD HTTP rename fault argument';
+$save( Title::newFromText( $faultName ), '{{' . $template . '|' . $summary . '=Rename failure fixture}}' );
+$save( Title::newFromText( 'WD HTTP rename fault parent' ),
+	$parentText( $roles[0], $block( $roles[0], $faultName, $faultName ) ) );
+$retryName = 'WD HTTP rename retry argument';
+$save( Title::newFromText( $retryName ), '{{' . $template . '|' . $summary . '=Snapshot conflict fixture}}' );
+foreach ( [ 'a before', 'b transient', 'c persistent', 'd after' ] as $suffix ) {
+	$save( Title::newFromText( 'WD HTTP rename retry ' . $suffix ),
+		$parentText( $roles[0], $block( $roles[0], $retryName, $retryName ) ) );
+}
+if ( getenv( 'WD_MOVE_TITLE_BROWSER' ) === '1' ) {
+	$index = \MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex::class;
+	$db = $index::database();
+	$db->sourceFile( dirname( __DIR__, 2 ) . '/sql/sqlite/bibliography.sql' );
+	$quote = $lang === 'fr' ? 'Citation' : 'Quote';
+	$reference = $lang === 'fr' ? 'Référence bibliographique' : 'Bibliographical reference';
+	$authors = $lang === 'fr' ? 'auteurs' : 'authors';
+	$work = $lang === 'fr' ? 'ouvrage' : 'work';
+	$publisher = $lang === 'fr' ? 'édition' : 'publisher';
+	$link = $lang === 'fr' ? 'lien' : 'link';
+	$passage = $lang === 'fr' ? 'citation' : 'quote';
+	$rootField = $lang === 'fr' ? 'citations' : 'quotes';
+	foreach ( [ 2001, 2002 ] as $year ) {
+		$source = '{{' . $template . '|' . $rootField . '={{' . $quote .
+			"|$authors=Ada Test, Bob Test|article=Bibliography Fixture article|$work=Bibliography Fixture journal" .
+			"|$publisher=Fixture Press|date=$year|$link=https://example.test/edition-$year" . '}}}}';
+		$save( Title::newFromText( "WD HTTP bibliography source $year" ), $source );
+		$book = '{{' . $template . '|' . $rootField . '={{' . $quote .
+			"|$authors=Ada Test, Bob Test|$work=Bibliography Fixture work" .
+			"|$publisher=Fixture Press|date=$year|$link=https://example.test/book-$year" . '}}}}';
+		$save( Title::newFromText( "WD HTTP bibliography book $year" ), $book );
+	}
+	$save( Title::newFromText( 'WD HTTP bibliography additional article' ), '{{' . $template . '|' .
+		$rootField . '={{' . $quote . "|$authors=Other Author|article=Independent story|$work=Bibliography Fixture journal" .
+		"|$publisher=Other Press|date=2003|$link=https://example.test/story" . '}}}}' );
+	$formText = '';
+	foreach ( [ $quote, $reference ] as $kind ) {
+		$fields = [ $authors, 'article', $work, $publisher, 'date', $link, 'page', $passage ];
+		$save( Title::makeTitleSafe( NS_TEMPLATE, $kind ), '<includeonly>' .
+			implode( '', array_map( static fn ( $field ) => '{{{' . $field . '|}}}', $fields ) ) . '</includeonly>' );
+		$formText .= '{{{for template|' . $kind . '|multiple|add button text=Add bibliographic item}}}' . "\n";
+		foreach ( $fields as $field ) {
+			$type = in_array( $field, [ $authors, 'article', $work ], true ) ? 'tokens' : 'text';
+			$extra = $field === $work || $field === 'article' ? '|delimiter=;|max values=1' : '';
+			$formText .= $field . ': {{{field|' . $field . '|input type=' . $type . $extra . '}}}' . "\n\n";
+		}
+		$formText .= "{{{end template}}}\n";
+	}
+	$save( Title::makeTitleSafe( PF_NS_FORM, 'WD bibliography tokens' ), $formText . '{{{standard input|save}}}' );
+	foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+		$target = '{{' . $quote . "|page=42|$passage=Keep passage}}" . "\n" .
+			'{{' . $quote . "|$authors=Existing author|$work=Existing work|$passage=Keep sibling}}" . "\n" .
+			'{{' . $reference . '|page=17}}';
+		$save( Title::newFromText( "WD HTTP bibliography editor $skin" ), $target );
+	}
+}
+if ( getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1' ) {
+	require __DIR__ . '/netSummaryFixtures.php';
 }
 DeferredUpdates::doUpdates();
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );

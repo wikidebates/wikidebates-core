@@ -6,9 +6,12 @@
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 	var M = WK.minervaReading;
 
-	var WKReadingParseCache = WK.wkPageParseCache;
+	// Give the displayed argument a quiet interval before optional neighbor
+	// requests. Explicit touch previews still start without this delay.
+	var neighborDelay = 750;
 
 	M.createNavigation = function ( ui ) {
+		var neighborTimer = null;
 		function getListEls() {
 			var list = ui.siblings.querySelector( '.wk-reading-siblings__list' );
 			if ( !list ) return null;
@@ -56,39 +59,31 @@
 			};
 		}
 
-		function buildParams( page ) {
-			if ( !page ) return null;
-			try {
-				if ( typeof WK.wkReadingBuildParseRequestParams === 'function' ) return WK.wkReadingBuildParseRequestParams( page );
-			} catch ( e ) {}
-			return null;
-		}
-
 		function prefetchPage( page ) {
 			if ( !page ) return;
-
-			var params = buildParams( page );
-			if ( !params ) return;
-
-			try {
-				var key = WKReadingParseCache.key( params );
-
-				if ( WKReadingParseCache.get( key ) ) return;
-				WK.wkParsePage( params, { prefetch: true } ).fail( function () {
-					// Speculative failures/cancellations are silent; a click can retry.
-				} );
-			} catch ( e ) {}
+			WK.wkReadingPrefetchPage( page ).catch( function () {
+				// Speculative failures/cancellations are silent; a click can retry.
+			} );
 		}
 
 		function prefetchSiblings() {
 			if ( !ui.root || !ui.root.isConnected || !document.documentElement.classList.contains( 'wk-reading-active' ) ) return;
 			// Automatic neighbor requests are optional; an actual swipe or click is not.
-			var connection = W.navigator.connection;
-			if ( connection && ( connection.saveData || connection.effectiveType === 'slow-2g' ||
-				connection.effectiveType === '2g' ) ) return;
+			if ( !WK.wkReadingCanPrefetch() ) return;
 			var t = getSiblingTargets();
 			if ( t.next ) prefetchPage( t.next );
 			if ( t.prev ) prefetchPage( t.prev );
+		}
+
+		function scheduleSiblings( openSeq ) {
+			if ( neighborTimer !== null ) W.clearTimeout( neighborTimer );
+			neighborTimer = W.setTimeout( function () {
+				neighborTimer = null;
+				if ( !WK.WK_READING || WK.WK_READING.state._wkOpenSeq !== openSeq ||
+					!ui.root.isConnected || ui.root.hasAttribute( 'data-wk-reading-activity' ) ||
+					ui.content.hasAttribute( 'aria-busy' ) || document.visibilityState === 'hidden' ) return;
+				prefetchSiblings();
+			}, neighborDelay );
 		}
 
 		function getSiblingTitleByPage( page ) {
@@ -114,7 +109,8 @@
 		return {
 			getListEls: getListEls, getCurrentIndex: getCurrentIndex, openByIndex: openByIndex,
 			getSiblingTargets: getSiblingTargets, prefetchPage: prefetchPage,
-			prefetchSiblings: prefetchSiblings, getSiblingTitleByPage: getSiblingTitleByPage
+			prefetchSiblings: prefetchSiblings, scheduleSiblings: scheduleSiblings,
+			getSiblingTitleByPage: getSiblingTitleByPage
 		};
 	};
 

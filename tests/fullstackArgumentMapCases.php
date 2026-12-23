@@ -2,6 +2,7 @@
 
 use MediaWiki\Api\ApiMain;
 use MediaWiki\Extension\DebatePHP\I18n;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Request\FauxRequest;
 use Wikimedia\ScopedCallback;
 use MediaWiki\MediaWikiServices;
@@ -9,9 +10,17 @@ use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Title\Title;
 
 function fsArgumentMapCases(): void {
-	fsRetiredArgumentMapFixtures();
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+		fsRetiredArgumentMapFixtures();
+	} else {
+		foreach ( [ 'fr', 'en' ] as $lang ) {
+			fsSave( 'WD Map fixture ' . $lang, 'WD Map stored fallback; Source alias' );
+		}
+		fsFlush();
+	}
 	fsNativeArgumentMapCases();
 	fsArgumentMapRedirectCases();
+	fsArgumentMapBatchIdentityCases();
 	fsNativeArgumentMapBenchmark();
 }
 
@@ -49,7 +58,7 @@ function fsRetiredArgumentMapFixtures(): void {
 		same(5, count(array_intersect_key(fsStored($page)['properties'], fsRetiredMapKeys())),
 			'All five retired fields really exist on the disposable legacy-only page');
 	}
-	if (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) && in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
 		fsArgumentMapStorageAuditMaintenance();
 	}
 }
@@ -108,11 +117,11 @@ function fsArgumentMapApiEnvelope(string $page, string $source, string $kind, st
 		// Measure the entire PHP API envelope (including JSON serialization),
 		// not the network or the browser. Alternate order and clear only the
 		// isolated SMW Store's internal state before each measured call.
-		$store = \SMW\Services\ServicesFactory::getInstance()->getStore();
+		$store = defined( 'WD_TEST_NATIVE_ONLY' ) ? null : \SMW\Services\ServicesFactory::getInstance()->getStore();
 		$times = ['compact' => [], 'typed' => []];
 		for ($i = 0; $i < 12; $i++) {
 			foreach ($i % 2 === 0 ? ['compact', 'typed'] : ['typed', 'compact'] as $transport) {
-				$store->clear();
+				$store?->clear();
 				$started = hrtime(true);
 				$response = $transport === 'compact' ? $call($text, true) : $typedCall();
 				json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
@@ -187,6 +196,7 @@ function fsArgumentMapNativeProjectionAuditMaintenance(string $page): void {
 	$title = Title::newFromText($page);
 	$before = fsStored($page);
 	fsAssertNoRetiredMapFields($before, $page);
+	fsAssertNoRetiredNumberFields($before, $page);
 	$services = MediaWikiServices::getInstance();
 	$record = $services->getRevisionLookup()->getRevisionByTitle($title);
 	$revision = $record->getId();
@@ -214,7 +224,7 @@ function fsArgumentMapNativeProjectionAuditMaintenance(string $page): void {
 		'Argument_map' => [[2, $candidate['map']]],
 		'Pro_list' => [[2, $candidate['left']]],
 		'Con_list' => [[2, $candidate['right']]],
-		'Debate_number' => [[9, '42#0##']]
+		'Debate_name' => [[9, 'WD_native_map_debate#0##']]
 	];
 	$observation = ArgumentMapStorageStudy::inspect($properties)[0];
 	same('exact', ArgumentMapStorageStudy::compareSource($properties, $candidate, $observation),
@@ -278,22 +288,27 @@ function fsNativeArgumentMapCases(): void {
 			$right = $existing . "\u{200E}\u{200E}⟬Third label\u{200E}\u{200E}⟬⟭" . $redlink . '⟬Missing label⟬⟭';
 			$text = '{{#' . $kind . ':render|lang=' . $lang . '|' .
 				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}';
-			// Simulate a migrated page whose preceding revision still had historical fields.
-			$props = [];
-			foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
-				$props[] = I18n::bundled()->message('ArgumentMap.props', $lang, $key) . '=Historical value';
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				// Simulate a migrated page whose preceding revision still had historical fields.
+				$props = [];
+				foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
+					$props[] = I18n::bundled()->message('ArgumentMap.props', $lang, $key) . '=Historical value';
+				}
+				fsSave($page, '{{#set:' . implode('|', $props) . '}}');
+				fsFlush();
+				same(5, count(array_intersect_key(fsStored($page)['properties'], fsRetiredMapKeys())),
+					'Disposable subject has all five obsolete fields before native replacement');
 			}
-			fsSave($page, '{{#set:' . implode('|', $props) . '}}');
-			fsFlush();
-			same(5, count(array_intersect_key(fsStored($page)['properties'], fsRetiredMapKeys())),
-				'Disposable subject has all five obsolete fields before native replacement');
 			fsSave($page, $text);
 			fsFlush();
-			$snapshot = fsStored($page);
-			fsAssertNoRetiredMapFields($snapshot, $page);
-			foreach ($kind === 'debate' ? ['arg_pro', 'arg_con'] : ['justif', 'obj'] as $key) {
-				$name = str_replace(' ', '_', I18n::bundled()->message('Argument.props', $lang, $key));
-				check(!empty($snapshot['properties'][$name]), 'Real argument relation retained: ' . $name);
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				$snapshot = fsStored($page);
+				fsAssertNoRetiredMapFields($snapshot, $page);
+				fsAssertNoRetiredNumberFields($snapshot, $page);
+				foreach ($kind === 'debate' ? ['arg_pro', 'arg_con'] : ['justif', 'obj'] as $key) {
+					$name = str_replace(' ', '_', I18n::bundled()->message('Argument.props', $lang, $key));
+					check(!empty($snapshot['properties'][$name]), 'Real argument relation retained: ' . $name);
+				}
 			}
 			$full = $render($page, '', $kind, $lang);
 			check(str_contains($full, 'wk-arg-map') && !str_contains($full, '<b>First label</b>'),
@@ -318,19 +333,22 @@ function fsNativeArgumentMapCases(): void {
 			fsArgumentMapApiEnvelope($page, $existing, $kind, $lang);
 			fsSave($page, str_replace('First label', 'Updated label', $text));
 			fsFlush();
-			fsAssertNoRetiredMapFields(fsStored($page), $page . '/edit');
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				fsAssertNoRetiredMapFields(fsStored($page), $page . '/edit');
+				fsAssertNoRetiredNumberFields(fsStored($page), $page . '/edit');
+			}
 			$updated = $render($page, $existing, $kind, $lang);
 			check(str_contains($updated, '<b>Updated label</b>') && !str_contains($updated, 'First label'),
 				'Default map hook reads new revisions');
 		}
 	}
-	if (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) && in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
 		fsArgumentMapNativeProjectionAuditMaintenance('WD native map + 100% debate en');
 	}
 	// Keep the legacy-only subjects persisted; neither installed transport
 	// may query SMW or recover a map from these obsolete annotations.
 	$queries = 0;
-	$queryHook = $services->getHookContainer()->scopedRegister('SMW::Store::BeforeQueryResultLookupComplete',
+	$queryHook = defined( 'WD_TEST_NATIVE_ONLY' ) ? null : $services->getHookContainer()->scopedRegister('SMW::Store::BeforeQueryResultLookupComplete',
 		static function() use (&$queries): bool {
 			$queries++;
 			return true;
@@ -354,7 +372,9 @@ function fsNativeArgumentMapCases(): void {
 			}
 		}
 	} finally {
-		ScopedCallback::consume($queryHook);
+		if ( $queryHook !== null ) {
+			ScopedCallback::consume($queryHook);
+		}
 	}
 	same(0, $queries, 'Both native transports ignore obsolete SMW-only maps without querying SMW');
 	// Empty native lists must still render the two normal empty columns.
@@ -366,7 +386,10 @@ function fsNativeArgumentMapCases(): void {
 			$html = $render($page, '', $kind, $lang);
 			check(str_contains($html, 'wk-arg-map') && substr_count($html, 'carte-vide') === 2,
 				'An actual native page with empty lists retains both empty columns');
-			fsAssertNoRetiredMapFields(fsStored($page), $page);
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				fsAssertNoRetiredMapFields(fsStored($page), $page);
+				fsAssertNoRetiredNumberFields(fsStored($page), $page);
+			}
 		}
 	}
 
@@ -424,7 +447,10 @@ function fsArgumentMapRedirectCases(): void {
 			fsSave($page, '{{#' . $kind . ':render|lang=' . $lang . '|' .
 				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}');
 			fsFlush();
-			fsAssertNoRetiredMapFields(fsStored($page), $page);
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				fsAssertNoRetiredMapFields(fsStored($page), $page);
+				fsAssertNoRetiredNumberFields(fsStored($page), $page);
+			}
 			$cases[] = [$page, $kind, $lang];
 		}
 	}
@@ -441,11 +467,13 @@ function fsArgumentMapRedirectCases(): void {
 				$literal = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 				check(str_contains($literal, '<b>Current label</b>') &&
 					!str_contains($literal, '>Current label</a>'), 'Exact title match preserves its label');
-				same(3, substr_count($literal, '<b>' . $current . '</b>'),
-					'Each matching redirect displays its actual destination title in bold, including an omitted label');
-				foreach (['First alias label', 'Second alias label', $alias] as $label) {
-					check(!str_contains($literal, '<b>' . $label . '</b>') && !str_contains($literal, '>' . $label . '</a>'),
-						'Redirect does not display its old label or a clickable link: ' . $label);
+				same(1, substr_count($literal, '<b>' . $alias . '</b>'),
+					'Automatic label preserves the literal parent relation title');
+				same(0, substr_count($literal, '<b>' . $current . '</b>'),
+					'Redirect identity does not rewrite the displayed title');
+				foreach ( [ 'First alias label', 'Second alias label' ] as $label ) {
+					check( str_contains( $literal, '<b>' . $label . '</b>' ) && !str_contains( $literal, '>' . $label . '</a>' ),
+						'Highlighted redirect preserves its explicit label: ' . $label );
 				}
 				foreach (['Other alias label', 'Double alias label', 'Broken alias label',
 					'Same label as current page', 'Hidden alias label'] as $label) {
@@ -464,9 +492,10 @@ function fsArgumentMapRedirectCases(): void {
 			}
 			check($dependency, 'Highlighted redirect revision recorded as a dependency');
 			$full = $api($page, '', 'full', $lang);
-			check(str_contains($full, '>First alias label</a>') && str_contains($full, '>' . $alias . '</a>') &&
+			check(str_contains($full, '>First alias label</a>') &&
+				str_contains(html_entity_decode( $full, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), '>' . $alias . '</a>') &&
 				!str_contains($full, '<b>First alias label</b>'),
-				'Full map retains unchanged links and labels');
+				'Full map preserves explicit and literal fallback labels');
 		}
 	} finally {
 		$visibility(0);
@@ -481,20 +510,23 @@ function fsArgumentMapRedirectCases(): void {
 		$literal = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 		// The formerly hidden redirect is public again and still points
 		// to the original destination. Only that alias should be bold.
-		same(1, substr_count($literal, '<b>' . $current . '</b>'),
-			'Restored public redirect displays the current destination title');
+		same(0, substr_count($literal, '<b>' . $alias . '</b>'),
+			'Retargeted automatic alias is no longer highlighted for the old destination');
+		check( str_contains( $literal, '<b>Hidden alias label</b>' ), 'Restored alias is highlighted' );
 		check(str_contains($html, '<b>Current label</b>') &&
 			!str_contains($html, '>Hidden alias label</a>') &&
 			str_contains($html, '>First alias label</a>') &&
 			str_contains($html, '>Second alias label</a>') &&
 			str_contains($html, '>' . $alias . '</a>'),
-			'Redirect retargeted away from current page becomes an ordinary link');
+			'Redirect retargeted away from current page becomes an ordinary link without relabeling');
 		$html = $api($page, $other, $kind, $lang);
-		check(substr_count($html, '<b>' . $other . '</b>') === 4 &&
+		check(substr_count($html, '<b>' . $alias . '</b>') === 1 &&
+			!str_contains($html, '<b>' . $other . '</b>') &&
 			str_contains($html, '<b>Same label as current page</b>') &&
 			!str_contains($html, '<b>Current label</b>') &&
-			!str_contains($html, '<b>First alias label</b>') && !str_contains($html, '<b>Other alias label</b>'),
-			'Retargeted aliases display only the new destination; exact match keeps its label');
+			str_contains($html, '<b>First alias label</b>') && str_contains($html, '<b>Second alias label</b>') &&
+			str_contains($html, '<b>Other alias label</b>'),
+			'Retargeted aliases preserve explicit and literal fallback labels while highlighting the new destination');
 	}
 	echo "OK: contextual map direct redirect identity, both kinds and languages, visibility and retargeting\n";
 }
@@ -504,7 +536,10 @@ function fsArgumentMapRedirectCases(): void {
 function fsNativeArgumentMapBenchmark(): void {
 	require_once dirname(__DIR__) . '/maintenance/BenchmarkArgumentMap.php';
 	$title = Title::newFromText('WD native map + 100% debate en');
-	$before = fsStored($title->getPrefixedText());
+	$snapshot = static fn () => defined( 'WD_TEST_NATIVE_ONLY' )
+		? MediaWikiServices::getInstance()->getRevisionLookup()->getRevisionByTitle( $title, 0, \Wikimedia\Rdbms\IDBAccessObject::READ_LATEST )->getId()
+		: fsStored( $title->getPrefixedText() );
+	$before = $snapshot();
 	$benchmark = new class extends BenchmarkArgumentMap {
 		public array $records = [];
 		protected function output($out, $channel = null) {
@@ -521,6 +556,12 @@ function fsNativeArgumentMapBenchmark(): void {
 	same(0, $summary['unstable_pages'], 'Stable native benchmark result');
 	same(3, array_sum($summary['read_origins']), 'All requested reads measured');
 	same([], $summary['missing_ids'], 'All requested page identities found');
+	$retention = $summary['retention_sample'];
+	same(1, $retention['candidate_pages'], 'Retention sample counts the first stable candidate only');
+	same(1, array_sum($retention['first_read_origins']), 'First origins exclude subsequent warm reads');
+	same(1, $retention['parser_ttl_at_most_1h'] + $retention['parser_ttl_1h_to_24h'] +
+		$retention['parser_ttl_over_24h'], 'Exactly one parser validity bucket');
+	check($retention['serialized_list_bytes_total'] > 0, 'Retention sample measures serialized list size');
 	foreach (['first' => 1, 'repeat' => 2] as $phase => $count) {
 		same($count, array_sum(array_column($summary['timings'][$phase], 'count')),
 			'Native benchmark measures every read in phase ' . $phase);
@@ -529,6 +570,93 @@ function fsNativeArgumentMapBenchmark(): void {
 		check(in_array($origin, ['wan', 'parser-cache', 'projection'], true),
 			'Native benchmark measures a certified map, not the historical reader');
 	}
-	same($before, fsStored($title->getPrefixedText()), 'Benchmark leaves semantic data unchanged');
+	same( $before, $snapshot(), 'Benchmark leaves persisted page state unchanged' );
 	echo "OK: real native map benchmark\n";
+}
+
+
+/** Real PRIMARY visibility parity and paired dependency lookup timings. */
+function fsArgumentMapBatchIdentityCases(): void {
+	$services = MediaWikiServices::getInstance();
+	$titles = [];
+	for ($i = 1; $i <= 40; $i++) {
+		$name = 'Template:WD map batch dependency ' . $i;
+		fsSave($name, 'Batch dependency ' . $i);
+		$titles[] = Title::newFromText($name);
+	}
+	fsFlush();
+	$missing = Title::newFromText('Template:WD map batch missing');
+	$invalid = Title::newFromText('Special:Version');
+	$first = $titles[0];
+	$last = $titles[39];
+	$identity = AnonymousCacheSafety::forTitle($first);
+	check($identity !== null, 'Existing dependency is public');
+	$batch = AnonymousCacheSafety::forTitles([$first, $missing, $last, $first, $invalid]);
+	same([
+		['status' => 'public', 'identity' => $identity],
+		['status' => 'missing'],
+		['status' => 'public', 'identity' => AnonymousCacheSafety::forTitle($last)],
+		['status' => 'public', 'identity' => $identity],
+		['status' => 'not-public']
+	], $batch, 'Batch preserves ordering and duplicates and distinguishes invalid from missing');
+	same([], AnonymousCacheSafety::forTitles([]), 'No dependency lookup for an empty batch');
+
+	$db = $services->getConnectionProvider()->getPrimaryDatabase();
+	$visibility = static function(int $flags) use ($db, $identity): void {
+		$db->newUpdateQueryBuilder()->update('revision')->set(['rev_deleted' => $flags])
+			->where(['rev_id' => $identity['revisionId']])->caller(__METHOD__)->execute();
+	};
+	try {
+		foreach ([\MediaWiki\Revision\RevisionRecord::DELETED_USER,
+			\MediaWiki\Revision\RevisionRecord::DELETED_TEXT | \MediaWiki\Revision\RevisionRecord::DELETED_RESTRICTED] as $flags) {
+			$visibility($flags);
+			same(null, AnonymousCacheSafety::forTitle($first), 'Individual lookup rejects hidden revision');
+			$batch = AnonymousCacheSafety::forTitles([$missing, $first, $last]);
+			same('missing', $batch[0]['status'], 'Missing dependency is still missing');
+			same('not-public', $batch[1]['status'], 'Hidden dependency must never be treated as missing');
+			same('public', $batch[2]['status'], 'Unrelated public dependency remains readable');
+		}
+	} finally {
+		$visibility(0);
+	}
+	fsSave($missing->getPrefixedText(), 'Created dependency');
+	fsFlush();
+	same('public', AnonymousCacheSafety::forTitles([$missing])[0]['status'],
+		'Creation changes a missing dependency without a stale name cache');
+	fsSave($first->getPrefixedText(), 'Changed dependency');
+	fsFlush();
+	$changed = AnonymousCacheSafety::forTitles([$first])[0]['identity'];
+	check($changed['revisionId'] !== $identity['revisionId'] && $changed['fingerprint'] !== $identity['fingerprint'],
+		'Batch identity observes new revision');
+	same(AnonymousCacheSafety::forTitle($first), $changed, 'New identity agrees with individual check');
+
+	// Individual identity queries are the unchanged baseline. Pair them
+	// with batched lookups on the same database, not independent CI runs.
+	foreach ([3, 12, 40] as $size) {
+		$subset = array_slice($titles, 0, $size);
+		$times = ['individual' => [], 'batch' => []];
+		for ($round = 0; $round < 12; $round++) {
+			$results = [];
+			foreach ($round % 2 ? ['individual', 'batch'] : ['batch', 'individual'] as $mode) {
+				$start = hrtime(true);
+				$results[$mode] = $mode === 'individual'
+					? array_map(static fn(Title $title): array =>
+						['status' => 'public', 'identity' => AnonymousCacheSafety::forTitle($title)], $subset)
+					: AnonymousCacheSafety::forTitles($subset);
+				$times[$mode][] = (hrtime(true) - $start) / 1000000;
+			}
+			same($results['individual'], $results['batch'], 'Paired public identity lookups agree');
+		}
+		$stats = static function(array $samples): array {
+			sort($samples, SORT_NUMERIC);
+			return ['median_ms' => ($samples[5] + $samples[6]) / 2, 'p95_ms' => $samples[11]];
+		};
+		echo 'ARGUMENTMAP_DEPENDENCY_BATCH ' . json_encode([
+			'database' => $services->getMainConfig()->get('DBtype'), 'dependencies' => $size,
+			'individual' => $stats($times['individual']), 'batch' => $stats($times['batch']),
+			// Structural count, not a claim about all queries issued by permission hooks.
+			'individual_identity_selects' => $size, 'batch_identity_selects' => 1
+		], JSON_THROW_ON_ERROR) . "\n";
+	}
+	echo "OK: batched PRIMARY identity parity, missing, masked, duplicates and revision changes\n";
 }

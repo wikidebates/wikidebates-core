@@ -15,19 +15,55 @@ require __DIR__ . '/seo.php';
 require __DIR__ . '/debatePortal.php';
 require __DIR__ . '/recentDebatePortal.php';
 require __DIR__ . '/seoReferences.php';
+require __DIR__ . '/bibliography.php';
+require __DIR__ . '/bibliographyReconciliation.php';
+require __DIR__ . '/bibliographyDailyAudit.php';
+require __DIR__ . '/bibliographyCompatibility.php';
+require __DIR__ . '/bibliographyStructure.php';
+require __DIR__ . '/bibliographyStructurePlan.php';
+require __DIR__ . '/bibliographyAuthorEnrichment.php';
+require __DIR__ . '/bibliographySuggestions.php';
+require __DIR__ . '/metadataProjection.php';
+require __DIR__ . '/metadataSearchPresentation.php';
+require __DIR__ . '/nativeMinervaMenu.php';
+require __DIR__ . '/genericAuthNavigation.php';
+require __DIR__ . '/wikipediaPreview.php';
+require __DIR__ . '/interwikiExtractUsageAudit.php';
+(static function(): void { require __DIR__ . '/php/reviewedCacheCoverage.php'; })();
 
 $metadata = json_decode(file_get_contents(__DIR__ . '/../extension.json'), true, 512, JSON_THROW_ON_ERROR);
 // Results of embedded SMW queries are snapshots of the owning page.
 foreach ([
 	'SMW::SQLStore::AfterDataUpdateComplete',
-	'PageMoveComplete',
 	'HTMLFileCache::useFileCache',
-	'ParserAfterParse',
-	'RejectParserCacheValue',
 ] as $obsoleteHook) {
 	check(!isset($metadata['Hooks'][$obsoleteHook]),
 		'No dependent-page semantic invalidation or Vector cache veto: ' . $obsoleteHook);
 }
+// The new postcommit move hook may only invalidate the old/new subject
+// files. It must not restore the retired semantic dependency purge.
+same('MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageMoveComplete',
+	$metadata['Hooks']['PageMoveComplete'], 'Only direct file move invalidation is registered');
+same(false, $metadata['config']['WikidebatesNativeGraphIndirectFileRetention']['value'],
+	'Independent indirect retention approval disabled by default');
+same(false, $metadata['config']['WikidebatesNativeGraphFileReplayReview']['value'],
+	'Independent file replay approval disabled by default');
+same('MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphRenderCache::onParserAfterParse',
+	$metadata['Hooks']['ParserAfterParse'], 'Only native graph provenance owns the parse completion hook');
+same(false, $metadata['config']['WikidebatesNativeGraphCacheReuse']['value'],
+	'Reviewed graph cache reuse disabled by default');
+same(false, $metadata['config']['WikidebatesNativeGraphHtmlCacheReuse']['value'],
+	'Reviewed full HTML reuse requires separate explicit approval');
+// Only the opt-in graph pilot may reject navigation-dependent output.
+// Do not reintroduce the old SMW query-dependency cache veto.
+same('MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue',
+	$metadata['Hooks']['RejectParserCacheValue'], 'Only the native graph pilot owns this cache hook');
+same([], $metadata['config']['WikidebatesNativeGraphCachePilotTitles']['value'],
+	'Pilot cache isolation disabled by default');
+same(false, $metadata['config']['WikidebatesNativeGraphCachePilotContract']['value'],
+	'No graph cache contract granted by default');
+same(false, $metadata['config']['WikidebatesNativeGraphNavigationReview']['value'],
+	'No production graph reader approval by default');
 check(isset($metadata['Hooks']['IsFileCacheable'], $metadata['Hooks']['TitleSquidURLs'],
 	$metadata['Hooks']['ArticleRevisionVisibilitySet']),
 	'Anonymous file visibility, ordinary page invalidation and RevDel remain protected');
@@ -116,7 +152,7 @@ foreach (['argument_adapter.php', 'i18n_bundle.php', 'telemetry.php', 'cache_fif
 }
 
 // Keep MediaWiki doubles isolated from the renderer test process.
-foreach ( [ 'autoParentLinkSyntax.php', 'readingFragments/unit.php', 'readingFragments/preparationQueue.php', 'readingFragments/coordinatedPreparation.php', 'readingFragments/invalidation.php', 'readingFragments/redirectBoundary.php', 'readingFragments/lazyCapture.php', 'readingFragments/concurrency.php', 'readingFragments/semanticPurgesRetired.php', 'readingFragments/semanticQuerySnapshot.php' ] as $test ) {
+foreach ( [ 'autoParentLinkSyntax.php', 'semanticCandidates.php', 'nativeSearchCompletion.php', 'nativeSearchConfiguration.php', 'nativeSearchTypeFilter.php', 'readingFragments/unit.php', 'readingFragments/preparationQueue.php', 'readingFragments/coordinatedPreparation.php', 'readingFragments/invalidation.php', 'readingFragments/redirectBoundary.php', 'readingFragments/lazyCapture.php', 'readingFragments/concurrency.php', 'readingFragments/semanticPurgesRetired.php', 'readingFragments/semanticQuerySnapshot.php', 'search-portal-contract.php', 'assessmentPilotCompatibility.php' ] as $test ) {
 	$command = [ PHP_BINARY ];
 	if ( php_ini_loaded_file() ) { array_push( $command, '-c', php_ini_loaded_file() ); }
 	$command[] = __DIR__ . '/' . $test;

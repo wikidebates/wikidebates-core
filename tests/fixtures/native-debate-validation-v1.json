@@ -1,0 +1,489 @@
+{
+	"version": 1,
+	"wikis": {
+		"fr": [
+			{
+				"id": "debate-validation-fr-prefix-1",
+				"kind": "prefix",
+				"query": "énergie nucl",
+				"intent": "Utilisation de l'énergie nucléaire"
+			},
+			{
+				"id": "debate-validation-fr-prefix-2",
+				"kind": "prefix",
+				"query": "écriture inclu",
+				"intent": "Usage de l'écriture inclusive"
+			},
+			{
+				"id": "debate-validation-fr-prefix-3",
+				"kind": "prefix",
+				"query": "revenu incon",
+				"intent": "Revenu inconditionnel"
+			},
+			{
+				"id": "debate-validation-fr-prefix-4",
+				"kind": "prefix",
+				"query": "logiciels lib",
+				"intent": "Logiciels libres"
+			},
+			{
+				"id": "debate-validation-fr-prefix-5",
+				"kind": "prefix",
+				"query": "taxe car",
+				"intent": "Taxe carbone"
+			},
+			{
+				"id": "debate-validation-fr-prefix-6",
+				"kind": "prefix",
+				"query": "police abo",
+				"intent": "Abolition de la police"
+			},
+			{
+				"id": "debate-validation-fr-keyword-1",
+				"kind": "keyword",
+				"query": "polyamour",
+				"intent": "Relations amoureuses polyamoureuses"
+			},
+			{
+				"id": "debate-validation-fr-keyword-2",
+				"kind": "keyword",
+				"query": "cryptomonnaies",
+				"intent": "Avenir et utilité des cryptomonnaies"
+			},
+			{
+				"id": "debate-validation-fr-keyword-3",
+				"kind": "keyword",
+				"query": "anonymat internet",
+				"intent": "Régulation de l'anonymat en ligne"
+			},
+			{
+				"id": "debate-validation-fr-keyword-4",
+				"kind": "keyword",
+				"query": "nationalisme",
+				"intent": "Effets et risques du nationalisme"
+			},
+			{
+				"id": "debate-validation-fr-keyword-5",
+				"kind": "keyword",
+				"query": "école inclusive",
+				"intent": "Inclusion scolaire"
+			},
+			{
+				"id": "debate-validation-fr-keyword-6",
+				"kind": "keyword",
+				"query": "désalinisation",
+				"intent": "Dessalement de l'eau de mer et ses usages"
+			},
+			{
+				"id": "debate-validation-fr-question-1",
+				"kind": "question",
+				"query": "Les prisons devraient-elles disparaître ?",
+				"intent": "Abolition des prisons"
+			},
+			{
+				"id": "debate-validation-fr-question-2",
+				"kind": "question",
+				"query": "Les adolescents devraient-ils être privés de réseaux sociaux ?",
+				"intent": "Interdiction des réseaux sociaux aux adolescents"
+			},
+			{
+				"id": "debate-validation-fr-question-3",
+				"kind": "question",
+				"query": "Devrait-on permettre aux adultes de consommer du cannabis légalement ?",
+				"intent": "Légalisation du cannabis"
+			},
+			{
+				"id": "debate-validation-fr-question-4",
+				"kind": "question",
+				"query": "Les États devraient-ils ouvrir toutes leurs frontières ?",
+				"intent": "Abolition des frontières"
+			},
+			{
+				"id": "debate-validation-fr-question-5",
+				"kind": "question",
+				"query": "La France devrait-elle sortir de l'UE ?",
+				"intent": "Sortie de la France de l'Union européenne"
+			},
+			{
+				"id": "debate-validation-fr-question-6",
+				"kind": "question",
+				"query": "Faut-il rendre gratuits les transports en commun ?",
+				"intent": "Gratuité des transports publics"
+			},
+			{
+				"id": "debate-validation-fr-paraphrase-1",
+				"kind": "paraphrase",
+				"query": "les machines capables de produire du texte vont transformer notre écriture",
+				"intent": "Influence de l'IA générative sur l'écriture"
+			},
+			{
+				"id": "debate-validation-fr-paraphrase-2",
+				"kind": "paraphrase",
+				"query": "les élèves apprendraient mieux sans être évalués par des chiffres",
+				"intent": "Suppression des notes à l'école"
+			},
+			{
+				"id": "debate-validation-fr-paraphrase-3",
+				"kind": "paraphrase",
+				"query": "un revenu versé à chacun même sans emploi",
+				"intent": "Revenu universel ou inconditionnel"
+			},
+			{
+				"id": "debate-validation-fr-paraphrase-4",
+				"kind": "paraphrase",
+				"query": "les constructeurs devraient empêcher leurs produits de tomber en panne prématurément",
+				"intent": "Obsolescence programmée"
+			},
+			{
+				"id": "debate-validation-fr-paraphrase-5",
+				"kind": "paraphrase",
+				"query": "la chasse de loisir devrait disparaître",
+				"intent": "Interdiction de la chasse"
+			},
+			{
+				"id": "debate-validation-fr-paraphrase-6",
+				"kind": "paraphrase",
+				"query": "la perception ne crée pas le monde extérieur",
+				"intent": "Existence de la réalité indépendamment des perceptions"
+			},
+			{
+				"id": "debate-validation-fr-orthography-1",
+				"kind": "orthography",
+				"query": "nucleaire",
+				"intent": "Énergie nucléaire"
+			},
+			{
+				"id": "debate-validation-fr-orthography-2",
+				"kind": "orthography",
+				"query": "feminsime",
+				"intent": "Féminisme"
+			},
+			{
+				"id": "debate-validation-fr-orthography-3",
+				"kind": "orthography",
+				"query": "espernato",
+				"intent": "Espéranto"
+			},
+			{
+				"id": "debate-validation-fr-orthography-4",
+				"kind": "orthography",
+				"query": "democratie",
+				"intent": "Démocratie et fonctionnement des régimes démocratiques"
+			},
+			{
+				"id": "debate-validation-fr-orthography-5",
+				"kind": "orthography",
+				"query": "lanceurs dalerte",
+				"intent": "Lanceurs d'alerte"
+			},
+			{
+				"id": "debate-validation-fr-orthography-6",
+				"kind": "orthography",
+				"query": "obsolesence programmée",
+				"intent": "Obsolescence programmée"
+			},
+			{
+				"id": "debate-validation-fr-name-1",
+				"kind": "name",
+				"query": "Richard Stallman",
+				"intent": "Logiciel libre et idées de Richard Stallman"
+			},
+			{
+				"id": "debate-validation-fr-name-2",
+				"kind": "name",
+				"query": "Céline Alvarez",
+				"intent": "Méthode pédagogique de Céline Alvarez"
+			},
+			{
+				"id": "debate-validation-fr-name-3",
+				"kind": "name",
+				"query": "Lyon Turin",
+				"intent": "Ligne ferroviaire Lyon-Turin"
+			},
+			{
+				"id": "debate-validation-fr-name-4",
+				"kind": "name",
+				"query": "Wikipédia",
+				"intent": "Fiabilité et fonctionnement de Wikipédia"
+			},
+			{
+				"id": "debate-validation-fr-name-5",
+				"kind": "name",
+				"query": "loi Duplomb",
+				"intent": "Débat sur la loi Duplomb"
+			},
+			{
+				"id": "debate-validation-fr-name-6",
+				"kind": "name",
+				"query": "Simone de Beauvoir",
+				"intent": "Idées de Simone de Beauvoir et féminisme"
+			},
+			{
+				"id": "debate-validation-fr-negative-1",
+				"kind": "negative",
+				"query": "zelmorv82k",
+				"intent": "Identifiant synthétique sans cible attendue"
+			},
+			{
+				"id": "debate-validation-fr-negative-2",
+				"kind": "negative",
+				"query": "plindavex",
+				"intent": "Mot synthétique sans cible attendue"
+			},
+			{
+				"id": "debate-validation-fr-negative-3",
+				"kind": "negative",
+				"query": "grivnox talperek",
+				"intent": "Deux mots synthétiques sans cible attendue"
+			},
+			{
+				"id": "debate-validation-fr-negative-4",
+				"kind": "negative",
+				"query": "felzoum dravique",
+				"intent": "Deux mots synthétiques sans cible attendue"
+			}
+		],
+		"en": [
+			{
+				"id": "debate-validation-en-prefix-1",
+				"kind": "prefix",
+				"query": "electronic vot",
+				"intent": "Electronic voting"
+			},
+			{
+				"id": "debate-validation-en-prefix-2",
+				"kind": "prefix",
+				"query": "basic inco",
+				"intent": "Basic income"
+			},
+			{
+				"id": "debate-validation-en-prefix-3",
+				"kind": "prefix",
+				"query": "sex educ",
+				"intent": "Sex education at school"
+			},
+			{
+				"id": "debate-validation-en-prefix-4",
+				"kind": "prefix",
+				"query": "free wi",
+				"intent": "Free will"
+			},
+			{
+				"id": "debate-validation-en-prefix-5",
+				"kind": "prefix",
+				"query": "air quo",
+				"intent": "Air travel quotas"
+			},
+			{
+				"id": "debate-validation-en-prefix-6",
+				"kind": "prefix",
+				"query": "polyam",
+				"intent": "Polyamory"
+			},
+			{
+				"id": "debate-validation-en-keyword-1",
+				"kind": "keyword",
+				"query": "cannabis",
+				"intent": "Cannabis legalisation"
+			},
+			{
+				"id": "debate-validation-en-keyword-2",
+				"kind": "keyword",
+				"query": "borders",
+				"intent": "Abolition or preservation of national borders"
+			},
+			{
+				"id": "debate-validation-en-keyword-3",
+				"kind": "keyword",
+				"query": "feminism",
+				"intent": "Relevance of feminism and participation in the movement"
+			},
+			{
+				"id": "debate-validation-en-keyword-4",
+				"kind": "keyword",
+				"query": "democracy",
+				"intent": "Democratic government"
+			},
+			{
+				"id": "debate-validation-en-keyword-5",
+				"kind": "keyword",
+				"query": "working class",
+				"intent": "Political role of the working class"
+			},
+			{
+				"id": "debate-validation-en-keyword-6",
+				"kind": "keyword",
+				"query": "desalination",
+				"intent": "Desalination of seawater"
+			},
+			{
+				"id": "debate-validation-en-question-1",
+				"kind": "question",
+				"query": "Should teenagers be kept off social networks?",
+				"intent": "Prohibiting adolescent social media use"
+			},
+			{
+				"id": "debate-validation-en-question-2",
+				"kind": "question",
+				"query": "Is democracy superior to other political systems?",
+				"intent": "Democracy as a form of government"
+			},
+			{
+				"id": "debate-validation-en-question-3",
+				"kind": "question",
+				"query": "Should governments pay everyone a guaranteed income?",
+				"intent": "Universal basic income"
+			},
+			{
+				"id": "debate-validation-en-question-4",
+				"kind": "question",
+				"query": "Should NATO members impose sanctions on Russia over Ukraine?",
+				"intent": "Sanctions on Russia by NATO members"
+			},
+			{
+				"id": "debate-validation-en-question-5",
+				"kind": "question",
+				"query": "Do humans genuinely choose their actions?",
+				"intent": "Existence of free will"
+			},
+			{
+				"id": "debate-validation-en-question-6",
+				"kind": "question",
+				"query": "Should public transport be free of charge?",
+				"intent": "Free public transport"
+			},
+			{
+				"id": "debate-validation-en-paraphrase-1",
+				"kind": "paraphrase",
+				"query": "a world without national borders would be better",
+				"intent": "Abolition of borders"
+			},
+			{
+				"id": "debate-validation-en-paraphrase-2",
+				"kind": "paraphrase",
+				"query": "men ought to participate in the fight for gender equality",
+				"intent": "Men's participation in the feminist struggle"
+			},
+			{
+				"id": "debate-validation-en-paraphrase-3",
+				"kind": "paraphrase",
+				"query": "we should engage in dialogue with our opponents",
+				"intent": "Debating political opponents or enemies"
+			},
+			{
+				"id": "debate-validation-en-paraphrase-4",
+				"kind": "paraphrase",
+				"query": "the external world exists regardless of what we perceive",
+				"intent": "Mind-independent reality"
+			},
+			{
+				"id": "debate-validation-en-paraphrase-5",
+				"kind": "paraphrase",
+				"query": "students need more education about sexuality",
+				"intent": "Strengthening school sex education"
+			},
+			{
+				"id": "debate-validation-en-paraphrase-6",
+				"kind": "paraphrase",
+				"query": "limits on how often individuals fly could reduce aviation",
+				"intent": "Air travel quotas to reduce air traffic"
+			},
+			{
+				"id": "debate-validation-en-orthography-1",
+				"kind": "orthography",
+				"query": "feminsim",
+				"intent": "Feminism"
+			},
+			{
+				"id": "debate-validation-en-orthography-2",
+				"kind": "orthography",
+				"query": "democrcy",
+				"intent": "Democracy"
+			},
+			{
+				"id": "debate-validation-en-orthography-3",
+				"kind": "orthography",
+				"query": "canabis",
+				"intent": "Cannabis legalisation"
+			},
+			{
+				"id": "debate-validation-en-orthography-4",
+				"kind": "orthography",
+				"query": "electornic voting",
+				"intent": "Electronic voting"
+			},
+			{
+				"id": "debate-validation-en-orthography-5",
+				"kind": "orthography",
+				"query": "polymory",
+				"intent": "Polyamory"
+			},
+			{
+				"id": "debate-validation-en-orthography-6",
+				"kind": "orthography",
+				"query": "imigrattion",
+				"intent": "Immigration"
+			},
+			{
+				"id": "debate-validation-en-name-1",
+				"kind": "name",
+				"query": "NATO",
+				"intent": "NATO policy and sanctions"
+			},
+			{
+				"id": "debate-validation-en-name-2",
+				"kind": "name",
+				"query": "Karl Marx",
+				"intent": "Marxist ideas and the political role of workers"
+			},
+			{
+				"id": "debate-validation-en-name-3",
+				"kind": "name",
+				"query": "Ukraine",
+				"intent": "Russia's invasion of Ukraine and international sanctions"
+			},
+			{
+				"id": "debate-validation-en-name-4",
+				"kind": "name",
+				"query": "John Stuart Mill",
+				"intent": "Political and philosophical ideas of John Stuart Mill"
+			},
+			{
+				"id": "debate-validation-en-name-5",
+				"kind": "name",
+				"query": "European Union",
+				"intent": "European political institutions and European integration"
+			},
+			{
+				"id": "debate-validation-en-name-6",
+				"kind": "name",
+				"query": "Simone de Beauvoir",
+				"intent": "Simone de Beauvoir and feminism"
+			},
+			{
+				"id": "debate-validation-en-negative-1",
+				"kind": "negative",
+				"query": "zelmorv82m",
+				"intent": "Synthetic identifier with no intended target"
+			},
+			{
+				"id": "debate-validation-en-negative-2",
+				"kind": "negative",
+				"query": "plindavix",
+				"intent": "Synthetic word with no intended target"
+			},
+			{
+				"id": "debate-validation-en-negative-3",
+				"kind": "negative",
+				"query": "grivnax talperik",
+				"intent": "Two synthetic words with no intended target"
+			},
+			{
+				"id": "debate-validation-en-negative-4",
+				"kind": "negative",
+				"query": "felzoom dravik",
+				"intent": "Two synthetic words with no intended target"
+			}
+		]
+	}
+}

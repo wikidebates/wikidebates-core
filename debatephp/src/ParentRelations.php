@@ -3,6 +3,9 @@ namespace MediaWiki\Extension\DebatePHP;
 
 /** Per-render parent relation state. Null means not loaded; [] means loaded and empty. */
 final class ParentRelations {
+	/** Set only after the optional renderer context supplies complete navigation. */
+	public bool $nativeNavigation = false;
+	public bool $navigationUnavailable = false;
 	/** @var list<string>|null */
 	public ?array $proDebates = null;
 	/** @var list<string>|null */

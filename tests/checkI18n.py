@@ -33,6 +33,16 @@ entries = {f'{component}.{section}.{key}': entry
 for kind in ('Debate', 'Argument'):
 	retired = kind + '.categories.creation_date_missing'
 	assert retired not in entries and retired not in names['rendering'], 'Retired category: ' + retired
+for retired in ('Debate.props.debate_number', 'Argument.props.debate_number', 'Argument.props.arg_number',
+	'Debate.props.author_pro', 'Debate.props.author_con'):
+	assert retired not in entries and retired not in names['rendering'], 'Retired semantic property: ' + retired
+# A retired number property must not reappear in production code or catalogues.
+retired_pattern = re.compile(r"arg_number|debate_number|argument[_ -]number|debate[_ -]number|numéro[_ ](?:d['’]argument|de[_ ]débat)", re.I)
+for directory in ('src', 'debatephp/src', 'debatephp/resources', 'modules', 'maintenance', 'resources', 'i18n', 'lua-archive'):
+	for path in (root / directory).rglob('*'):
+		if path.is_file() and path.suffix in {'.php', '.json', '.js', '.cjs', '.wikitext', '.sh', '.lua'}:
+			assert not retired_pattern.search(path.read_text(encoding='utf-8')), 'Retired semantic page number: ' + str(path.relative_to(root))
+assert not retired_pattern.search((root / 'tests/argumentMapStorageStudy.php').read_text(encoding='utf-8')), 'Retired semantic page number in maintenance audit helper'
 unresolved = {}
 for path, entry in entries.items():
 	assert ('message' in entry) != ('wiki' in entry), path
@@ -68,9 +78,19 @@ assert not used - keys - names['site']['en'].keys() - mapping['browser_aliases']
 manifest = read('extension.json')
 expected = sorted([key for key in keys if key.startswith('wk-')] + list(mapping['browser_aliases']))
 modules = manifest['ResourceModules']
-assert modules['ext.wikidebates.common.i18n']['messages'] == [key for key in expected if not key.startswith('wk-summary-')]
+assessment_messages = {key for key in expected if key.startswith('wk-assessment-')}
+launch = modules['ext.wikidebates.assessment.launch']
+runtime = modules['ext.wikidebates.assessment.runtime']
+assert launch['messages'] == ["wk-assessment-debate-resume","wk-assessment-debate-start","wk-assessment-debate-unavailable","wk-assessment-hosted-error","wk-assessment-hosted-title"]
+assert runtime['messages'] == sorted(set(runtime['messages']))
+assert set(launch['messages']).isdisjoint(runtime['messages'])
+assert set(launch['messages'] + runtime['messages']) <= assessment_messages
+assert 'ext.wikidebates.assessment.runtime' not in launch['dependencies']
+assert 'ext.wikidebates.assessment.player' not in launch['dependencies']
+assert 'ext.wikidebates.assessment.model' not in launch['dependencies']
+assert modules['ext.wikidebates.common.i18n']['messages'] == [key for key in expected if not key.startswith(('wk-summary-', 'wk-assessment-'))]
 assert modules['ext.wikidebates.features.editForm']['messages'] == [key for key in expected if key.startswith('wk-summary-')]
-for name in ['ext.wikidebates.common.i18n', 'ext.wikidebates.features.editForm']:
+for name in ['ext.wikidebates.common.i18n', 'ext.wikidebates.features.editForm', 'ext.wikidebates.assessment.launch', 'ext.wikidebates.assessment.runtime']:
 	assert modules[name]['class'] == 'MediaWiki\\Extension\\Wikidebates\\I18nModule', name
 for language in ['en', 'fr']:
 	assert modules['ext.wikidebates.i18n.' + language]['messages'] == expected, 'Legacy module must remain complete'

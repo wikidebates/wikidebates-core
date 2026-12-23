@@ -1,11 +1,12 @@
 {
-	"name": "ArgumentMap exact MW 1.43.12 / SMW 7.4.1 (without Lua)",
+	"name": "ArgumentMap native MW 1.43.12 / PHP 8.4",
 	"on": {
 		"pull_request": {
 			"paths": [
 				"debatephp/src/ArgumentMap*.php",
 				"debatephp/src/ApiArgumentMap.php",
-				"debatephp/src/NativeSemanticApi.php",
+				"src/ApiLinkPreview.php",
+				"i18n/magic.php",
 				"debatephp/src/SerializedData.php",
 				"tests/fullstackArgumentMap*.php",
 				"tests/mediawikiEnvironment.php",
@@ -13,10 +14,9 @@
 				"extension.json",
 				".github/workflows/native-argumentmap.yml",
 				"maintenance/BenchmarkArgumentMap.php",
-				"debatephp/src/EmptyParentQuery.php",
-				"tests/fullstackParentQueryModern.php",
 				"tests/argumentMap*Study.php",
-				"maintenance/AuditArgumentMapStorage.php"
+				"maintenance/AuditArgumentMapStorage.php",
+				"tests/fullstackLinkPreviewNative.php"
 			]
 		},
 		"push": {
@@ -26,7 +26,8 @@
 			"paths": [
 				"debatephp/src/ArgumentMap*.php",
 				"debatephp/src/ApiArgumentMap.php",
-				"debatephp/src/NativeSemanticApi.php",
+				"src/ApiLinkPreview.php",
+				"i18n/magic.php",
 				"debatephp/src/SerializedData.php",
 				"tests/fullstackArgumentMap*.php",
 				"tests/mediawikiEnvironment.php",
@@ -34,10 +35,9 @@
 				"extension.json",
 				".github/workflows/native-argumentmap.yml",
 				"maintenance/BenchmarkArgumentMap.php",
-				"debatephp/src/EmptyParentQuery.php",
-				"tests/fullstackParentQueryModern.php",
 				"tests/argumentMap*Study.php",
-				"maintenance/AuditArgumentMapStorage.php"
+				"maintenance/AuditArgumentMapStorage.php",
+				"tests/fullstackLinkPreviewNative.php"
 			]
 		}
 	},
@@ -72,7 +72,7 @@
 				},
 				{
 					"name": "Audit PHP syntax",
-					"run": "php -l tests/fullstackArgumentMapCases.php\nphp -l maintenance/BenchmarkArgumentMap.php\nphp -l debatephp/src/EmptyParentQuery.php\nphp -l tests/fullstackParentQueryModern.php"
+					"run": "php -l tests/fullstackArgumentMapCases.php\nphp -l tests/fullstackArgumentMapNative.php\nphp -l tests/fullstackLinkPreviewNative.php\nphp -l maintenance/BenchmarkArgumentMap.php"
 				},
 				{
 					"name": "MediaWiki 1.43.12",
@@ -93,17 +93,17 @@
 					}
 				},
 				{
-					"name": "SMW 7.4.1",
+					"name": "Pinned ParserFunctions",
 					"uses": "actions/checkout@v7.0.1",
 					"with": {
-						"repository": "SemanticMediaWiki/SemanticMediaWiki",
-						"ref": "7.4.1",
-						"path": ".mw-lab/extensions/SemanticMediaWiki"
+						"repository": "wikimedia/mediawiki-extensions-ParserFunctions",
+						"ref": "f1a2626836e3b4448e5ceeb4eca20880e6357b87",
+						"path": ".mw-lab/extensions/ParserFunctions"
 					}
 				},
 				{
 					"name": "Isolated PHP dependencies",
-					"run": "composer install --working-dir=.mw-lab --no-interaction --prefer-dist --no-progress\nphp -r '$p=\".mw-lab/extensions/SemanticMediaWiki/composer.json\"; $data=json_decode(file_get_contents($p), true, 512, JSON_THROW_ON_ERROR); unset($data[\"require-dev\"]); file_put_contents($p, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . \"\\n\");'\ncomposer install --working-dir=.mw-lab/extensions/SemanticMediaWiki --no-dev --no-interaction --prefer-dist --no-progress"
+					"run": "composer install --working-dir=.mw-lab --no-interaction --prefer-dist --no-progress"
 				},
 				{
 					"name": "Disposable MariaDB via private Unix socket",
@@ -111,12 +111,18 @@
 					"run": "LAB=\"$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)\"\nchmod 777 \"$LAB\"\ncontainer=\"$(docker run -d --rm --name \"wd-baseline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v \"$LAB:/run/mysqld\" mariadb:11.4 --skip-networking --socket=/run/mysqld/mariadb.sock)\"\nready=0\nfor i in $(seq 1 120); do\n\tif docker logs \"$container\" 2>&1 | grep -q 'MariaDB init process done' && [ -S \"$LAB/mariadb.sock\" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli(\"localhost\", \"root\", \"\", \"\", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' \"$LAB/mariadb.sock\"; then\n\t\tready=1\n\t\tbreak\n\tfi\n\tsleep 1\ndone\nif [ \"$ready\" -ne 1 ]; then docker logs \"$container\"; exit 1; fi\necho \"WD_TEST_MARIADB_SOCKET=$LAB/mariadb.sock\" >> \"$GITHUB_ENV\"\necho \"WD_TEST_DISPOSABLE_MARIADB=1\" >> \"$GITHUB_ENV\""
 				},
 				{
-					"name": "Native readers, cache, migration and residual-storage audit (no Lua)",
+					"name": "Native readers, visibility, redirect identity and benchmark",
 					"env": {
-						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab",
-						"WD_TEST_ARGUMENTMAP_SMW": "7.4.1"
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
 					},
-					"run": "php -d memory_limit=768M tests/fullstackArgumentMapModern.php"
+					"run": "php -d memory_limit=768M tests/fullstackArgumentMapNative.php"
+				},
+				{
+					"name": "Retired preview API fails closed in FR/EN",
+					"env": {
+						"MW_INSTALL_PATH": "${{ github.workspace }}/.mw-lab"
+					},
+					"run": "php -d memory_limit=768M tests/fullstackLinkPreviewNative.php fr\nphp -d memory_limit=768M tests/fullstackLinkPreviewNative.php en"
 				}
 			]
 		}

@@ -35,3 +35,31 @@ html.wk-reading-active .mw-footer-container {
 #wk-reading-mode .wk-reading-panel.is-loading {
 	min-height: 100%;
 }
+
+/* The activity uses the same absolute positioning, containing block and
+   horizontal geometry as ordinary reading. Only stretch its scroll panel. */
+#wk-reading-mode[data-wk-reading-activity] .wk-reading-panel {
+	flex: 1;
+}
+
+/* Keep the native pinned column and its sticky positioning, but never nest
+   two scrollports. Its native fade must not obscure the last reading item. */
+html.wk-reading-left-in-vector .vector-column-start .vector-sticky-pinned-container:has( > #wk-reading-left ) {
+	max-block-size: none;
+	overflow: visible;
+}
+html.wk-reading-left-in-vector .vector-column-start .vector-sticky-pinned-container:has( > #wk-reading-left )::after {
+	display: none;
+}
+.skin-vector #wk-reading-left,
+.skin-vector-2022 #wk-reading-left {
+	box-sizing: border-box;
+	max-block-size: var( --wk-reading-left-available-height, calc( 100vh - 2em ) );
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+/* The unpinned fallback remains bounded inside the reading panel. */
+#wk-reading-mode #wk-reading-left {
+	flex: 0 0 auto;
+	max-block-size: 30vh;
+}
