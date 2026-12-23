@@ -4552,6 +4552,29 @@ PHP;
 		return $cookies;
 	}
 
+	/** The first saved-page GET can use the directional proof before repair. */
+	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
+		callable $publish ): void {
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		$saved = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $source,
+			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+			'summary' => 'Directional graph fixture',
+		] );
+		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
+		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
+		$publish();
+		$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $title, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		same( 200, $view['status'], 'First editorial GET succeeds before outgoing-edge repair' );
+		$this->content( $view, [ $parent ], [
+			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
+		] );
+	}
+
 	/**
 	 * Exercise both skins and saved-page ApiParse on the real HTTP entry
 	 * points. Observe the actual ParserOutput proof, not just its HTML.
