@@ -4552,6 +4552,34 @@ PHP;
 		return $cookies;
 	}
 
+	/** Genuine native move with its redirect; first saved-page GET before repair. */
+	public function directionalEditorialMove( string $from, string $to, string $parent, array $cookies,
+		callable $publish ): void {
+		$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => 'Special:MovePage', 'target' => $from, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		if ( in_array( $form['status'], [ 302, 303 ], true ) ) {
+			$form = $this->editorialRequest( $form['location'], $cookies );
+		}
+		same( 200, $form['status'], 'Actual native move form' );
+		[ $action, $fields ] = self::editorialForm( $form['body'], 'movepage' );
+		$fields['wpNewTitleMain'] = $to;
+		$fields['wpNewTitleNs'] = '0';
+		$fields['wpLeaveRedirect'] = '1';
+		$fields['wpReason'] = 'Disposable directional move';
+		unset( $fields['wpMovetalk'], $fields['wpMovesubpages'], $fields['wpFixRedirects'] );
+		$moved = $this->editorialRequest( $action, $cookies, $fields );
+		same( 200, $moved['status'], 'Actual native move response' );
+		$publish();
+		$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $to, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		same( 200, $view['status'], 'First renamed article before graph repair' );
+		$this->content( $view, [ $parent ], [
+			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
+		] );
+	}
+
 	/** The first saved-page GET can use the directional proof before repair. */
 	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
 		callable $publish ): void {
