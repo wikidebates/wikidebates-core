@@ -157,6 +157,13 @@ $redirectSource = $save( $redirectSourceTitle,
 $missingChild = $save( $missingChildTitle, '{{Argument}}' );
 $missingSource = $save( $missingSourceTitle,
 	'{{Argument|justifications={{Justification|page=WD reviewed missing child}}}}' );
+$moveChildTitle = Title::newFromText( 'WD reviewed move child' );
+$moveSourceTitle = Title::newFromText( 'WD reviewed move source' );
+$moveParentTitle = Title::newFromText( 'WD reviewed move parent' );
+$moveDestination = Title::newFromText( 'WD reviewed moved argument' );
+$moveChild = $save( $moveChildTitle, '{{Argument}}' );
+$moveSource = $save( $moveSourceTitle, '{{Argument|justifications={{Justification|page=WD reviewed move child}}}}' );
+$moveParent = $save( $moveParentTitle, '{{Argument|justifications={{Justification|page=WD reviewed move source}}}}' );
 same( 'compatible-models', GraphLiteralEvidence::inspectModels( $language )['status'], 'Reviewed literal models' );
 $commit();
 $owner = new GraphInstallation( $db, $token );
@@ -167,7 +174,7 @@ try {
 	$owner->configure();
 	$installed = $owner->install();
 	foreach ( [ $child, $parent, $root, $independent, $independentParent,
-		$redirectChild, $redirectSource, $missingChild, $missingSource ] as $revision ) {
+		$redirectChild, $redirectSource, $missingChild, $missingSource, $moveChild, $moveSource, $moveParent ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -643,6 +650,42 @@ try {
 			'language' => $language, 'repair_and_views_ms' => round( ( hrtime( true ) - $began ) / 1e6, 2 ),
 			'first_complete_views' => true,
 		], JSON_THROW_ON_ERROR ) . "\n";
+		// Genuine MovePage: preserve logical identities and use the new
+		// title for the moved argument and its child's parent banner.
+		$services->getUserGroupManager()->addUserToGroup( $reader, 'sysop' );
+		$commit();
+		$httpLab->directionalEditorialMove( $moveSourceTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			$moveParentTitle->getPrefixedText(), $httpLab->scopedLogin( $readerName, $password ),
+			static function () use (
+				$commit, $cold, $moveChild, $moveSource, $moveParent, $moveDestination, $prepare, $db, $contract
+			): void {
+				$commit();
+				foreach ( [ $moveSource, $moveParent, $moveChild ] as $revision ) {
+					$cold( $revision->getPageId() );
+				}
+				$prepare();
+				$scope = Publication::load( $db, $contract, time() );
+				check( isset( $scope['directional'] ) && count( $scope['directional']['aliases'] ) === 1,
+					'Actual move has a verified fresh old-title alias' );
+				same( [], Publication::incomingImpact( $scope ), 'Move preserves all logical incoming relations' );
+				$titles = array_column( $scope['directional']['current'], 'title', 'id' );
+				same( $moveDestination->getDBkey(), $titles[$moveSource->getPageId()], 'Moved ID has current title' );
+				check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+					'Actual first renamed view precedes graph repair' );
+				$commit();
+			} );
+		$httpLab->scopedViews( $moveChildTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			'scoped', $registered, $prepare );
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Actual rename metadata repair' );
+		same( [], Journal::pending( $db ), 'Rename repair drains exact journal' );
+		$commit();
+		$checkpoint();
+		$httpLab->scopedViews( $moveChildTitle->getPrefixedText(), $moveDestination->getPrefixedText(),
+			'global', $registered );
 		echo "WD_GRAPH_SCOPED_HTTP=PASS $language mysql\n";
 		$httpLab->close();
 		$httpLab = null;
