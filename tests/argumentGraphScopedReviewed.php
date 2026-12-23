@@ -138,10 +138,12 @@ foreach ( $config['types'] as $type ) {
 }
 $childTitle = Title::newFromText( 'WD reviewed affected child' );
 $parentTitle = Title::newFromText( 'WD reviewed affected parent' );
+$rootTitle = Title::newFromText( 'WD reviewed ancestor' );
 $independentTitle = Title::newFromText( 'WD reviewed independent child' );
 $independentParentTitle = Title::newFromText( 'WD reviewed independent parent' );
 $child = $save( $childTitle, '{{Argument}}' );
 $parent = $save( $parentTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected child}}}}' );
+$root = $save( $rootTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected parent}}}}' );
 $independent = $save( $independentTitle, '{{Argument}}' );
 $independentParent = $save( $independentParentTitle,
 	'{{Argument|justifications={{Justification|page=WD reviewed independent child}}}}' );
@@ -164,7 +166,7 @@ $failed = true;
 try {
 	$owner->configure();
 	$installed = $owner->install();
-	foreach ( [ $child, $parent, $independent, $independentParent,
+	foreach ( [ $child, $parent, $root, $independent, $independentParent,
 		$redirectChild, $redirectSource, $missingChild, $missingSource ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
@@ -304,14 +306,17 @@ try {
 	$reference = $prepare();
 	$loaded = Publication::load( $db, $contract, time() );
 	$commit();
-	check( isset( $loaded['index_seal'] ), 'Only sealed publication used for actual reader' );
+	check( isset( $loaded['index_seal'], $loaded['directional'] ), 'Sealed directional proof for a body-only change' );
+	same( [], Publication::incomingImpact( $loaded ), 'Body-only revision has no incoming navigation impact' );
+	check( Journal::pending( $db ) !== [], 'Navigation proof does not acknowledge the still pending repair' );
+	$commit();
 	if ( $httpLab !== null ) {
 		// Refresh the actual private publication between slow independent
 		// requests; the production deadline is never extended by HTTP.
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'scoped', $registered, $prepare );
 		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
-			'closed', $registered, $prepare );
+			'scoped', $registered, $prepare );
 		$httpLab->setFlag( 'deny-parent', true );
 		try {
 			$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
@@ -332,8 +337,12 @@ try {
 			'Scoped HTML cannot become a neutral/global cache proof' );
 		check( $showsParent( $api( $isRegistered ) ), 'Real current ApiParse displays independent parent' );
 	}
-	check( str_contains( $render( $childTitle, $updated->getId() )->getText(), 'wk-graph-navigation-unavailable' ),
-		'Affected subject never consumes old relations' );
+	$reference = $prepare();
+	$bodyOnly = $render( $childTitle, $updated->getId() );
+	check( str_contains( $bodyOnly->getText(), $parentTitle->getPrefixedText() ) ||
+		str_contains( $bodyOnly->getText(), $parentTitle->getDBkey() ), 'Edited argument still displays its parent before repair' );
+	check( !str_contains( $bodyOnly->getText(), 'wk-graph-navigation-unavailable' ), 'No unavailable marker for unchanged incoming relations' );
+	same( 0, $bodyOnly->getCacheExpiry(), 'Directional HTML is never shared-cacheable' );
 	// Refresh the actual publication rather than attributing an expired
 	// fixture to a permission veto on a slow CI runner.
 	$reference = $prepare();
@@ -595,9 +604,29 @@ try {
 			'global', $registered );
 		// Actual edge removal must change the first complete view; do not
 		// accept a formerly cached parent or an unavailable placeholder.
-		$save( $parentTitle, '{{Argument}}' );
-		$cold( $parent->getPageId() );
-		$cold( $child->getPageId() );
+		$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}',
+			$rootTitle->getPrefixedText(), $httpLab->scopedLogin( $readerName, $password ),
+			static function () use ( $commit, $cold, $parent, $child, $root, $prepare, $db, $contract ): void {
+				$commit();
+				$cold( $parent->getPageId() );
+				$cold( $child->getPageId() );
+				$cold( $root->getPageId() );
+				$prepare();
+				check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+					'Actual first editorial view takes place before graph repair, not after global fence' );
+				$commit();
+			} );
+		$reference = $prepare();
+		$directional = Publication::load( $db, $contract, time() );
+		$commit();
+		check( isset( $directional['directional'] ) &&
+			in_array( $child->getPageId(), Publication::incomingImpact( $directional ), true ) &&
+			!in_array( $parent->getPageId(), Publication::incomingImpact( $directional ), true ),
+			'Removing an outgoing edge affects the child, not the edited parent' );
+		$httpLab->scopedViews( $parentTitle->getPrefixedText(), $rootTitle->getPrefixedText(),
+			'scoped', $registered, $prepare );
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
+			'closed', $registered, $prepare );
 		$began = hrtime( true );
 		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
 			static fn () => $owner->verifyInstalled( $contract ),
