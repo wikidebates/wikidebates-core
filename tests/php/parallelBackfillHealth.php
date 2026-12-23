@@ -34,6 +34,16 @@ $assert($stale['type'] === 'supervisor-unresponsive' &&
 	$stale['at'] === $now - 901 &&
 	$stale['key'] === ParallelBackfillHealth::incident($running, $now + 500)['key'],
 	'A stale supervisor is identified once per session, without repeated alerts');
+$paused = [
+	'state' => 'paused', 'run_id' => $session, 'heartbeat_at' => $now - 10000,
+	'stop_requested' => true, 'desired_workers' => 0, 'pause_reason' => 'graph-deferred'
+];
+$assert(ParallelBackfillHealth::incident($paused, $now) === null,
+	'Collected and durably paused supervisor is not an abandoned process');
+$retired = $paused;
+$retired['state'] = 'retired';
+$assert(ParallelBackfillHealth::incident($retired, $now) === null,
+	'Explicitly retired checkpoint is not a stalled supervisor');
 $failure = [
 	'state' => 'failed', 'run_id' => $session, 'heartbeat_at' => $now,
 	'last_failure' => ['reason' => 'worker-exit-unknown', 'lane' => -1,
@@ -56,6 +66,12 @@ $missing = ParallelBackfillHealth::missingNextWiki($done, $now);
 $assert($missing['type'] === 'next-backfill-missing' &&
 	$missing['reason'] === 'checkpoint-not-created',
 	'Missing EN after an hour of completed FR is a supervisor incident');
+$trialEnded = $done;
+$trialEnded['state'] = 'trial-ended';
+$trialEnded['trial'] = true;
+$assert(ParallelBackfillHealth::incident($trialEnded, $now) === null &&
+	ParallelBackfillHealth::missingNextWiki($trialEnded, $now) === null,
+	'A collected trial neither represents a missing handoff nor an abandoned supervisor');
 $done['heartbeat_at'] = $now - 120;
 $assert(ParallelBackfillHealth::missingNextWiki($done, $now) === null,
 	'Normal handoff from FR to EN is not an alert');

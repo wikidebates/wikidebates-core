@@ -10,7 +10,14 @@ use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Title\Title;
 
 function fsArgumentMapCases(): void {
-	fsRetiredArgumentMapFixtures();
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+		fsRetiredArgumentMapFixtures();
+	} else {
+		foreach ( [ 'fr', 'en' ] as $lang ) {
+			fsSave( 'WD Map fixture ' . $lang, 'WD Map stored fallback; Source alias' );
+		}
+		fsFlush();
+	}
 	fsNativeArgumentMapCases();
 	fsArgumentMapRedirectCases();
 	fsArgumentMapBatchIdentityCases();
@@ -51,7 +58,7 @@ function fsRetiredArgumentMapFixtures(): void {
 		same(5, count(array_intersect_key(fsStored($page)['properties'], fsRetiredMapKeys())),
 			'All five retired fields really exist on the disposable legacy-only page');
 	}
-	if (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) && in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
 		fsArgumentMapStorageAuditMaintenance();
 	}
 }
@@ -110,11 +117,11 @@ function fsArgumentMapApiEnvelope(string $page, string $source, string $kind, st
 		// Measure the entire PHP API envelope (including JSON serialization),
 		// not the network or the browser. Alternate order and clear only the
 		// isolated SMW Store's internal state before each measured call.
-		$store = \SMW\Services\ServicesFactory::getInstance()->getStore();
+		$store = defined( 'WD_TEST_NATIVE_ONLY' ) ? null : \SMW\Services\ServicesFactory::getInstance()->getStore();
 		$times = ['compact' => [], 'typed' => []];
 		for ($i = 0; $i < 12; $i++) {
 			foreach ($i % 2 === 0 ? ['compact', 'typed'] : ['typed', 'compact'] as $transport) {
-				$store->clear();
+				$store?->clear();
 				$started = hrtime(true);
 				$response = $transport === 'compact' ? $call($text, true) : $typedCall();
 				json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
@@ -281,23 +288,27 @@ function fsNativeArgumentMapCases(): void {
 			$right = $existing . "\u{200E}\u{200E}⟬Third label\u{200E}\u{200E}⟬⟭" . $redlink . '⟬Missing label⟬⟭';
 			$text = '{{#' . $kind . ':render|lang=' . $lang . '|' .
 				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}';
-			// Simulate a migrated page whose preceding revision still had historical fields.
-			$props = [];
-			foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
-				$props[] = I18n::bundled()->message('ArgumentMap.props', $lang, $key) . '=Historical value';
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				// Simulate a migrated page whose preceding revision still had historical fields.
+				$props = [];
+				foreach (['arg_map', 'pro_list', 'con_list', 'justifs_list', 'objs_list'] as $key) {
+					$props[] = I18n::bundled()->message('ArgumentMap.props', $lang, $key) . '=Historical value';
+				}
+				fsSave($page, '{{#set:' . implode('|', $props) . '}}');
+				fsFlush();
+				same(5, count(array_intersect_key(fsStored($page)['properties'], fsRetiredMapKeys())),
+					'Disposable subject has all five obsolete fields before native replacement');
 			}
-			fsSave($page, '{{#set:' . implode('|', $props) . '}}');
-			fsFlush();
-			same(5, count(array_intersect_key(fsStored($page)['properties'], fsRetiredMapKeys())),
-				'Disposable subject has all five obsolete fields before native replacement');
 			fsSave($page, $text);
 			fsFlush();
-			$snapshot = fsStored($page);
-			fsAssertNoRetiredMapFields($snapshot, $page);
-			fsAssertNoRetiredNumberFields($snapshot, $page);
-			foreach ($kind === 'debate' ? ['arg_pro', 'arg_con'] : ['justif', 'obj'] as $key) {
-				$name = str_replace(' ', '_', I18n::bundled()->message('Argument.props', $lang, $key));
-				check(!empty($snapshot['properties'][$name]), 'Real argument relation retained: ' . $name);
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				$snapshot = fsStored($page);
+				fsAssertNoRetiredMapFields($snapshot, $page);
+				fsAssertNoRetiredNumberFields($snapshot, $page);
+				foreach ($kind === 'debate' ? ['arg_pro', 'arg_con'] : ['justif', 'obj'] as $key) {
+					$name = str_replace(' ', '_', I18n::bundled()->message('Argument.props', $lang, $key));
+					check(!empty($snapshot['properties'][$name]), 'Real argument relation retained: ' . $name);
+				}
 			}
 			$full = $render($page, '', $kind, $lang);
 			check(str_contains($full, 'wk-arg-map') && !str_contains($full, '<b>First label</b>'),
@@ -322,20 +333,22 @@ function fsNativeArgumentMapCases(): void {
 			fsArgumentMapApiEnvelope($page, $existing, $kind, $lang);
 			fsSave($page, str_replace('First label', 'Updated label', $text));
 			fsFlush();
-			fsAssertNoRetiredMapFields(fsStored($page), $page . '/edit');
-			fsAssertNoRetiredNumberFields(fsStored($page), $page . '/edit');
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				fsAssertNoRetiredMapFields(fsStored($page), $page . '/edit');
+				fsAssertNoRetiredNumberFields(fsStored($page), $page . '/edit');
+			}
 			$updated = $render($page, $existing, $kind, $lang);
 			check(str_contains($updated, '<b>Updated label</b>') && !str_contains($updated, 'First label'),
 				'Default map hook reads new revisions');
 		}
 	}
-	if (in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
+	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) && in_array(SMW_VERSION, ['7.3.1', '7.4.1'], true)) {
 		fsArgumentMapNativeProjectionAuditMaintenance('WD native map + 100% debate en');
 	}
 	// Keep the legacy-only subjects persisted; neither installed transport
 	// may query SMW or recover a map from these obsolete annotations.
 	$queries = 0;
-	$queryHook = $services->getHookContainer()->scopedRegister('SMW::Store::BeforeQueryResultLookupComplete',
+	$queryHook = defined( 'WD_TEST_NATIVE_ONLY' ) ? null : $services->getHookContainer()->scopedRegister('SMW::Store::BeforeQueryResultLookupComplete',
 		static function() use (&$queries): bool {
 			$queries++;
 			return true;
@@ -359,7 +372,9 @@ function fsNativeArgumentMapCases(): void {
 			}
 		}
 	} finally {
-		ScopedCallback::consume($queryHook);
+		if ( $queryHook !== null ) {
+			ScopedCallback::consume($queryHook);
+		}
 	}
 	same(0, $queries, 'Both native transports ignore obsolete SMW-only maps without querying SMW');
 	// Empty native lists must still render the two normal empty columns.
@@ -371,8 +386,10 @@ function fsNativeArgumentMapCases(): void {
 			$html = $render($page, '', $kind, $lang);
 			check(str_contains($html, 'wk-arg-map') && substr_count($html, 'carte-vide') === 2,
 				'An actual native page with empty lists retains both empty columns');
-			fsAssertNoRetiredMapFields(fsStored($page), $page);
-			fsAssertNoRetiredNumberFields(fsStored($page), $page);
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				fsAssertNoRetiredMapFields(fsStored($page), $page);
+				fsAssertNoRetiredNumberFields(fsStored($page), $page);
+			}
 		}
 	}
 
@@ -430,8 +447,10 @@ function fsArgumentMapRedirectCases(): void {
 			fsSave($page, '{{#' . $kind . ':render|lang=' . $lang . '|' .
 				$fields[0] . '=' . $left . '|' . $fields[1] . '=' . $right . '}}');
 			fsFlush();
-			fsAssertNoRetiredMapFields(fsStored($page), $page);
-			fsAssertNoRetiredNumberFields(fsStored($page), $page);
+			if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
+				fsAssertNoRetiredMapFields(fsStored($page), $page);
+				fsAssertNoRetiredNumberFields(fsStored($page), $page);
+			}
 			$cases[] = [$page, $kind, $lang];
 		}
 	}
@@ -448,8 +467,10 @@ function fsArgumentMapRedirectCases(): void {
 				$literal = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 				check(str_contains($literal, '<b>Current label</b>') &&
 					!str_contains($literal, '>Current label</a>'), 'Exact title match preserves its label');
-				same(1, substr_count($literal, '<b>' . $current . '</b>'),
-					'Only the automatic label follows the canonical destination');
+				same(1, substr_count($literal, '<b>' . $alias . '</b>'),
+					'Automatic label preserves the literal parent relation title');
+				same(0, substr_count($literal, '<b>' . $current . '</b>'),
+					'Redirect identity does not rewrite the displayed title');
 				foreach ( [ 'First alias label', 'Second alias label' ] as $label ) {
 					check( str_contains( $literal, '<b>' . $label . '</b>' ) && !str_contains( $literal, '>' . $label . '</a>' ),
 						'Highlighted redirect preserves its explicit label: ' . $label );
@@ -472,9 +493,9 @@ function fsArgumentMapRedirectCases(): void {
 			check($dependency, 'Highlighted redirect revision recorded as a dependency');
 			$full = $api($page, '', 'full', $lang);
 			check(str_contains($full, '>First alias label</a>') &&
-				str_contains(html_entity_decode( $full, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), '>' . $current . '</a>') &&
+				str_contains(html_entity_decode( $full, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), '>' . $alias . '</a>') &&
 				!str_contains($full, '<b>First alias label</b>'),
-				'Full map preserves explicit labels and resolves the automatic title');
+				'Full map preserves explicit and literal fallback labels');
 		}
 	} finally {
 		$visibility(0);
@@ -489,22 +510,23 @@ function fsArgumentMapRedirectCases(): void {
 		$literal = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 		// The formerly hidden redirect is public again and still points
 		// to the original destination. Only that alias should be bold.
-		same(0, substr_count($literal, '<b>' . $current . '</b>'),
-			'Restored public redirect preserves its explicit label');
+		same(0, substr_count($literal, '<b>' . $alias . '</b>'),
+			'Retargeted automatic alias is no longer highlighted for the old destination');
 		check( str_contains( $literal, '<b>Hidden alias label</b>' ), 'Restored alias is highlighted' );
 		check(str_contains($html, '<b>Current label</b>') &&
 			!str_contains($html, '>Hidden alias label</a>') &&
 			str_contains($html, '>First alias label</a>') &&
 			str_contains($html, '>Second alias label</a>') &&
-			str_contains($html, '>' . $other . '</a>'),
-			'Redirect retargeted away from current page becomes an ordinary link');
+			str_contains($html, '>' . $alias . '</a>'),
+			'Redirect retargeted away from current page becomes an ordinary link without relabeling');
 		$html = $api($page, $other, $kind, $lang);
-		check(substr_count($html, '<b>' . $other . '</b>') === 1 &&
+		check(substr_count($html, '<b>' . $alias . '</b>') === 1 &&
+			!str_contains($html, '<b>' . $other . '</b>') &&
 			str_contains($html, '<b>Same label as current page</b>') &&
 			!str_contains($html, '<b>Current label</b>') &&
 			str_contains($html, '<b>First alias label</b>') && str_contains($html, '<b>Second alias label</b>') &&
 			str_contains($html, '<b>Other alias label</b>'),
-			'Retargeted aliases preserve explicit labels; only the automatic label follows the new destination');
+			'Retargeted aliases preserve explicit and literal fallback labels while highlighting the new destination');
 	}
 	echo "OK: contextual map direct redirect identity, both kinds and languages, visibility and retargeting\n";
 }
@@ -514,7 +536,10 @@ function fsArgumentMapRedirectCases(): void {
 function fsNativeArgumentMapBenchmark(): void {
 	require_once dirname(__DIR__) . '/maintenance/BenchmarkArgumentMap.php';
 	$title = Title::newFromText('WD native map + 100% debate en');
-	$before = fsStored($title->getPrefixedText());
+	$snapshot = static fn () => defined( 'WD_TEST_NATIVE_ONLY' )
+		? MediaWikiServices::getInstance()->getRevisionLookup()->getRevisionByTitle( $title, 0, \Wikimedia\Rdbms\IDBAccessObject::READ_LATEST )->getId()
+		: fsStored( $title->getPrefixedText() );
+	$before = $snapshot();
 	$benchmark = new class extends BenchmarkArgumentMap {
 		public array $records = [];
 		protected function output($out, $channel = null) {
@@ -545,7 +570,7 @@ function fsNativeArgumentMapBenchmark(): void {
 		check(in_array($origin, ['wan', 'parser-cache', 'projection'], true),
 			'Native benchmark measures a certified map, not the historical reader');
 	}
-	same($before, fsStored($title->getPrefixedText()), 'Benchmark leaves semantic data unchanged');
+	same( $before, $snapshot(), 'Benchmark leaves persisted page state unchanged' );
 	echo "OK: real native map benchmark\n";
 }
 

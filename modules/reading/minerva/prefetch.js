@@ -6,7 +6,12 @@
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 	var M = WK.minervaReading;
 
+	// Give the displayed argument a quiet interval before optional neighbor
+	// requests. Explicit touch previews still start without this delay.
+	var neighborDelay = 750;
+
 	M.createNavigation = function ( ui ) {
+		var neighborTimer = null;
 		function getListEls() {
 			var list = ui.siblings.querySelector( '.wk-reading-siblings__list' );
 			if ( !list ) return null;
@@ -70,6 +75,17 @@
 			if ( t.prev ) prefetchPage( t.prev );
 		}
 
+		function scheduleSiblings( openSeq ) {
+			if ( neighborTimer !== null ) W.clearTimeout( neighborTimer );
+			neighborTimer = W.setTimeout( function () {
+				neighborTimer = null;
+				if ( !WK.WK_READING || WK.WK_READING.state._wkOpenSeq !== openSeq ||
+					!ui.root.isConnected || ui.root.hasAttribute( 'data-wk-reading-activity' ) ||
+					ui.content.hasAttribute( 'aria-busy' ) || document.visibilityState === 'hidden' ) return;
+				prefetchSiblings();
+			}, neighborDelay );
+		}
+
 		function getSiblingTitleByPage( page ) {
 			if ( !page || !ui.siblings ) return '';
 
@@ -93,7 +109,8 @@
 		return {
 			getListEls: getListEls, getCurrentIndex: getCurrentIndex, openByIndex: openByIndex,
 			getSiblingTargets: getSiblingTargets, prefetchPage: prefetchPage,
-			prefetchSiblings: prefetchSiblings, getSiblingTitleByPage: getSiblingTitleByPage
+			prefetchSiblings: prefetchSiblings, scheduleSiblings: scheduleSiblings,
+			getSiblingTitleByPage: getSiblingTitleByPage
 		};
 	};
 

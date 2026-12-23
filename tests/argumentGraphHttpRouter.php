@@ -9,7 +9,8 @@ if ( PHP_SAPI !== 'cli-server' || getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1'
 	exit;
 }
 $cfg = json_decode( file_get_contents( $state . '/config.json' ), true, 512, JSON_THROW_ON_ERROR );
-if ( !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
+require_once __DIR__ . '/argumentGraphHttpFixtureIdentity.php';
+if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 	!str_starts_with( basename( dirname( $cfg['socket'] ) ), 'wikidebates-lab-' ) ||
 	filetype( $cfg['socket'] ) !== 'socket' ||
 	!in_array( $cfg['language'], [ 'fr', 'en' ], true ) ) {
@@ -17,72 +18,76 @@ if ( !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
 }
 $path = parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH );
 if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
-if ( $path !== '/index.php' ) { http_response_code( 404 ); return; }
-define( 'MW_INSTALL_PATH', $cfg['install'] );
-define( 'MW_CONFIG_CALLBACK', 'wdGraphHttpSettings' );
-$_SERVER['SCRIPT_NAME'] = '/index.php';
-$_SERVER['PHP_SELF'] = '/index.php';
-
-function wdGraphHttpSettings( $settings ): void {
-	global $state, $cfg;
-	$settings->overrideConfigValues( [
-		'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
-		'Sitename' => $cfg['sitename'], 'LanguageCode' => $cfg['language'],
-		'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
-		'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'],
-		'DBuser' => 'root', 'DBpassword' => '', 'DBname' => $cfg['database'],
-		'SecretKey' => 'disposable-reviewed-graph-http-only', 'CacheDirectory' => $state . '/cache',
-		'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
-		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'],
-		'UseFileCache' => true, 'FileCacheDirectory' => $state . '/legacy', 'FileCacheDepth' => 0,
-		'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
-		'CacheEpoch' => '20200101000000', 'JobRunRate' => 0,
-		// MW intentionally marks responses as substitutes if database messages
-		// are disabled. The baseline must exercise normal cacheable rendering.
-		'UseDatabaseMessages' => !is_file( $state . '/veto-messages' ),
-		'ShowExceptionDetails' => true,
-		'DebugLogGroups' => [
-			'WikidebatesReading' => $state . '/reading-debug.log',
-			'exception' => $state . '/exception-debug.log',
-		],
-		'WikidebatesNativeGraphReadReview' => $cfg['review'],
-		'WikidebatesNativeGraphCacheReuse' => true,
-		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
-		'WikidebatesReadingFragments' => true, 'WikidebatesReadingCacheDirectory' => $state . '/reading',
-		'MinervaFileCacheEnabled' => true, 'MinervaFileCacheDirectory' => $state . '/html',
-		'MinervaFileCacheEpoch' => is_file( $state . '/rotate-domain' ) ? '2' : '1',
-		'MinervaFileCacheTTL' => 0, 'MinervaFileCacheDebugHeaders' => true,
-		'Hooks' => [
-			'getUserPermissionsErrors' => [ static function ( $title, $user, $action, &$result ) use ( $state, $cfg ) {
-				if ( $action === 'read' && !$user->isRegistered() && $title->getNamespace() === NS_MAIN &&
-					$title->getDBkey() === $cfg['denied'] && is_file( $state . '/deny-parent' ) ) {
-					$result = 'badaccess-group0';
-					return false;
-				}
-			} ],
-			'OutputPageParserOutput' => [ static function ( $out, $po ) use ( $state ) {
-				$proof = $po->getExtensionData( 'wikidebates-graph-render-cache-v1' );
-				file_put_contents( $state . '/proof-debug.log', json_encode( [
-					'revision' => $po->getCacheRevisionId(), 'expiry' => $po->getCacheExpiry(),
-					'cacheable' => $po->isCacheable(), 'proof' => $proof,
-					'candidate' => \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::candidate( $out ),
-				], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND );
-			} ],
-			'IsFileCacheable' => [ static function ( $article ) use ( $state ) {
-				return is_file( $state . '/veto-eligibility' ) ? false : null;
-			} ],
-			'BeforePageDisplay' => [ static function ( $out, $skin ) use ( $state ) {
-				if ( is_file( $state . '/veto-output' ) ) {
-					$out->disableClientCache();
-				}
-				file_put_contents( $state . '/renders.log', $skin->getSkinName() . "\n", FILE_APPEND );
-			} ],
-		],
-	] );
-	wfLoadSkin( 'Vector' );
-	wfLoadSkin( 'MinervaNeue' );
-	wfLoadExtension( 'MobileFrontend' );
-	wfLoadExtension( 'MinervaFileCache' );
-	wfLoadExtension( 'Wikidebates', dirname( __DIR__ ) . '/extension.json' );
+// A browser route interceptor disables the HTTP cache and can add
+// Cache-Control: no-cache to the authenticated negotiation itself. Inject
+// the failure at the disposable origin instead, leaving Chromium's actual
+// successful request headers and native MediaWiki behavior unchanged.
+$observeReading = $path === '/api.php' && getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+	getenv('WD_TEST_READING_REAL_BROWSER') === '1' &&
+	is_file($state . '/reading-browser-observe') &&
+	($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' &&
+	($_GET['action'] ?? null) === 'wikidebatesreading' &&
+	($_GET['page'] ?? null) === 'WD native recent B child';
+$blockPublic = $observeReading && is_file($state . '/reading-browser-public-blocked') &&
+	($_GET['useskin'] ?? null) === 'vector' && !isset($_GET['publicfill']) &&
+	empty($_SERVER['HTTP_COOKIE']) && empty($_SERVER['HTTP_AUTHORIZATION']);
+if ($observeReading) {
+	// Observe the actual wire headers at the origin, not DevTools'
+	// asynchronous extra-info event. Never record cookie values or HTML.
+	$facts = [
+		'method' => 'GET', 'publicfill' => $_GET['publicfill'] ?? null,
+		'skin' => $_GET['useskin'] ?? null, 'cookie' => !empty($_SERVER['HTTP_COOKIE']),
+		'authorization' => !empty($_SERVER['HTTP_AUTHORIZATION']),
+		'noCache' => preg_match('/no-cache|no-store/i', $_SERVER['HTTP_CACHE_CONTROL'] ?? '') === 1,
+		'blocked' => $blockPublic
+	];
+	file_put_contents($state . '/reading-browser-transport.jsonl', json_encode($facts, JSON_THROW_ON_ERROR) . "\n",
+		FILE_APPEND | LOCK_EX);
 }
-require $cfg['install'] . '/index.php';
+if ($blockPublic) {
+	$body = 'WD disposable public producer unavailable';
+	http_response_code(503);
+	header('Cache-Control: private, no-store');
+	header('Content-Type: text/plain; charset=UTF-8');
+	header('Content-Length: ' . strlen($body));
+	echo $body;
+	return;
+}
+// ResourceLoader is needed only for the actual Chromium test. Use the
+// native fixed load.php entrypoint, not arbitrary source paths or fixtures.
+$entrypoints = [ '/index.php', '/api.php' ];
+if (getenv('CI') === 'true' && getenv('GITHUB_ACTIONS') === 'true' &&
+	getenv('WD_TEST_READING_REAL_BROWSER') === '1') {
+	$entrypoints[] = '/load.php';
+}
+if (!in_array($path, $entrypoints, true)) { http_response_code(404); return; }
+define( 'MW_INSTALL_PATH', $cfg['install'] );
+// Use the very same readable configuration file as maintenance --conf.
+// MediaWiki derives CacheEpoch from its mtime when invalidation on settings
+// changes is enabled. The two processes must not use different epochs.
+define( 'MW_CONFIG_FILE', __DIR__ . '/argumentGraphHttpSettings.php' );
+define( 'MW_CONFIG_CALLBACK', 'wdGraphHttpSettings' );
+$_SERVER['SCRIPT_NAME'] = $path;
+$_SERVER['PHP_SELF'] = $path;
+if ( $path === '/api.php' ) {
+	// Disposable server only. Measure before MW bootstrap through the first
+	// shutdown callback, separately from client HTTP wall time. Do not retain
+	// request URLs, response text, SQL, or timings from production.
+	$started = hrtime( true );
+	$usage = static function (): int {
+		$r = getrusage();
+		return 1000000 * ( $r['ru_utime.tv_sec'] + $r['ru_stime.tv_sec'] ) +
+			$r['ru_utime.tv_usec'] + $r['ru_stime.tv_usec'];
+	};
+	$cpu = $usage();
+	register_shutdown_function( static function () use ( $state, $started, $usage, $cpu ) {
+		file_put_contents( $state . '/api-resources.json', json_encode( [
+			'wall_ms' => ( hrtime( true ) - $started ) / 1e6,
+			'cpu_us' => $usage() - $cpu,
+			'peak_bytes' => memory_get_peak_usage( true ),
+		], JSON_THROW_ON_ERROR ) );
+	} );
+}
+
+require_once __DIR__ . '/argumentGraphHttpSettings.php';
+require $cfg['install'] . $path;

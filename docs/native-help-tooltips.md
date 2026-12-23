@@ -38,3 +38,21 @@ including JSON-LD. No external link or arbitrary HTML input is introduced.
 The real MediaWiki and browser regression tests cover title attributes,
 preservation of links and text, fallback, shared citation targets, keyboard
 activation and dismissal, and fragment ID isolation.
+
+## SMW removal cutover (requires farm PR #514)
+
+PageFormsWikidebates owns the explicit #pfinfo/#wkinfo parser function and
+legacy FR/EN #info aliases after SMW is unloaded. Its independent final HTML
+enhancer and CSS preserve the existing reader popover ID-scoping contract.
+The fragment service delegates pending PageForms help to it on fresh and
+old cached fragments without changing the cache version or purging files.
+
+This cleanup removes the former SMW-specific ResourceLoader module, scan
+selector and form initialization. Do not merge/deploy this candidate until
+the corresponding PageForms change is installed, actual FR/EN source is
+checked, and SMW is disabled (or all active legacy help migrated). Old full
+HTML already containing SMW highlighter data is NOT converted from arbitrary
+encoded HTML; allow the normal cache refresh or use reviewed migration
+operations. No general SMW error/validation rendering is emulated. Never
+purge the wiki just to force this change. Preserve unrelated form and graph
+work.

@@ -1,1 +1,11 @@
 .wk-debate-assessment-launch > .cdx-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+/* Only the self-assessment introduction, including Minerva's section wrapper. */
+.mw-parser-output .wk-debate-assessment-heading,
+.mw-parser-output .wk-debate-assessment-heading > h2 {
+	margin-block-end: 0;
+}
+.mw-parser-output .wk-debate-assessment-launch.boite-info,
+.mw-parser-output .wk-debate-assessment-section {
+	margin-block-start: 0;
+}

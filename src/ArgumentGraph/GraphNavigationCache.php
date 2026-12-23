@@ -81,7 +81,7 @@ final class GraphNavigationCache {
 	 * Recording a stamp does NOT convert an experimental result into
 	 * production authority. No production provider calls this method yet.
 	 */
-	public static function record( ParserOutput $output, array $stamp ): void {
+	public static function record( ParserOutput $output, array $stamp, bool $limitExpiry = true ): void {
 		$previous = $output->getExtensionData( self::DATA_KEY );
 		$now = time();
 		if ( !self::valid( $stamp ) || $stamp['valid_until'] <= $now ||
@@ -91,7 +91,9 @@ final class GraphNavigationCache {
 			return;
 		}
 		$output->setExtensionData( self::DATA_KEY, $stamp );
-		$output->updateCacheExpiry( $stamp['valid_until'] - $now );
+		if ( $limitExpiry ) {
+			$output->updateCacheExpiry( $stamp['valid_until'] - $now );
+		}
 	}
 
 	/** One current indexed statement, on a separate primary autocommit handle. */

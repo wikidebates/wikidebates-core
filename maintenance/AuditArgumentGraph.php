@@ -1,5 +1,7 @@
 <?php
 
+use MediaWiki\Context\RequestContext;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCycleAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
@@ -27,6 +29,8 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addOption( 'verify-capture-contract', 'Compare experimental MariaDB capture and runtime metadata. With --verify-stored also check local immutable input storage; requires --fresh-projection and --literal-evidence; never certifies coverage.' );
 		$this->addOption( 'inventory-syntax', 'Read-only lexical inventory of public main and template sources; requires explicit --limit <= 100000. No parsing or graph tables.' );
 		$this->addOption( 'verify-model-contract', 'Read-only verification of the six current relation model definitions, without graph tables.' );
+		$this->addOption( 'cycle-guard-parity', 'Observe full literal edit-guard parity against one clean reviewed reader epoch. Read-only; no write approval.' );
+		$this->addOption( 'cycle-guard-seconds', 'Cycle parity audit time budget (1-3600, default 300).', false, true );
 		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
 		$this->addOption( 'verify-stored', 'Read-only batch verification of staged evidence, journal stability and structural gaps; no checkpoint.' );
 		$this->addOption( 'pending', 'Plan a bounded dirty batch from the experimental journal; never acknowledge it.' );
@@ -40,6 +44,27 @@ class AuditArgumentGraph extends Maintenance {
 	public function execute() {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
+		if ( $this->hasOption( 'cycle-guard-parity' ) ) {
+			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'export-candidates', 'pending', 'pending-limit',
+				'verify-stored', 'literal-evidence', 'verify-model-contract', 'verify-capture-contract',
+				'inventory-syntax', 'after', 'through', 'pause-ms' ] as $conflict ) {
+				if ( $this->hasOption( $conflict ) ) {
+					$this->fatalError( '--cycle-guard-parity cannot be combined with --' . $conflict );
+				}
+			}
+			$context = RequestContext::getMain();
+			$context->setUser( $services->getUserFactory()->newAnonymous() );
+			$commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			$commit();
+			$result = GraphCycleAudit::run( $context, $this->number( 'limit', 100000 ),
+				$this->number( 'cycle-guard-seconds', 300 ), $commit );
+			$commit();
+			$this->emit( [ 'event' => 'complete', 'mode' => 'cycle-guard-parity' ] + $result );
+			return;
+		}
+		if ( $this->hasOption( 'cycle-guard-seconds' ) ) {
+			$this->fatalError( '--cycle-guard-seconds requires --cycle-guard-parity.' );
+		}
 		if ( $this->hasOption( 'inventory-syntax' ) ) {
 			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'export-candidates', 'pending', 'pending-limit',
 				'verify-stored', 'literal-evidence', 'verify-model-contract', 'verify-capture-contract' ] as $conflict ) {

@@ -10,6 +10,16 @@ namespace MediaWiki\Extension\Wikidebates\Reading;
  * lost while HTML is rendered. No jobs or cache files are touched here.
  */
 final class CachePreparationQueue {
+	private const RETRY_COOLDOWN_SECONDS = 900;
+	private const RETRY_COOLDOWN_REASONS = [
+		'BYPASS-parser-revision', 'BYPASS-parser-proof-missing', 'BYPASS-mobile-profile',
+		'BYPASS-parser-deadline-elapsed', 'BYPASS-parser-proof-blocked', 'BYPASS-retained-file',
+		'RETRY_REVIEWED_PARSER_PROOF', 'RETRY_REVIEWED_PARSER_BLOCKED',
+		'RETRY_REVIEWED_PARSER_EXPIRY', 'RETRY_REVIEWED_PARSER_DEADLINE',
+		'RETRY_REVIEWED_BYPASS', 'RETRY_REVIEWED_RETAINED_FILE', 'RETRY_REVIEWED_PROFILE',
+		'deferred-reviewed-html'
+	];
+
 	private string $root;
 
 	public function __construct(string $directory, string $wikiId) {
@@ -46,6 +56,92 @@ final class CachePreparationQueue {
 		}
 	}
 
+
+	/**
+	 * Publish an empty, private wakeup hint AFTER a real editorial commit.
+	 * The preparation journal can change while caches are drained; these
+	 * worker operations must not spend the graph observer's probe budget.
+	 * The file has no page identity or authority to read/repair the graph.
+	 */
+	public function signalGraphMutation(): void {
+		$this->ensureDirectory();
+		$directory = $this->root . '/locks';
+		$path = $directory . '/graph-mutation-hint';
+		clearstatcache(true, $this->root);
+		clearstatcache(true, $directory);
+		clearstatcache(true, $path);
+		foreach ([$this->root, $directory] as $private) {
+			$info = @lstat($private);
+			if (!$info || ($info['mode'] & 0170777) !== 0040700) {
+				throw new \RuntimeException('Graph mutation hint directory is not private');
+			}
+		}
+		$existing = @lstat($path);
+		if ($existing && (($existing['mode'] & 0170777) !== 0100600 ||
+			$existing['uid'] !== @fileowner($directory) || $existing['nlink'] !== 1 ||
+			$existing['size'] !== 0)) {
+			throw new \RuntimeException('Invalid existing graph mutation hint');
+		}
+		// Atomic replacement, even for multiple commits in the same second.
+		// A temporary file stays in locks/, outside the record enumeration.
+		$temp = @tempnam($directory, '.graph-mutation-');
+		if ($temp === false || dirname($temp) !== $directory) {
+			if (is_string($temp)) { @unlink($temp); }
+			throw new \RuntimeException('Cannot allocate graph mutation hint');
+		}
+		try {
+			if (!@chmod($temp, 0600) || !@rename($temp, $path)) {
+				throw new \RuntimeException('Cannot publish graph mutation hint');
+			}
+		} finally {
+			if (is_file($temp)) { @unlink($temp); }
+		}
+	}
+
+	/**
+	 * Read-only liveness hint for the optional native graph observer.
+	 * The lock is in the existing locks subdirectory, not the queue's
+	 * record directory. It grants no authority to read or repair a graph.
+	 * A missing, idle or unsafe lock means no bounded move-response wait.
+	 */
+	public function graphWakeupObserverActive(): bool {
+		$directory = $this->root . '/locks';
+		$path = $directory . '/graph-wakeup-active.lock';
+		clearstatcache(true, $this->root);
+		clearstatcache(true, $directory);
+		clearstatcache(true, $path);
+		foreach ([$this->root, $directory] as $private) {
+			$info = @lstat($private);
+			if (!$info || ($info['mode'] & 0170777) !== 0040700) {
+				return false;
+			}
+		}
+		$info = @lstat($path);
+		if (!$info || ($info['mode'] & 0170777) !== 0100600 ||
+			$info['nlink'] !== 1 || $info['uid'] !== @fileowner($directory)) {
+			return false;
+		}
+		$handle = @fopen($path, 'rb');
+		if (!$handle) {
+			return false;
+		}
+		try {
+			$opened = fstat($handle);
+			if (!$opened || $opened['dev'] !== $info['dev'] || $opened['ino'] !== $info['ino'] ||
+				$opened['mode'] !== $info['mode'] || $opened['uid'] !== $info['uid'] ||
+				$opened['nlink'] !== 1) {
+				return false;
+			}
+			$wouldBlock = 0;
+			if (@flock($handle, LOCK_SH | LOCK_NB, $wouldBlock)) {
+				flock($handle, LOCK_UN);
+				return false;
+			}
+			return $wouldBlock === 1;
+		} finally {
+			fclose($handle);
+		}
+	}
 
 	/**
 	 * Only one active coordinated worker per wiki. This lock is independent
@@ -117,7 +213,56 @@ final class CachePreparationQueue {
 				!is_bool($record['ready'] ?? null)))) {
 			throw new \RuntimeException('Invalid preparation record');
 		}
+		if (array_key_exists('retryAt', $record) || array_key_exists('retryReason', $record)) {
+			if ($schema !== 2 || !is_int($record['retryAt'] ?? null) || $record['retryAt'] < 1 ||
+				!in_array($record['retryReason'] ?? null, self::RETRY_COOLDOWN_REASONS, true)) {
+				throw new \RuntimeException('Invalid preparation retry marker');
+			}
+		}
 		return $record;
+	}
+
+	/**
+	 * A refusal marker is only a bounded scheduling hint, never a successful
+	 * preparation or a cache admission decision. Clock rollback cannot
+	 * turn a past failure into an indefinitely deferred request.
+	 */
+	public static function retryDeferred(array $record, ?int $now = null): bool {
+		$now ??= time();
+		$at = $record['retryAt'] ?? null;
+		return ($record['schema'] ?? null) === 2 && is_int($at) && $at > 0 &&
+			in_array($record['retryReason'] ?? null, self::RETRY_COOLDOWN_REASONS, true) &&
+			$now >= $at && $now - $at < self::RETRY_COOLDOWN_SECONDS;
+	}
+
+	/**
+	 * Persist a delay for only the exact attempted direct-edit generation.
+	 * No legacy record or concurrently restored/edited page inherits it.
+	 * Duplicate reports during the delay do not move its deadline.
+	 */
+	public function deferRetry(array $attempted, string $reason, ?int $now = null): bool {
+		if (($attempted['schema'] ?? null) !== 2 ||
+			!in_array($reason, self::RETRY_COOLDOWN_REASONS, true)) {
+			return false;
+		}
+		$id = $attempted['pageId'];
+		$revision = $attempted['revisionId'];
+		$generation = $attempted['generation'];
+		$this->checkId($id);
+		$this->checkId($revision);
+		$now ??= time();
+		if ($now < 1) { throw new \InvalidArgumentException('Invalid retry time'); }
+		$lock = $this->lock($id, LOCK_EX);
+		try {
+			$current = $this->readRecord($id);
+			if (!self::matchesDirectRecord($current, $revision, $generation)) { return false; }
+			if (!self::retryDeferred($current, $now)) {
+				$current['retryAt'] = $now;
+				$current['retryReason'] = $reason;
+				$this->writeRecord($id, $current);
+			}
+			return true;
+		} finally { fclose($lock); }
 	}
 
 	/**
@@ -125,24 +270,52 @@ final class CachePreparationQueue {
 	 * overwrite a newer revision. Returns false for duplicate or stale events.
 	 */
 	public function enqueue(int $pageId, int $revisionId): bool {
+		return $this->enqueueRecord($pageId, $revisionId, null);
+	}
+
+	/**
+	 * A scan that just rendered an unqueued revision may create an already
+	 * cooling request. Never apply its failure to an existing generation,
+	 * a newer revision or a non-page-local outcome.
+	 */
+	public function enqueueAfterScanFailure(int $pageId, int $revisionId, array $result): bool {
+		$phases = $result['phases'] ?? null;
+		$reason = is_array($phases) && $phases !== [] ? $phases[array_key_last($phases)] : null;
+		$retryReason = ($result['state'] ?? null) === 'retry' &&
+			($result['pageId'] ?? null) === $pageId &&
+			($result['revisionId'] ?? null) === $revisionId &&
+			!isset($result['errorType']) &&
+			in_array($reason, self::RETRY_COOLDOWN_REASONS, true) ? $reason : null;
+		return $this->enqueueRecord($pageId, $revisionId, $retryReason);
+	}
+
+	private function enqueueRecord(int $pageId, int $revisionId, ?string $retryReason): bool {
 		$this->checkId($pageId);
 		$this->checkId($revisionId);
 		$lock = $this->lock($pageId, LOCK_EX);
 		try {
 			$current = $this->readRecord($pageId);
 			if ($current && $current['revisionId'] >= $revisionId) { return false; }
-			$this->publishRecord($pageId, $revisionId);
+			// A pending older revision may have been replaced by an editorial
+			// event while the scan ran. Its successor must remain immediately due.
+			$this->publishRecord($pageId, $revisionId, $current === null ? $retryReason : null);
 			return true;
 		} finally { fclose($lock); }
 	}
 
 
 	/** Called with the corresponding page's exclusive lock held. */
-	private function publishRecord(int $pageId, int $revisionId): void {
-		$this->writeRecord($pageId, [
+	private function publishRecord(int $pageId, int $revisionId, ?string $retryReason = null): void {
+		$now = time();
+		$record = [
 			'schema' => 2, 'pageId' => $pageId, 'revisionId' => $revisionId,
-			'generation' => bin2hex(random_bytes(16)), 'queuedAt' => time()
-		]);
+			'generation' => bin2hex(random_bytes(16)), 'queuedAt' => $now
+		];
+		if ($retryReason !== null) {
+			$record['retryAt'] = $now;
+			$record['retryReason'] = $retryReason;
+		}
+		$this->writeRecord($pageId, $record);
 	}
 
 	/** Atomic replacement of a private queue record. */
@@ -234,13 +407,17 @@ final class CachePreparationQueue {
 	 * Schema 1 remains acknowledgeable without a generation; retired schema 3
 	 * is inspectable but never acknowledged by current workers.
 	 */
-	public function acknowledge(int $pageId, int $preparedRevisionId, ?string $expectedGeneration = null): bool {
+	public function acknowledge(
+		int $pageId, int $preparedRevisionId, ?string $expectedGeneration = null,
+		?callable $stillEligible = null
+	): bool {
 		$this->checkId($pageId);
 		$this->checkId($preparedRevisionId);
 		if (!is_dir($this->root)) { return false; }
 		$lock = $this->lock($pageId, LOCK_EX);
 		try {
-			if (!self::matchesDirectRecord($this->readRecord($pageId), $preparedRevisionId, $expectedGeneration)) {
+			if (!self::matchesDirectRecord($this->readRecord($pageId), $preparedRevisionId, $expectedGeneration) ||
+				($stillEligible !== null && $stillEligible() !== true)) {
 				return false;
 			}
 			$this->removeRecord($pageId);
@@ -398,12 +575,17 @@ final class CachePreparationQueue {
 	 *
 	 * @return array<int,array{schema:int,pageId:int,revisionId:int,queuedAt:int,generation?:string,touchAfter?:string,ready?:bool}>
 	 */
-	public function pending(int $limit = 1000, bool $directEditsOnly = false): array {
+	public function pending(int $limit = 1000, bool $directEditsOnly = false, bool $dueOnly = false): array {
 		if ($limit < 1 || $limit > 10000) {
 			throw new \InvalidArgumentException('Preparation queue batch must contain 1 to 10000 pages');
 		}
 		if (!is_dir($this->root)) { return []; }
 		$batch = [];
+		// The filesystem iteration order is not a scheduling policy. Keep a
+		// bounded heap of the oldest eligible requests: an expired retry goes
+		// behind work that has waited longer than its last render attempt.
+		$now = time();
+		$due = $dueOnly ? new \SplPriorityQueue() : null;
 		foreach (new \FilesystemIterator($this->root, \FilesystemIterator::SKIP_DOTS) as $file) {
 			if (!$file->isFile() || $file->isLink() ||
 				!preg_match('/\A([1-9][0-9]*)\.json\z/D', $file->getFilename(), $match)) {
@@ -414,10 +596,21 @@ final class CachePreparationQueue {
 			$record = $this->current($pageId);
 			// Legacy schema-3 entries came from indirect SMW changes. Keep
 			// them inspectable, but never prepare them in the direct-edit worker.
-			if ($record !== null && (!$directEditsOnly || $record['schema'] !== 3)) {
-				$batch[] = $record;
+			if ($record !== null && (!$directEditsOnly || $record['schema'] !== 3) &&
+				(!$dueOnly || !self::retryDeferred($record, $now))) {
+				if ($due !== null) {
+					$last = min($now, max($record['queuedAt'], $record['retryAt'] ?? 0));
+					$due->insert($record, [$last, $pageId]);
+					if ($due->count() > $limit) { $due->extract(); }
+				} else {
+					$batch[] = $record;
+				}
 			}
-			if (count($batch) >= $limit) { break; }
+			if (!$dueOnly && count($batch) >= $limit) { break; }
+		}
+		if ($due !== null) {
+			while (!$due->isEmpty()) { $batch[] = $due->extract(); }
+			$batch = array_reverse($batch);
 		}
 		return $batch;
 	}

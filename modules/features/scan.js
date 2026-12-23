@@ -9,8 +9,7 @@
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 	var contentFeatures = [
 		{ selector: '.fr-collapsible', module: 'ext.wikidebates.features.frCollapsible' },
-		{ selector: '.more-content-button[data-recent-debates]', module: 'ext.wikidebates.features.moreContent' },
-		{ selector: '.smw-highlighter', module: 'ext.wikidebates.features.smwTooltips' }
+		{ selector: '.more-content-button[data-recent-debates]', module: 'ext.wikidebates.features.moreContent' }
 	];
 
 	function bindOngletExterne() {

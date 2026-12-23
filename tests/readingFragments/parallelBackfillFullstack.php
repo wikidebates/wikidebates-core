@@ -387,6 +387,74 @@ try {
 			throw new RuntimeException('Pre-existing cache was rewritten after journal resume');
 		}
 	}
+	// Real CLI retirement of an incompatible stopped checkpoint. The
+	// previous tests establish the ordinary scan refuses unfinished lanes.
+	$queue->saveDailyCursor(1);
+	$obsolete = $journal->activate(1, $checkpoint['high_watermark'], 4,
+		hash('sha256', 'obsolete fixture signature'), true);
+	$journal->failed($obsolete['run_id'], 0, 0, 'fixture-incompatible-signature');
+	$beforeRetirement = $journal->snapshot();
+	$beforeQueue = $queue->current($faultId);
+	$archiveBytes = file_get_contents($queue->parallelDirectory() . '/checkpoint.json');
+	$cli = static function (array $options) use ($wiki, $stateDir): array {
+		$p = proc_open([PHP_BINARY, '-d', 'auto_prepend_file=' . __DIR__ . '/bootstrap.php',
+			MW_INSTALL_PATH . '/maintenance/run.php', 'Wikidebates:prepareParallelCaches',
+			'--wiki=' . $wiki, ...$options],
+			[['file', '/dev/null', 'r'], ['file', $stateDir . '/retirement.out', 'w'],
+				['file', $stateDir . '/retirement.err', 'w']], $pipes);
+		if (!is_resource($p)) { throw new RuntimeException('Cannot run retirement fixture CLI'); }
+		$exit = proc_close($p);
+		return [$exit, json_decode(trim((string)file_get_contents($stateDir . '/retirement.out')), true)];
+	};
+	[$statusExit, $statusReport] = $cli(['--status']);
+	$reference = $statusReport['checkpoint']['retirement_reference'] ?? '';
+	if ($statusExit !== 0 || !is_string($reference) ||
+		$reference !== ParallelBackfillJournal::retirementReference($beforeRetirement) ||
+		isset($statusReport['checkpoint']['run_id'])) {
+		throw new RuntimeException('Retirement reference missing or worker token exposed');
+	}
+	[$wrongExit] = $cli(['--retire-cycle=' . str_repeat('0', 64)]);
+	if ($wrongExit === 0 || $journal->snapshot() !== $beforeRetirement ||
+		$queue->dailyCursor() !== 1) {
+		throw new RuntimeException('Stale CLI retirement unexpectedly changed the checkpoint');
+	}
+	[$retireExit, $retireReport] = $cli(['--retire-cycle=' . $reference]);
+	$afterRetirement = $journal->snapshot();
+	if ($retireExit !== 0 || ($retireReport['state'] ?? null) !== 'retired' ||
+		$afterRetirement['state'] !== 'retired' ||
+		$afterRetirement['lanes'] !== $beforeRetirement['lanes'] ||
+		$afterRetirement['metrics'] !== $beforeRetirement['metrics'] ||
+		$queue->dailyCursor() !== 0 || $queue->current($faultId) !== $beforeQueue ||
+		file_get_contents($queue->parallelDirectory() . '/retired-' . $reference . '.json') !== $archiveBytes) {
+		throw new RuntimeException('CLI retirement did not preserve obsolete checkpoint and edit queue');
+	}
+	foreach ($existingHashes as $file => $hash) {
+		if (!is_file($file) || hash_file('sha256', $file) !== $hash) {
+			throw new RuntimeException('CLI retirement rewrote a previously retained cache');
+		}
+	}
+	// The same ordinary daily command that was blocked must now be admitted.
+	$ordinaryProc = proc_open($ordinary, [
+		['file', '/dev/null', 'r'],
+		['file', $stateDir . '/daily-after-retirement.out', 'w'],
+		['file', $stateDir . '/daily-after-retirement.err', 'w']
+	], $ordinaryPipes);
+	if (!is_resource($ordinaryProc)) { throw new RuntimeException('Cannot probe ordinary recovery'); }
+	$ordinaryExit = proc_close($ordinaryProc);
+	$ordinaryReport = json_decode(trim((string)file_get_contents(
+		$stateDir . '/daily-after-retirement.out')), true);
+	if ($ordinaryExit !== 0 || ($ordinaryReport['start_after'] ?? null) !== 0 ||
+		($ordinaryReport['mode'] ?? null) !== 'execute' ||
+		($ordinaryReport['scan_processed'] ?? 0) + ($ordinaryReport['scan_deferred'] ?? 0) !== 1 ||
+		$journal->snapshot() !== $afterRetirement) {
+		throw new RuntimeException('Retired journal blocked ordinary scan from zero');
+	}
+	$cursorAfter = $queue->dailyCursor();
+	[$repeatRetire] = $cli(['--retire-cycle=' . $reference]);
+	if ($repeatRetire !== 0 || $queue->dailyCursor() !== $cursorAfter) {
+		throw new RuntimeException('Idempotent retirement rewound ordinary scan');
+	}
+	echo "OK: exact CLI retirement preserves cache files, queue and archive; daily scan resumes\n";
 	echo json_encode([
 		'result' => 'PASS', 'wiki' => $wiki, 'workers' => 4,
 		'vector' => true, 'minerva' => count($mobile),

@@ -54,7 +54,42 @@ class ReadingHooks {
 
 	public static function onTitleSquidURLs($title, &$urls): void {
 		if (!$title->canExist()) { return; }
+		FragmentService::invalidate($title, FileReplayPolicy::indirectForTitle($title));
+	}
+
+	/** Native direct and security events must not depend on CDN URL enumeration. */
+	private static function hardInvalidate($title): void {
+		if (!FileReplayPolicy::indirectForTitle($title)) { return; }
 		FragmentService::invalidate($title);
+		\MediaWiki\Extension\MinervaFileCache\Hooks::invalidateTitle($title);
+	}
+
+	public static function onPageSaveComplete($page, $user, $summary, $flags, $revision, $editResult): void {
+		if (!$editResult->isNullEdit()) {
+			self::hardInvalidate($page->getTitle());
+		}
+	}
+
+	public static function onPageDeleteComplete($page, ...$unused): void {
+		self::hardInvalidate(\MediaWiki\Title\Title::newFromPageIdentity($page));
+	}
+
+	public static function onPageMoveComplete($old, $new, ...$unused): void {
+		self::hardInvalidate(\MediaWiki\Title\Title::newFromLinkTarget($old));
+		self::hardInvalidate(\MediaWiki\Title\Title::newFromLinkTarget($new));
+	}
+
+	public static function onPageUndeleteComplete($page, ...$unused): void {
+		self::hardInvalidate(\MediaWiki\Title\Title::newFromPageIdentity($page));
+	}
+
+	public static function onAfterImportPage($title, $foreignTitle, $revCount, $sRevCount, $pageInfo): void {
+		if ($sRevCount > 0) { self::hardInvalidate($title); }
+	}
+
+	public static function onArticleMergeComplete($sourceTitle, $destTitle): void {
+		self::hardInvalidate($sourceTitle);
+		self::hardInvalidate($destTitle);
 	}
 
 	/**
@@ -68,6 +103,7 @@ class ReadingHooks {
 
 	/** Opportunistic extraction while an ordinary file-cacheable view is rendered. */
 	public static function onBeforePageDisplay($out, $skin): void {
+		GraphHtmlCache::composeInterlanguage($out);
 		$candidates = self::$parserOutputs[$out] ?? [];
 		if (!$candidates) { return; }
 		$context = $out->getContext();

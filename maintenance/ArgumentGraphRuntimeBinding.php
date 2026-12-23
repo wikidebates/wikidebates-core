@@ -5,6 +5,14 @@
  * runtime digest: changing orchestration must not invalidate observations.
  */
 final class ArgumentGraphRuntimeBinding {
+	private static function unavailableHooks( array ...$observations ): string {
+		$count = 0;
+		foreach ( $observations as $observation ) {
+			$count = max( $count, (int)( $observation['unavailable_hook_descriptions'] ?? 0 ) );
+		}
+		return $count > 0 ? '; unsupported hook descriptions=' . $count : '';
+	}
+
 	/** Record a fully initialized, stable runtime without hiding settings. */
 	public static function observe( callable $runtime, callable $inspectModels, callable $commit,
 		callable $initializeParser ): array {
@@ -14,7 +22,8 @@ final class ArgumentGraphRuntimeBinding {
 		$afterModels = $runtime();
 		if ( $before['status'] !== 'runtime-observed' || $afterModels['status'] !== 'runtime-observed' ||
 			$models['status'] !== 'compatible-models' ) {
-			throw new RuntimeException( 'Runtime or model contract unavailable; no installation attempted' );
+			throw new RuntimeException( 'Runtime or model contract unavailable; no installation attempted' .
+				self::unavailableHooks( $before, $afterModels ) );
 		}
 		// MW 1.43 fires ParserFirstCallInit in the constructor. Some
 		// extensions register process-wide hooks on that first invocation.
@@ -27,7 +36,8 @@ final class ArgumentGraphRuntimeBinding {
 		$stable = $runtime();
 		if ( $initialized['status'] !== 'runtime-observed' || $stable['status'] !== 'runtime-observed' ||
 			$stable['runtime_sha256'] !== $initialized['runtime_sha256'] ) {
-			throw new RuntimeException( 'Initialized runtime did not stabilize' );
+			throw new RuntimeException( 'Initialized runtime did not stabilize' .
+				self::unavailableHooks( $initialized, $stable ) );
 		}
 		$commit();
 		return $initialized + [

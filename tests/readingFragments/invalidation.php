@@ -42,9 +42,11 @@ namespace {
 	$root = sys_get_temp_dir() . '/wikidebates-invalidation-test-' . bin2hex( random_bytes( 8 ) );
 	mkdir( $root, 0700 );
 	define( 'MW_INSTALL_PATH', $root . '/isolated-installation' );
+	define( 'NS_MAIN', 0 );
 	$temporary = sys_get_temp_dir() . '/wikidebates-reading-' . hash( 'sha256', MW_INSTALL_PATH . WikiMap::getCurrentWikiId() );
 	$title = new class {
 		public function canExist(): bool { return true; }
+		public function getNamespace(): int { return NS_MAIN; }
 		public function getPrefixedDBkey(): string { return 'A'; }
 	};
 	MediaWikiServices::$settings = [ 'WikidebatesReadingCacheTTL' => 300, 'WikidebatesReadingFragments' => false ];

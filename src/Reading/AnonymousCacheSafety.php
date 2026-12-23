@@ -31,6 +31,21 @@ final class AnonymousCacheSafety {
 	}
 
 	/**
+	 * Historical preparation boundary: validate the expected revision and
+	 * public fingerprint from the same fresh PRIMARY row. This is not a
+	 * memoized admission proof; callers must repeat it at each boundary.
+	 */
+	public static function matchesFingerprint(int $pageId, int $revisionId, string $expected): bool {
+		if ($pageId < 1 || $revisionId < 1 || !preg_match('/\A[0-9a-f]{64}\z/D', $expected)) {
+			return false;
+		}
+		$services = MediaWikiServices::getInstance();
+		$db = $services->getConnectionProvider()->getPrimaryDatabase();
+		$page = self::selectCurrentPage($db, ['page_id' => $pageId, 'page_latest' => $revisionId]);
+		return self::isPublic($page, $services) && hash_equals(self::pageFingerprint($page), $expected);
+	}
+
+	/**
 	 * Resolve the name on PRIMARY, not a possibly stale Title/LinkCache ID.
 	 * This is deliberately conservative: metadata-only RevDel also vetoes a
 	 * previously generated shared HTML file.

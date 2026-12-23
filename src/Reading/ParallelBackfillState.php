@@ -49,6 +49,39 @@ final class ParallelBackfillState {
 		return new self($lanes);
 	}
 
+	/**
+	 * Split only unprocessed suffixes. Finished ranges and every original
+	 * processed prefix are preserved exactly; no new range covers completed IDs.
+	 * Caller must hold all old and new lane locks and persist atomically.
+	 */
+	public function expanded(int $workers): self {
+		$lanes = $this->lanes;
+		if ($workers <= count($lanes) || $workers > 16) {
+			throw new \InvalidArgumentException('Invalid expanded lane count');
+		}
+		while (count($lanes) < $workers) {
+			$index = null;
+			$largest = 1;
+			foreach ($lanes as $i => $lane) {
+				$remaining = $lane['end'] - $lane['after'];
+				if (!$lane['done'] && $remaining > $largest) {
+					$index = $i;
+					$largest = $remaining;
+				}
+			}
+			if ($index === null) {
+				throw new \RuntimeException('Not enough unfinished IDs to expand lanes');
+			}
+			$lane = $lanes[$index];
+			$middle = $lane['after'] + intdiv($largest, 2);
+			array_splice($lanes, $index, 1, [
+				array_replace($lane, ['end' => $middle]),
+				['start' => $middle, 'end' => $lane['end'], 'after' => $middle, 'done' => false]
+			]);
+		}
+		return new self($lanes);
+	}
+
 	/** Call only after the named page has fully passed every cache phase. */
 	public function completed(int $lane, int $pageId): self {
 		$lanes = $this->lanes;

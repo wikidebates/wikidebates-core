@@ -7,9 +7,10 @@ class PruneWikidebatesReadingCache extends Maintenance {
 		parent::__construct();
 		$this->requireExtension('Wikidebates');
 		$this->addDescription('Remove expired or damaged Wikidebates reading fragments.');
+		$this->addOption('reviewed', 'Also inspect derived HTML fragments when the configured TTL is unlimited.');
 	}
 	public function execute() {
-		$count = \MediaWiki\Extension\Wikidebates\Reading\FragmentService::store()->prune();
+		$count = \MediaWiki\Extension\Wikidebates\Reading\FragmentService::store()->prune($this->hasOption('reviewed'));
 		$this->output("Removed $count reading cache files.\n");
 	}
 }

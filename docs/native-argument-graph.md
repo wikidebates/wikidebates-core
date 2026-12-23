@@ -2864,3 +2864,309 @@ owned checkpoints safely (the experimental installation currently
 refuses published checkpoints), complete deployment/permission/capture
 review and cache/fallback coordination. This helper cannot by itself
 grant reader authority, and historical assessment reports never grant it.
+
+
+## Versioned maintenance compatibility (opt-in)
+
+The legacy reviewed descriptor remains exact-runtime only. A separately
+reviewed descriptor may additionally contain `maintenance_compatibility_sha256`,
+from the stable initialized CLI preflight, while retaining the original
+`maintenance_runtime_sha256` for provenance. Both PHP and the bilingual launcher
+require the compatibility observation when this field is present. The additional
+field changes the maintenance/reader contract; it must not be copied into an
+existing production review without a coordinated, independently approved handoff.
+
+The first compatibility profile excludes only a well-formed ordinary
+`CacheEpoch` setting. It does not exclude other settings, PHP files, extension
+manifests, hook registrations, permissions, native configuration, schema or SQL
+capture. The full runtime digest remains available and is still used to detect
+changes during a single maintenance pass. Cache/reader visibility and generation
+checks are not relaxed. Do not downgrade CacheEpoch to resurrect old HTML.
+
+Once both database identities and readiness have been checked, a runtime-only
+preflight mismatch for one wiki no longer prevents a compatible wiki from
+renewing its own reviewed seal. The launcher reports the affected wiki as
+`runtime-mismatch` and exits unsuccessfully; it never repairs or acknowledges
+tokens for that wiki. Wrong database identity, incomplete readiness, and
+malformed review descriptors still stop the entire operation. Existing seals
+on a skipped wiki are not extended by the launcher.
+
+This profile is a foundation, not a general deployment transfer procedure.
+Changes to the hashed PHP or manifest bytes still require an independent
+review. Deployment locking, staged transition and rollback of private review
+files must be coordinated with the farm deployment process before activation.
+
+
+The reviewed launcher in the canonical production farm automatically reexecutes
+under the existing shared farm deployment lock. It requires the updated Farm
+lock helper and reloads the launcher after acquisition. A deployment that
+already holds the exclusive lock may run maintenance under its inherited
+descriptor. The launcher passes the deployment and campaign descriptors to
+PHP subprocesses, so terminating the Python launcher does not deliberately
+release a lock while a PHP child still runs. Other paths (including disposable
+CI checkouts) retain the existing campaign lock behavior. Lock contention is
+a bounded skipped run, not a reason to revoke a valid certificate; operators
+must still keep deployments short and resume maintenance afterward. Direct
+PHP invocation and noncooperating deploy commands are not covered by this
+launcher integration.
+
+
+### Explicit reviewed deployment handoff
+
+For the same completed installation, the normal reviewed launcher accepts an
+optional `--fr-previous-review` and/or `--en-previous-review` with the immutable
+private predecessor descriptor(s). The current `--fr-review`/`--en-review`
+must already contain the independently approved target reviews, and configured
+web reader authority must match the target. A changed web deployment requires
+a new reader review. No change of campaign, database, schema, SQL capture or
+producer provenance is allowed; a handoff cannot promote maintenance-only
+authority to a web-reader domain. This is not a means of approving changed
+projection code. A release with incompatible projections needs independent
+validation before the target descriptor can be supplied.
+
+The production launcher acquires the exclusive deployment lock for handoffs.
+Existing campaign and database locks remain mandatory. After normal verified
+repair and compact assessment, the exact old seal may be replaced in the same
+MariaDB transaction, advancing the graph generation. If already transferred,
+retry renews the target without advancing solely for the retry. If unsealed,
+ordinary clean publication resumes. An unrelated seal, dirty journal, expired
+source or inconsistent installation cannot be adopted. Failure after binding
+revokes only the expected old or new seal; no dirty token is discarded.
+Rollback uses the independently approved original descriptor as target and
+the newer descriptor as predecessor, with the original compatible runtime
+restored and the reader configuration matching. It never restores SQL rows
+or old cache generations from a historical report.
+
+The two wikis are separate transactions. Retain both private reviews until
+the corresponding production handoffs and HTTP checks succeed. The launcher
+does not edit LocalSettings, switch Git refs, or reload PHP-FPM. The Farm
+deployment workflow must orchestrate these operations and retain a durable
+recovery intent before any changes to production configuration.
+
+
+### Durable handoff intent and cron recovery
+
+A coordinated release may stage an intent before changing active private
+review files. Use the existing bilingual reviewed launcher with
+`--stage-review-handoff --confirm stage-reviewed-graph-handoff`, a positive
+checkpoint lifetime, both original active review paths, and an independently
+approved `--fr-next-review` and/or `--en-next-review` in separate private files.
+This validates the original campaign and active runtime, then atomically
+persists `review-handoff.json` in its private directory. It does not repair
+or publish any graph rows. Repeating an identical preparation is harmless.
+
+After staging, the normal cron invocation needs no new arguments. It
+recognizes only the old or the new descriptor recorded at the unchanged
+active path, chooses the opposite approved descriptor as predecessor and
+uses the exclusive Farm deployment lock. A different active review is
+refused. The PHP command still checks the exact target runtime, installation
+and configured reader authority. If a deployment was interrupted or reverted,
+ordinary maintenance can renew whichever recorded endpoint matches the live
+configuration and runtime, without recreating historical graph rows.
+
+Keep the intent until the coordinated deployment has checked the HTTP
+workers and cache behavior. Then use `--complete-review-handoff --confirm
+complete-reviewed-graph-handoff` with the usual positive reviewed maintenance
+options. Both wikis must renew successfully, and affected active reviews
+must all be on the same recorded side. The intent is archived privately only
+after success. Explicit predecessor options cannot be combined with a
+pending intent. Explicit revocation remains available for the active exact
+contract. No runtime or web approval is manufactured by this mechanism.
+
+The initial installation of this launcher is a one-time bootstrap: the old
+launcher does not understand these intents. Do not rely on this recovery
+mechanism when rolling back to code predating the feature.
+
+
+### Narrow static ResourceLoader compatibility
+
+Before the first production activation, the compatibility profile is extended
+to version 2 (separate hash domain). The full runtime hash still binds every
+original manifest byte. Only the Core manifest's static file lists inside
+existing ordinary ResourceLoader modules may differ: literal relative JS,
+CSS or LESS paths, no callbacks, custom classes, data files or unknown module
+fields. Module identity, field presence, dependencies, messages, hooks,
+autoloading, permissions, other settings and all other extension manifests
+remain bound. All PHP source hashes remain exact. A new module or new server
+behavior is not inferred safe from its name. This avoids a repeat approval
+for an ordinary static asset-list adjustment while preserving conservative
+review for anything else. The initial production review must bind the actual
+v2 observation; the earlier experimental v1 digest is not accepted as v2.
+
+
+### Select an already approved shared descriptor
+
+With the optional Farm shared-settings helper installed and verified on
+both HTTP and CLI runtimes, the deployment can use the existing reviewed
+launcher with `--select-review-handoff forward --confirm
+select-reviewed-graph-handoff` (or `reverse` after restoring the old
+compatible deployment), its normal positive checkpoint lifetime, and the
+same active review paths. Stage the intent first. Hold the exclusive Farm
+lock across checkout, configuration and worker verification. Explicitly
+select only after the actual approved target code, permissions and web
+workers have been verified; the CLI preflight alone does not attest
+PHP-FPM. Do not retain an incompatible reader seal through an unreviewed
+projection or permission change.
+
+The command checks both database identities, target runtime observations,
+and the active shared descriptor's path and content digests before writing
+anything. The selected direction is persisted before atomic replacement
+of the recorded private files. Fresh PHP preflights check the selected
+configuration before ordinary verified SQL repair and publication. If
+interrupted, regular cron may finish the expressly selected direction only
+when both target runtimes and affected shared review sources match; it
+does not infer an approval or a new direction from a deployment hash.
+A different target runtime or source defers selection. Existing independent
+renewal of compatible active reviews remains available.
+
+After the coordinated HTTP checks, complete the same intent. A pending
+selection cannot be completed in the opposite direction. No Git checkout,
+PHP-FPM reload or production LocalSettings migration is performed by this
+command. The initial bootstrap and deployment-specific worker verification
+remain external obligations.
+
+
+### One-time bootstrap of the new maintenance protocol
+
+The pre-upgrade launcher cannot stage a new durable intent. Revoke the
+exact old reader/maintenance seals using that launcher under the exclusive
+Farm lock **before** changing the runtime, retain the original private
+descriptors, and install the shared review settings helper without changing
+the active descriptors. After the candidate is installed and the actual
+runtime/HTTP workers and independently approved new reviews are verified,
+the new launcher accepts `--bootstrap-review-handoff --confirm
+bootstrap-reviewed-graph-handoff` with the ordinary positive maintenance
+options, original active paths and separate approved next-review paths.
+It refuses a new bootstrap if an affected old checkpoint is still published.
+It validates both installations against the actual schema/capture and
+approved target runtime and the active shared review source, even though
+the obsolete active runtime no longer matches.
+
+The direction and intent are persisted together before private file
+replacement; the normal cron can recover the same selection after a crash.
+The normal stage mode still requires the active runtime to match; neither
+mode issues an approval or accepts an unrelated schema. All selection
+preflights additionally compare exact schema/capture and a consistent
+control row before replacing private files. Ordinary non-handoff cron
+does not perform these extra schema observations. Before rolling back to
+code predating this protocol, explicitly restore the original descriptors
+and verify the old code/runtime and reader source; the old launcher cannot
+read a new intent. Do not infer safety from the absence of a seal alone.
+
+
+### Explicit deployment acceptance hold
+
+A coordinated release may need to prevent ordinary cron from reopening a
+selected review before HTTP acceptance has succeeded. Under the exclusive
+Farm lock, the deployment coordinator can atomically persist
+`deployment-review-hold.json` in the same private campaign directory as
+`review-handoff.json`. Its complete schema is
+`{"version":1,"id":"<32 lowercase hexadecimal characters>"}`.
+Use the existing private state writer (0700 directory, regular 0600 file),
+a fresh random ID and a durable release record. Never replace an unrelated
+hold or unlink it on timeout.
+
+With the hold present, positive `maintain-reviewed` calls without an
+explicit matching `--deployment-hold-id` return 75 before PHP graph
+maintenance or descriptor selection. This applies even when a pending
+forward or reverse handoff would otherwise be automatically recovered.
+A matching override requires the exclusive Farm deployment lock in
+production. Invalid, stale or mismatched hold IDs never authorize a pass.
+Malformed private state fails closed. Revocation with zero seconds remains
+available, including for a malformed hold.
+
+The coordinator must retain the hold across checkout and any interruption.
+It still needs the ordinary independent review descriptors, installation,
+runtime and SQL certificate checks; the hold is not a new approval.
+Before changing incompatible code, revoke the existing exact-owned seal.
+Use the normal reviewed stage/select/complete protocol with the recorded
+hold ID for positive maintenance. If HTTP acceptance fails, revoke the
+selected exact-owned seal and leave the hold in place. After successful
+HTTP checks and completed handoff, the coordinator may atomically archive
+its release receipt and remove the exact hold under the same exclusive
+lock. Ordinary cron then resumes without changing its command.
+
+The hold alone does not revoke a live certificate, run a deployment,
+or prove what PHP-FPM serves. It must not be used across a checkout that
+predates this hold protocol. An unrelated direct Git or PHP maintenance
+command is outside the cooperating orchestration. This primitive is
+opt-in; existing cron behavior is unchanged when no hold exists.
+
+
+### Maintenance compatibility profile v3 (anonymous hook identity)
+
+MediaWiki 1.43's human-readable closure descriptions contain process-local
+object IDs. The runtime observation now preserves all hook names and ordered
+handler descriptions, replacing an anonymous closure token only after matching
+it to the actual registered object in the same HookContainer. The object ID
+is never included in the replacement digest. Source file bytes and location,
+static/binding scope, safe by-value captured data and supported extra
+arguments are bound. The observation never executes callbacks or creates
+hook services for this purpose. The read-only adapter is explicitly scoped
+to MediaWiki 1.43's cold and normalized registration structures.
+
+Unsupported closure state (objects, references, mutable static locals,
+unreadable/ambiguous source, or an unknown registration) makes the runtime
+incomplete. The private CLI exposes the hook fingerprint profile and a
+sanitized unavailable count; it does not print private source or capture
+values. Defining files are conservatively bound in full, including imports
+and local helpers. This is diagnostic evidence, not proof of arbitrary
+runtime behavior or of PHP-FPM's loaded OPcache bytes.
+
+Existing v1/v2 approved digests cannot authorize v3. Prepare independent
+FR and EN target reviews and use the coordinated Farm release transition.
+If the old process-local IDs cannot reproduce the previous approval, use
+only the explicitly approved revocation-only predecessor bootstrap with
+the old exact-owned checkpoint revoked and the target installation and
+runtime verified. Never regenerate a review solely from an observation or
+restart the completed SQL migration to accommodate the new profile.
+
+## Reviewed expiry-only renewal (cache longevity)
+
+The reviewed maintenance pass may revalidate a due projection without
+advancing the repair generation, but only on the already live, clean,
+matching reviewed contract. It prepares at most ten fresh private
+projections at a time; under the control and both dirty-range locks it
+requires a still-live prior expiry, identical complete state (except
+expiry), identical actual ordered edge rows, current source/dependency/
+target identities, and the same independent post-write audit without
+terminal deferral. It updates only `wagp_valid_until`. No synthetic dirty
+identity, acknowledgement, graph edge rewrite or new certificate is
+permitted on this path. All ordinary mutations, exclusions, disagreements,
+expired baselines and unproven observations retain the existing journal
+repair path. Real edits take priority. A refused chunk rolls back entirely;
+a database/runtime error is not silently treated as a successful no-op.
+The ordinary checkpoint assessment still runs before renewal of authority.
+This does not change the global epoch behavior of actual repairs. See #398.
+
+## Reviewed complete reverse cache witnesses
+
+The existing graph-render cache v2 proof is still valid only in its exact
+certified generation (and only in the same reviewed runtime/reader contract).
+Successful complete parent-navigation reads may record a v3 proof containing
+a canonical digest of the entire reverse closure, including all incoming
+resolved edges and a positive witness of zero incoming edges. The query uses
+the existing `wage_child_parent` index, checks current staged/core identities
+and is bounded to 2,000 nodes and 10,000 rows. Failure to obtain a complete
+digest keeps the existing v2 behavior. Combined or unsupported readers,
+including recent portals, remain generation-bound unless every graph read
+has a complete reverse witness. V2 entries are never promoted on replay.
+
+Ordinary same-generation hits keep the original admission queries. For an
+older v3 proof, only a strictly newer clean certificate of the same contract
+can trigger a fresh digest comparison; a different digest or an incomplete
+closure refuses the hit. New parents outside the original closure, including
+the first parent of an orphan, cannot be missed. Current outer identity,
+current node identities and anonymous permissions, and the final live fence
+are checked exactly as before. No old proof or cached bytes are rewritten,
+no TTL is shortened, and no new table, job or configuration is required.
+Consequently repeated reads of a still-valid old-generation proof repeat the
+bounded comparison; a shared result cache is deliberately not introduced.
+Runtime changes still require the existing coordinated release/reader review.
+
+The disposable FR/EN fixtures exercise actual ParserCache, Vector and Minerva
+HTML, direct and HTML-derived reading fragments, independent edits, dirty
+and expired certificates, changed relations, permission denial, contract
+mismatch and first-parent invalidation. The native graph workflow includes
+the targeted CLI regression; the ordinary Farm HTTP suite also runs the
+separate targeted mutation sequence before its existing full regression.

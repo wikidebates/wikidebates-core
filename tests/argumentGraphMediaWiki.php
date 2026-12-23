@@ -207,3 +207,20 @@ same( 'orphan-edges', GraphStore::inspectPage( $orphan )['storage_before'], 'Orp
 same( 'excluded-cleared', GraphStore::inspectPage( $orphan, true )['write'], 'Orphan removed only by explicit reconciliation' );
 same( 0, $count( GraphStore::EDGES ), 'No remaining orphan edges' );
 echo "OK: $language {$db->getType()} real cache, source revisions, dependency fence, visibility and transactional staging\n";
+
+
+// Actual MW 1.43 HookContainer: observe cold registrations and the
+// same callbacks after normalization without calling the handlers.
+$hookContainer = $services->getHookContainer();
+$fixtureHookName = 'WikidebatesGraphFingerprintFixture';
+$fixtureHook = static function () { throw new RuntimeException( 'Diagnostic executed a hook' ); };
+$hookContainer->register( $fixtureHookName, $fixtureHook );
+$coldHook = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphHookFingerprint::stableForHook(
+	$hookContainer, $fixtureHookName, $hookContainer->getHandlerDescriptions( $fixtureHookName )
+);
+check( $coldHook !== null, 'Cold live closure fingerprint available' );
+check( $hookContainer->isRegistered( $fixtureHookName ), 'Normalize actual hook registration' );
+$warmHook = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphHookFingerprint::stableForHook(
+	$hookContainer, $fixtureHookName, $hookContainer->getHandlerDescriptions( $fixtureHookName )
+);
+same( $coldHook, $warmHook, 'Live hook fingerprint stable across normalization' );

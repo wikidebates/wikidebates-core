@@ -74,6 +74,10 @@ final class DebatePortal {
 	}
 
 	public static function render( Parser $parser, PPFrame $frame, array $args ): array {
+		// Native topic projections do not yet bind their original source
+		// revision. Do not silently classify this dynamic list as neutral
+		// for durable file publication; ordinary rendering is unchanged.
+		\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::recordDynamic( $parser->getOutput(), null );
 		$services = MediaWikiServices::getInstance();
 		$lang = $services->getContentLanguage();
 		try {

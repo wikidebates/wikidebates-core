@@ -587,3 +587,53 @@ ordinary local eligibility. Existing extension vetoes are never reset.
 The paired fixture checks a late external veto on a cold response and an
 early IsFileCacheable veto on an already-warm response, along with cookie
 bypass and successful admission after veto removal.
+
+
+## Exact-epoch cycle guard pilot (argument-to-redirect only)
+
+The native edit guard can request an adaptive SQL reachability proof for a
+conversion of an existing literal public argument into a local redirect to
+another existing public argument. It asks whether the proposed destination
+can already reach the source. It uses both indexed directions and prefers the
+smaller frontier. Existing alias retargeting, missing subjects, ordinary edits
+and other paths still use the live literal guard. SQL positive, incomplete,
+unavailable, dirty and expired candidates also fall back to that guard.
+
+`WikidebatesNativeGraphCycleReview` defaults to false. A general reader
+approval alone cannot authorize an edit. Before considering a writer pilot,
+observe **the exact lexical edit guard** against every main-namespace page
+and its resolved SQL child set, in the deployed runtime with a clean reviewed
+reader checkpoint. The dedicated CLI audit is read-only:
+
+```sh
+php maintenance/run.php Wikidebates:AuditArgumentGraph --wiki=fr \\
+	--cycle-guard-parity --limit=100000 --cycle-guard-seconds=300
+php maintenance/run.php Wikidebates:AuditArgumentGraph --wiki=en \\
+	--cycle-guard-parity --limit=100000 --cycle-guard-seconds=300
+```
+
+A successful `literal-parity-observed` report is **not** an approval. Review
+capture completeness (including DDL exclusion), exact database and deployment
+binding, immutable revision data, public permissions, and native write races.
+Only after that review, a separate administrative descriptor may contain
+`format: literal-cycle-epoch-v1`, `language`, `reader_contract`, integer
+`epoch`, integer `valid_until` (no later than the report), `audit_sha256`
+from the full successful report, and `write_review_sha256` for the independent
+write approval. Do not copy fixture hashes or experimental seals.
+
+At the native save boundary, recheck the proposed revision/shape, endpoint
+and alias revision identities, the exact approval and generation, and lock
+both dirty-key ranges plus the control row in the same MariaDB
+REPEATABLE-READ transaction. Never authorize from a negative SQL result alone
+or from a stale/partial read. A concurrent mutation or expiry rejects the staged
+proof; retry uses the literal fallback if the approval is no longer usable.
+This fence can briefly serialize concurrent captured writes, and contention
+and transaction ordering must be measured before production use.
+
+The first writer pilot is deliberately tied to **one** audited generation;
+ordinary graph repair changes the epoch and cannot silently renew write
+authority. There is no automatic production writer activation, durable
+incremental writer certification or approval publisher in this change. A
+future reviewed producer must validate the exact literal guard for every
+changed source before renewable write authority can be considered. Move,
+restore, import and low-level write coverage are unchanged.

@@ -456,6 +456,156 @@ final class GraphStoredAudit {
 	 * lock the same clean epoch before accepting this observation. No parse,
 	 * no source text, no checkpoint and no permission to enable readers.
 	 */
+	/**
+	 * Check the same terminal contract without exporting every healthy
+	 * direct occurrence and every stored source to PHP. The reviewed
+	 * checkpoint caller owns the exact installed schema and a fresh
+	 * repeatable-read transaction. The original implementation remains
+	 * the reference and the fallback outside that database boundary.
+	 *
+	 * Only trace-free direct claims satisfying EVERY reference check
+	 * are discharged by SQL. Redirects, NULLs, malformed claims and
+	 * possible mismatches are processed by the original PHP validators
+	 * against bounded batches of their exact terminal states. No
+	 * occurrence, state budget, deadline or discrepancy is omitted.
+	 */
+	public static function terminalCoverageCompact( IDatabase $db, string $language, int $now ): array {
+		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
+			throw new \InvalidArgumentException( 'Invalid terminal coverage language or time' );
+		}
+		if ( PHP_INT_SIZE < 8 || $db->getType() !== 'mysql' || !$db->trxLevel() ) {
+			return self::terminalCoverage( $db, $language, $now ) + [ 'method' => 'reference' ];
+		}
+		$server = (array)$db->query( 'SELECT VERSION() AS version, @@transaction_isolation AS isolation_mode',
+			__METHOD__ )->fetchRow();
+		if ( !str_contains( strtolower( $server['version'] ?? '' ), 'mariadb' ) ||
+			( $server['isolation_mode'] ?? null ) !== 'REPEATABLE-READ' ) {
+			return self::terminalCoverage( $db, $language, $now ) + [ 'method' => 'reference' ];
+		}
+
+		$stateTable = $db->tableName( GraphStore::PAGES );
+		$edgeTable = $db->tableName( GraphStore::EDGES );
+		$argument = RelationRows::ARGUMENT;
+		$debate = RelationRows::DEBATE;
+		$resolved = "e.wage_resolution IN ('argument','wrong-kind')";
+		// Retain the reference's exact global budgets, even if most
+		// rows would be discharged by SQL. Count inside the snapshot
+		// with bounded subqueries rather than allocating PHP objects.
+		$stateCount = (array)$db->query( "SELECT COUNT(*) AS n FROM (
+			SELECT wagp_page FROM $stateTable LIMIT 100001
+		) AS wd_terminal_state_budget", __METHOD__ )->fetchRow();
+		if ( !isset( $stateCount['n'] ) ) {
+			throw new \RuntimeException( 'Terminal state budget observation failed' );
+		}
+		$states = (int)$stateCount['n'];
+		if ( $states > 100000 ) {
+			return [ 'status' => 'state-budget', 'checked_occurrences' => 0,
+				'coverage_certified' => false, 'method' => 'compact' ];
+		}
+		$edgeCount = (array)$db->query( "SELECT COUNT(*) AS n FROM (
+			SELECT e.wage_parent FROM $edgeTable AS e WHERE $resolved LIMIT 250001
+		) AS wd_terminal_edge_budget", __METHOD__ )->fetchRow();
+		if ( !isset( $edgeCount['n'] ) ) {
+			throw new \RuntimeException( 'Terminal edge budget observation failed' );
+		}
+		$checked = (int)$edgeCount['n'];
+		if ( $checked > 250000 ) {
+			return [ 'status' => 'edge-budget', 'checked_occurrences' => 250000,
+				'coverage_certified' => false, 'method' => 'compact' ];
+		}
+
+		// The reviewed MariaDB schema uses unsigned integer identities
+		// and binary strings. Explicit binary comparison also preserves
+		// byte-exact PHP semantics. A NULL is NEVER a positive proof.
+		$lang = $db->addQuotes( $language );
+		$format = $db->addQuotes( ArgumentMapProjection::DATA_KEY );
+		$direct = "e.wage_trace IS NULL
+			AND e.wage_target_title IS NOT NULL AND OCTET_LENGTH(e.wage_target_title)>0
+			AND e.wage_target_page>0 AND e.wage_target_revision>0
+			AND ((BINARY e.wage_resolution='argument' AND e.wage_child=e.wage_target_page AND g.wagp_kind=$argument)
+				OR (BINARY e.wage_resolution='wrong-kind' AND e.wage_child IS NULL AND g.wagp_kind=$debate))
+			AND g.wagp_revision=e.wage_target_revision
+			AND BINARY g.wagp_title=BINARY e.wage_target_title
+			AND BINARY g.wagp_status='candidate' AND BINARY g.wagp_language=$lang
+			AND BINARY g.wagp_format=$format AND g.wagp_valid_until>$now";
+
+		$rows = $db->newSelectQueryBuilder()->select( [
+			'e.wage_parent', 'e.wage_target_title', 'e.wage_target_page', 'e.wage_target_revision',
+			'e.wage_child', 'e.wage_resolution', 'e.wage_trace',
+		] )->from( GraphStore::EDGES, 'e' )
+			->leftJoin( GraphStore::PAGES, 'g', 'g.wagp_page=e.wage_target_page' )
+			->where( [ $resolved, "(CASE WHEN $direct THEN 1 ELSE 0 END)=0" ] )
+			->orderBy( [ 'e.wage_parent', 'e.wage_type', 'e.wage_position' ] )->limit( 250001 )
+			->caller( __METHOD__ )->fetchResultSet();
+
+		$batch = [];
+		$reviewed = $mismatches = 0;
+		$badSources = [];
+		$verify = static function ( array $claims ) use ( $db, $language, $now, &$mismatches, &$badSources ): void {
+			$ids = [];
+			foreach ( $claims as $row ) {
+				if ( $row['entry'] !== null ) {
+					$ids[$row['entry']['id']] = true;
+				}
+			}
+			$states = [];
+			if ( $ids ) {
+				foreach ( $db->newSelectQueryBuilder()->select( [
+					'wagp_page', 'wagp_revision', 'wagp_title', 'wagp_kind', 'wagp_status', 'wagp_language',
+					'wagp_format', 'wagp_valid_until',
+				] )->from( GraphStore::PAGES )->where( [ 'wagp_page' => array_keys( $ids ) ] )
+					->caller( __METHOD__ )->fetchResultSet() as $state ) {
+					$states[(int)$state->wagp_page] = $state;
+				}
+			}
+			foreach ( $claims as $row ) {
+				$entry = $row['entry'];
+				if ( $entry !== null && self::terminalStateMatches(
+					$states[$entry['id']] ?? null, $entry, $language, $now ) ) {
+					continue;
+				}
+				$mismatches++;
+				$badSources[$row['parent']] = true;
+			}
+		};
+		foreach ( $rows as $row ) {
+			if ( ++$reviewed > $checked ) {
+				throw new \RuntimeException( 'Terminal audit snapshot count changed' );
+			}
+			$edge = (array)$row;
+			foreach ( [ 'wage_target_page', 'wage_target_revision', 'wage_child' ] as $field ) {
+				$edge[$field] = $edge[$field] === null ? null : (int)$edge[$field];
+			}
+			$entry = null;
+			try {
+				if ( RelationRows::targetObservations( [ $edge ] ) !== null ) {
+					$trace = $edge['wage_trace'] === null ? [ [
+						'title' => $edge['wage_target_title'], 'id' => $edge['wage_target_page'],
+						'revision' => $edge['wage_target_revision'], 'status' => $edge['wage_resolution'],
+					] ] : json_decode( $edge['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+					$entry = self::terminalClaim( $edge, end( $trace ) );
+				}
+			} catch ( \JsonException | \UnexpectedValueException $error ) {
+				// Same refusal as the reference: malformed is a discrepancy.
+			}
+			$batch[] = [ 'parent' => (int)$row->wage_parent, 'entry' => $entry ];
+			if ( count( $batch ) >= 256 ) {
+				$verify( $batch );
+				$batch = [];
+			}
+		}
+		if ( $batch ) {
+			$verify( $batch );
+		}
+		return [
+			'status' => $mismatches ? 'discrepancies' : 'observations-match',
+			'checked_occurrences' => $checked, 'mismatch_occurrences' => $mismatches,
+			'mismatch_sources' => count( $badSources ), 'source_sample' => array_slice( array_keys( $badSources ), 0, 100 ),
+			'coverage_certified' => false, 'method' => 'compact',
+			'sql_direct_matches' => $checked - $reviewed, 'php_reviewed_occurrences' => $reviewed,
+		];
+	}
+
 	public static function terminalCoverage( IDatabase $db, string $language, int $now ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid terminal coverage language or time' );
@@ -554,12 +704,24 @@ final class GraphStoredAudit {
 		}
 		$report = self::inspectBatch( array_keys( $prepared ), $language, MWTimestamp::time(), true, true, true,
 			$prepared, $deferTerminalStates );
+		$unwitnessed = array_diff_key( $report['literal_unwitnessed_by_kind'] ?? [], [ 'nonargument' => true ] );
 		if ( $report['status'] !== 'observations-match' ||
 			( $report['fresh']['matching-candidate'] ?? 0 ) !== count( $prepared ) ||
 			( $report['template_witnessed_sources'] ?? 0 ) !== count( $prepared ) ||
-			array_diff_key( $report['literal_unwitnessed_by_kind'] ?? [], [ 'nonargument' => true ] ) ) {
-			throw new \RuntimeException( 'Prepared refresh comparison failed for sources ' .
-				implode( ',', array_keys( $prepared ) ) . ': ' . json_encode( $report['issues'] ?? [] ) );
+			$unwitnessed ) {
+			// The aggregate issues can be empty even when a positive source
+			// lacks an independent literal witness. Preserve the refusal and
+			// report only bounded counts and internal status codes.
+			$diagnostic = [
+				'status' => $report['status'],
+				'issues' => $report['issues'] ?? [],
+				'expected_sources' => count( $prepared ),
+				'fresh_matching_sources' => $report['fresh']['matching-candidate'] ?? 0,
+				'template_witnessed_sources' => $report['template_witnessed_sources'] ?? 0,
+				'literal_unwitnessed_by_kind' => $unwitnessed,
+			];
+			throw new GraphPreparedComparisonFailure( 'Prepared refresh comparison failed for sources ' .
+				implode( ',', array_keys( $prepared ) ) . ': ' . json_encode( $diagnostic, JSON_THROW_ON_ERROR ) );
 		}
 		return $report + [ 'excluded' => count( $excluded ), 'coverage_certified' => false ];
 	}
@@ -740,4 +902,8 @@ final class GraphStoredAudit {
 			'coverage_certified' => false,
 		] + $totals;
 	}
+}
+
+/** A verified refresh comparison failed; the entire caller transaction must roll back. */
+final class GraphPreparedComparisonFailure extends \RuntimeException {
 }

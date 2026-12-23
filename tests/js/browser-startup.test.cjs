@@ -22,32 +22,32 @@ for ( const skin of [ 'vector-2022', 'minerva' ] ) {
 		assert.ok( !loads.includes( 'ext.wikidebates.features.scan' ) );
 	} );
 
-	test( boot + ' coalesces SMW tooltip initialization', async ( t ) => {
-		const { window, $, run, close } = await environment(
-			'<main><span class="smw-highlighter">Tip</span></main>', { skin }
+	test( boot + ' never reloads the retired SMW tooltip engine', async ( t ) => {
+		const { window, $, run, loads, close } = await environment(
+			'<main><span class="smw-highlighter">Legacy cached text</span>' +
+			'<span class="pf-native-info"><button type="button" popovertarget="info-1">i</button>' +
+			'<span id="info-1" popover="auto" data-pf-info-popover="1">Native help</span></span></main>', { skin }
 		);
 		t.after( close );
 		const D = window.document;
-		const initialized = [];
-		window.smw = { tooltip: { init: ( root ) => initialized.push( root[ 0 ] ) } };
-		run( 'modules/features/smwTooltips.js' );
+		let initialized = 0;
+		window.smw = { tooltip: { init: () => initialized++ } };
+		run( 'modules/features/scan.js' );
 		run( 'modules/boot/' + boot + '.js' );
 		window.mw.hook( 'wikipage.ready' ).fire();
 		window.mw.hook( 'wikipage.content' ).fire( $( D.querySelector( 'main' ) ) );
 		await tick();
-		await tick();
-		await tick();
-		assert.deepEqual( initialized, [ D ] );
-
 		const outer = D.createElement( 'section' );
-		outer.innerHTML = '<div><span class="smw-highlighter">More</span></div>';
+		outer.innerHTML = '<div><span class="smw-highlighter logo-aide">More</span></div>';
 		D.body.appendChild( outer );
-		window.mw.hook( 'wikipage.content' ).fire( $( outer.firstChild ) );
 		window.mw.hook( 'wikipage.content' ).fire( $( outer ) );
 		await tick();
 		await tick();
-		await tick();
-		assert.deepEqual( initialized, [ D, outer ] );
+		assert.equal( initialized, 0 );
+		assert.ok( !loads.includes( 'ext.wikidebates.features.smwTooltips' ) );
+		assert.ok( !loads.includes( 'ext.smw.tooltip' ) );
+		assert.equal( D.querySelector( 'button[popovertarget]' ).getAttribute( 'popovertarget' ), 'info-1' );
+		assert.equal( D.getElementById( 'info-1' ).textContent, 'Native help' );
 	} );
 }
 
@@ -172,3 +172,34 @@ test( 'retired assessment auto-ID script is absent from every ResourceLoader dep
 		assert.ok( !( module.scripts || [] ).includes( 'features/autoId.js' ) );
 	}
 } );
+
+
+test( 'retired SMW tooltip engine is absent from the module graph', () => {
+	const fs = require( 'node:fs' );
+	const path = require( 'node:path' );
+	const root = path.resolve( __dirname, '../..' );
+	const modules = JSON.parse( fs.readFileSync( path.join( root, 'extension.json' ), 'utf8' ) ).ResourceModules;
+	const retired = 'ext.wikidebates.features.smwTooltips';
+	assert.equal( modules[ retired ], undefined );
+	assert.equal( fs.existsSync( path.join( root, 'modules/features/smwTooltips.js' ) ), false );
+	for ( const module of Object.values( modules ) ) {
+		assert.ok( !( module.dependencies || [] ).includes( retired ) );
+		assert.ok( !( module.scripts || [] ).includes( 'features/smwTooltips.js' ) );
+	}
+} );
+
+
+for ( const skin of [ 'vector-2022', 'minerva' ] ) {
+	test( skin + ': native-complete page avoids the legacy header module', async ( t ) => {
+		const boot = skin === 'minerva' ? 'minerva' : 'vector';
+		const { window, run, loads, close } = await environment(
+			'<h1 id="firstHeading" data-wk-native-header-ready="1">Title</h1>', { skin }
+		);
+		t.after( close );
+		run( 'modules/boot/' + boot + '.js' );
+		window.mw.hook( 'wikipage.ready' ).fire();
+		window.mw.hook( 'wikipage.content' ).fire( window.document.body );
+		await tick();
+		assert.ok( !loads.includes( 'ext.wikidebates.' + boot + '.headerButtons' ) );
+	} );
+}

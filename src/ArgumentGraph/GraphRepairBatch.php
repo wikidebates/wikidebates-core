@@ -62,7 +62,8 @@ final class GraphRepairBatch {
 			'absent' => array_values( array_diff( $ids, array_keys( $changes ) ) ) ];
 	}
 
-	private static function plan( IDatabase $db, int $identityLimit ): array {
+	private static function plan( IDatabase $db, int $identityLimit, ?callable $observationPlanner = null,
+		bool $complete = false, ?callable $verifiedPlanner = null ): array {
 		if ( !GraphStore::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
 			return [ 'status' => 'not-installed' ];
 		}
@@ -70,12 +71,41 @@ final class GraphRepairBatch {
 		// GraphStore write advances it, so a later repair cannot publish a
 		// scope planned against older graph rows.
 		$epoch = GraphChangeJournal::epoch( $db );
-		$changes = GraphChangeJournal::pending( $db, $identityLimit );
+		$changes = GraphChangeJournal::pending( $db, $identityLimit + ( $complete ? 1 : 0 ) );
 		if ( !$changes ) {
 			return [ 'status' => 'empty' ];
 		}
-		$plan = GraphRepairScope::plan( $db, $changes );
+		if ( $complete && count( $changes ) > $identityLimit ) {
+			return [ 'status' => 'journal-budget' ];
+		}
+		$planningStart = hrtime( true );
+		$plan = $verifiedPlanner === null ? null : $verifiedPlanner( $db, $epoch, $changes );
+		$indexed = $plan !== null;
+		// A complete local publication must have an independently
+		// sealed plan. Do not silently substitute a second exhaustive
+		// plan when the publication-specific prerequisite was refused.
+		if ( $complete && $verifiedPlanner !== null && !$indexed ) {
+			return [ 'status' => 'sealed-index-unavailable' ];
+		}
+		if ( $indexed ) {
+			if ( $plan['mode'] !== 'targeted' || !$plan['sources'] || $plan['reason'] !== 'verified-index' ) {
+				throw new \LogicException( 'Invalid verified dependency plan' );
+			}
+		} else {
+			$started = hrtime( true );
+			$plan = GraphRepairScope::plan( $db, $changes );
+			if ( $observationPlanner !== null ) {
+				// The shadow comparison remains on the ordinary fallback.
+				$observationPlanner( $db, $epoch, $changes, $plan,
+					(int)round( ( hrtime( true ) - $started ) / 1000 ) );
+			}
+		}
 		$counts = [ 'identities' => count( $changes ), 'sources' => count( $plan['sources'] ) ];
+		if ( $verifiedPlanner !== null ) {
+			$counts += [ 'planner_mode' => $indexed ? 'indexed' : 'scan-fallback',
+				'planner_elapsed_us' => (int)round( ( hrtime( true ) - $planningStart ) / 1000 ),
+				'planner_matched_rows' => $indexed ? $plan['matched_rows'] : 0 ];
+		}
 		if ( $plan['mode'] !== 'targeted' ) {
 			return [ 'status' => 'full-audit-required', 'reason' => $plan['reason'] ] + $counts;
 		}
@@ -92,7 +122,7 @@ final class GraphRepairBatch {
 		return [
 			'local_only' => $localOnly,
 			'status' => 'planned', 'epoch' => $epoch, 'changes' => $changes,
-			'ids' => array_keys( $plan['sources'] ),
+			'ids' => array_keys( $plan['sources'] ), 'source_reasons' => $plan['sources'],
 		] + $counts;
 	}
 
@@ -139,6 +169,37 @@ final class GraphRepairBatch {
 	}
 
 	/**
+	 * Private complete-scope reference preparation. The batch is constructed
+	 * by the real planner, not supplied by the caller. Reuse these exact
+	 * private traced projections for evidence AND verified writes.
+	 * The caller owns a consistent read snapshot.
+	 */
+	public static function prepareCompleteReference( int $limit = 100, ?callable $verifiedPlanner = null ): array {
+		$db = GraphStore::database();
+		if ( PHP_SAPI !== 'cli' || !$db->trxLevel() ) {
+			return [ 'status' => 'fresh-cli-reference-required' ];
+		}
+		self::validateBounds( $limit, $limit );
+		$plan = self::plan( $db, $limit, null, true, $verifiedPlanner );
+		if ( $plan['status'] !== 'planned' ) {
+			return $plan;
+		}
+		if ( !$plan['sources'] || $plan['sources'] > $limit ) {
+			return [ 'status' => 'source-budget' ];
+		}
+		$source = self::prepareSources( $plan['ids'], true, true, true );
+		if ( $source['status'] !== 'prepared' ) {
+			return $source;
+		}
+		$prepared = $source['prepared'];
+		return [
+			'status' => 'prepared', 'epoch' => $plan['epoch'], 'changes' => $plan['changes'],
+			'source_reasons' => $plan['source_reasons'], 'prepared' => $prepared,
+			'batch' => new self( $plan['epoch'], $plan['changes'], $prepared, $plan['local_only'] ),
+		] + array_intersect_key( $plan, array_flip( [ 'planner_mode', 'planner_elapsed_us', 'planner_matched_rows' ] ) );
+	}
+
+	/**
 	 * Use a fresh primary transaction after preparation. Hold control before
 	 * source locks; acknowledge exact tokens last. Any rejected source or
 	 * superseded token rolls back this entire bounded write transaction.
@@ -146,6 +207,77 @@ final class GraphRepairBatch {
 	 */
 	public function apply(): array {
 		return $this->applyChunk( true );
+	}
+
+	/**
+	 * Optional private observation writer, never selected by a web
+	 * caller. It runs in the same graph transaction AFTER the verified
+	 * writes and exact acknowledgements. Unexpected failure cancels
+	 * that entire chunk. No reader/checkpoint authority is added.
+	 */
+	private function applyIndexedChunk( bool $final, callable $synchronize, bool $verify,
+		bool $deferTerminalStates, ?callable $referenceGuard = null,
+		string $guardRefusal = 'scope-publication-unavailable' ): array {
+		$db = GraphStore::database();
+		return $db->doAtomicSection( __METHOD__, function () use (
+			$db, $final, $synchronize, $verify, $deferTerminalStates, $referenceGuard, $guardRefusal
+		): array {
+			if ( $referenceGuard !== null ) {
+				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
+					return [ 'status' => 'superseded-epoch', 'acknowledged' => 0, 'coverage_certified' => false ];
+				}
+				if ( !$referenceGuard( $db, $this->epoch, array_column( $this->prepared, 'id' ), $final ) ) {
+					return [ 'status' => $guardRefusal, 'acknowledged' => 0,
+						'coverage_certified' => false ];
+				}
+			}
+			$result = $this->applyChunk( $final, null, $verify, $deferTerminalStates );
+			if ( in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
+				$synchronize( $db, $this->epoch, $result['epoch'], array_column( $this->prepared, 'id' ) );
+			}
+			return $result;
+		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
+	 * Run this already prepared reference through the exact verified writer.
+	 * No second planning pass or projection preparation. Every chunk checks
+	 * the published scope under the real epoch lock. Only the owning
+	 * transaction may update its index/publication; progress follows commit.
+	 * Private CLI experiment: never a request-selected worker.
+	 */
+	public function runPreparedReferenceCampaign( int $chunkSize, callable $guard,
+		callable $synchronize, ?callable $progress = null ): array {
+		$db = GraphStore::database();
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() || $chunkSize < 1 || $chunkSize > 10 ||
+			!$this->prepared || count( $this->prepared ) > 100 ) {
+			throw new \InvalidArgumentException( 'Expected a fresh bounded verified reference campaign' );
+		}
+		$epoch = $this->epoch;
+		$counts = [ 'planned_sources' => count( $this->prepared ), 'processed_sources' => 0,
+			'committed_chunks' => 0, 'acknowledged' => 0, 'coverage_certified' => false,
+			'verified' => 0, 'verified_exclusions' => 0, 'deferred_terminal_occurrences' => 0 ];
+		$chunks = array_chunk( $this->prepared, $chunkSize );
+		foreach ( $chunks as $i => $prepared ) {
+			$final = $i === count( $chunks ) - 1;
+			$chunk = new self( $epoch, $this->changes, $prepared, $this->localOnly );
+			$result = $chunk->applyIndexedChunk( $final, $synchronize, true, true, $guard );
+			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
+				return [ 'status' => $result['status'] ] + $counts;
+			}
+			$epoch = $result['epoch'];
+			$counts['processed_sources'] += $result['sources'];
+			$counts['committed_chunks']++;
+			$counts['acknowledged'] = $result['acknowledged'];
+			foreach ( [ 'verified', 'verified_exclusions', 'deferred_terminal_occurrences' ] as $key ) {
+				$counts[$key] += $result[$key];
+			}
+			if ( $progress !== null ) {
+				$progress( $counts );
+			}
+		}
+		return [ 'status' => 'reconciled-candidates' ] + $counts;
 	}
 
 	/**
@@ -401,8 +533,20 @@ final class GraphRepairBatch {
 	 */
 	public static function runCampaign( int $identityLimit = 25, int $chunkSize = 25,
 		bool $parseMissing = false, int $maxChunks = 1000, ?callable $progress = null,
-		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false ): array {
+		bool $forcePrivate = false, bool $verify = false, bool $deferTerminalStates = false,
+		?callable $observationWriter = null, ?callable $observationPlanner = null,
+		?callable $verifiedPlanner = null, ?callable $verifiedGuard = null ): array {
 		self::validateBounds( $identityLimit, $chunkSize );
+		if ( ( $verifiedPlanner === null ) !== ( $verifiedGuard === null ) ||
+			( $verifiedPlanner !== null && $observationWriter === null ) ) {
+			throw new \InvalidArgumentException( 'Verified index planning requires its private writer and chunk guard' );
+		}
+		if ( $observationPlanner !== null && $observationWriter === null ) {
+			throw new \InvalidArgumentException( 'Scope observation requires explicit observation maintenance' );
+		}
+		if ( $observationWriter !== null && ( PHP_SAPI !== 'cli' || !$verify || !$forcePrivate ) ) {
+			throw new \InvalidArgumentException( 'Observation writer requires the verified private CLI campaign' );
+		}
 		if ( $deferTerminalStates && !$verify ) {
 			throw new \InvalidArgumentException( 'Terminal deferral requires verified migration repair' );
 		}
@@ -419,7 +563,10 @@ final class GraphRepairBatch {
 		$commit = static function (): void {
 			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 		};
-		$plan = self::plan( $db, $identityLimit );
+		$plan = $observationPlanner === null && $verifiedPlanner === null ? self::plan( $db, $identityLimit ) :
+			$db->doAtomicSection( __METHOD__, static fn () =>
+				self::plan( $db, $identityLimit, $observationPlanner, false, $verifiedPlanner ),
+				IDatabase::ATOMIC_CANCELABLE );
 		$commit();
 		if ( $plan['status'] !== 'planned' ) {
 			return $plan + [ 'acknowledged' => 0, 'coverage_certified' => false ];
@@ -427,11 +574,14 @@ final class GraphRepairBatch {
 		$epoch = $plan['epoch'];
 		$total = $plan['sources'];
 		$changes = $plan['changes'];
+		$indexed = ( $plan['planner_mode'] ?? null ) === 'indexed';
+		$guard = $indexed ? static fn ( IDatabase $connection, int $before, array $ids, bool $final ): bool =>
+			$verifiedGuard( $connection, $before ) : null;
 		$counts = [
 			'planned_sources' => $total, 'processed_sources' => 0, 'committed_chunks' => 0,
 			'identities' => $plan['identities'], 'writes' => [],
 			'acknowledged' => 0, 'coverage_certified' => false,
-		];
+		] + array_intersect_key( $plan, array_flip( [ 'planner_mode', 'planner_elapsed_us', 'planner_matched_rows' ] ) );
 		for ( $offset = 0; $offset < $total && $counts['committed_chunks'] < $maxChunks; $offset += $chunkSize ) {
 			// Nonlocking early aborts save unnecessary parsing. The locked
 			// epoch CAS and final exact-token deletes remain authoritative.
@@ -448,7 +598,10 @@ final class GraphRepairBatch {
 			}
 			$final = $offset + count( $source['prepared'] ) === $total;
 			$chunk = new self( $epoch, $changes, $source['prepared'] );
-			$result = $chunk->applyChunk( $final, null, $verify, $deferTerminalStates );
+			$result = $observationWriter === null ?
+				$chunk->applyChunk( $final, null, $verify, $deferTerminalStates ) :
+				$chunk->applyIndexedChunk( $final, $observationWriter, $verify, $deferTerminalStates,
+					$guard, 'index-proof-superseded' );
 			$commit();
 			if ( !in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				return [ 'status' => $result['status'] ] + $counts;
