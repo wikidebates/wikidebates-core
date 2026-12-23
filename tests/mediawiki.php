@@ -16,6 +16,26 @@ use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Title\Title;
 
 $services = MediaWikiServices::getInstance();
+
+// Verify the real localisation cache, without database message pages, for both languages.
+$localisationCache = $services->getLocalisationCache();
+foreach ( [ 'fr', 'en' ] as $messageLanguage ) {
+	$localisationCache->recache( $messageLanguage );
+	$siteMessages = json_decode( file_get_contents(
+		dirname( __DIR__ ) . '/i18n/site-overrides/' . $messageLanguage . '.json'
+	), true, 512, JSON_THROW_ON_ERROR );
+	unset( $siteMessages['@metadata'] );
+	foreach ( $siteMessages as $messageKey => $expectedMessage ) {
+		same( $expectedMessage, $localisationCache->getSubitem( $messageLanguage, 'messages', $messageKey ),
+			'Versioned message without database override: ' . $messageLanguage . '/' . $messageKey );
+	}
+}
+same( 'Renommer : Exemple', wfMessage( 'move-page', 'Exemple' )->inLanguage( 'fr' )->useDatabase( false )->plain(),
+	'French runtime move message preserves its parameter' );
+same( 'Rename: Example', wfMessage( 'move-page', 'Example' )->inLanguage( 'en' )->useDatabase( false )->plain(),
+	'English runtime move message preserves its parameter' );
+echo "OK: versioned site messages in the native localisation cache\n";
+
 check(!$services->getMainConfig()->has('DebatePHPMode'), 'No production renderer mode configuration');
 check(!\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded('DebatePHP'), 'No standalone DebatePHP extension is loaded');
 if (!getenv('WD_TEST_EXTENSIONS')) {
