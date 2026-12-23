@@ -4928,7 +4928,7 @@ PHP;
 	/** Actual API save followed by the native browser undo, without an active observer. */
 	public function nativeSaveUndoViews( string $title, string $editor, string $password,
 		string $modifiedSource, callable $inspectSaved, callable $repair, array $required,
-		array $related = [] ): void {
+		array $related = [], bool $sourceForm = false ): void {
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
 		$loginToken = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['logintoken'];
@@ -4939,7 +4939,13 @@ PHP;
 			'Actual disposable undo editor authenticated' );
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
 		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
-		$view = function ( string $skin ) use ( $title, &$cookies ): array {
+		$redirectPath = null;
+		$view = function ( string $skin ) use ( $title, &$cookies, &$redirectPath ): array {
+			if ( $redirectPath !== null ) {
+				parse_str( (string)parse_url( $redirectPath, PHP_URL_QUERY ), $query );
+				return $this->editorialRequest( $redirectPath .
+					( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) ), $cookies );
+			}
 			return $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $title, 'useskin' => $skin,
 			] ), $cookies );
@@ -4983,13 +4989,38 @@ PHP;
 		};
 
 		$hint = $this->moveHintStamp();
-		$saved = $this->editorialRequest( '/api.php', $cookies, [
-			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
-			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
-			'summary' => 'Disposable native save before actual undo',
-		] );
-		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
-		same( 'Success', $edit['result'] ?? null, 'Actual native API edit commits' );
+		if ( $sourceForm ) {
+			$currentRevision = function () use ( $title, &$cookies ): int {
+				$path = '/api.php?' . http_build_query( [
+					'action' => 'query', 'prop' => 'revisions', 'rvprop' => 'ids',
+					'titles' => $title, 'format' => 'json', 'formatversion' => 2,
+				] );
+				$reply = $this->editorialRequest( $path, $cookies );
+				return (int)json_decode( $reply['body'], true, 512, JSON_THROW_ON_ERROR )
+					['query']['pages'][0]['revisions'][0]['revid'];
+			};
+			$before = $currentRevision();
+			$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'action' => 'edit', 'useskin' => 'vector-2022',
+			] ), $cookies );
+			same( 200, $form['status'], 'Actual native source edit form opens' );
+			[ $action, $fields ] = self::editorialForm( $form['body'], 'editform' );
+			check( isset( $fields['wpTextbox1'], $fields['wpEditToken'] ), 'Actual native textarea and token exist' );
+			$fields['wpTextbox1'] = $modifiedSource;
+			$fields['wpSave'] = '1';
+			$saved = $this->editorialRequest( $action, $cookies, $fields );
+			check( in_array( $saved['status'], [ 302, 303 ], true ), 'Native source save redirects' );
+			$redirectPath = $saved['location'];
+			$edit = [ 'oldrevid' => $before, 'newrevid' => $currentRevision() ];
+		} else {
+			$saved = $this->editorialRequest( '/api.php', $cookies, [
+				'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
+				'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+				'summary' => 'Disposable native save before actual undo',
+			] );
+			$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+			same( 'Success', $edit['result'] ?? null, 'Actual native API edit commits' );
+		}
 		check( (int)$edit['oldrevid'] > 0 && (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Exact new saved revision' );
 		$inspectSaved( false, (int)$edit['newrevid'] );
 		check( $hint !== $this->moveHintStamp(), 'Native edit signals observer after commit' );
@@ -5010,6 +5041,7 @@ PHP;
 		$hint = $this->moveHintStamp();
 		$undone = $this->editorialRequest( $action, $cookies, $fields );
 		check( in_array( $undone['status'], [ 302, 303 ], true ), 'Native undo saves once and redirects' );
+		$redirectPath = $undone['location'];
 		$inspectSaved( true, (int)$edit['newrevid'] );
 		check( $hint !== $this->moveHintStamp(), 'Actual native undo signals observer after commit' );
 		$pending( 'minerva' );
