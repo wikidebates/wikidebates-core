@@ -86,31 +86,32 @@ same( $readContract, ArgumentGraphReviewedMaintenance::contract( $readReview, 'e
 same( $readContract, GraphReadReview::readerContract( array_reverse( $readReview, true ), 'en' ),
 	'Read review key order does not change domain' );
 
-// The compatibility digest removes only CacheEpoch, not any other runtime part.
+// Keep the exact runtime while admitting the explicitly reviewed PHP patch family.
 $settings = [ 'CacheEpoch' => '20261208165245', 'GroupPermissions' => [ '*' => [ 'read' => true ] ] ];
+$versions = [ '1.43.14', '8.4.29', 'en', 'wikidebates-argument-map-v3' ];
 $parts = [ 'settings_sha256' => hash( 'sha256', serialize( $settings ) ),
 	'components_sha256' => str_repeat( '1', 64 ), 'hook_descriptions_sha256' => str_repeat( '2', 64 ),
-	'wikidebates_source_sha256' => str_repeat( '3', 64 ), 'versions_sha256' => str_repeat( '4', 64 ),
+	'wikidebates_source_sha256' => str_repeat( '3', 64 ), 'versions_sha256' => hash( 'sha256', serialize( $versions ) ),
 	'native_config_sha256' => str_repeat( '5', 64 ) ];
-$compatibility = GraphValidationContext::maintenanceCompatibility( $settings, $parts );
+$compatibility = GraphValidationContext::maintenanceCompatibility( $settings, $parts, $versions );
 check( is_string( $compatibility ) && strlen( $compatibility ) === 64, 'Compatibility observation produced' );
 $rotated = [ 'CacheEpoch' => '20261208170000' ] + $settings;
 $rotatedParts = [ 'settings_sha256' => hash( 'sha256', serialize( $rotated ) ) ] + $parts;
-same( $compatibility, GraphValidationContext::maintenanceCompatibility( $rotated, $rotatedParts ),
+same( $compatibility, GraphValidationContext::maintenanceCompatibility( $rotated, $rotatedParts, $versions ),
 	'Ordinary cache epoch rotation preserves maintenance compatibility' );
 $restricted = [ 'CacheEpoch' => $settings['CacheEpoch'], 'GroupPermissions' => [ '*' => [ 'read' => false ] ] ];
 check( $compatibility !== GraphValidationContext::maintenanceCompatibility( $restricted,
-	[ 'settings_sha256' => hash( 'sha256', serialize( $restricted ) ) ] + $parts ), 'Permissions stay bound' );
+	[ 'settings_sha256' => hash( 'sha256', serialize( $restricted ) ) ] + $parts, $versions ), 'Permissions stay bound' );
 foreach ( array_keys( $parts ) as $part ) {
 	if ( $part !== 'settings_sha256' ) {
 		check( $compatibility !== GraphValidationContext::maintenanceCompatibility( $settings,
-			[ $part => str_repeat( 'f', 64 ) ] + $parts ), 'Runtime component stays bound: ' . $part );
+			[ $part => str_repeat( 'f', 64 ) ] + $parts, $versions ), 'Runtime component stays bound: ' . $part );
 	}
 }
-same( null, GraphValidationContext::maintenanceCompatibility( $rotated, $parts ), 'Inconsistent observation refused' );
+same( null, GraphValidationContext::maintenanceCompatibility( $rotated, $parts, $versions ), 'Inconsistent observation refused' );
 $invalidEpoch = [ 'CacheEpoch' => 'unknown' ] + $settings;
 same( null, GraphValidationContext::maintenanceCompatibility( $invalidEpoch,
-	[ 'settings_sha256' => hash( 'sha256', serialize( $invalidEpoch ) ) ] + $parts ), 'Malformed cache epoch refused' );
+	[ 'settings_sha256' => hash( 'sha256', serialize( $invalidEpoch ) ) ] + $parts, $versions ), 'Malformed cache epoch refused' );
 // Only known static resource file lists may change in profile v2. Keep
 // all server-capable modules, other fields and other extensions exact.
 $manifest = [
@@ -122,7 +123,7 @@ $manifest = [
 		'ext.test.dynamic' => [ 'packageFiles' => [ [ 'name' => 'data.json', 'callback' => 'Example::data' ] ] ],
 	],
 ];
-$observeManifest = static function ( array $value, array $other = [] ) use ( $settings, $parts ): ?string {
+$observeManifest = static function ( array $value, array $other = [] ) use ( $settings, $parts, $versions ): ?string {
 	$bytes = json_encode( $value, JSON_THROW_ON_ERROR );
 	$components = [ 'Wikidebates' => [ '1', hash( 'sha256', $bytes ) ],
 		'OtherExtension' => [ '1', str_repeat( '2', 64 ) ] ] + $other;
@@ -130,7 +131,7 @@ $observeManifest = static function ( array $value, array $other = [] ) use ( $se
 		$components[$name] = $entry;
 	}
 	return GraphValidationContext::maintenanceCompatibility( $settings,
-		[ 'components_sha256' => hash( 'sha256', serialize( $components ) ) ] + $parts, $components, $bytes );
+		[ 'components_sha256' => hash( 'sha256', serialize( $components ) ) ] + $parts, $versions, $components, $bytes );
 };
 $staticCompatibility = $observeManifest( $manifest );
 check( is_string( $staticCompatibility ) && $staticCompatibility !== $compatibility, 'Distinct profile domain' );
@@ -161,8 +162,58 @@ check( $staticCompatibility !== $observeManifest( $changed ), 'Manifest hooks st
 check( $staticCompatibility !== $observeManifest( $manifest, [ 'OtherExtension' => [ '1', str_repeat( '3', 64 ) ] ] ),
 	'Other extension manifest bytes stay bound' );
 same( null, GraphValidationContext::staticResourceManifestDigest( '{' ), 'Malformed manifest refused' );
-same( null, GraphValidationContext::maintenanceCompatibility( $settings, $parts, [], '{}' ),
+same( null, GraphValidationContext::maintenanceCompatibility( $settings, $parts, $versions, [], '{}' ),
 	'Unbound manifest observation refused' );
+
+
+// Stable, canonical PHP 8.4 patch releases from the approved security floor
+// share the maintenance identity, but the complete observed runtime does not.
+$observeVersions = static function ( array $observed, bool $manifest = false ) use ( $settings, $parts ): ?string {
+	$observedParts = $parts;
+	$observedParts['versions_sha256'] = hash( 'sha256', serialize( $observed ) );
+	if ( !$manifest ) {
+		return GraphValidationContext::maintenanceCompatibility( $settings, $observedParts, $observed );
+	}
+	$bytes = '{"name":"Wikidebates","ResourceModules":{}}';
+	$components = [ 'Wikidebates' => [ '1', hash( 'sha256', $bytes ) ] ];
+	$observedParts['components_sha256'] = hash( 'sha256', serialize( $components ) );
+	return GraphValidationContext::maintenanceCompatibility( $settings, $observedParts, $observed, $components, $bytes );
+};
+foreach ( [ false, true ] as $withManifest ) {
+	$baselinePatch = $observeVersions( $versions, $withManifest );
+	check( is_string( $baselinePatch ), 'Approved patch compatibility produced' );
+	foreach ( [ '8.4.30', '8.4.31', '8.4.100' ] as $patchVersion ) {
+		$patched = $versions;
+		$patched[1] = $patchVersion;
+		same( $baselinePatch, $observeVersions( $patched, $withManifest ),
+			'PHP patch compatible: ' . $patchVersion );
+		$patchedParts = $parts;
+		$patchedParts['versions_sha256'] = hash( 'sha256', serialize( $patched ) );
+		check( hash( 'sha256', serialize( $parts ) ) !== hash( 'sha256', serialize( $patchedParts ) ),
+			'Exact runtime evidence still changes' );
+	}
+	foreach ( [
+		[ 1, '8.4.28' ], [ 1, '8.5.0' ], [ 1, '8.3.29' ], [ 1, '9.0.0' ],
+		[ 1, '8.4.30-dev' ], [ 1, '8.4.30RC1' ], [ 1, '8.4.030' ], [ 1, '8.4.30+vendor' ],
+		[ 1, '8.4-stable-patch-ge-29' ], [ 0, '1.43.15' ],
+		[ 2, 'fr' ], [ 3, 'wikidebates-argument-map-v4' ],
+	] as [ $index, $changedValue ] ) {
+		$changedVersions = $versions;
+		$changedVersions[$index] = $changedValue;
+		check( $baselinePatch !== $observeVersions( $changedVersions, $withManifest ),
+			'Non-equivalent version input stays bound: ' . $changedValue );
+	}
+}
+$frenchVersions = $versions;
+$frenchVersions[2] = 'fr';
+$frenchPatched = $frenchVersions;
+$frenchPatched[1] = '8.4.30';
+same( $observeVersions( $frenchVersions, true ), $observeVersions( $frenchPatched, true ),
+	'French PHP patch compatibility survives without changing approved contract' );
+$spoofed = $versions;
+$spoofed[1] = '8.4.30';
+same( null, GraphValidationContext::maintenanceCompatibility( $settings, $parts, $spoofed ),
+	'Unbound version tuple is refused even for an admissible patch' );
 
 $compatibleReview = $readReview + [ 'maintenance_compatibility_sha256' => $compatibility ];
 $compatibleContract = GraphReadReview::readerContract( $compatibleReview, 'en' );
@@ -175,6 +226,18 @@ same( null, GraphReadReview::readerContract( [ 'maintenance_compatibility_sha256
 $observation = [ 'status' => 'runtime-observed', 'runtime_sha256' => str_repeat( 'f', 64 ),
 	'maintenance_compatibility_sha256' => $compatibility ];
 ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview, $observation, 'en' );
+$futurePatch = $versions;
+$futurePatch[1] = '8.4.30';
+$futureParts = $parts;
+$futureParts['versions_sha256'] = hash( 'sha256', serialize( $futurePatch ) );
+$patchObservation = [
+	'status' => 'runtime-observed',
+	'runtime_sha256' => hash( 'sha256', serialize( $futureParts ) ),
+	'maintenance_compatibility_sha256' => $observeVersions( $futurePatch ),
+];
+ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview, $patchObservation, 'en' );
+same( $compatibleContract, ArgumentGraphReviewedMaintenance::contract( $compatibleReview, 'en' ),
+	'Approved reader contract remains the same after a compatible patch; no review rotation' );
 rejects( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $readReview, $observation, 'en' ),
 	'Existing v1 approval does not inherit compatibility authority' );
 rejects( static fn () => ArgumentGraphReviewedMaintenance::assertRuntime( $compatibleReview,

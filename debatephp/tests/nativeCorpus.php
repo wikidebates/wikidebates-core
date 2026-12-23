@@ -6,7 +6,7 @@
  */
 use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateAssessmentContext, DebateRenderer, JsonData, NativeText, SemanticReadResult};
 
-$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference', 'adjacent-reference']);
+$options = getopt('', ['root:', 'repeats:', 'warmup:', 'context:', 'retirement-reference', 'adjacent-reference', 'assessment-retirement-reference']);
 $root = realpath($options['root'] ?? dirname(__DIR__, 2));
 if ($root === false) {
 	throw new InvalidArgumentException('Unknown source checkout');
@@ -364,6 +364,10 @@ $retiredMapNames = array_fill_keys([
 ], true);
 $retirementReference = isset($options['retirement-reference']);
 $adjacentReference = isset($options['adjacent-reference']);
+$assessmentRetirementReference = isset($options['assessment-retirement-reference']);
+if ( $assessmentRetirementReference && !$adjacentReference ) {
+	throw new InvalidArgumentException( 'Assessment retirement projection requires the adjacent reference' );
+}
 if ( $adjacentReference && !$retirementReference ) {
 	throw new InvalidArgumentException( 'Adjacent reference requires a separate historical checkout' );
 }
@@ -378,7 +382,8 @@ foreach ($cases as $case) {
 	foreach ($classes as $mode => $class) {
 		try {
 			$result = nativeRender($case, $class, $contextMode, $lookups);
-			if ($root === realpath(dirname(__DIR__, 2)) && $class === DebateRenderer::class && isset($result['text'])) {
+			if (($root === realpath(dirname(__DIR__, 2)) || $assessmentRetirementReference)
+				&& $class === DebateRenderer::class && isset($result['text'])) {
 				// Validate the real output first. Preserve the frozen pre-retirement
 				// fingerprints through an exact, isolated inverse projection.
 				if (str_contains($result['text'], 'wk-auto-id') ||

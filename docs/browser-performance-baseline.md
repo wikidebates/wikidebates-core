@@ -165,3 +165,70 @@ The normal browser regression workflow exercises the real probe against bounded
 loopback HTTP fixtures with actual CSS, JavaScript, API POSTs, collapsed mobile
 sections, a drawer and an expansion. This verifies instrumentation, not production
 performance or compatibility with every deployed page.
+
+## Optional interaction phase observation (#393)
+
+The ordinary readyMs timer starts before Playwright's click command. It
+includes scrolling/actionability checks, input dispatch, page work and the
+ready wait; preparation also includes locator discovery and, on Minerva, the
+real collapsed-section toggle. It is not a pure server or UI-render duration.
+
+For a separate diagnostic run, pass `--interaction-phases=yes` with
+`--interaction=argument` or `--interaction=menu`. Do not combine with
+`--loader-cache=yes` or compare these instrumented samples to ordinary latency
+baselines. The probe observes trusted input, event capture, first animation
+frame at which the surface meets the readiness predicate, and the following
+frame. These are browser-clock observations, not proof of actual paint. A
+surface already ready before the click and missing timestamps remain explicit.
+The click command's duration is recorded separately (it can overlap page work).
+The section observer uses the exact selected collapsible section and any visible
+argument link, including when its first link is hidden or the heading is nested.
+For the menu, firstVisibleFrame denotes the first observed frame at which the
+checked, visible drawer intersects the viewport; readyFrame still requires the
+drawer to reach its final left edge. The difference includes the CSS transition,
+not necessarily JavaScript execution.
+
+Native reading requests are identified by their actual API action, including
+POSTs. Only numerical timing offsets and status flags are retained; no request
+URL, body, title, response body or identifier is reported. In the opt-in
+diagnostic only, freeze all timing and completion flags before inspecting the
+already completed same-origin JSON response, with 4 MiB encoded and decoded
+size checks. Retain only the request method (GET/POST) and the existing,
+allowlisted reading source (fragment-cache, parser, vector-file, minerva-file);
+unknown, redirected, oversized, malformed or incomplete responses yield null.
+No extra request, production instrumentation or response HTML is retained.
+For a completed, non-redirected request, the opt-in report additionally
+reduces the recorded request headers to cookie/authorization/range presence
+and the no-cache/no-store directive flag. For GET it reports only whether
+an unexpected parameter name exists, using the current FragmentService
+allowlist; POST query admission is unknown. Unavailable headers remain null.
+No cookie values, credentials, header values, parameter names or URLs enter
+the report. Cookie names are reduced to fixed counters for known MediaWiki
+session/identity, client preference, anonymous client ID, MobileFrontend
+preference and HTTPS cookies, plus possible MediaWiki, other and malformed
+names. The cookie prefix is used locally if exposed by the loaded MediaWiki
+configuration and is never retained. A suffix match without a known prefix
+is only a candidate, not an identification. A missing or oversized header
+inventory stays unknown. These categories are diagnostic only and never
+authorize cache admission; unrecognized names remain unclassified. These flags describe what the browser sent, not what the server
+received or whether a server-side session, graph proof, permission, config
+or storage guard accepted the request. The fixture intentionally exercises
+a synthetic HttpOnly cookie and cache-control directive without adding
+either to real measurement requests.
+A fragment-cache source is not proof of an HTTP cache hit, and a parser source
+does not by itself quantify CPU, SQL or a specific failed admission guard. The Playwright
+epoch-based request start is converted to the browser's performance time origin.
+Unknown/redirected/incomplete timing is not treated as a successful critical
+path. Requests before the click, during the click-to-ready window and after
+the observed ready frame are distinguished. The extra 1.2-second post-ready
+observation can reveal the existing deferred neighbor requests; it does not
+trigger them or prove why they occurred. No site code, cache, requests, or
+normal probe execution path changes when the option is disabled.
+
+Run bounded repeated FR/EN Vector and Minerva campaigns on the same machine
+and browser version, alternating fresh and sequence contexts. Compare the
+automation delay, click-to-ready browser interval, reading request timing,
+and section/menu frame observations separately. Any inferred post-response
+work is not a precise rendering cost; request durations also contain network
+and server effects. The loopback browser fixtures validate instrumentation,
+not the cause of the production timing differences.

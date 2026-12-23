@@ -12,8 +12,11 @@ use Skin;
 class Hooks {
 
 	public static function onBeforePageDisplay( OutputPage $out, Skin $skin ): void {
+		ArgumentGraph\GraphMoveViewGate::finishView( $out );
 		$out->addJsConfigVars('wgWikidebatesReadingFragments',
 			(bool)MediaWikiServices::getInstance()->getMainConfig()->get('WikidebatesReadingFragments'));
+		$out->addJsConfigVars('wgWikidebatesReadingSharedFragments',
+			(bool)$out->getConfig()->get(Reading\FragmentService::SHARED_CONFIG));
 		$out->addJsConfigVars( 'wgWikidebatesWikiNames', MessageCatalog::siteNames(
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode()
 		) );
@@ -111,6 +114,7 @@ class Hooks {
 		}
 		// Direct edits (not dependent SMW changes or purges) enter the journal.
 		self::queuePageAfterCommit((int)$wikiPage->getId(), (int)$revisionRecord->getId());
+		ArgumentGraph\GraphEditorialMutation::afterSave( $wikiPage, $user, $revisionRecord );
 	}
 
 	public static function onPageUndeleteComplete(
@@ -126,24 +130,40 @@ class Hooks {
 		}
 	}
 
-	private static function queuePageAfterCommit(int $pageId, ?int $revisionId): void {
+	/** A committed move may keep the same revision; refresh the queue generation. */
+	public static function queueMovedPageAfterCommit(int $pageId): void {
+		// PageMoveCompleting now signals every native move, including a
+		// move without an argument preparation record.
+		self::queuePageAfterCommit($pageId, null, false);
+	}
+
+	private static function queuePageAfterCommit(int $pageId, ?int $revisionId, bool $notifyGraph = true): void {
 		$services = MediaWikiServices::getInstance();
 		$directory = $services->getMainConfig()->get('WikidebatesCachePreparationDirectory');
 		if (!is_string($directory) || $directory === '') { return; }
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		try {
+			$signalGraph = $notifyGraph && ArgumentGraph\GraphReadReview::enabled();
 			$services->getConnectionProvider()->getPrimaryDatabase()->onTransactionCommitOrIdle(
-				static function ($trigger, $primary) use ($directory, $wiki, $pageId, $revisionId): void {
+				static function ($trigger, $primary) use ($directory, $wiki, $pageId, $revisionId, $signalGraph): void {
 					try {
 						$queue = new Reading\CachePreparationQueue($directory, $wiki);
+						// The transaction is committed. Signal before the preparation
+						// record lock, independently of any later cache worker activity.
+						if ($signalGraph) {
+							ArgumentGraph\GraphEditorialMutation::signal( $queue );
+						}
 						if ($revisionId !== null) {
-							$queue->enqueue($pageId, $revisionId);
+							if (!Reading\CachePreparationCoordinator::isExcludedPage($primary, $pageId, $revisionId)) {
+								$queue->enqueue($pageId, $revisionId);
+							}
 						} else {
-							// Refresh the generation after commit, including a reused
-							// page ID with the same or a lower current revision.
+							// Refresh the generation after a move or restore, including
+							// a page ID with the same or a lower current revision.
 							$queue->recordRestoredPage($pageId, static function (int $id) use ($primary): ?int {
-								$row = $primary->selectRow('page', ['page_latest'], ['page_id' => $id], __METHOD__);
-								return $row ? (int)$row->page_latest : null;
+								$row = $primary->selectRow('page', ['page_latest', 'page_namespace'], ['page_id' => $id], __METHOD__);
+								return $row && !Reading\CachePreparationCoordinator::isExcludedNamespace((int)$row->page_namespace)
+									? (int)$row->page_latest : null;
 							});
 						}
 					} catch (\Throwable $e) {

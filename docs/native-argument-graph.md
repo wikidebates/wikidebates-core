@@ -3091,3 +3091,82 @@ or prove what PHP-FPM serves. It must not be used across a checkout that
 predates this hold protocol. An unrelated direct Git or PHP maintenance
 command is outside the cooperating orchestration. This primitive is
 opt-in; existing cron behavior is unchanged when no hold exists.
+
+
+### Maintenance compatibility profile v3 (anonymous hook identity)
+
+MediaWiki 1.43's human-readable closure descriptions contain process-local
+object IDs. The runtime observation now preserves all hook names and ordered
+handler descriptions, replacing an anonymous closure token only after matching
+it to the actual registered object in the same HookContainer. The object ID
+is never included in the replacement digest. Source file bytes and location,
+static/binding scope, safe by-value captured data and supported extra
+arguments are bound. The observation never executes callbacks or creates
+hook services for this purpose. The read-only adapter is explicitly scoped
+to MediaWiki 1.43's cold and normalized registration structures.
+
+Unsupported closure state (objects, references, mutable static locals,
+unreadable/ambiguous source, or an unknown registration) makes the runtime
+incomplete. The private CLI exposes the hook fingerprint profile and a
+sanitized unavailable count; it does not print private source or capture
+values. Defining files are conservatively bound in full, including imports
+and local helpers. This is diagnostic evidence, not proof of arbitrary
+runtime behavior or of PHP-FPM's loaded OPcache bytes.
+
+Existing v1/v2 approved digests cannot authorize v3. Prepare independent
+FR and EN target reviews and use the coordinated Farm release transition.
+If the old process-local IDs cannot reproduce the previous approval, use
+only the explicitly approved revocation-only predecessor bootstrap with
+the old exact-owned checkpoint revoked and the target installation and
+runtime verified. Never regenerate a review solely from an observation or
+restart the completed SQL migration to accommodate the new profile.
+
+## Reviewed expiry-only renewal (cache longevity)
+
+The reviewed maintenance pass may revalidate a due projection without
+advancing the repair generation, but only on the already live, clean,
+matching reviewed contract. It prepares at most ten fresh private
+projections at a time; under the control and both dirty-range locks it
+requires a still-live prior expiry, identical complete state (except
+expiry), identical actual ordered edge rows, current source/dependency/
+target identities, and the same independent post-write audit without
+terminal deferral. It updates only `wagp_valid_until`. No synthetic dirty
+identity, acknowledgement, graph edge rewrite or new certificate is
+permitted on this path. All ordinary mutations, exclusions, disagreements,
+expired baselines and unproven observations retain the existing journal
+repair path. Real edits take priority. A refused chunk rolls back entirely;
+a database/runtime error is not silently treated as a successful no-op.
+The ordinary checkpoint assessment still runs before renewal of authority.
+This does not change the global epoch behavior of actual repairs. See #398.
+
+## Reviewed complete reverse cache witnesses
+
+The existing graph-render cache v2 proof is still valid only in its exact
+certified generation (and only in the same reviewed runtime/reader contract).
+Successful complete parent-navigation reads may record a v3 proof containing
+a canonical digest of the entire reverse closure, including all incoming
+resolved edges and a positive witness of zero incoming edges. The query uses
+the existing `wage_child_parent` index, checks current staged/core identities
+and is bounded to 2,000 nodes and 10,000 rows. Failure to obtain a complete
+digest keeps the existing v2 behavior. Combined or unsupported readers,
+including recent portals, remain generation-bound unless every graph read
+has a complete reverse witness. V2 entries are never promoted on replay.
+
+Ordinary same-generation hits keep the original admission queries. For an
+older v3 proof, only a strictly newer clean certificate of the same contract
+can trigger a fresh digest comparison; a different digest or an incomplete
+closure refuses the hit. New parents outside the original closure, including
+the first parent of an orphan, cannot be missed. Current outer identity,
+current node identities and anonymous permissions, and the final live fence
+are checked exactly as before. No old proof or cached bytes are rewritten,
+no TTL is shortened, and no new table, job or configuration is required.
+Consequently repeated reads of a still-valid old-generation proof repeat the
+bounded comparison; a shared result cache is deliberately not introduced.
+Runtime changes still require the existing coordinated release/reader review.
+
+The disposable FR/EN fixtures exercise actual ParserCache, Vector and Minerva
+HTML, direct and HTML-derived reading fragments, independent edits, dirty
+and expired certificates, changed relations, permission denial, contract
+mismatch and first-parent invalidation. The native graph workflow includes
+the targeted CLI regression; the ordinary Farm HTTP suite also runs the
+separate targeted mutation sequence before its existing full regression.

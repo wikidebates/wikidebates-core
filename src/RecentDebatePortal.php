@@ -8,6 +8,7 @@ use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness;
 use Wikimedia\Rdbms\ILoadBalancer;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
@@ -174,6 +175,26 @@ final class RecentDebatePortal {
 						self::changed( $services, $names, $mode, $lang,
 							self::context( $parser, $services, $names ), $limit ) );
 			}
+			// The creation list can expose an original author's name and
+			// first-revision date even after subsequent ordinary page edits.
+			// Bind BOTH the current page identity and that historical revision
+			// from the actual query, including the deferred preview IDs.
+			$sourceWitness = null;
+			if ( $mode === 'created' ) {
+				$sourceWitness = [];
+				foreach ( $rows as $row ) {
+					foreach ( $row['file_sources'] as $source ) {
+						$sourceWitness[] = $source;
+					}
+				}
+			}
+			// The reviewed ranking carries the exact selected human revisions
+			// and every graph-node identity used in the original computation.
+			// Legacy and incomplete rankings must still fail closed.
+			if ( $mode !== 'created' && $reviewed && $ids === null && $proof !== null ) {
+				$sourceWitness = $proof['file_sources'] ?? null;
+			}
+			FileTransclusionWitness::recordDynamic( $parser->getOutput(), $sourceWitness );
 			if ( $view === 'full' ) {
 				if ( $category === 'yes' ) {
 					$parser->getOutput()->addCategory( PortalPages::categoryKey( $names['category'] ) );
@@ -320,7 +341,8 @@ final class RecentDebatePortal {
 				$title = Title::newFromRow( $row );
 				if ( $title && $permissions->userCan( 'read', $anonymous, $title ) ) {
 					yield [ 'id' => $id, 'title' => $title->getDBkey(),
-						'revision' => (int)$row->page_latest, 'touched' => (string)$row->page_touched ];
+						'revision' => (int)$row->page_latest, 'touched' => (string)$row->page_touched,
+						'human_revision' => (int)$row->rev_id ];
 				}
 			}
 		} while ( $count === $batchSize );
@@ -403,20 +425,24 @@ final class RecentDebatePortal {
 			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
 			throw new \RuntimeException( 'Fresh ranking materialization required' );
 		}
-		$public = PortalPages::read( $services, $keys, $names['debates'], false, $db );
+		$public = PortalPages::read( $services, $keys, $names['debates'], false, $db, true );
+		$observed = array_column( $result['cache_witness'], null, 'title' );
 		$rows = [];
 		foreach ( $keys as $key ) {
-			if ( !isset( $public[$key] ) ) {
-				throw new \RuntimeException( 'Incomplete reviewed graph ranking' );
+			$row = $public[$key] ?? null;
+			$node = $observed[$key] ?? null;
+			if ( $row === null || $node === null || $row['id'] !== $node['id'] ||
+				$row['revision'] !== $node['revision'] || $row['title']->getDBkey() !== $node['title'] ) {
+				throw new \RuntimeException( 'Incomplete or superseded reviewed graph ranking' );
 			}
-			$rows[] = $public[$key];
+			$rows[] = $row;
 		}
 		if ( !GraphReadReview::currentEpochMatches( $contract, $result['repair_epoch'], $result['valid_until'] ) ) {
 			throw new \RuntimeException( 'Superseded reviewed graph ranking' );
 		}
 		$proof = [ 'contract' => $contract, 'repair_epoch' => $result['repair_epoch'],
 			'valid_until' => $result['valid_until'], 'cache_witness' => $result['cache_witness'],
-			'cache_sample' => $result['cache_sample'] ];
+			'cache_sample' => $result['cache_sample'], 'file_sources' => $result['file_sources'] ?? null ];
 		return $rows;
 	}
 
@@ -442,6 +468,7 @@ final class RecentDebatePortal {
 			->select( [ 'page_id' => 'p.page_id', 'page_namespace' => 'p.page_namespace',
 				'page_title' => 'p.page_title', 'page_latest' => 'p.page_latest',
 				'page_touched' => 'p.page_touched', 'page_is_redirect' => 'p.page_is_redirect',
+				'first_revision' => 'first_rev.rev_id',
 				'created' => 'first_rev.rev_timestamp', 'creator_flags' => 'first_rev.rev_deleted',
 				'creator_name' => 'creator.actor_name' ] )
 			->from( 'categorylinks', 'cl' )
@@ -469,6 +496,10 @@ final class RecentDebatePortal {
 			$rows[] = [
 				'title' => $title, 'id' => (int)$row->page_id, 'created' => (string)$row->created,
 				'creator' => ( (int)$row->creator_flags & RevisionRecord::DELETED_USER ) ? '' : (string)$row->creator_name,
+				'file_sources' => array_map( static fn ( int $revision ): array => [
+					'pageid' => (int)$row->page_id, 'revision' => $revision,
+					'namespace' => NS_MAIN, 'title' => $title->getDBkey(),
+				], array_values( array_unique( [ (int)$row->page_latest, (int)$row->first_revision ] ) ) ),
 			];
 		}
 		return $rows;

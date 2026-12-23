@@ -275,6 +275,12 @@ final class GraphInstallation {
 	/** Remove only exact matching triggers and our owned tables, in that order. */
 	public function rollback(): array {
 		$this->assertLock();
+		if ( $this->db->tableExists( GraphScopedNavigationProof::TABLE, __METHOD__ ) ) {
+			throw new \RuntimeException( 'Remove the optional scoped publication before native rollback' );
+		}
+		if ( $this->db->tableExists( GraphDependencyMutationGuard::TABLE, __METHOD__ ) ) {
+			throw new \RuntimeException( 'Remove the optional dependency seal before native rollback' );
+		}
 		$status = $this->status();
 		$this->safeSubset( $status );
 		$missing = $status['capture']['missing_triggers'];

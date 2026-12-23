@@ -236,6 +236,14 @@ final class NativeHeaderControls {
 		if ($skin === 'vector' || $skin === 'vector-2022') {
 			return is_array($controls) && $controls !== [] ? self::markComplete($data) : $data;
 		}
+		// The anonymous watchstar is a separate final toolbar link, not a
+		// user-menu item. Preserve the native CTA and all real watch actions.
+		if ($skin === 'minerva' && !empty($data['wk-native-menu-stage']) && !$registered &&
+			is_array($data['data-minerva-page-actions'] ?? null)) {
+			$data['data-minerva-page-actions'] = GenericAuthNavigation::forMinervaPageActions(
+				$data['data-minerva-page-actions'], $out->getContext()->getSkin()
+			);
+		}
 		if ($skin !== 'minerva' || empty($data['wk-native-menu-stage']) || !$registered ||
 			!$out->isArticle() || $out->getContext()->getActionName() !== 'view' ||
 			$out->getRequest()->getRawVal('diff') ||

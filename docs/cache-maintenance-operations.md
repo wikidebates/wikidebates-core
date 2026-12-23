@@ -45,7 +45,11 @@ changer** la borne de 100 pages imposée par la commande PHP.
   `WD_CACHE_WINDOW_QUEUE_LIMIT`, sous les bornes MediaWiki habituelles.
 - Le résultat JSON est validé (type, wiki, état, compteurs). Les sorties
   inconnues, erreurs ou `retry-required` ne sont jamais traitées comme un
-  succès ; la boucle cesse.
+  succès ; la boucle cesse. En cas d'échec, le code de sortie et, lorsque
+  le rapport est valide, l'arrêt `retry-required` / `systemic-page-errors`,
+  la phase et un code technique explicitement autorisé sont conservés.
+  Aucun texte brut du sous-processus n'est journalisé. Un rapport absent
+  ou incohérent reste une erreur, sans reprise automatique.
 - `system-load` met fin au travail jusqu'au prochain créneau, sans
   relance en boucle. Le plafond par défaut est de 6 de charge moyenne
   Linux sur une minute, comme dans le cron existant ; à ajuster uniquement
@@ -298,3 +302,35 @@ de balayage doivent être mesurés sur `dialectica`.
 Le courrier de monitoring dépend du Mailer MediaWiki et d'un cron actif :
 un incident qui empêcherait simultanément PHP et le Mailer de fonctionner
 nécessiterait une supervision externe indépendante.
+
+### Refus de la préparation Vector certifiée
+
+Le code générique `RETRY_REVIEWED_RESPONSE` reste un échec. Lorsque le
+serveur fournit un diagnostic de refus reconnu, la préparation distingue
+les preuves de graphe ou de parseur, l'expiration, le stockage, l'absence
+d'en-tête et le refus `header-set-cookie`. Pour ce dernier, les codes
+`RETRY_REVIEWED_COOKIE_CHRONOLOGY`, `RETRY_REVIEWED_COOKIE_OTHER` et
+`RETRY_REVIEWED_COOKIE_UNOBSERVED` décrivent seulement les en-têtes reçus
+par le client HTTP (marqueur de chronologie reconnaissable, autres ou
+multiples cookies, ou aucun cookie visible). Aucun nom inconnu, valeur de
+cookie, corps de réponse ou diagnostic libre n'est journalisé. Ces codes
+ne permettent ni la mise en cache d'une réponse refusée, ni la suppression
+d'un cookie, ni une nouvelle tentative HTTP immédiate. La reprise reste
+celle de la file de préparation existante.
+
+### Chronologie native et stockage HTML certifié
+
+La lecture d'un cache existant reste soumise à toutes les protections habituelles.
+Lors d'un rendu anonyme sans cookie de requête, le seul en-tête Set-Cookie
+émis par la chronologie native de MediaWiki peut être exclu de la copie privée
+à stocker si sa provenance native exacte est attestée par la Ferme, si la
+factory SQL standard n'a qu'un serveur principal et aucun cluster externe,
+et si aucun cookie supplémentaire, session persistante, collision avec les
+cookies de variation ou marqueur client dans la représentation n'est constaté.
+La réponse HTTP d'origine conserve intégralement son cookie; la copie stockée
+et les réponses rejouées ne contiennent jamais cet en-tête. Les refus
+ordinaires et les protections du graphe, du parseur et des permissions ne
+changent pas. Sans le support natif de la Ferme, le refus existant est conservé.
+Le test HTTP isolé WD_TEST_CHRONOLOGY_COLD utilise un MicroStash local au
+processus uniquement pour reproduire l'émission native; ne pas adopter cette
+configuration en production.

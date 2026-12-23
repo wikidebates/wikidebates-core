@@ -12,7 +12,7 @@ require_once ( getenv( 'MW_INSTALL_PATH' ) ?: dirname( __DIR__, 3 ) ) . '/mainte
 
 // Load the experimental candidate engine before extension autoloading, so this
 // maintenance comparison works from the private clone without deployment.
-foreach ( [ 'SemanticSearchClient', 'SemanticCandidateRanking', 'ArgumentCandidates' ] as $name ) {
+foreach ( [ 'SemanticSearchClient', 'SemanticCandidateRanking', 'ArgumentCandidatePolarity', 'ArgumentCandidates' ] as $name ) {
 	$class = 'MediaWiki\\Extension\\Wikidebates\\' . $name;
 	if ( !class_exists( $class, false ) ) {
 		require_once dirname( __DIR__ ) . '/src/' . $name . '.php';

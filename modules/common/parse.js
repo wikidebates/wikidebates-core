@@ -19,6 +19,9 @@
 	var WK_PAGE_PARSE_CONCURRENCY = 2;
 	var WK_PAGE_PREFETCH_CONCURRENCY = 1;
 	var WK_PAGE_PARSE_CACHE_MAX = 50;
+	// The optional public producer must never hold a reader's queue slot
+	// indefinitely. The existing authenticated API fallback is unchanged.
+	var WK_PUBLIC_READING_DEADLINE_MS = 10000;
 
 	function wkPageParseKey( params ) {
 		return JSON.stringify( Object.keys( params ).sort().map( function ( key ) {
@@ -126,6 +129,88 @@
 		} );
 	}
 
+	// Complete misses only: ask the real public API without any browser
+	// credentials. The first, authenticated request already checked read
+	// authority and every cache level. Never switch session identity in PHP.
+	// Use a single retry, bound to the exact public subject and at least the
+	// revision observed by the authenticated request.
+	function wkPublicReadingFill( params, required ) {
+		var deferred = jQuery.Deferred();
+		var controller = null;
+		var timer = null;
+		var settled = false;
+		function finishAttempt() {
+			if ( settled ) return false;
+			settled = true;
+			if ( timer !== null ) W.clearTimeout( timer );
+			return true;
+		}
+		function fallback() {
+			if ( !finishAttempt() ) return;
+			// Cancel the optional request, including a stalled response body.
+			// An abort or a late result cannot start a second private retry.
+			// Aborting the browser request does not guarantee server cancellation.
+			try {
+				if ( controller ) controller.abort();
+				wkGetApi().get( params ).done( function ( data ) {
+					deferred.resolve( data );
+				} ).fail( function () {
+					deferred.rejectWith( this, arguments );
+				} );
+			} catch ( error ) {
+				deferred.reject( 'http', { exception: error } );
+			}
+		}
+		try {
+			if ( !Number.isSafeInteger( required.pageid ) || required.pageid <= 0 ||
+				!Number.isSafeInteger( required.revid ) || required.revid <= 0 ||
+				typeof required.title !== 'string' || !required.title ) {
+				fallback();
+				return deferred.promise();
+			}
+			var script = mw.config.get( 'wgScriptPath' );
+			if ( typeof script !== 'string' ) {
+				fallback();
+				return deferred.promise();
+			}
+			var url = new W.URL( script + '/api.php', W.location.href );
+			if ( url.origin !== W.location.origin || url.username || url.password ) {
+				fallback();
+				return deferred.promise();
+			}
+			Object.keys( params ).forEach( function ( key ) {
+				url.searchParams.set( key, String( params[ key ] ) );
+			} );
+			url.searchParams.set( 'format', 'json' );
+			// Vector is the public canonical cold representation; the
+			// fragment is independent of the requesting reader's skin.
+			url.searchParams.set( 'useskin', 'vector' );
+			controller = new W.AbortController();
+			timer = W.setTimeout( fallback, WK_PUBLIC_READING_DEADLINE_MS );
+			W.fetch( url.href, { method: 'GET', credentials: 'omit', mode: 'same-origin',
+				redirect: 'error', signal: controller.signal } ).then( function ( response ) {
+				if ( settled ) return null;
+				if ( !response.ok ) throw new Error( 'public-reading-http' );
+				return response.json();
+			} ).then( function ( data ) {
+				if ( settled ) return;
+				var result = data && !data.error && data.wikidebatesreading;
+				// Match the actual Reading consumer's accepted sources and size.
+				if ( !result || [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser-cache', 'parser' ].indexOf( result.source ) === -1 ||
+					typeof result.html !== 'string' || !result.html.trim() || result.html.length > 4194304 ||
+					result.pageid !== required.pageid || result.title !== required.title ||
+					!Number.isSafeInteger( result.revid ) || result.revid < required.revid ) {
+					fallback();
+					return;
+				}
+				if ( finishAttempt() ) deferred.resolve( data );
+			} ).catch( fallback );
+		} catch ( error ) {
+			fallback();
+		}
+		return deferred.promise();
+	}
+
 	function wkPageParseRequest( params ) {
 		var useFragment = mw.config.get( 'wgWikidebatesReadingFragments' ) !== false && !wkReadingEndpointUnavailable &&
 			params.action === 'parse' && params.page && params.prop === 'text' &&
@@ -138,7 +223,16 @@
 			action: 'wikidebatesreading', page: params.page, useskin: params.useskin || 'vector',
 			uselang: params.uselang, formatversion: 2
 		} : params;
-		var request = wkGetApi().get( requestParams );
+		var negotiate = useFragment && mw.config.get( 'wgWikidebatesReadingSharedFragments' ) === true &&
+			!!mw.config.get( 'wgUserName' ) && typeof W.fetch === 'function' && typeof W.URL === 'function' &&
+			typeof W.AbortController === 'function';
+		var request = wkGetApi().get( negotiate ? Object.assign( {}, requestParams, { publicfill: 1 } ) : requestParams );
+		if ( negotiate ) {
+			request = request.then( function ( data ) {
+				var result = data && data.wikidebatesreading;
+				return result && result.source === 'public-render-required' ? wkPublicReadingFill( requestParams, result ) : data;
+			} );
+		}
 		if ( useFragment ) {
 			request = request.then( function ( data ) {
 				if ( !data || !data.wikidebatesreading || typeof data.wikidebatesreading.html !== 'string' ) {

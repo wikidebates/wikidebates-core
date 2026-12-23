@@ -1,5 +1,15 @@
 # Pilote HTTP du suivi sémantique : Vector, Minerva et Cloudflare
 
+> **Archive — 14 décembre 2026.** SMW et SRF sont désinstallés en production.
+> Cette procédure n'est plus applicable au site actuel et ne doit pas être
+> exécutée comme campagne de validation active. Ne pas réinstaller SMW,
+> réactiver ses jobs, modifier ses profils ou changer les caches en suivant
+> ce document. Le chantier historique [#61](https://github.com/wikidebates/wikidebates-core/issues/61)
+> est clos sans nouvelle intégration. Pour les contrôles actuels, consulter
+> [le contrat CI natif](native-ci-after-smw.md) et
+> [#398](https://github.com/wikidebates/wikidebates-core/issues/398).
+> Le texte ci-dessous est conservé comme preuve historique uniquement.
+
 Ce plan vérifie sur une **préproduction représentative** la fraîcheur d'une
 page Argument utilisant SMW 7.3.1, MediaWiki 1.43, le cache de fragments,
 les vues Vector/Minerva, MinervaFileCache et, si présent, Cloudflare.

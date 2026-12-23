@@ -12,7 +12,7 @@ import zipfile
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
 FAKE = """#!{python}
-import hashlib, json, os, sys
+import hashlib, json, os, sys, time
 from pathlib import Path
 if sys.argv[1] == '-r':
 	sys.exit(0)
@@ -22,6 +22,24 @@ language = option('--language')
 mode = option('--mode')
 with open(os.environ['FAKE_TRACE'], 'a') as log:
 	log.write(language + ' ' + mode + '\\n')
+rendezvous = os.environ.get('FAKE_PREFLIGHT_RENDEZVOUS')
+if rendezvous:
+	root = Path(rendezvous)
+	if mode == 'preflight':
+		(root / (language + '-started')).touch(exist_ok=False)
+		deadline = time.monotonic() + 5
+		while not all((root / (lang + '-started')).exists() for lang in ('fr', 'en')):
+			if time.monotonic() >= deadline:
+				raise RuntimeError('Read-only preflights did not overlap')
+			time.sleep(0.01)
+		# Deliberately keep the peer alive after an injected failure.
+		if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
+			(root / (language + '-finished')).touch(exist_ok=False)
+			sys.exit(4)
+		time.sleep(0.05)
+	elif mode == 'maintain-reviewed':
+		assert all((root / (lang + '-finished')).exists() for lang in ('fr', 'en'))
+		(root / (language + '-writer')).touch(exist_ok=False)
 if os.environ.get('FAKE_FAILURE') == language + ' ' + mode:
 	sys.exit(4)
 database = ('a' if language == 'en' else 'b') * 64
@@ -34,7 +52,10 @@ if mode == 'maintain-reviewed':
 	assert option('--expected-database') == database
 	seconds = os.environ.get('FAKE_REVIEWED_SECONDS', '120')
 	assert option('--reviewed-checkpoint-seconds') == seconds
-	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else 'maintain-reviewed-graph')
+	observe = os.environ.get('FAKE_OBSERVATION_MAINTENANCE') == '1'
+	assert ('--maintain-dependency-observation' in sys.argv) == observe
+	assert option('--confirm') == ('revoke-reviewed-graph' if seconds == '0' else
+		'maintain-reviewed-graph-observation' if observe else 'maintain-reviewed-graph')
 	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
 	previous = os.environ.get('FAKE_PREVIOUS_' + language.upper())
 	assert ('--previous-reviewed-maintenance-file' in sys.argv) == (previous is not None)
@@ -48,6 +69,17 @@ if mode == 'maintain-reviewed':
 		assert option('--repair-rounds') == '2'
 		assert option('--renew-limit') == '20'
 		assert option('--renew-before') == '600'
+if mode == 'dependency-observation':
+	assert option('--expected-database') == database
+	action = os.environ.get('FAKE_OBSERVATION_ACTION', 'status')
+	assert option('--dependency-observation-action') == action
+	assert option('--confirm') == 'dependency-observation-' + action
+	assert Path(option('--reviewed-maintenance-file')).name == language + '-review.json'
+	assert '--reviewed-checkpoint-seconds' not in sys.argv
+	if action == 'step':
+		assert option('--dependency-observation-limit') == '25'
+	else:
+		assert '--dependency-observation-limit' not in sys.argv
 if mode == 'transition':
 	assert option('--expected-database') == database
 	focus = os.environ.get('FAKE_FOCUS_' + language.upper())
@@ -88,7 +120,7 @@ if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
 		assert '--refresh-pages' not in sys.argv
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
-event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','maintain-reviewed':'maintained','assess':'assessed','transition':'transition-probed','rollback':'rolled-back'}}[mode],
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','maintain-reviewed':'maintained','assess':'assessed','transition':'transition-probed','dependency-observation':'dependency-observation','rollback':'rolled-back'}}[mode],
 	coverage_certified=False,readers_enabled=False,database_sha256=database,
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
 if mode == 'preflight':
@@ -110,6 +142,97 @@ if mode == 'maintain-reviewed':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
 		('blocked' if event['status'] == 'blocked' else 'checkpoint-written')}}
+if mode == 'maintain-reviewed' and os.environ.get('FAKE_OBSERVATION_MAINTENANCE') == '1':
+	event['dependency_observation'] = dict(format='dependency-observation-v1', authoritative=False, readers_enabled=False,
+		indexed_chunks=1, generation_matches_observed=True)
+if mode == 'dependency-observation':
+	event.update(format='dependency-observation-v1', action=option('--dependency-observation-action'),
+		authoritative=False, readers_enabled=False, ready=True, conflicts=[], generation_matches_observed=True)
+	if action == 'audit':
+		outcome = os.environ.get('FAKE_AUDIT_RESULT', 'matching') if language == 'fr' else 'matching'
+		event['detail'] = dict(status='matching', expected=7, actual=7, missing=0, extra=0, private_witness='must-not-leak')
+		if outcome == 'different':
+			event['detail'].update(status='different', missing=1, extra=1)
+		elif outcome == 'unavailable':
+			event['detail'] = dict(status='unavailable', reason='index-generation-unavailable')
+		elif outcome == 'stale':
+			event['generation_matches_observed'] = False
+		elif outcome == 'missing-count':
+			del event['detail']['expected']
+		elif outcome == 'invalid-count':
+			event['detail']['missing'] = False
+		elif outcome == 'inconsistent':
+			event['detail']['actual'] = 8
+		elif outcome == 'unknown':
+			event['detail']['status'] = 'unknown'
+		elif outcome == 'missing-detail':
+			del event['detail']
+		elif outcome in ('capacity', 'over-capacity'):
+			rows = 300000 if outcome == 'capacity' else 300001
+			event['detail'].update(expected=rows, actual=rows)
+	if action == 'compare':
+		event['detail'] = dict(status='matching', cases=2, matching_cases=2, scan_us=80,
+			index_us=10, scanned_states=20, scanned_edges=30, matched_rows=4, private_witness='must-not-leak')
+		outcome = os.environ.get('FAKE_COMPARISON_RESULT', 'matching') if language == 'fr' else 'matching'
+		if outcome == 'different':
+			event['detail'].update(status='different', matching_cases=1)
+		elif outcome == 'missing-count':
+			del event['detail']['scan_us']
+		elif outcome == 'stale':
+			event['generation_matches_observed'] = False
+		elif outcome == 'bad-budget':
+			event['detail'].update(cases=9, matching_cases=9)
+	if action == 'recheck':
+		outcome = os.environ.get('FAKE_RECHECK_RESULT', 'auditing') if language == 'fr' else 'current'
+		event['detail'] = dict(status=outcome, rows=7, checked=0)
+		event['build'] = None
+		if outcome != 'current':
+			event['generation_matches_observed'] = False
+			event['build'] = dict(phase='audit', epoch_matches_observed=True, rows=7, checked=0)
+		if outcome == 'unavailable':
+			event['detail'] = dict(status='unavailable', reason='recheck-incomplete-fill')
+		elif outcome == 'stale':
+			event['detail']['status'] = 'auditing'
+			event['build']['epoch_matches_observed'] = False
+		elif outcome == 'premature':
+			event['detail']['status'] = 'auditing'
+			event['build']['checked'] = 1
+			event['detail']['checked'] = 1
+		elif outcome in ('capacity', 'over-capacity'):
+			rows = 300000 if outcome == 'capacity' else 300001
+			event['detail'].update(status='auditing', rows=rows)
+			event['build']['rows'] = rows
+	if action.startswith('seal-'):
+		outcome = os.environ.get('FAKE_DEPENDENCY_SEAL_RESULT', 'ok') if language == 'fr' else 'ok'
+		status = {{'seal-install': 'installed', 'seal-audit': 'sealed', 'seal-rollback': 'removed'}}[action]
+		event['detail'] = dict(status=status, rows=7)
+		event['seal'] = dict(storage='absent' if status == 'removed' else 'owned',
+			ready=status != 'removed', conflict=False, matched_triggers=0 if status == 'removed' else 15,
+			planner_current=status == 'sealed')
+		if outcome == 'unavailable':
+			event['detail']['status'] = 'unavailable'
+		elif outcome == 'missing':
+			del event['seal']
+		elif outcome == 'conflict':
+			event['seal']['conflict'] = True
+		elif outcome == 'not-current':
+			event['seal']['planner_current'] = False
+		elif outcome == 'missing-trigger':
+			event['seal']['matched_triggers'] = 14
+	if action.startswith('scope-'):
+		outcome = os.environ.get('FAKE_SCOPED_PUBLICATION_RESULT', 'ok') if language == 'fr' else 'ok'
+		status = 'installed' if action == 'scope-install' else 'removed'
+		event['detail'] = dict(status=status)
+		event['scope_storage'] = 'owned' if status == 'installed' else 'absent'
+		event['seal'] = dict(ready=True)
+		if outcome == 'unavailable':
+			event['detail']['status'] = 'unavailable'
+		elif outcome == 'missing':
+			del event['scope_storage']
+		elif outcome == 'conflict':
+			event['scope_storage'] = 'conflict'
+		elif outcome == 'no-seal':
+			event['seal']['ready'] = False
 if mode == 'maintain':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	if os.environ.get('FAKE_SEAL') is not None:
@@ -123,6 +246,8 @@ if mode == 'transition':
 	event['runtime_rebound'] = False
 	event['checkpoint_written'] = False
 print(json.dumps(event))
+if rendezvous and mode == 'preflight':
+	(root / (language + '-finished')).touch(exist_ok=False)
 """
 with tempfile.TemporaryDirectory() as temporary:
 	root = Path(temporary)
@@ -274,6 +399,8 @@ with tempfile.TemporaryDirectory() as temporary:
 	deployed.mkdir(parents=True)
 	reviewed_launcher = deployed / LAUNCHER.name
 	shutil.copyfile(LAUNCHER, reviewed_launcher)
+	observation_launcher = deployed / "runArgumentGraphDependencyObservation.py"
+	shutil.copyfile(LAUNCHER.with_name(observation_launcher.name), observation_launcher)
 	# Exercise the exact production lock wiring with a private test root and
 	# a fixture for the separately tested Farm helper.
 	lock_helper = runpy.run_path(str(LAUNCHER))["reviewed_deployment_lock"]
@@ -307,6 +434,7 @@ with tempfile.TemporaryDirectory() as temporary:
 				raise AssertionError("Incomplete lock must refuse")
 			os.environ["WD_FARM_DEPLOY_LOCK_MODE"] = "exclusive"
 			assert lock_helper(mw, deployed, "maintain-reviewed", production_root=mw) == (fd,)
+			# The companion reuses the native reviewed lock, not a new lock protocol.
 		finally:
 			os.close(fd)
 	finally:
@@ -337,6 +465,202 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == []
 	invoke(directory, *reviewed, launcher=reviewed_launcher)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# The observation-only launcher uses the same deployed checkout,
+	# original campaign, two private reviews and both preflights.
+	# Real production actions require both shared reader descriptors.
+	for lang in ("en", "fr"):
+		path = directory / (lang + "-review.json")
+		review = json.loads(path.read_text())
+		review.update(web_deployment_sha256="8" * 64, reader_review_sha256="9" * 64)
+		path.write_text(json.dumps(review))
+	observation_extra = {"FAKE_SHARED_REVIEW_DIR": str(directory)}
+	observation_before = set(directory.glob("report-*.zip"))
+	observation = ("--mode", "dependency-observation", "--dependency-observation-action", "status",
+		"--confirm", "dependency-observation-status", *review_args)
+	invoke(directory, *observation, launcher=LAUNCHER.with_name(observation_launcher.name), ok=False)
+	assert calls() == []
+	invoke(directory, *observation, launcher=observation_launcher, extra=observation_extra)
+	assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+	invoke(directory, *observation, launcher=observation_launcher, extra=observation_extra | {"FAKE_DRIFT":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, *observation, launcher=observation_launcher, extra=observation_extra | {"FAKE_SCHEMA_DRIFT":"fr"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight"]
+	invoke(directory, *observation, "--dependency-observation-limit", "25", launcher=observation_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, "--mode", "dependency-observation", "--dependency-observation-action", "step",
+		"--confirm", "dependency-observation-step", "--dependency-observation-limit", "25",
+		*review_args, launcher=observation_launcher, extra=observation_extra | {"FAKE_OBSERVATION_ACTION":"step"})
+	assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+	observation_archives = set(directory.glob("report-*.zip")) - observation_before
+	assert len(observation_archives) == 4, observation_archives
+	observation_summaries = []
+	for archive in observation_archives:
+		with zipfile.ZipFile(archive) as report:
+			assert report.testzip() is None
+			summary = json.loads(report.read("summary.json"))
+			assert summary["mode"] == "dependency-observation"
+			assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+			observation_summaries.append(summary)
+	assert sorted(summary["status"] for summary in observation_summaries) == [
+		"complete", "complete", "stopped", "stopped"]
+	for summary in observation_summaries:
+		if summary["status"] == "complete":
+			assert all(wiki["observation_ready"] and wiki["observation_current"] for wiki in summary["wikis"].values())
+	audit_args = ("--mode", "dependency-observation", "--dependency-observation-action", "audit",
+		"--confirm", "dependency-observation-audit", *review_args)
+	for outcome in ("matching", "different", "unavailable", "stale", "missing-count",
+		"invalid-count", "inconsistent", "unknown", "missing-detail", "capacity", "over-capacity"):
+		previous_archives = set(directory.glob("report-*.zip"))
+		ok = outcome in ("matching", "capacity")
+		result = invoke(directory, *audit_args, launcher=observation_launcher,
+			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "audit", "FAKE_AUDIT_RESULT": outcome}, ok=ok)
+		assert result.returncode == (0 if ok else 1)
+		assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+		new_archives = set(directory.glob("report-*.zip")) - previous_archives
+		assert len(new_archives) == 1
+		with zipfile.ZipFile(next(iter(new_archives))) as report:
+			summary = json.loads(report.read("summary.json"))
+			assert summary["status"] == ("complete" if ok else "blocked")
+			assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+			assert summary["wikis"]["en"]["audit_matches_observed"] is True
+			assert summary["wikis"]["fr"]["audit_matches_observed"] == ok
+			event = json.loads(report.read("fr-dependency-observation.jsonl").splitlines()[-1])
+			assert "private_witness" not in event.get("detail", {})
+			if outcome in ("matching", "different"):
+				counts = dict(expected=7, actual=7, missing=int(outcome == "different"), extra=int(outcome == "different"))
+				assert summary["wikis"]["fr"]["audit_counts"] == counts
+				assert all(event["detail"][key] == value for key, value in counts.items())
+		observation_archives.update(new_archives)
+	compare_args = ("--mode", "dependency-observation", "--dependency-observation-action", "compare",
+		"--confirm", "dependency-observation-compare", *review_args)
+	for outcome in ("matching", "different", "missing-count", "stale", "bad-budget"):
+		previous_archives = set(directory.glob("report-*.zip"))
+		result = invoke(directory, *compare_args, launcher=observation_launcher,
+			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "compare", "FAKE_COMPARISON_RESULT": outcome},
+			ok=outcome == "matching")
+		assert result.returncode == (0 if outcome == "matching" else 1)
+		assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+		new_archives = set(directory.glob("report-*.zip")) - previous_archives
+		assert len(new_archives) == 1
+		with zipfile.ZipFile(next(iter(new_archives))) as report:
+			summary = json.loads(report.read("summary.json"))
+			assert summary["status"] == ("complete" if outcome == "matching" else "blocked")
+			assert summary["wikis"]["en"]["comparison_matches_observed"] is True
+			assert summary["wikis"]["fr"]["comparison_matches_observed"] == (outcome == "matching")
+			event = json.loads(report.read("fr-dependency-observation.jsonl").splitlines()[-1])
+			assert "private_witness" not in event["detail"]
+			if outcome == "matching":
+				assert event["detail"]["scan_us"] == 80 and event["detail"]["index_us"] == 10
+		observation_archives.update(new_archives)
+	recheck_args = ("--mode", "dependency-observation", "--dependency-observation-action", "recheck",
+		"--confirm", "dependency-observation-recheck", *review_args)
+	invoke(directory, *recheck_args, "--dependency-observation-limit", "25", launcher=observation_launcher, ok=False)
+	assert calls() == []
+	for outcome in ("auditing", "current", "active", "unavailable", "stale", "premature", "capacity", "over-capacity"):
+		previous_archives = set(directory.glob("report-*.zip"))
+		ok = outcome in ("auditing", "current", "active", "capacity")
+		result = invoke(directory, *recheck_args, launcher=observation_launcher,
+			extra=observation_extra | {"FAKE_OBSERVATION_ACTION": "recheck", "FAKE_RECHECK_RESULT": outcome}, ok=ok)
+		assert result.returncode == (0 if ok else 1)
+		assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+		new_archives = set(directory.glob("report-*.zip")) - previous_archives
+		assert len(new_archives) == 1
+		with zipfile.ZipFile(next(iter(new_archives))) as report:
+			summary = json.loads(report.read("summary.json"))
+			assert summary["status"] == ("complete" if ok else "blocked")
+			assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+			assert summary["wikis"]["en"]["recheck_accepted"] is True
+			assert summary["wikis"]["fr"]["recheck_accepted"] == ok
+		observation_archives.update(new_archives)
+	for action in ("seal-install", "seal-audit", "seal-rollback"):
+		seal_args = ("--mode", "dependency-observation", "--dependency-observation-action", action,
+			"--confirm", "dependency-observation-" + action, *review_args)
+		outcomes = ("ok", "unavailable", "missing", "conflict")
+		if action == "seal-audit":
+			outcomes += ("not-current", "missing-trigger")
+		for outcome in outcomes:
+			previous_archives = set(directory.glob("report-*.zip"))
+			ok = outcome == "ok"
+			result = invoke(directory, *seal_args, launcher=observation_launcher,
+				extra=observation_extra | {"FAKE_OBSERVATION_ACTION": action, "FAKE_DEPENDENCY_SEAL_RESULT": outcome}, ok=ok)
+			assert result.returncode == (0 if ok else 1)
+			assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+			new_archives = set(directory.glob("report-*.zip")) - previous_archives
+			assert len(new_archives) == 1
+			with zipfile.ZipFile(next(iter(new_archives))) as report:
+				summary = json.loads(report.read("summary.json"))
+				assert summary["status"] == ("complete" if ok else "blocked")
+				assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+				assert summary["wikis"]["en"]["dependency_seal_accepted"] is True
+				assert summary["wikis"]["fr"]["dependency_seal_accepted"] == ok
+			observation_archives.update(new_archives)
+	for action in ("scope-install", "scope-rollback"):
+		scope_args = ("--mode", "dependency-observation", "--dependency-observation-action", action,
+			"--confirm", "dependency-observation-" + action, *review_args)
+		outcomes = ("ok", "unavailable", "missing", "conflict")
+		if action == "scope-install":
+			outcomes += ("no-seal",)
+		for outcome in outcomes:
+			previous_archives = set(directory.glob("report-*.zip"))
+			ok = outcome == "ok"
+			result = invoke(directory, *scope_args, launcher=observation_launcher,
+				extra=observation_extra | {"FAKE_OBSERVATION_ACTION": action, "FAKE_SCOPED_PUBLICATION_RESULT": outcome}, ok=ok)
+			assert result.returncode == (0 if ok else 1)
+			assert calls() == ["en preflight", "fr preflight", "en dependency-observation", "fr dependency-observation"]
+			new_archives = set(directory.glob("report-*.zip")) - previous_archives
+			assert len(new_archives) == 1
+			with zipfile.ZipFile(next(iter(new_archives))) as report:
+				summary = json.loads(report.read("summary.json"))
+				assert summary["status"] == ("complete" if ok else "blocked")
+				assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+				assert summary["wikis"]["en"]["scoped_publication_accepted"] is True
+				assert summary["wikis"]["fr"]["scoped_publication_accepted"] == ok
+			observation_archives.update(new_archives)
+	observe_maintenance = tuple("maintain-reviewed-graph-observation" if value == "maintain-reviewed-graph" else value
+		for value in reviewed) + ("--maintain-dependency-observation",)
+	invoke(directory, *reviewed, "--maintain-dependency-observation", launcher=observation_launcher, ok=False)
+	assert calls() == []
+	invoke(directory, *observe_maintenance, launcher=observation_launcher, extra=observation_extra | {"FAKE_OBSERVATION_MAINTENANCE":"1", "WD_GRAPH_WAKE_PRIORITY":""})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	# Exercise the deployed companion entry point, not just its scheduling
+	# helper. Two independent subprocesses must rendezvous before either
+	# can finish; the writer refuses to start before both have finished.
+	for case, priority, drift, failure in (
+			("fr", "fr", "", ""), ("en", "en", "", ""),
+			("drift", "fr", "en", ""), ("failure", "fr", "", "en preflight")):
+		rendezvous = root / ("preflight-" + case)
+		rendezvous.mkdir()
+		archives = directory / "maintenance-runs"
+		before = set(archives.glob("report-*.zip"))
+		ok = not (drift or failure)
+		invoke(directory, *observe_maintenance, launcher=observation_launcher,
+			extra=observation_extra | {"FAKE_OBSERVATION_MAINTENANCE": "1",
+				"WD_GRAPH_WAKE_PRIORITY": priority, "FAKE_PREFLIGHT_RENDEZVOUS": str(rendezvous),
+				"FAKE_DRIFT": drift, "FAKE_FAILURE": failure}, ok=ok)
+		observed = calls()
+		assert sorted(observed[:2]) == ["en preflight", "fr preflight"], observed
+		assert all((rendezvous / (lang + "-finished")).is_file() for lang in ("fr", "en"))
+		new_archives = set(archives.glob("report-*.zip")) - before
+		assert len(new_archives) == 1
+		with zipfile.ZipFile(next(iter(new_archives))) as report:
+			summary = json.loads(report.read("summary.json"))
+		assert summary["status"] == ("complete" if ok else "stopped")
+		assert summary["coverage_certified"] is False and summary["readers_enabled"] is False
+		if ok:
+			order = [priority, "en" if priority == "fr" else "fr"]
+			assert observed[2:] == [lang + " maintain-reviewed" for lang in order]
+			assert summary["maintenance_order"] == order
+			assert summary["preflight_mode"] == "parallel"
+			assert set(summary["phase_elapsed_ms"]) == {
+				"en-preflight", "fr-preflight", "en-maintain-reviewed", "fr-maintain-reviewed"}
+			assert summary["preflight_wall_ms"] >= 0
+		else:
+			assert len(observed) == 2, observed
+			assert not list(rendezvous.glob("*-writer"))
+	print("WD_GRAPH_WAKE_PREFLIGHT_SUBPROCESSES=PASS")
+	for lang in ("en", "fr"):
+		path = directory / (lang + "-review.json")
+		path.write_bytes(originals[path])
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"fr"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
@@ -368,6 +692,8 @@ with tempfile.TemporaryDirectory() as temporary:
 	hold_path.write_text(json.dumps({"version": 1, "id": hold_id}))
 	hold_path.chmod(0o600)
 	hold_bytes = hold_path.read_bytes()
+	invoke(directory, *observation, launcher=observation_launcher, ok=False)
+	assert calls() == []
 	result = invoke(directory, *reviewed, launcher=reviewed_launcher, ok=False)
 	assert result.returncode == 75 and "MAINTENANCE=DEPLOYMENT_HOLD" in result.stdout
 	assert calls() == []
@@ -567,7 +893,10 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert json.loads((directory / "campaign.json").read_text()) == plan
 	invoke(directory, "--mode", "rollback", "--confirm", "rollback-experiment")
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
-	assert len(list(directory.glob("report-*.zip"))) == 18
+	# Retain the original archive coverage assertion separately from
+	# the separately verified observation action and audit receipts.
+	assert len(set(directory.glob("report-*.zip")) - observation_archives) == 18
+	assert observation_archives <= set(directory.glob("report-*.zip"))
 	for archive in directory.glob("report-*.zip"):
 		with zipfile.ZipFile(archive) as report:
 			assert report.testzip() is None

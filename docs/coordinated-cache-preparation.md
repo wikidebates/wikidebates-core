@@ -193,3 +193,139 @@ script de remplissage.
 Le fichier publié peut être ancien, mais ne doit pas devenir accessible après suppression, masquage d'une révision ou retrait des permissions. Les mécanismes existants d'invalidation et les contrôles `AnonymousCacheSafety` doivent être conservés. Aucun rendu ne doit réutiliser les fichiers HTML anonymes pour un utilisateur connecté.
 
 Les anciennes procédures de suivi des dépendances SMW et de réparation des purges sémantiques sont historiques, non requises pour la politique ci-dessus et ne doivent pas être réactivées dans ce chantier.
+
+
+## Préchauffage après le retrait de SMW
+
+En mode SQL certifié, les consommateurs bornés de la file directe et du
+balayage quotidien ouvrent une fenêtre de travail sur la génération
+courante, auprès de la base primaire en autocommit. Ils vérifient que le
+certificat dispose d'au moins quinze secondes de validité avant une page,
+puis contrôlent la même génération avant et après chaque phase et avant
+l'acquittement. Un renouvellement de certificat pour la même génération
+n'interrompt pas le travail. La vérification est un contrôle de
+planification, pas une autorisation de réutiliser un résultat : chaque
+cache continue à appliquer intégralement ses propres preuves et permissions.
+
+`stop_reason: graph-deferred` est une interruption temporaire normale :
+le cron ne consomme ni la demande concernée ni le curseur historique, et
+ne la transforme pas en échec propre à la page. Les phases déjà réalisées
+ne sont pas détruites. Une exécution ultérieure reprend le travail dans
+une fenêtre propre. Même les pages indépendantes du graphe sont reportées
+par ce garde de *préchauffage* conservateur ; leur consultation ordinaire
+et leurs HIT publics restent inchangés.
+
+Le backfill parallèle historique possède depuis Core #412 un mode
+expérimental explicite `--reviewed-graph` qui gère les interruptions de
+génération. Il ne doit pas être planifié automatiquement sans validation
+des coûts en production. Voir [le protocole de reprise](parallel-cache-backfill.md).
+Pour la première réactivation, privilégier des lots bornés.
+La génération peut changer après une édition ou un renouvellement de
+projections ; les fichiers ne sont pas déclarés valides pour cette
+raison. Aucun cron de production n'est installé par ce changement.
+
+
+Les résultats Vector `HTTP_HIT` correspondent à un vrai GET ayant obtenu
+un HIT certifié ; contrairement à l'ancien `REUSED` local, ces résultats
+déclenchent la temporisation inter-pages. Les tests de fenêtre comprennent
+également une vraie base MariaDB FR/EN (certificat absent, expiration
+imminente, renouvellement à génération constante, édition, réparation et
+nouvelle certification). Le test de la file simule la coordination, et
+ne constitue pas une mesure de charge de production.
+
+Le préchauffage Vector consulte d'abord la variante locale exacte du GET
+canonique (origine, URI, habillage, langue et en-têtes). Le résultat
+`LOCAL_HIT` ne provoque aucune requête HTTP ; une absence ou une preuve
+non admise retombe sur le GET ordinaire. Le contrôle réutilise le format,
+l'identité, l'intégrité et le prédicat SQL de GraphHtmlCache, sans jamais
+émettre du HTML ni autoriser une requête publique. La permission courante
+de la page et de chaque nœud du témoin reste obligatoire. La variante
+Minerva pourra employer la même méthode après livraison coordonnée.
+
+Le préchauffage Lecture réutilise le contenu de la région de parseur du
+fichier HTML certifié, en essayant d'abord Vector puis les variantes Minerva
+Android/iPhone. Il n'effectue ni GET supplémentaire ni nouvelle analyse.
+Un fragment dérivé conserve séparément le témoin original `page-view`,
+le SHA-256 de la source, le SHA-256 du fragment et l'expiration de la
+source ; aucun témoin API n'est fabriqué. La réutilisation revalide le
+témoin SQL et les permissions, et refuse le fragment après expiration ou
+désactivation du cache HTML certifié. Les fragments API existants gardent
+leur provenance et leur politique de durée. Une absence de HTML admissible
+(`deferred-reviewed-html`) laisse la demande dans la file et empêche le
+balayage Lecture autonome d'avancer sur cette page. Le rendu API à froid
+reste disponible pour les consultations ordinaires.
+
+### Entretien du stockage et arrêt de la fenêtre
+
+La fenêtre historique reconnaît `graph-deferred` comme une pause normale :
+elle journalise le résultat puis termine sans relancer en boucle ni modifier
+le curseur. Le verrou, les limites de charge et la vérification des anciens
+checkpoints parallèles restent en place. Ne pas déclarer artificiellement
+un ancien backfill terminé pour contourner cette vérification.
+
+Avec un TTL Lecture illimité, le nettoyage ordinaire reste un no-op. Pour
+inspecter les fragments dérivés et supprimer ceux dont le délai réel est
+écoulé, utiliser explicitement :
+
+~~~sh
+php maintenance/run.php Wikidebates:pruneReadingCache --wiki=fr --reviewed
+php maintenance/run.php Wikidebates:pruneReadingCache --wiki=en --reviewed
+~~~
+
+Cette inspection parcourt le stockage privé ; ne pas l'ajouter à un cron
+fréquent sans mesurer son coût. Elle conserve les fragments anciens et API
+sans date limite, les verrous et les fichiers encore valides. Avec un TTL
+positif, le nettoyage normal respecte également le délai plus court des
+fragments dérivés. Aucun changement de configuration n'est effectué.
+
+Après découplage du bail SQL (preuves de rendu v2), la date d'expiration
+indépendante du ParserOutput ou du fichier source continue à borner le
+HTML dérivé ; la date du certificat de graphe lors de sa création n'est
+plus une limite de conservation. Une réutilisation exige toujours un
+certificat courant et la même génération, avec les contrôles de contenu
+et de permissions existants. Le renouvellement des projections et les
+changements de génération restent un chantier distinct (#398).
+
+
+### Coordination des lots historiques avec les livraisons
+
+L'option `WD_CACHE_WINDOW_DEPLOYMENT_LOCK=1` de `scanCacheWindow.sh`
+utilise le helper partagé `maintenance/withFarmDeploymentLock.py` de
+la Ferme pour chaque invocation de maintenance (lectures des checkpoints
+et lots du coordinateur). Le helper doit être présent et le script ne
+doit pas être lancé à l'intérieur d'un autre verrou de déploiement.
+L'option est désactivée par défaut, notamment dans les laboratoires
+MediaWiki autonomes.
+
+Le verrou propre à la fenêtre historique reste acquis jusqu'à sa fin.
+En revanche, le verrou partagé de déploiement est libéré à la fin de
+chaque commande PHP de maintenance, avant l'analyse JSON locale et avant
+le lot suivant. Un déploiement peut ainsi prendre le verrou exclusif entre
+deux lots, sans attendre la totalité de la fenêtre historique.
+
+Une contention signalée par le helper (code 75 et message exact
+`Farm deployment/maintenance lock busy; no command executed.`) devient
+une interruption normale `deployment-lock-busy`. Le script n'avance
+pas le curseur, ne relance pas en boucle et ne modifie aucun journal
+de page. Tout autre échec, même avec le code 75, reste un échec.
+Un helper absent ou un verrou déjà hérité provoque un refus explicite.
+
+Avant activation, adapter uniquement le dispatcher existant : envelopper
+le consommateur direct de la file dans le même helper partagé et activer
+cette option pour la fenêtre historique. Conserver les horaires, les
+verrous locaux et les temporisations jusqu'à validation des mesures de
+charge. Les commandes de diagnostic PHP sans chargement de MediaWiki
+n'ont pas besoin du verrou. Cette livraison n'installe ni cron ni
+dispatcher et n'active pas le remplissage parallèle.
+
+### Temporisation conditionnelle des profils mobiles
+
+Le coordinateur conserve les deux validations ciblées. Si Ferme expose
+`TargetedHttpPacing::VERSION === 1`, après un premier GET il transmet
+`--pace-before-http` à la variante suivante, avec le même `--delay-ms`.
+La commande contrôle d'abord l'admission locale exacte. Un `LOCAL_HIT`
+Android/iPhone partagé n'attend pas ; un GET nécessaire conserve le délai
+complet et une relecture PRIMARY du titre et de la révision après attente.
+Sans cette capacité, le délai reste dans le coordinateur comme avant.
+Aucun délai inter-pages, seuil de charge, profil, preuve ou TTL n'est changé.
+Les mesures synthétiques de routage ne sont pas un benchmark de production.
