@@ -528,16 +528,27 @@ final class ArgumentGraphNavigationImpact {
 	 * Other transitions retain the conservative original impact.
 	 */
 	private static function directionalImpact( IDatabase $db, array $prepared, array $changes,
-		callable $oldEdges ): ?array {
+		callable $oldEdges, array $redirects, bool &$renameEquivalent ): ?array {
 		if ( !$prepared || count( $prepared ) > 10 ) {
 			return null;
 		}
-		$current = $seeds = [];
+		$current = $seeds = $aliases = $moves = [];
+		$orderedEquivalent = true;
+		// Fresh redirect pages have no old outgoing graph state. Existing
+		// redirects/exclusions are not silently treated as a native move.
+		foreach ( $redirects as $id => $alias ) {
+			if ( $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+				->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchField() !== false ||
+				$db->newSelectQueryBuilder()->select( 'wage_parent' )->from( GraphStore::EDGES )
+				->where( [ 'wage_parent' => $id ] )->limit( 1 )->caller( __METHOD__ )->fetchField() !== false ) {
+				return null;
+			}
+			$aliases[$id] = $alias;
+		}
 		$relations = static function ( array $edges ): ?array {
 			$set = [];
 			foreach ( $edges as $edge ) {
-				if ( $edge['wage_resolution'] !== 'argument' || $edge['wage_trace'] !== null ||
-					$edge['wage_child'] !== $edge['wage_target_page'] ||
+				if ( $edge['wage_resolution'] !== 'argument' ||
 					!self::validId( $edge['wage_child'] ) ) {
 					return null;
 				}
@@ -549,6 +560,9 @@ final class ArgumentGraphNavigationImpact {
 			$id = $source['id'];
 			$candidate = $source['candidate'];
 			if ( !$candidate instanceof GraphCandidate ) {
+				if ( $source['status'] === 'redirect-source' && isset( $aliases[$id] ) ) {
+					continue;
+				}
 				return null;
 			}
 			$state = GraphStore::snapshotRows( $candidate )['state'];
@@ -557,10 +571,18 @@ final class ArgumentGraphNavigationImpact {
 			if ( !$row || $row->wagp_status !== 'candidate' || (int)$row->wagp_valid_until <= time() ) {
 				return null;
 			}
-			foreach ( [ 'wagp_title', 'wagp_kind', 'wagp_language', 'wagp_format', 'wagp_status' ] as $field ) {
+			foreach ( [ 'wagp_kind', 'wagp_language', 'wagp_format', 'wagp_status' ] as $field ) {
 				if ( (string)$row->$field !== (string)$state[$field] ) {
 					return null;
 				}
+			}
+			if ( $row->wagp_title !== $state['wagp_title'] ) {
+				$matching = array_filter( $aliases, static fn ( array $alias ): bool =>
+					$alias['title'] === $row->wagp_title && $alias['target'] === $state['wagp_title'] );
+				if ( count( $matching ) !== 1 || $moves ) {
+					return null;
+				}
+				$moves[array_key_first( $matching )] = $id;
 			}
 			$old = [];
 			foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
@@ -571,6 +593,10 @@ final class ArgumentGraphNavigationImpact {
 			if ( count( $old ) > self::MAX_ROWS || GraphStore::edgeHash( $old ) !== $row->wagp_edges_hash ) {
 				return null;
 			}
+			$ordered = static fn ( array $edges ): array => array_map( static fn ( array $edge ): array =>
+				[ $edge['wage_type'], $edge['wage_position'], $edge['wage_child'] ], $edges );
+			$orderedEquivalent = $orderedEquivalent && $row->wagp_dependencies === $state['wagp_dependencies'] &&
+				$ordered( $old ) === $ordered( $candidate->edges );
 			$before = $relations( $old );
 			$after = $relations( $candidate->edges );
 			if ( $before === null || $after === null ) {
@@ -580,10 +606,14 @@ final class ArgumentGraphNavigationImpact {
 				$seeds[$child] = [];
 			}
 			$current[$id] = [ 'id' => $id, 'revision' => $candidate->identity['revisionId'],
-				'touched' => $candidate->identity['touched'] ];
+				'touched' => $candidate->identity['touched'], 'title' => $state['wagp_title'] ];
+		}
+		// Every excluded source must be precisely the fresh alias of a moved positive source.
+		if ( array_diff_key( $aliases, $moves ) ) {
+			return null;
 		}
 		foreach ( $changes as $entry ) {
-			if ( !isset( $current[$entry['page']] ) ) {
+			if ( !isset( $current[$entry['page']] ) && !isset( $moves[$entry['page']] ) ) {
 				return null;
 			}
 		}
@@ -595,8 +625,10 @@ final class ArgumentGraphNavigationImpact {
 		if ( $affected['status'] !== 'candidate' ) {
 			return null;
 		}
+		$renameEquivalent = $moves !== [] && $orderedEquivalent && !$affected['ids'];
 		ksort( $current, SORT_NUMERIC );
-		return [ 'affected' => $affected['ids'], 'current' => array_values( $current ) ];
+		return [ 'affected' => $affected['ids'], 'current' => array_values( $current ),
+			'aliases' => array_keys( $moves ) ];
 	}
 
 	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness, ?array &$shared,
@@ -711,7 +743,10 @@ final class ArgumentGraphNavigationImpact {
 			return $edges;
 		};
 		$result = self::calculate( $proposed, $oldEdges );
-		$directional = $seal === null ? null : self::directionalImpact( $db, $prepared, $changes, $oldEdges );
+		$renameEquivalent = false;
+		$directional = $seal === null ? null : self::directionalImpact( $db, $prepared, $changes, $oldEdges,
+			$evidence['redirects'], $renameEquivalent );
+		$shared['equivalent'] = $shared['equivalent'] || $renameEquivalent;
 		if ( $result['status'] !== 'candidate' ) {
 			return $result;
 		}
