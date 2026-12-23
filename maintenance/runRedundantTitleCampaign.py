@@ -272,10 +272,13 @@ class Native:
                 "Invalid read-only preview")
         return result["review"]
 
-    def apply(self, wiki, after, limit, sha, cache_page=None):
+    def apply(self, wiki, after, limit, sha, cache_page=None, defer_cache=False):
+        require(not defer_cache or cache_page is None, "Choose one cache mode")
         options = [f"--after={after}", f"--limit={limit}", f"--apply={sha}"]
         if cache_page is not None:
             options.append("--post-save-wait=900")
+        if defer_cache:
+            options.append("--defer-cache")
         return self.call(wiki, "MigrateRedundantDisplayedTitles",
                          options, stream=True, cache_page=cache_page)
 
@@ -319,9 +322,11 @@ def execute(native, plan, auto_cache=False):
     return after
 
 
-def apply_review(native, wiki, after, limit, review, auto_cache):
+def apply_review(native, wiki, after, limit, review, auto_cache, defer_cache=False):
     cache_page = review["pages"][0]["id"] if auto_cache and review["eligible"] == 1 else None
-    result = native.apply(wiki, after, limit, review["review_sha256"], cache_page=cache_page)
+    require(not (auto_cache and defer_cache), "Choose one cache mode")
+    result = native.apply(wiki, after, limit, review["review_sha256"], cache_page=cache_page,
+                          defer_cache=defer_cache)
     require(result.get("status") == "complete"
             and result.get("review_sha256") == review["review_sha256"]
             and result.get("saved") == review["eligible"]
@@ -335,7 +340,7 @@ def progress(event, **fields):
     print(json.dumps({"type": event, **fields}, ensure_ascii=False), flush=True)
 
 
-def run_all(native, wiki, stop):
+def run_all(native, wiki, stop, defer_cache=False):
     """Explicit policy approval; fresh exact native digest per lot, never replay."""
     require(wiki in ("fr", "en"), "Wrong scan scope")
     with native.transaction():
@@ -343,7 +348,8 @@ def run_all(native, wiki, stop):
         state = native.ledger(wiki)
         require(state["pending"] is None, "Unresolved attempt; use native recovery")
         after = state["cursor"]
-    progress("scan-start", wiki=wiki, cursor=after, policy=AUTO_POLICY, version=pins)
+    progress("scan-start", wiki=wiki, cursor=after, policy=AUTO_POLICY, version=pins,
+             cache_mode="deferred" if defer_cache else "automatic")
     if state["end_reached"]:
         progress("scan-complete", wiki=wiki, cursor=after, scanned=0)
         return
@@ -368,7 +374,7 @@ def run_all(native, wiki, stop):
                 require(review["actor"]["id"] == actor, "Native bot changed; stop")
                 if stop.is_set():
                     break
-                apply_review(native, wiki, after, 1, review, True)
+                apply_review(native, wiki, after, 1, review, not defer_cache, defer_cache)
                 after = next_after
                 scanned += review["scanned"]
                 saved += review["eligible"]
@@ -400,24 +406,27 @@ def main():
     parser.add_argument("--sha256")
     parser.add_argument("--approve-policy", choices=[AUTO_POLICY],
                         help="Explicitly authorize fresh exact native reviews for redundant literal titles only")
-    parser.add_argument("--auto-cache", action="store_true",
+    cache_mode = parser.add_mutually_exclusive_group()
+    cache_mode.add_argument("--auto-cache", action="store_true",
                         help="After each single-page save, run the ordinary queue worker and wait up to 900 seconds for native proof")
+    cache_mode.add_argument("--defer-cache", action="store_true",
+                            help="Run-all only: prove native edit, graph and exact queue receipt; let the cache crons drain it")
     parser.add_argument("--pilot-verified", action="store_true",
                         help="Operator attests the real native pilot and public views were verified")
     args = parser.parse_args()
     try:
         native = Native()
         if args.prepare:
-            require(not args.sha256 and not args.approve_policy and not args.pilot_verified and not args.auto_cache, "Preparation grants no approval")
+            require(not args.sha256 and not args.approve_policy and not args.pilot_verified and not args.auto_cache and not args.defer_cache, "Preparation grants no approval")
             result = prepare(native, args.prepare, args.limit, args.batches)
             raw = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode()
             require(len(raw) <= MAX_BYTES, "Manifest exceeds budget; reduce batches")
             sys.stdout.buffer.write(raw)
             print("MANIFEST_SHA256=" + hashlib.sha256(raw).hexdigest(), file=sys.stderr)
         elif args.run_all:
-            require(args.approve_policy == AUTO_POLICY and args.pilot_verified and args.auto_cache
+            require(args.approve_policy == AUTO_POLICY and args.pilot_verified and (args.auto_cache or args.defer_cache)
                     and not args.sha256 and args.limit == 25 and args.batches == 10,
-                    "Run-all requires explicit policy, verified pilot and automatic cache; fixed group size")
+                    "Run-all requires explicit policy, verified pilot and a cache mode; fixed group size")
             stop = threading.Event()
             def finish_lot(signum, frame):
                 # Only request shutdown; never interrupt the native writer.
@@ -425,10 +434,10 @@ def main():
             signal.signal(signal.SIGINT, finish_lot)
             signal.signal(signal.SIGTERM, finish_lot)
             native.isolate_children = True
-            run_all(native, args.run_all, stop)
+            run_all(native, args.run_all, stop, defer_cache=args.defer_cache)
         else:
             require(args.pilot_verified, "Verify real pilot and public views before a campaign")
-            require(not args.approve_policy and args.limit == 25 and args.batches == 10, "Apply uses only reviewed manifest limits")
+            require(not args.approve_policy and not args.defer_cache and args.limit == 25 and args.batches == 10, "Apply uses only reviewed manifest limits")
             plan = read_approved(args.apply, args.sha256)
             cursor = execute(native, plan, args.auto_cache)
             print(json.dumps({"type": "campaign-complete", "wiki": plan["wiki"], "cursor": cursor}))
