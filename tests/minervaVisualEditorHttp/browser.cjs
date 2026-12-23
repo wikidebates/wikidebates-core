@@ -18,7 +18,17 @@ async function main() {
 			new URL( route.request().url() ).origin === origin ? route.continue() : route.abort() );
 		const page = await context.newPage();
 		const errors = [];
+		const transportFailures = [];
 		page.on( 'pageerror', error => errors.push( String( error ) ) );
+		page.on( 'console', message => {
+			if ( message.type() === 'error' ) errors.push( message.text() );
+		} );
+		page.on( 'requestfailed', request => transportFailures.push(
+			request.method() + ' ' + new URL( request.url() ).pathname + ': ' + request.failure()?.errorText ) );
+		page.on( 'response', response => {
+			if ( response.status() >= 400 ) transportFailures.push(
+				response.status() + ' ' + new URL( response.url() ).pathname );
+		} );
 		const url = origin + '/index.php?' + new URLSearchParams( {
 			title: 'Special:FormEdit', form: 'WDVE', target: 'WD VE target', useskin: 'minerva'
 		} );
@@ -48,12 +58,32 @@ async function main() {
 		assert.equal( before.marks, 0 );
 		const started = Date.now();
 		await field.scrollIntoViewIfNeeded();
-		await page.waitForFunction( () => {
-			const textarea = jQuery( '#pfForm textarea.visualeditor' );
-			const target = textarea.data( 'veForAllTarget' );
-			return target && target.getSurface() && !textarea.data( 'veForAllInitializing' ) &&
-				performance.getEntriesByName( 'veforall-first-editor-ready' ).length > 0;
-		}, null, { timeout: 60000 } );
+		try {
+			await page.waitForFunction( () => {
+				const textarea = jQuery( '#pfForm textarea.visualeditor' );
+				const target = textarea.data( 'veForAllTarget' );
+				return target && target.getSurface() && !textarea.data( 'veForAllInitializing' ) &&
+					performance.getEntriesByName( 'veforall-first-editor-ready' ).length > 0;
+			}, null, { timeout: 60000 } );
+		} catch ( error ) {
+			const diagnostics = await page.evaluate( () => {
+				const field = jQuery( '#pfForm textarea.visualeditor' );
+				return {
+					states: Object.fromEntries( [ 'ext.veforall.main', 'ext.veforall.core',
+						'ext.veforall.core.mobile', 'ext.visualEditor.core.mobile' ].map( name =>
+						[ name, mw.loader.getState( name ) ] ) ),
+					fieldDataKeys: Object.keys( field.data() ),
+					target: !!field.data( 'veForAllTarget' ),
+					pending: !!field.data( 'veForAllPendingPromise' ),
+					platformMarks: performance.getEntriesByName( 'veforall-platform-ready' ).length,
+					firstEditorMarks: performance.getEntriesByName( 'veforall-first-editor-ready' ).length
+				};
+			} );
+			console.error( 'MINERVA_VE_ACTIVATION_DIAGNOSTICS ' + JSON.stringify( {
+				diagnostics, errors, transportFailures
+			} ) );
+			throw error;
+		}
 		const firstActivationMs = Date.now() - started;
 		const ready = await page.evaluate( () => ( {
 			mobile: mw.loader.getState( 'ext.visualEditor.core.mobile' ),
