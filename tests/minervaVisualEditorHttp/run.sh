@@ -64,6 +64,11 @@ $wgPageFormsHeightForMinimizingInstances = -1;
 $wgDebugLogGroups['exception'] = getenv( 'WD_VE_LAB' ) . '/exceptions.log';
 PHP
 php maintenance/run.php update --quick
+# The private Minerva skin links to these real project home pages. Populate
+# both in this disposable wiki so unrelated missing-page requests stay visible.
+for page in 'Wikidebates:Main_Page' 'Wikidébats:Accueil'; do
+	printf '%s\n' 'Disposable Minerva navigation target.' | php maintenance/run.php edit "$page"
+done
 printf '%s\n' '{{{Text|}}}' | php maintenance/run.php edit 'Template:WDVE'
 printf '%s\n' '{{WDVE|Text=Initial rich text}}' | php maintenance/run.php edit 'WD VE target'
 {
