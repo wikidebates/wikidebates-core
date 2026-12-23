@@ -15,6 +15,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "maintenance"))
 import runRedundantTitleCampaign as c
+import runRedundantTitleMigration as migration
 
 
 class Fake:
@@ -22,6 +23,7 @@ class Fake:
         self.cursor = 27
         self.version = {"farm": "a" * 40, "core": "b" * 40}
         self.calls = []
+        self.deferred = []
         self.active = False
         self.stale = None
         self.refuse = False
@@ -54,9 +56,10 @@ class Fake:
                            "revision": 99 if self.stale == after else 100}],
                 "review_sha256": hashlib.sha256(str(after).encode()).hexdigest()}
 
-    def apply(self, wiki, after, limit, sha, cache_page=None):
+    def apply(self, wiki, after, limit, sha, cache_page=None, defer_cache=False):
         assert self.active and after == self.cursor
         self.calls.append((wiki, after, sha, cache_page))
+        self.deferred.append(defer_cache)
         if self.refuse:
             return {"status": "health-refused"}
         self.cursor = after + 1
@@ -86,16 +89,17 @@ class FullScan(Fake):
                           next_after=after, end_reached=True)
         return review
 
-    def apply(self, wiki, after, limit, sha, cache_page=None):
+    def apply(self, wiki, after, limit, sha, cache_page=None, defer_cache=False):
         expected = self.preview(wiki, after, limit)
         assert expected["review_sha256"] == sha
         if after == self.end:
             assert cache_page is None
             self.finished = True
             self.calls.append((wiki, after, sha, cache_page))
+            self.deferred.append(defer_cache)
             return {"status": "complete", "review_sha256": sha, "saved": 0,
                     "removals": 0, "resume_after": after, "end_reached": True}
-        result = super().apply(wiki, after, limit, sha, cache_page)
+        result = super().apply(wiki, after, limit, sha, cache_page, defer_cache)
         if self.stop_after == len(self.calls):
             self.stop.set()
         if self.change_pins:
@@ -308,6 +312,43 @@ class TestCampaign(unittest.TestCase):
             self.assertIn("--post-save-wait=900", call.call_args.args[2])
             adapter.apply("fr", 27, 1, "a" * 64)
             self.assertNotIn("--post-save-wait=900", call.call_args.args[2])
+            adapter.apply("fr", 27, 1, "a" * 64, defer_cache=True)
+            self.assertIn("--defer-cache", call.call_args.args[2])
+            self.assertNotIn("--post-save-wait=900", call.call_args.args[2])
+            self.assertIsNone(call.call_args.kwargs["cache_page"])
+            with self.assertRaises(ValueError):
+                adapter.apply("fr", 27, 1, "a" * 64, cache_page=58, defer_cache=True)
+
+    def test_deferred_scan_never_starts_cache_worker_and_checks_ledger(self):
+        native = FullScan(4)
+        with redirect_stdout(io.StringIO()):
+            c.run_all(native, "fr", native.stop, defer_cache=True)
+        self.assertEqual(native.cursor, 31)
+        self.assertTrue(native.finished)
+        self.assertEqual(native.deferred, [True] * 5)
+        self.assertTrue(all(call[3] is None for call in native.calls))
+        native = FullScan(4)
+        native.refuse = True
+        with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+            c.run_all(native, "fr", native.stop, defer_cache=True)
+        self.assertEqual(native.cursor, 27)
+        self.assertEqual(len(native.calls), 1)
+
+    def test_deferred_recovery_forwards_only_explicit_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            farm = Path(directory)
+            for name in ("LocalSettings.php", "maintenance/withFarmDeploymentLock.py",
+                         "maintenance/run.php", "extensions/Wikidebates/maintenance/ArgumentGraphSettings.php"):
+                path = farm / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            args = migration.parse_args(["--wiki", "fr", "--recover", "--defer-cache"])
+            command, _ = migration.build_invocation(farm, args)
+            self.assertIn("--recover", command)
+            self.assertIn("--defer-cache", command)
+            args = migration.parse_args(["--wiki", "fr", "--recover"])
+            command, _ = migration.build_invocation(farm, args)
+            self.assertNotIn("--defer-cache", command)
 
     def test_exact_approval_private_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -372,6 +413,11 @@ class TestCampaign(unittest.TestCase):
             with patch.object(sys, "argv", ["cmd", *args, "--approve-policy", c.AUTO_POLICY]):
                 self.assertEqual(c.main(), 0)
                 run.assert_called_once()
+            run.reset_mock()
+            with patch.object(sys, "argv", ["cmd", "--run-all", "fr", "--pilot-verified",
+                                           "--defer-cache", "--approve-policy", c.AUTO_POLICY]):
+                self.assertEqual(c.main(), 0)
+                self.assertTrue(run.call_args.kwargs["defer_cache"])
 
 
 if __name__ == "__main__":
