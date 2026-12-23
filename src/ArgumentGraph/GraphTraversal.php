@@ -428,6 +428,7 @@ final class GraphTraversal {
 		$count = 0;
 		$impact = $publishedScope === null ? [] : array_fill_keys( GraphScopedNavigationProof::incomingImpact( $publishedScope ), true );
 		$deadline = $publishedScope['valid_until'] ?? PHP_INT_MAX;
+		$currentTitles = array_column( $publishedScope['directional']['current'] ?? [], 'title', 'id' );
 		foreach ( $rows as $row ) {
 			if ( ++$count > $maxRows ) {
 				return self::unavailable( 'row-budget' );
@@ -442,6 +443,10 @@ final class GraphTraversal {
 			$node = self::node( $row );
 			if ( $node === null ) {
 				return self::unavailable( 'missing-or-invalid-state' );
+			}
+			// Use the independently proved current title before ranking roots and paths.
+			if ( isset( $currentTitles[$source] ) ) {
+				$node['title'] = $currentTitles[$source];
 			}
 			$nodes[$source] = $node;
 			if ( $row->neighbor !== null ) {
