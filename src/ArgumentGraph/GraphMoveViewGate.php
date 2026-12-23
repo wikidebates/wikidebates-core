@@ -7,6 +7,7 @@ use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Title\Title;
 use MediaWiki\WikiMap\WikiMap;
 use OutputPage;
@@ -17,16 +18,18 @@ use Wikimedia\Rdbms\ILoadBalancer;
 
 /**
  * An editorial continuation, not a graph repair or cache authority.
- * The successful write is never replayed. A slow or absent wakeup worker
- * must not block source content. Only the graph navigation may be unavailable.
+ * The successful write is never replayed. Only a complete, verified first
+ * article is released. Pending work uses bounded automatic GET retries.
  */
 final class GraphMoveViewGate {
 	private const SESSION = 'wikidebates-post-move-view';
 	private const TARGET = 'wikidebates-post-move-target';
 	private const PROOF = 'wikidebates-post-move-render-proof';
+	private const SCOPED = 'wikidebates-post-move-scoped-proof';
+	private const SCOPED_OUTPUT = 'wikidebates-post-move-scoped-output';
 	private const WAITING = 'wikidebates-post-move-waiting';
 	private const RETRY_SECONDS = 120;
-	private const INTERVAL_SECONDS = 2;
+	private const INTERVAL_SECONDS = 1;
 	// The native move proposal accepts at most 200 direct parents.
 	private const MAX_TARGETS = 201;
 	private const MAX_WAKE_HINTS = 3;
@@ -61,7 +64,8 @@ final class GraphMoveViewGate {
 		$now = time();
 		// Do not accumulate unused historical parent continuations.
 		foreach ( $targets as $key => $record ) {
-			if ( !is_array( $record ) || ( !empty( $record['parent'] ) && $record['retry_until'] <= $now ) ) {
+			if ( !is_array( $record ) || ( !empty( $record['parent'] ) && empty( $record['started'] ) &&
+				$record['retry_until'] <= $now ) ) {
 				unset( $targets[$key] );
 			}
 		}
@@ -112,7 +116,11 @@ final class GraphMoveViewGate {
 			( $record['user'] ?? null ) !== $user || ( $record['title'] ?? null ) !== $title->getDBkey() ) {
 			return null;
 		}
-		if ( $record['retry_until'] <= time() ) {
+		// Unvisited related pages expire; a continuation already opened stays
+		// fail-closed after the automatic retry budget rather than releasing
+		// an incomplete article. A subsequent exact save can replace it.
+		if ( !empty( $record['parent'] ) && empty( $record['started'] ) &&
+			$record['retry_until'] <= time() ) {
 			unset( $targets[self::key( $title )] );
 			$session->set( self::SESSION, $targets ?: null );
 			return null;
@@ -136,7 +144,7 @@ final class GraphMoveViewGate {
 		}
 	}
 
-	/** Article::view has authorized the read. Notify once, then render normally. */
+	/** Article::view has authorized the read. Never delay a ready article. */
 	public static function onArticleViewHeader( $article, &$outputDone, &$useParserCache ): void {
 		if ( $outputDone || !( $record = self::target( $article->getContext() ) ) ) {
 			return;
@@ -148,7 +156,7 @@ final class GraphMoveViewGate {
 			$revision = $services->getRevisionLookup()
 				->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
 			if ( !$revision || $revision->getPageId() !== $record['id'] ||
-				$revision->getId() !== $record['revision'] ) {
+				$revision->getId() !== $record['revision'] || $revision->getVisibility() !== 0 ) {
 				// A later edit, deletion or replacement supersedes this exact move.
 				self::forget( $out, $record );
 				return;
@@ -167,14 +175,30 @@ final class GraphMoveViewGate {
 					return;
 				}
 				self::renotifyPending( $out, $record, $db );
+				// A reviewed unaffected scoped read may be ready even when the
+				// global graph is dirty. Let the actual fresh renderer prove it.
+				if ( GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+					$scope = GraphScopedNavigationProof::load( $db, $contract, time() );
+					if ( $scope !== null && isset( $scope['index_seal'] ) &&
+						!in_array( $record['id'], $scope['impact'], true ) ) {
+						$useParserCache = false;
+						return;
+					}
+				}
+				// Publication may have completed while notifying or inspecting scope.
+				if ( GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
+					$useParserCache = false;
+					return;
+				}
 			}
 		} catch ( \Throwable $error ) {
 			// A temporary failure is not completion of this editorial continuation.
 		}
-		// Render the committed article immediately. The native graph reader
-		// remains fail-closed and marks missing navigation as uncacheable.
-		$out->disableClientCache();
-		$out->lowerCdnMaxage( 0 );
+		// Avoid repeated full parsing while the graph is known to be dirty.
+		// Retry only the authorized GET; the successful POST remains committed.
+		$latest = $out->getProperty( self::TARGET );
+		self::showWait( $out, is_array( $latest ) ? $latest : $record );
+		$outputDone = true;
 		$useParserCache = false;
 	}
 
@@ -227,6 +251,24 @@ final class GraphMoveViewGate {
 		wfDebugLog( 'WikidebatesGraphMove', 'Post-move pending graph re-notified' );
 	}
 
+	/** A scoped result is request-local: never serialize it into ParserCache. */
+	public static function recordScopedRender( OutputPage $out, ParserOutput $output, array $result ): void {
+		$record = $out->getProperty( self::TARGET );
+		$stamp = $result['cache_stamp'] ?? null;
+		if ( is_array( $record ) && ( $result['scoped'] ?? false ) === true &&
+			is_array( $stamp ) && self::matchesTarget( $stamp, $record ) ) {
+			$out->setProperty( self::SCOPED_OUTPUT, [
+				'output' => $output, 'result' => $result,
+			] );
+		}
+	}
+
+	private static function matchesTarget( array $stamp, array $record ): bool {
+		return ( $stamp['page_id'] ?? null ) === $record['id'] &&
+			( $stamp['title'] ?? null ) === $record['title'] &&
+			( $stamp['revision'] ?? null ) === $record['revision'];
+	}
+
 	/** Capture the actual root-navigation stamp from the first render. */
 	public static function onOutputPageParserOutput( $out, $parserOutput ): void {
 		$record = $out->getProperty( self::TARGET );
@@ -234,10 +276,35 @@ final class GraphMoveViewGate {
 			return;
 		}
 		$stamp = $parserOutput->getExtensionData( GraphNavigationCache::DATA_KEY );
-		if ( is_array( $stamp ) && ( $stamp['page_id'] ?? null ) === $record['id'] &&
-			( $stamp['title'] ?? null ) === $record['title'] &&
-			( $stamp['revision'] ?? null ) === $record['revision'] ) {
+		if ( is_array( $stamp ) && self::matchesTarget( $stamp, $record ) ) {
 			$out->setProperty( self::PROOF, $stamp );
+		} elseif ( $stamp === [ 'status' => 'scoped-uncacheable' ] ) {
+			$render = $out->getProperty( self::SCOPED_OUTPUT );
+			if ( is_array( $render ) && $render['output'] === $parserOutput ) {
+				$out->setProperty( self::SCOPED, $render['result'] );
+			}
+		}
+	}
+
+	/** Re-observe the actual scoped navigation; a mere marker is not a proof. */
+	private static function scopedStillCurrent( OutputPage $out, array $record ): bool {
+		$previous = $out->getProperty( self::SCOPED );
+		if ( !is_array( $previous ) || !self::matchesTarget( $previous['cache_stamp'], $record ) ) {
+			return false;
+		}
+		try {
+			$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+			$contract = GraphReadReview::configuredContract( $language );
+			if ( $contract === null || $previous['cache_stamp']['contract'] !== $contract ) {
+				return false;
+			}
+			$current = GraphParentNavigation::observeCurrent( $record['id'], $record['title'],
+				$record['revision'], $language, $contract, viewer: $out->getContext()->getAuthority() );
+			return $current['status'] === 'candidate' &&
+				$current['cache_witness'] === $previous['cache_witness'] &&
+				$current['navigation'] == $previous['navigation'];
+		} catch ( \Throwable $error ) {
+			return false;
 		}
 	}
 
@@ -252,26 +319,20 @@ final class GraphMoveViewGate {
 			return;
 		}
 		$stamp = $out->getProperty( self::PROOF );
-		if ( is_array( $stamp ) &&
+		$global = is_array( $stamp ) &&
 			is_string( $stamp['contract'] ?? null ) && is_int( $stamp['epoch'] ?? null ) &&
 			is_int( $stamp['valid_until'] ?? null ) &&
-			GraphReadReview::currentEpochMatches( $stamp['contract'], $stamp['epoch'], $stamp['valid_until'] ) &&
+			GraphReadReview::currentEpochMatches( $stamp['contract'], $stamp['epoch'], $stamp['valid_until'] );
+		if ( ( $global || self::scopedStillCurrent( $out, $record ) ) &&
 			(int)$out->getRevisionId() === $record['revision'] &&
 			!str_contains( $out->getHTML(), 'wk-graph-navigation-unavailable' ) &&
 			!str_contains( $out->getHTML(), 'data-wk-graph-navigation="unavailable"' ) ) {
 			self::forget( $out, $record );
 			return;
 		}
-		$out->disableClientCache();
-		$out->lowerCdnMaxage( 0 );
-		// No navigation proof means the ordinary renderer has withheld that
-		// part. Leave the source article and its explicit unavailable marker.
-		// A proof that became stale DURING rendering is different: do not
-		// expose that stale navigation. Keep the existing rare fail-closed path.
-		if ( is_array( $stamp ) && !str_contains( $out->getHTML(), 'wk-graph-navigation-unavailable' ) &&
-			!str_contains( $out->getHTML(), 'data-wk-graph-navigation="unavailable"' ) ) {
-			self::showWait( $out, $record, true );
-		}
+		// Missing OR superseded proof means no first article yet. Never
+		// present the known incomplete header as a successful saved view.
+		self::showWait( $out, $record, true );
 	}
 
 	/** No sleeping PHP worker, repeated POST, global purge or cached error page. */
