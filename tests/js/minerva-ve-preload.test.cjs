@@ -32,17 +32,16 @@ test( 'lazy PageForms mobile provider owns VE loading, even when a textarea is p
 	assert.equal( e.ui.MobileWindowManager, undefined );
 } );
 
-test( 'explicit eager mode and missing provider keep the old compatibility preload', async ( t ) => {
+test( 'Core leaves eager mode and missing providers to PageForms', async ( t ) => {
 	for ( const options of [
 		{ lazy: false }, {}, { lazy: true, missing: 'ext.veforall.core.mobile' },
 		{ lazy: true, missing: 'ext.veforall.main' },
 		{ lazy: true, missing: 'ext.visualEditor.core.mobile' }, { lazy: true, nonForm: true }
 	] ) {
 		const e = await setup( t, options );
-		assert.equal( e.loads.length, 1 );
-		assert.ok( Array.from( e.loads[ 0 ] ).includes( 'ext.visualEditor.mobileArticleTarget' ) );
-		assert.equal( e.requests.length, 1 );
-		assert.equal( e.ui.MobileWindowManager, e.SurfaceWindowManager );
+		assert.deepEqual( e.loads, [] );
+		assert.deepEqual( e.requests, [] );
+		assert.equal( e.ui.MobileWindowManager, undefined );
 	}
 } );
 

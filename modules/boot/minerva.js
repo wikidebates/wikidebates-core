@@ -23,63 +23,6 @@
 		if ( fn ) fn();
 	}
 
-	function env() {
-		if ( typeof WK.wkEnv === 'function' ) return WK.wkEnv();
-		return {
-			action: ( D.body && D.body.classList.contains( 'action-view' ) ) ? 'view' : '',
-			isFormEdit: !!D.querySelector( '.mw-special-FormEdit, .mw-editable.action-formedit' )
-		};
-	}
-
-	function preloadVE_Minerva() {
-		once( 'wk:minerva:common:ve-preload', function () {
-			var e = env();
-			if ( e.action !== 'view' ) return;
-			if ( !e.isFormEdit ) return;
-
-			var hasVEField = !!D.querySelector(
-				'#pfForm .ve-area-wrapper textarea.visualeditor,' +
-				'form#pfForm .ve-area-wrapper textarea.visualeditor,' +
-				'.ve-area-wrapper textarea.visualeditor'
-			);
-			if ( !hasVEField ) return;
-
-			// The PageForms provider already starts the real mobile VE platform
-			// near the viewport or on focus. Preloading the article editor here
-			// bypasses that lazy policy even for an offscreen form field.
-			// Keep the legacy path for older providers and explicit eager mode.
-			if ( mw.config.get( 'wgVEForAllLazyPageForms' ) === true &&
-				D.querySelector( '#pfForm textarea.visualeditor' ) &&
-				mw.loader.getState( 'ext.veforall.main' ) !== null &&
-				mw.loader.getState( 'ext.veforall.core.mobile' ) !== null &&
-				mw.loader.getState( 'ext.visualEditor.core.mobile' ) !== null ) {
-				return;
-			}
-
-			var modules = [
-				'ext.visualEditor.targetLoader',
-				'ext.visualEditor.core',
-				'ext.visualEditor.core.mobile',
-				'ext.visualEditor.mediawiki',
-				'ext.visualEditor.mwcore',
-				'ext.visualEditor.base',
-				'ext.visualEditor.mobileArticleTarget'
-			];
-
-			var available = modules.filter( function ( m ) {
-				return mw.loader.getState( m ) !== null;
-			} );
-
-			if ( available.length ) mw.loader.load( available );
-
-			mw.loader.using( [ 'ext.visualEditor.core' ].concat( available ) ).then( function () {
-				if ( W.ve && !ve.ui.MobileWindowManager && ve.ui.SurfaceWindowManager ) {
-					ve.ui.MobileWindowManager = ve.ui.SurfaceWindowManager;
-				}
-			} );
-		} );
-	}
-
 	function lazyMenu_Minerva() {
 		function hasNativeMenu() {
 			return !!D.querySelector( '#mw-mf-page-left[data-wk-native-menu="1"]' );
@@ -148,8 +91,7 @@
 		/*	Minerva-only */
 		lazyMenu_Minerva();
 
-		/*	Préchargement VE mobile */
-		preloadVE_Minerva();
+		// PageFormsWikidebates owns embedded VisualEditor initialization.
 
 		/*	Header buttons Minerva (si ns0 ou ns2 en lecture) */
 		try {
