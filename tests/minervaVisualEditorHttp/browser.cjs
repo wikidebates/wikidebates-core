@@ -39,6 +39,20 @@ async function main() {
 			mw.loader.getState( 'ext.pageforms.main' ) === 'ready' &&
 			mw.loader.getState( 'ext.veforall.main' ) === 'ready' &&
 			typeof jQuery.fn.applyVisualEditor === 'function', null, { timeout: 60000 } );
+		// Verify the real integrated Parsoid converter before asserting editor readiness.
+		// A MediaWiki API error may arrive as HTTP 200 and never raise a browser exception.
+		const conversion = await context.request.post( origin + '/api.php', { form: {
+			action: 'veforall-parsoid-utils', from: 'wikitext', to: 'html',
+			content: 'Initial rich text', title: 'WD VE target', format: 'json'
+		} } );
+		const conversionBody = await conversion.json();
+		assert.ok( conversion.ok() && !conversionBody.error && !conversionBody.errors &&
+			conversionBody[ 'veforall-parsoid-utils' ]?.content?.includes( 'Initial rich text' ),
+			'Integrated Parsoid conversion failed: ' + JSON.stringify( {
+				status: conversion.status(), error: conversionBody.error,
+				errors: conversionBody.errors,
+				resultKeys: Object.keys( conversionBody )
+			} ) );
 		const field = page.locator( '#pfForm textarea.visualeditor' );
 		assert.equal( await field.count(), 1 );
 		assert.ok( await field.evaluate( el => el.getBoundingClientRect().top > innerHeight + 240 ),
