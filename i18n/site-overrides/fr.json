@@ -66,6 +66,7 @@
 	"newusernotifbody": "Un nouveau compte utilisateur a été créé le $4 : $2.\n\nPour voir sa page utilisateur : {{fullurl:User:$2}}\n\nPour voir ses contributions : {{fullurl:Special:Contributions/$2}}",
 	"newusernotifsubj": "Nouvel utilisateur sur $1",
 	"nextdiff": "Suivante →",
+	"notification-link-text-view-edit": "Pour afficher la modification",
 	"nstab-main": "Article",
 	"otherlanguages": "Langues",
 	"pagetitle": "$1 — {{SITENAME}}",
