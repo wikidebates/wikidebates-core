@@ -40,6 +40,72 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		$list[1] = $block( 'Ancienne redirection', $new );
 		$list[2] = $block( $old, $new );
 		$expected = $prefix . implode( "\n", $list ) . "\n" . $outside;
+		$combined = $list;
+		foreach ( [ 0, 1, 2 ] as $i ) {
+			$combined[$i] = $block( $new, $new );
+		}
+		$combined[3] = $block( $new, 'Titre personnalisé' );
+		$combined[9] = $block( $new, "''" . $old . "''" );
+		$combinedPlan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true );
+		$technical = $combined;
+		foreach ( [ 0, 1, 2 ] as $i ) {
+			$technical[$i] = $block( $new, $old );
+		}
+		$technicalPlan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true, false );
+		same( $prefix . implode( "\n", $technical ) . "\n" . $outside, $technicalPlan['text'],
+			"$lang/$child technical-only rewrite preserves all labels" );
+		same( 0, $technicalPlan['labelsChanged'], "$lang/$child no editorial change" );
+		same( 5, $technicalPlan['targetsChanged'], "$lang/$child all unambiguous targets rewritten" );
+		$daily = ArgumentTitleUpdate::canonicalTargets( $text, $config,
+			static fn ( string $page ): ?string => match ( $page ) {
+				$old => $new,
+				'Ancienne redirection' => 'Another canonical title',
+				default => null,
+			} );
+		$dailyExpected = $technical;
+		$dailyExpected[1] = $block( 'Another canonical title', $old );
+		same( $prefix . implode( "\n", $dailyExpected ) . "\n" . $outside, $daily['text'],
+			"$lang/$child maintenance changes several different targets without changing a label" );
+		same( 5, $daily['targetsChanged'], "$lang/$child maintenance counts literal targets" );
+		same( 0, $daily['labelsChanged'], "$lang/$child maintenance never changes labels" );
+		same( 0, ArgumentTitleUpdate::canonicalTargets( $daily['text'], $config,
+			static fn ( string $page ): ?string => null )['changed'], "$lang/$child maintenance is idempotent" );
+		same( 3, $combinedPlan['labelsChanged'], "$lang/$child only exact explicit labels rewritten" );
+		foreach ( [ "|$page=$old", "|$page=$old|$label= " ] as $raw ) {
+			$source = $prefix . '{{' . $child . $raw . '}}}}';
+			same( str_replace( "|$page=$old", "|$page=$new", $source ),
+				ArgumentTitleUpdate::plan( $source, $old, $new, $config, $matches, true, false )['text'],
+				"$lang/$child absent or empty displayed title stays absent or empty" );
+		}
+		same( $prefix . implode( "\n", $combined ) . "\n" . $outside, $combinedPlan['text'],
+			"$lang/$child experimental combined update preserves all unrelated bytes" );
+		same( 5, $combinedPlan['changed'], "$lang/$child combined update counts relations, not fields" );
+		// A missing/empty label is the literal source page, including a historical alias.
+		foreach ( [ $old, 'Ancienne redirection' ] as $target ) {
+			foreach ( [ '', "|$label= " ] as $optional ) {
+				$source = $prefix . '{{' . $child . "|$page=$target" . $optional . '}}}}';
+				$selected = ArgumentTitleUpdate::plan( $source, $old, $new, $config, $matches, true, true, true );
+				same( str_replace( "|$page=$target", "|$page=$new", $source ), $selected['text'],
+					"$lang/$child selected automatic title follows the new page" );
+				same( 1, $selected['labelsChanged'], "$lang/$child automatic title is offered for confirmation" );
+				$expectedKeep = $prefix . '{{' . $child . "|$page=$new|$label=$target" .
+					( $optional !== '' ? ' ' : '' ) . '}}}}';
+				$kept = ArgumentTitleUpdate::canonicalTargets( $source, $config, static fn () => $new );
+				same( $expectedKeep, $kept['text'], "$lang/$child deferred canonicalization pins the exact old label" );
+				same( 1, $kept['targetsChanged'], "$lang/$child canonical target updated" );
+				same( 0, ArgumentTitleUpdate::canonicalTargets( $kept['text'], $config,
+					static fn () => $new )['changed'], "$lang/$child deferred rewrite is idempotent" );
+			}
+		}
+		$source = $prefix . '{{' . $child . "\n|$page=$old\n|other=keep\n}}}}";
+		$expectedKeep = str_replace( "|$page=$old\n", "|$page=$new\n|$label=$old\n", $source );
+		same( $expectedKeep, ArgumentTitleUpdate::canonicalTargets( $source, $config,
+			static fn () => $new )['text'], "$lang/$child adds label in source order without touching other fields" );
+		$warning = $config['childWarningsParam'];
+		$withWarning = $prefix . '{{' . $child . "\n|$page =  $old \n|$label = $old \n|$warning=Warning {{Other}}\n}}" . "\n}}";
+		$expectedWarning = str_replace( [ "  $old \n", "= $old \n" ], [ "  $new \n", "= $new \n" ], $withWarning );
+		same( $expectedWarning, ArgumentTitleUpdate::plan( $withWarning, $old, $new, $config, $matches, true )['text'],
+			"$lang/$child combined update preserves warning and surrounding whitespace" );
 		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches );
 		same( $expected, $plan['text'], "$lang/$child preserves all unrelated bytes" );
 		same( 3, $plan['changed'], "$lang/$child all explicit occurrences" );
@@ -121,4 +187,66 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	same( $roles, $plan['roles'], "$lang both modified roles are recorded" );
 	same( 2, $plan['changed'], "$lang both sections updated in one revision" );
 }
+// Migration is a separate, conservative operation, not a rename.
+foreach ( [ 'fr', 'en' ] as $lang ) {
+	$config = AutoParentLink::supportedConfig( $lang );
+	$p = $config['childPageParam'];
+	$l = $config['childDisplayTitleParam'];
+	$w = $config['childWarningsParam'];
+	$direct = 'Un titre direct';
+	$resolve = static fn ( string $name ): ?string => match ( $name ) {
+		$direct => $direct,
+		'Alias' => $direct,
+		default => null,
+	};
+	foreach ( $config['types'] as $map ) {
+		$prefix = '{{' . $map['parentTemplate'] . "\n|" . $map['parameter'] . "=\n";
+		$block = static fn ( string $raw ): string => '{{' . $map['template'] . $raw . '}}';
+		$eligible = $block( "\n|$p=$direct\n|$l = $direct \n|$w=Keep {{Nested}}\n" );
+		$omitted = $block( "\n|$p=$direct\n|$w=Keep {{Nested}}\n" );
+		// Owner's exact layout: parameter pipes remain at column one.
+		$single = $prefix . $block( "\n|$p=$direct\n|$l=$direct\n" ) . "\n}}";
+		$singleExpected = $prefix . $block( "\n|$p=$direct\n" ) . "\n}}";
+		same( $singleExpected, ArgumentTitleUpdate::redundantDisplayedTitles( $single, $config, $resolve )['text'],
+			"$lang migration must not introduce indentation before page= or closing braces" );
+		$preserved = [
+			$block( "|$p=Alias|$l=Alias" ),
+			$block( "|$p=Missing|$l=Missing" ),
+			$block( "|$p=$direct|$l=Custom" ),
+			$block( "|$p=$direct|$l=" ),
+			$block( "|$p=$direct" ),
+			$block( "|$p=$direct|$l=$direct|$l=$direct" ),
+			$block( "|$p=$direct|$p=$direct|$l=$direct" ),
+			$block( "|$p=$direct|$l=$direct|other=preserve" ),
+			$block( "|$p=$direct|$l=$direct<!-- keep -->" ),
+			$block( "|$p=$direct|$l=''$direct''" ),
+			$block( "|$l=$direct" ),
+			$block( "|$p=$direct|$l=$direct|$w=a|$w=b" ),
+			$block( "|$p=$direct|$l=$direct\0" ),
+			'<!-- ' . $eligible . ' -->',
+			'<nowiki>' . $eligible . '</nowiki>',
+			'{{Other template|' . $p . '=' . $direct . '|' . $l . '=' . $direct . '}}',
+		];
+		$outside = "\n|other=" . $eligible . "\n}}\n" . $eligible;
+		$source = $prefix . $eligible . "\n" . implode( "\n", $preserved ) . "\n" . $eligible . $outside;
+		$expected = $prefix . $omitted . "\n" . implode( "\n", $preserved ) . "\n" . $omitted . $outside;
+		$result = ArgumentTitleUpdate::redundantDisplayedTitles( $source, $config, $resolve );
+		same( $expected, $result['text'], "$lang migration preserves every other byte" );
+		same( 2, $result['labelsChanged'], "$lang migration removes explicit equal labels only" );
+		same( 0, $result['targetsChanged'], "$lang migration never changes targets" );
+		same( 2, $result['audit']['unverifiedEqual'], "$lang alias and missing target are not proof" );
+		check( $result['audit']['ambiguousRelations'] >= 6, "$lang ambiguous relations reported" );
+		same( 0, ArgumentTitleUpdate::redundantDisplayedTitles( $result['text'], $config, $resolve )['changed'],
+			"$lang migration is idempotent" );
+		$ambiguous = $prefix . $eligible . "\n|" . $map['parameter'] . '=' . $eligible . '}}';
+		$plan = ArgumentTitleUpdate::redundantDisplayedTitles( $ambiguous, $config, $resolve );
+		same( $ambiguous, $plan['text'], "$lang duplicate relation parameter preserved" );
+		same( 1, $plan['audit']['ambiguousFields'], "$lang duplicate relation parameter reported" );
+		$dynamic = $prefix . $eligible . "{{#if:1|x}}\ntext}}";
+		$plan = ArgumentTitleUpdate::redundantDisplayedTitles( $dynamic, $config, $resolve );
+		same( $dynamic, $plan['text'], "$lang dynamic relation list preserved" );
+		same( 1, $plan['audit']['ambiguousFields'], "$lang dynamic relation list reported" );
+	}
+}
+
 echo "Argument title update: FR/EN, all four roles, literal-only and byte-preserving.\n";

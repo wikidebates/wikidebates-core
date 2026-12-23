@@ -1,0 +1,29 @@
+/* A small, theme-aware label rather than a badge or a second title. */
+.wk-native-search-type-label {
+	display: block;
+	color: var( --color-subtle, #54595d );
+	font-size: 0.75em;
+	font-weight: normal;
+	line-height: 1.4;
+}
+
+#wk-native-search-types {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 1.25em;
+	margin: 0.5em 0 1em;
+	border-bottom: 1px solid var( --border-color-subtle, #c8ccd1 );
+}
+
+#wk-native-search-types a {
+	display: inline-block;
+	padding: 0.5em 0.1em;
+	color: var( --color-subtle, #54595d );
+	border-bottom: 3px solid transparent;
+}
+
+#wk-native-search-types a[aria-current='page'] {
+	color: var( --color-progressive, #36c );
+	border-bottom-color: var( --border-color-progressive, #36c );
+	font-weight: bold;
+}

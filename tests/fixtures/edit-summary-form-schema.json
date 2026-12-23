@@ -1,0 +1,2060 @@
+{
+	"source": {
+		"repository": "wikidebates/wikidebates-mediawiki-farm",
+		"run": 48069234578,
+		"job": 147487320342
+	},
+	"forms": {
+		"fr": {
+			"Argument": {
+				"revision": 291859,
+				"templates": {
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"avertissements-références",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					],
+					"Justification": [
+						"page",
+						"titre-affiché",
+						"avertissements"
+					],
+					"Objection": [
+						"page",
+						"titre-affiché",
+						"avertissements"
+					],
+					"Citation": [
+						"citation",
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"page",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Référence bibliographique": [
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"page",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Référence sitographique": [
+						"lien",
+						"page",
+						"auteurs",
+						"site",
+						"date",
+						"avertissements"
+					],
+					"Référence vidéographique": [
+						"titre",
+						"auteurs",
+						"lien",
+						"avertissements"
+					],
+					"Lien interlangue": [
+						"langue",
+						"page"
+					]
+				}
+			},
+			"Débat": {
+				"revision": 291858,
+				"templates": {
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					],
+					"Argument pour": [
+						"page",
+						"titre-affiché",
+						"avertissements"
+					],
+					"Argument contre": [
+						"page",
+						"titre-affiché",
+						"avertissements"
+					],
+					"Sous-partie": [
+						"titre",
+						"contenu",
+						"avertissements"
+					],
+					"Article Wikipédia": [
+						"page"
+					],
+					"Débat connexe": [
+						"page"
+					],
+					"Référence bibliographique pour": [
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Référence bibliographique contre": [
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Référence bibliographique": [
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Référence sitographique pour": [
+						"lien",
+						"page",
+						"auteurs",
+						"site",
+						"date",
+						"avertissements"
+					],
+					"Référence sitographique contre": [
+						"lien",
+						"page",
+						"auteurs",
+						"site",
+						"date",
+						"avertissements"
+					],
+					"Référence sitographique": [
+						"lien",
+						"page",
+						"auteurs",
+						"site",
+						"date",
+						"avertissements"
+					],
+					"Référence vidéographique pour": [
+						"titre",
+						"auteurs",
+						"lien",
+						"avertissements"
+					],
+					"Référence vidéographique contre": [
+						"titre",
+						"auteurs",
+						"lien",
+						"avertissements"
+					],
+					"Référence vidéographique": [
+						"titre",
+						"auteurs",
+						"lien",
+						"avertissements"
+					],
+					"Lien interlangue": [
+						"langue",
+						"page"
+					]
+				}
+			},
+			"Résumé": {
+				"revision": 281233,
+				"templates": {
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"avertissements-références",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Débat dédié": {
+				"revision": 281253,
+				"templates": {
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"avertissements-références",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Sujet de débat": {
+				"revision": 240662,
+				"templates": {
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Arguments pour": {
+				"revision": 291711,
+				"templates": {
+					"Argument pour": [
+						"page",
+						"titre-affiché",
+						"avertissements"
+					]
+				}
+			},
+			"Arguments contre": {
+				"revision": 291712,
+				"templates": {
+					"Argument contre": [
+						"page",
+						"titre-affiché",
+						"avertissements"
+					]
+				}
+			},
+			"Justifications": {
+				"revision": 291928,
+				"templates": {
+					"Justification": [
+						"page",
+						"titre-affiché",
+						"avertissements"
+					],
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"avertissements-références",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Objections": {
+				"revision": 291926,
+				"templates": {
+					"Objection": [
+						"page",
+						"titre-affiché",
+						"avertissements"
+					],
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"avertissements-références",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Pour comprendre le débat": {
+				"revision": 281226,
+				"templates": {
+					"Sous-partie": [
+						"titre",
+						"contenu",
+						"avertissements"
+					]
+				}
+			},
+			"Voir aussi sur Wikipédia": {
+				"revision": 281246,
+				"templates": {
+					"Article Wikipédia": [
+						"page"
+					]
+				}
+			},
+			"Débats connexes": {
+				"revision": 281228,
+				"templates": {
+					"Débat connexe": [
+						"page"
+					]
+				}
+			},
+			"Citations": {
+				"revision": 291927,
+				"templates": {
+					"Citation": [
+						"citation",
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"page",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					]
+				}
+			},
+			"Références": {
+				"revision": 291861,
+				"templates": {
+					"Référence bibliographique": [
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"page",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Référence sitographique": [
+						"lien",
+						"page",
+						"auteurs",
+						"site",
+						"date",
+						"avertissements"
+					],
+					"Référence vidéographique": [
+						"titre",
+						"auteurs",
+						"lien",
+						"avertissements"
+					],
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"avertissements-références",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Bandeaux d'argument": {
+				"revision": 281229,
+				"templates": {
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"avertissements-références",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Bandeaux de débat": {
+				"revision": 281237,
+				"templates": {
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Rubriques d'argument": {
+				"revision": 289991,
+				"templates": {
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-références",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Rubriques de débat": {
+				"revision": 289992,
+				"templates": {
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Mots-clés d'argument": {
+				"revision": 291873,
+				"templates": {
+					"Argument": [
+						"initialisation",
+						"nom-consacré",
+						"avertissements-titre",
+						"avertissements-argument",
+						"avertissements-résumé",
+						"résumé",
+						"citations",
+						"références-bibliographiques",
+						"références-sitographiques",
+						"références-vidéographiques",
+						"avertissements-références",
+						"avertissements-justifications",
+						"justifications",
+						"avertissements-objections",
+						"objections",
+						"débat-dédié",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Mots-clés de débat": {
+				"revision": 291872,
+				"templates": {
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Interlangue d'argument": {
+				"revision": 281243,
+				"templates": {
+					"Lien interlangue": [
+						"langue",
+						"page"
+					]
+				}
+			},
+			"Interlangue de débat": {
+				"revision": 281250,
+				"templates": {
+					"Lien interlangue": [
+						"langue",
+						"page"
+					]
+				}
+			},
+			"Bibliographie pour": {
+				"revision": 291863,
+				"templates": {
+					"Référence bibliographique pour": [
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Bibliographie contre": {
+				"revision": 291864,
+				"templates": {
+					"Référence bibliographique contre": [
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Bibliographie ni pour ni contre": {
+				"revision": 291865,
+				"templates": {
+					"Référence bibliographique": [
+						"auteurs",
+						"article",
+						"ouvrage",
+						"volume",
+						"numéro",
+						"localisation",
+						"édition",
+						"lieu",
+						"date",
+						"lien",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Sitographie pour": {
+				"revision": 291866,
+				"templates": {
+					"Référence sitographique pour": [
+						"lien",
+						"page",
+						"auteurs",
+						"site",
+						"date",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Sitographie contre": {
+				"revision": 291867,
+				"templates": {
+					"Référence sitographique contre": [
+						"lien",
+						"page",
+						"auteurs",
+						"site",
+						"date",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Sitographie ni pour ni contre": {
+				"revision": 291868,
+				"templates": {
+					"Référence sitographique": [
+						"lien",
+						"page",
+						"auteurs",
+						"site",
+						"date",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Vidéographie pour": {
+				"revision": 281249,
+				"templates": {
+					"Référence vidéographique pour": [
+						"titre",
+						"auteurs",
+						"lien",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Vidéographie contre": {
+				"revision": 281225,
+				"templates": {
+					"Référence vidéographique contre": [
+						"titre",
+						"auteurs",
+						"lien",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			},
+			"Vidéographie ni pour ni contre": {
+				"revision": 281245,
+				"templates": {
+					"Référence vidéographique": [
+						"titre",
+						"auteurs",
+						"lien",
+						"avertissements"
+					],
+					"Débat": [
+						"sujet",
+						"sujet-développé",
+						"avancement",
+						"avertissements-titre",
+						"avertissements-débat",
+						"introduction",
+						"articles-Wikipédia",
+						"arguments-pour",
+						"arguments-contre",
+						"avertissements-bibliographie",
+						"bibliographie-pour",
+						"bibliographie-contre",
+						"bibliographie-ni-pour-ni-contre",
+						"avertissements-sitographie",
+						"sitographie-pour",
+						"sitographie-contre",
+						"sitographie-ni-pour-ni-contre",
+						"avertissements-vidéographie",
+						"vidéographie-pour",
+						"vidéographie-contre",
+						"vidéographie-ni-pour-ni-contre",
+						"débats-connexes",
+						"rubriques",
+						"mots-clés",
+						"interlangue"
+					]
+				}
+			}
+		},
+		"en": {
+			"Argument": {
+				"revision": 34913,
+				"templates": {
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"reference-warnings",
+						"bibliography",
+						"webliography",
+						"videography",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"sections",
+						"keywords"
+					],
+					"Justification": [
+						"page",
+						"displayed-title",
+						"warnings"
+					],
+					"Objection": [
+						"page",
+						"displayed-title",
+						"warnings"
+					],
+					"Quote": [
+						"quote",
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"page",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Bibliographical reference": [
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"page",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Web reference": [
+						"link",
+						"page",
+						"authors",
+						"site",
+						"date",
+						"warnings"
+					],
+					"Video reference": [
+						"title",
+						"authors",
+						"link",
+						"warnings"
+					]
+				}
+			},
+			"Debate": {
+				"revision": 34905,
+				"templates": {
+					"Debate": [
+						"topic",
+						"expanded-topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					],
+					"Pro argument": [
+						"page",
+						"displayed-title",
+						"warnings"
+					],
+					"Con argument": [
+						"page",
+						"displayed-title",
+						"warnings"
+					],
+					"Subsection": [
+						"title",
+						"content",
+						"warnings"
+					],
+					"Wikipedia article": [
+						"page"
+					],
+					"Related debate": [
+						"page"
+					],
+					"Pro bibliographical reference": [
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Con bibliographical reference": [
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Bibliographical reference": [
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Pro web reference": [
+						"link",
+						"page",
+						"authors",
+						"site",
+						"date",
+						"warnings"
+					],
+					"Con web reference": [
+						"link",
+						"page",
+						"authors",
+						"site",
+						"date",
+						"warnings"
+					],
+					"Web reference": [
+						"link",
+						"page",
+						"authors",
+						"site",
+						"date",
+						"warnings"
+					],
+					"Pro video reference": [
+						"title",
+						"authors",
+						"link",
+						"warnings"
+					],
+					"Con video reference": [
+						"title",
+						"authors",
+						"link",
+						"warnings"
+					],
+					"Video reference": [
+						"title",
+						"authors",
+						"link",
+						"warnings"
+					]
+				}
+			},
+			"Summary": {
+				"revision": 18197,
+				"templates": {
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"reference-warnings",
+						"bibliography",
+						"webliography",
+						"videography",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Dedicated debate": {
+				"revision": 18240,
+				"templates": {
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"reference-warnings",
+						"bibliography",
+						"webliography",
+						"videography",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Debate topic": {
+				"revision": 34917,
+				"templates": {
+					"Debate": [
+						"type",
+						"topic",
+						"expanded-topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Pro arguments": {
+				"revision": 34892,
+				"templates": {
+					"Pro argument": [
+						"page",
+						"displayed-title",
+						"warnings"
+					]
+				}
+			},
+			"Con arguments": {
+				"revision": 34893,
+				"templates": {
+					"Con argument": [
+						"page",
+						"displayed-title",
+						"warnings"
+					]
+				}
+			},
+			"Justifications": {
+				"revision": 34926,
+				"templates": {
+					"Justification": [
+						"page",
+						"displayed-title",
+						"warnings"
+					],
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"reference-warnings",
+						"bibliography",
+						"webliography",
+						"videography",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Objections": {
+				"revision": 34927,
+				"templates": {
+					"Objection": [
+						"page",
+						"displayed-title",
+						"warnings"
+					],
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"reference-warnings",
+						"bibliography",
+						"webliography",
+						"videography",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"To understand the debate": {
+				"revision": 10990,
+				"templates": {
+					"Subsection": [
+						"title",
+						"content",
+						"warnings"
+					]
+				}
+			},
+			"See also on Wikipedia": {
+				"revision": 10964,
+				"templates": {
+					"Wikipedia article": [
+						"page"
+					]
+				}
+			},
+			"Related debates": {
+				"revision": 10961,
+				"templates": {
+					"Related debate": [
+						"page"
+					]
+				}
+			},
+			"Quotes": {
+				"revision": 34925,
+				"templates": {
+					"Quote": [
+						"quote",
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"page",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					]
+				}
+			},
+			"References": {
+				"revision": 34915,
+				"templates": {
+					"Bibliographical reference": [
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"page",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Web reference": [
+						"link",
+						"page",
+						"authors",
+						"site",
+						"date",
+						"warnings"
+					],
+					"Video reference": [
+						"title",
+						"authors",
+						"link",
+						"warnings"
+					],
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"reference-warnings",
+						"bibliography",
+						"webliography",
+						"videography",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Argument banners": {
+				"revision": 18200,
+				"templates": {
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"reference-warnings",
+						"bibliography",
+						"webliography",
+						"videography",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Debate banners": {
+				"revision": 11180,
+				"templates": {
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Argument sections": {
+				"revision": 34822,
+				"templates": {
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"bibliography",
+						"webliography",
+						"videography",
+						"reference-warnings",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Debate sections": {
+				"revision": 34818,
+				"templates": {
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Argument keywords": {
+				"revision": 34916,
+				"templates": {
+					"Argument": [
+						"initialization",
+						"established-name",
+						"title-warnings",
+						"argument-warnings",
+						"summary-warnings",
+						"summary",
+						"quotes",
+						"bibliography",
+						"webliography",
+						"videography",
+						"reference-warnings",
+						"justification-warnings",
+						"justifications",
+						"objection-warnings",
+						"objections",
+						"dedicated-debate",
+						"keywords"
+					]
+				}
+			},
+			"Debate keywords": {
+				"revision": 34918,
+				"templates": {
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Pro bibliography": {
+				"revision": 34904,
+				"templates": {
+					"Pro bibliographical reference": [
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Con bibliography": {
+				"revision": 34908,
+				"templates": {
+					"Con bibliographical reference": [
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Bibliography": {
+				"revision": 34906,
+				"templates": {
+					"Bibliographical reference": [
+						"authors",
+						"article",
+						"work",
+						"volume",
+						"issue",
+						"location",
+						"publisher",
+						"place",
+						"date",
+						"link",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Pro webliography": {
+				"revision": 34907,
+				"templates": {
+					"Pro web reference": [
+						"link",
+						"page",
+						"authors",
+						"site",
+						"date",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Con webliography": {
+				"revision": 34910,
+				"templates": {
+					"Con web reference": [
+						"link",
+						"page",
+						"authors",
+						"site",
+						"date",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Webliography": {
+				"revision": 34909,
+				"templates": {
+					"Web reference": [
+						"link",
+						"page",
+						"authors",
+						"site",
+						"date",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Pro videography": {
+				"revision": 10989,
+				"templates": {
+					"Pro video reference": [
+						"title",
+						"authors",
+						"link",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Con videography": {
+				"revision": 10987,
+				"templates": {
+					"Con video reference": [
+						"title",
+						"authors",
+						"link",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			},
+			"Videography": {
+				"revision": 10983,
+				"templates": {
+					"Video reference": [
+						"title",
+						"authors",
+						"link",
+						"warnings"
+					],
+					"Debate": [
+						"type",
+						"topic",
+						"progress",
+						"title-warnings",
+						"debate-warnings",
+						"introduction",
+						"wikipedia-articles",
+						"pro-arguments",
+						"con-arguments",
+						"avertissements-bibliographie",
+						"pro-bibliography",
+						"con-bibliography",
+						"bibliography",
+						"avertissements-sitographie",
+						"pro-webliography",
+						"con-webliography",
+						"webliography",
+						"avertissements-vidéographie",
+						"pro-videography",
+						"con-videography",
+						"videography",
+						"related-debates",
+						"sections",
+						"keywords"
+					]
+				}
+			}
+		}
+	}
+}

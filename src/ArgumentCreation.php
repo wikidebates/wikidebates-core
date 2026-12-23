@@ -36,11 +36,11 @@ final class ArgumentCreation {
 		if ( $parent === null ) {
 			return [ 'status' => 'invalid-context' ];
 		}
-		$title = ArgumentCandidates::title( trim( $query ) );
+		$title = ArgumentCandidates::creationTitle( $query );
 		if ( $title === null ) {
 			return [ 'status' => 'invalid-title' ];
 		}
-		$exact = ArgumentCandidates::exact( $context, $title->getPrefixedText(), $parent );
+		$exact = ArgumentCandidates::exactForCreation( $context, $title->getPrefixedText(), $parent );
 		if ( $exact['status'] !== 'missing' ) {
 			return [ 'status' => $exact['status'] ];
 		}
@@ -77,7 +77,9 @@ final class ArgumentCreation {
 		return $form->getText();
 	}
 
-	public static function handoff( IContextSource $context, int $parentId, string $type, string $query ): array {
+	public static function handoff(
+		IContextSource $context, int $parentId, string $type, string $query, string $original = ''
+	): array {
 		$result = self::validate( $context, $parentId, $type, $query );
 		if ( $result['status'] !== 'missing' ) {
 			return $result;
@@ -95,7 +97,17 @@ final class ArgumentCreation {
 			self::RELATION => $type,
 			$config['argumentTemplate'] . '[' . $config['initializationParam'] . ']' => $type . '@' . $parentId,
 		];
+		$original = $original !== '' ? $original : $query;
+		if ( self::matchesCorrection( $original, $result['title'] ) ) {
+			$params[EditorialTitle::ORIGINAL] = $original;
+		}
 		return [ 'status' => 'form', 'url' => SpecialPage::getTitleFor( 'FormEdit' )->getLocalURL( $params ) ];
+	}
+
+	/** Validate the notice against native title identity, including first-letter case. */
+	private static function matchesCorrection( string $original, Title $target ): bool {
+		return EditorialTitle::hasRemovablePeriod( $original ) &&
+			ArgumentCandidates::creationTitle( $original )?->equals( $target ) === true;
 	}
 
 	private static function stop( SpecialPage $special, string $status, int $parentId, string $type, string $query ): bool {
@@ -139,6 +151,19 @@ final class ArgumentCreation {
 		}
 
 		$target = $result['title'];
+		// Never silently change the target of an already submitted form.
+		// GET handoffs (including an old bookmark) can be corrected safely.
+		$requested = ArgumentCandidates::title( $query );
+		if ( $request->wasPosted() && ( !$requested || !$requested->equals( $target ) ) ) {
+			return self::stop( $special, 'creation-conflict', $parentId, $type, $query );
+		}
+		$original = $request->getText( EditorialTitle::ORIGINAL ) ?: $query;
+		if ( !$request->wasPosted() && self::matchesCorrection( $original, $target ) ) {
+			$special->getOutput()->addHTML( Html::element( 'p', [
+				'class' => 'mw-message-box mw-message-box-notice', 'role' => 'status',
+				'id' => 'wk-title-period-notice',
+			], $special->msg( EditorialTitle::NOTICE )->text() ) );
+		}
 		$config = $result['parent']['config'];
 		if ( $request->wasPosted() ) {
 			self::$activeTarget = $target;

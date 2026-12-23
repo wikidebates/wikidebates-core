@@ -17,6 +17,11 @@ def verify(php):
 	queries = [row['query'] for row in rows]
 	retired = {('Argument.props', 'arg_number'), ('Argument.props', 'debate_number'), ('Debate.props', 'debate_number')}
 	expected = [row['query'][2] if (row['query'][0], row['query'][2]) in retired else row['expected'] for row in rows]
+	# The owner authorized one precise wording change. Keep the historical
+	# fixture and all other expected translations intact.
+	renames = [i for i, query in enumerate(queries) if query[:3] == ['Debate.text', 'fr', 'self_eval_title']]
+	assert len(renames) == 1 and expected[renames[0]] == 'Testez-vous'
+	expected[renames[0]] = 'Situez-vous'
 	if len(queries) != contract['count'] or len(set(map(tuple, queries))) != len(queries) or not queries:
 		raise ValueError('Invalid or duplicated translation fixtures')
 	result = subprocess.run([php, str(ROOT / 'i18n_native.php')],

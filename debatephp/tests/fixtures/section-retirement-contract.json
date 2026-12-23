@@ -1,0 +1,730 @@
+{
+	"reference_commit": "e6afc1a8827cd5dd0fc2e91e5aa4f0689ac9ce42",
+	"reference_run": 47716881682,
+	"reference_artifact": 16015922523,
+	"reference_artifact_sha256": "6d512418255d05863c01b68172e818b01be9a64db6f30f6e1fb02a40311bca0f",
+	"cases": {
+		"WD FS complete argument en": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					]
+				]
+			},
+			"stored_semantics": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					]
+				]
+			}
+		},
+		"WD FS complete argument fr": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					]
+				]
+			},
+			"stored_semantics": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					]
+				]
+			}
+		},
+		"argument summary": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Politique#0##"
+					],
+					[
+						9,
+						"Sciences#0##"
+					]
+				]
+			}
+		},
+		"argument title-Court": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Normal#0##"
+					],
+					[
+						9,
+						"Valide#0##"
+					]
+				]
+			}
+		},
+		"argument title-Deux mots": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Normal#0##"
+					],
+					[
+						9,
+						"Valide#0##"
+					]
+				]
+			}
+		},
+		"argument title-Cela est vrai.": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Normal#0##"
+					],
+					[
+						9,
+						"Valide#0##"
+					]
+				]
+			}
+		},
+		"argument title-Ça suffit": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Normal#0##"
+					],
+					[
+						9,
+						"Valide#0##"
+					]
+				]
+			}
+		},
+		"argument title-Au contraire, cet argument est faux": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Normal#0##"
+					],
+					[
+						9,
+						"Valide#0##"
+					]
+				]
+			}
+		},
+		"argument title-Un titre etc.": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Normal#0##"
+					],
+					[
+						9,
+						"Valide#0##"
+					]
+				]
+			}
+		},
+		"argument title-Un titre &amp; des accents éàç": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Normal#0##"
+					],
+					[
+						9,
+						"Valide#0##"
+					]
+				]
+			}
+		},
+		"argument title-Un titre/avec ? # fragment": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Normal#0##"
+					],
+					[
+						9,
+						"Valide#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-0": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-1": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-2": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-3": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-4": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-5": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-6": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-7": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-8": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-9": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-10": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-11": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-12": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-13": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-14": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-15": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-16": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-17": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-18": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-19": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-20": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-21": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-22": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-23": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-24": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-25": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-26": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-27": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-28": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-29": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-30": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-31": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-32": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-33": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-34": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-35": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-36": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-37": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-38": {
+			"semantic_snapshot": {
+				"Rubrique": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		},
+		"argument serialized-39": {
+			"semantic_snapshot": {
+				"Section": [
+					[
+						9,
+						"Science#0##"
+					],
+					[
+						9,
+						"Test#0##"
+					]
+				]
+			}
+		}
+	}
+}

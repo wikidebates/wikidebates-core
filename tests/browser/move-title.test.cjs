@@ -41,7 +41,7 @@ function installWidgets() {
 		MultilineTextInputWidget: function ( config ) {
 			events( this );
 			this.$element = $( '<div>' ).attr( 'id', config.id );
-			this.$input = $( '<textarea>' ).attr( { id: config.inputId, rows: config.rows } )
+			this.$input = $( '<textarea>' ).attr( { id: config.inputId, rows: config.rows, name: config.name } )
 				.addClass( 'oo-ui-inputWidget-input' ).appendTo( this.$element );
 			this.setValue = ( value ) => {
 				this.$input.val( config.inputFilter( value ) );
@@ -68,6 +68,7 @@ function installWidgets() {
 				}
 			} );
 			this.setValue( config.value );
+			this.$input[ 0 ].defaultValue = this.$input.val();
 		}
 	} };
 	window.mw = { msg: () => 'Nouveau titre :' };
@@ -114,8 +115,12 @@ test( 'Move title wraps, keeps one native POST value and preserves native checks
 	assert.equal( await editor.inputValue(), 'é'.repeat( 127 ) );
 	await editor.fill( '<invalide>' );
 	await page.waitForFunction( () => document.querySelector( '.wk-move-title textarea' ).getAttribute( 'aria-invalid' ) === 'true' );
-	await page.evaluate( () => window.nativeTitle.setValue( 'Titre externe' ) );
-	assert.equal( await editor.inputValue(), 'Titre externe' );
+	await editor.fill( 'Titre visible' );
+	await page.evaluate( () => window.nativeTitle.setValue( 'Ancien titre masqué' ) );
+	assert.equal( await editor.inputValue(), 'Titre visible' );
+	assert.deepEqual( await page.evaluate( () => new FormData( document.querySelector( 'form' ) ).getAll( 'wpNewTitleMain' ) ), [ 'Titre visible' ] );
+	assert.equal( await page.locator( '[name="wpNewTitleMain"]' ).count(), 1 );
+	assert.equal( await editor.getAttribute( 'name' ), 'wpNewTitleMain' );
 	await page.evaluate( () => { document.querySelector( '.wk-move-title textarea' ).value = 'Titre final'; } );
 	await page.locator( 'button[name="wpMove"]' ).click();
 	assert.deepEqual( await page.evaluate( () => window.submissions ), [ [ 'Titre final' ] ] );

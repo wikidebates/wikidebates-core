@@ -190,4 +190,62 @@ foreach ([ArgumentRenderer::class,
 	check($oldDecoded !== $decoded->getValue($a), 'Shared reference decoding is reset by each renderer entry');
 	$checks += 4;
 }
+// Localize only the quotation marks added by the renderer. Source wording,
+// existing nested quotes, links and book italics must remain untouched.
+foreach (['fr' => ['« ', ' »'], 'en' => ['“', '”']] as $language => [$open, $close]) {
+	$sourceQuote = 'A passage mentioning « texte français » and ‘inner text’.';
+	$linkedArticle = 'Linked article';
+	$plainArticle = 'Plain article';
+	$book = 'Book title';
+	$url = 'https://example.test/article';
+	$reference = static fn(string $article, string $link, string $work = 'Journal'): string =>
+		implode('⟬', ['Author', $article, $work, '', '', '', '', '', '', '', $link, '']);
+	$bibliography = '⟭' . implode('⟭', [
+		$reference($linkedArticle, $url), $reference($plainArticle, ''),
+		$reference('', '', $book)
+	]);
+	foreach ([ArgumentRenderer::class, \MediaWiki\Extension\DebatePHP\DebateRenderer::class] as $class) {
+		$args = ['lang' => $language, 'bibliography' => $bibliography];
+		if ($class === ArgumentRenderer::class) {
+			$args['quotes'] = implode('⟬⟬⟬', [
+				$sourceQuote, 'Quote author', $linkedArticle, 'Journal',
+				'', '', '', '', '', '', '', $url, ''
+			]) . '⟭⟭⟭';
+		} else {
+			$args['pro-bibliography'] = $reference('Pro article', $url) . '⟭';
+			$args['con-bibliography'] = $reference('Con article', '') . '⟭';
+		}
+		$context = new ArgumentTestContext(['title' => 'Quotation typography', 'smw' => false, 'args' => $args]);
+		$html = (new $class($context))->render();
+		check(str_contains($html, $open . '[' . $url . ' ' . $linkedArticle . ']' . $close), 'Localized linked article: ' . $language);
+		check(str_contains($html, $open . $plainArticle . $close), 'Localized unlinked article: ' . $language);
+		check(str_contains($html, "''" . $book . "''"), 'Book title retains italics: ' . $language);
+		$checks += 3;
+		if ($class === ArgumentRenderer::class) {
+			check(str_contains($html, $open . $sourceQuote . $close . '</blockquote>'), 'Localized quotation preserves source text: ' . $language);
+			check(substr_count($html, $open . '[' . $url . ' ' . $linkedArticle . ']' . $close) >= 2, 'Localized quotation attribution: ' . $language);
+			$checks += 2;
+		} else {
+			check(str_contains($html, $open . '[' . $url . ' Pro article]' . $close), 'Localized pro bibliography: ' . $language);
+			check(str_contains($html, $open . 'Con article' . $close), 'Localized con bibliography: ' . $language);
+			$checks += 2;
+		}
+	}
+}
+// Both actual renderers must use the localized context message, not PHP literals.
+foreach ([ArgumentRenderer::class, \MediaWiki\Extension\DebatePHP\DebateRenderer::class] as $class) {
+	$context = new class(['title' => 'Custom quotation wrapper', 'smw' => false, 'args' => [
+		'lang' => 'en', 'bibliography' => 'Author⟬Article⟬Work⟭'
+	]]) extends ArgumentTestContext {
+		public function message(string $domain, string $lang, string $key, ...$args): string {
+			if ($domain === 'Common.text' && $key === 'quoted_text') {
+				return '[[CUSTOM-START]]' . $args[0] . '[[CUSTOM-END]]';
+			}
+			return parent::message($domain, $lang, $key, ...$args);
+		}
+	};
+	$html = (new $class($context))->render();
+	check(str_contains($html, '[[CUSTOM-START]]Article[[CUSTOM-END]]'), 'Renderer honors shared localized quotation message');
+	$checks++;
+}
 echo "$checks renderer reuse assertions: language changes, text changes, side effects and cache lifetimes\n";

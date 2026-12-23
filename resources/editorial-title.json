@@ -1,0 +1,3 @@
+{
+	"protectedEnd": "(?:[.…]|(?:^|[^\\p{L}\\p{M}\\p{N}])(?:etc|cf|ibid|fig|vol|pp|éd|ed|trad|dr|mr|mrs|ms|mme|mlle|prof|sr|jr|st|inc|ltd|corp|co|vs|approx|av|apr|env|(?:[\\p{L}\\p{M}]{1,4}\\.)+[\\p{L}\\p{M}]{1,4}|\\p{L}\\p{M}*))\\.$"
+}

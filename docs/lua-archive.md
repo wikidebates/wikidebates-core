@@ -56,12 +56,18 @@ plus nécessaire après retrait des extensions Lua. Les tests rejouent la
 migration sur le même instantané avec l'archive autonome, le Core seul et
 les deux chargements pour vérifier la transition.
 
-## Déplacement vers Archive sur FR et EN
+## Déplacement dans l'espace Archive
 
-Si le site configure `Archive` (3200) et son espace de discussion (3201),
-le gestionnaire accepte aussi le modèle historique Scribunto pour les titres
-`Archive:Module:…`. Le renommage conserve le modèle de contenu et les révisions,
-sans réactiver Lua. Les autres pages d'Archive ne deviennent pas des modules.
-Le gestionnaire ne crée pas ces espaces de noms : ils restent dans la
-configuration de la ferme. Déplacer sans redirection et conserver les anciens
-titres dans un inventaire de restauration. Ne pas convertir le code en wikicode.
+Lorsque les espaces 3200/3201 sont configurés sur FR et EN, le gestionnaire
+inerte autorise aussi le modèle Scribunto dans `Archive:Module:…` uniquement.
+Le modèle historique, les révisions et leur visibilité ne sont pas convertis.
+Les espaces 828/829 et le gestionnaire doivent rester enregistrés, même vides.
+
+`Wikidebates:PlanLuaArchive` inventorie toutes les pages 828/829, vérifie la
+configuration, l'absence de moteur Lua, les collisions et la validité technique
+des déplacements. La commande ne modifie aucune page. Les discussions sont
+planifiées dans 3201, avec le même titre local `Module:…` que la page sujet.
+Utiliser la liste issue du plan avec le script natif `moveBatch --noredirects`.
+Relancer le planificateur avec `--verify=plan.json` pour vérifier les IDs de page,
+les révisions d'origine, les modèles et les empreintes des contenus courants.
+Une nouvelle révision de renommage est normale.

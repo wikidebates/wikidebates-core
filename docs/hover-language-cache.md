@@ -46,3 +46,58 @@ synchrone, les réponses périmées restent filtrées par le jeton du survol.
 Les tests jsdom immobilisent volontairement le minuteur pour vérifier la
 réutilisation immédiate, la sortie rapide et l'isolation des langues. Ce
 sont des tests fonctionnels, pas des mesures de latence sur navigateur réel.
+
+## Survol des liens internes
+
+Le marquage historique `hover-link` est à nouveau pris en charge sous Vector :
+
+```wikitext
+<span class="hover-link">[[Nom de la page]]</span>
+```
+
+La page cible fournit la propriété sémantique Contenu à afficher (Content
+to display sur le wiki anglais). Le nom technique suit la langue du wiki,
+pas celle de l'interface. Au survol, le JavaScript utilise directement
+`#show` et le pool de parsing commun, avec le même délai de 140 ms, cache
+par langue et requête, et protection contre les réponses tardives que pour
+Wikipédia. Les liens externes, rouges et les actions autres que la lecture
+sont ignorés. Le titre vient du lien local, pas de son libellé, et les
+délimiteurs SMW sont rejetés avant son encodage. Une réponse vide ou en
+erreur ne fait pas apparaître d'infobulle.
+
+Aucun modèle intermédiaire, nouveau service PHP, ni nouvelle écriture
+sémantique n'est nécessaire. Cette lecture ne rétablit pas les anciennes
+propriétés de prévisualisation des portails : les portails restent natifs.
+La propriété Contenu à afficher reste nécessaire aux pages qui choisissent
+d'alimenter ces infobulles. Le comportement Minerva reste inchangé.
+
+Sous Vector, le démarrage retire aussi l'attribut `title` des liens placés
+dans `hover-link`, comme pour les cartes, afin d'éviter l'infobulle native
+du navigateur par-dessus l'aperçu. Les liens ordinaires et Minerva ne
+sont pas modifiés. Le traitement s'applique également aux fragments
+signalés par `wikipage.content`.
+
+## Lecture directe du contenu à afficher
+
+Le client appelle maintenant `action=wikidebateslinkpreview&page=...`,
+sans requête wikitexte, sans `#show` et sans modèle. Le serveur choisit la
+propriété selon la langue du wiki (et non celle de l'interface) et utilise
+`Store::getPropertyValues`. Le résultat est formaté avec les DataValues de
+SMW et le séparateur de la liste simple, puis rendu par un parseur MediaWiki
+isolé. Une propriété absente ne déclenche pas de parsing. Le rappel privé
+du parseur restitue le wikicode au stade de l'expansion, sans réinterpréter
+les appels de modèles littéraux éventuellement stockés dans les valeurs.
+
+L'API n'accepte qu'un titre local, contrôle les permissions et la visibilité
+de la révision actuelle, ainsi que les redirections. Aucun cache serveur
+supplémentaire, aucune écriture SMW ni schéma SQL. Le cache navigateur,
+la file d'attente et le délai de survol sont inchangés. Aucun repli vers
+`action=parse` en cas d'erreur.
+
+Les tests isolés MediaWiki 1.43.12 / SMW 7.4.1 sous PHP 8.4 comparent les
+réponses de l'ancien et du nouveau transport, avec des propriétés réellement
+enregistrées dans SQLite et MariaDB, dans les deux langues. Ils mesurent
+aussi les durées et tailles JSON. Les fixtures sont synthétiques : les
+mesures ne représentent ni la latence réseau ni les données de production.
+
+La vérification de visibilité de chaque page ou redirection lit les tables `page`, `revision` et `redirect` sur la base primaire, en une requête jointe par étape. Elle ne dépend pas d'un objet RevisionRecord déjà mis en cache : masquer le texte de la révision actuelle ne change pas nécessairement `page_latest`. Une redirection sans cible locale cohérente ne renvoie aucun aperçu.

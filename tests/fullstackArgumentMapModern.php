@@ -26,5 +26,6 @@ $fsUser = \MediaWiki\User\User::newSystemUser('Wikidebates map test', ['steal' =
 check($fsUser !== null, 'Synthetic test author');
 fsArgumentMapCases();
 require __DIR__ . '/fullstackParentQueryModern.php';
+require __DIR__ . '/fullstackArgumentMapGraph.php';
 check(!class_exists(\MediaWiki\Extension\Scribunto\Engines\LuaCommon\LuaEngine::class, false), 'No Lua engine loaded');
 echo "OK: native ArgumentMap on SMW " . SMW_VERSION . " without Lua\n";

@@ -14,7 +14,23 @@
 				"extension.json",
 				"modules/features/argumentRename.css",
 				"modules/features/argumentRename.js",
-				"tests/argumentHttp/**"
+				"tests/argumentHttp/**",
+				"src/ArgumentDisplayedTitlePolicy.php",
+				"src/ArgumentTargetMaintenance.php",
+				"maintenance/AuditRedundantDisplayedTitles.php",
+				"src/ArgumentTitleMigrationGraphGate.php",
+				"tests/argumentTitleMigrationGraphGate.php",
+				"maintenance/PreviewRedundantDisplayedTitles.php",
+				"src/ArgumentTitleMigrationJournal.php",
+				"maintenance/MigrateRedundantDisplayedTitles.php",
+				"tests/argumentTitleMigrationJournal.php",
+				"docs/redundant-displayed-title-migration.md",
+				"maintenance/runRedundantTitleMigration.py",
+				"tests/test_redundant_title_launcher.py",
+				"maintenance/ArgumentGraphSettings.php",
+				"maintenance/runRedundantTitleCampaign.py",
+				"tests/test_redundant_title_campaign.py",
+				"docs/redundant-displayed-title-campaign.md"
 			]
 		},
 		"push": {
@@ -33,7 +49,23 @@
 				"extension.json",
 				"modules/features/argumentRename.css",
 				"modules/features/argumentRename.js",
-				"tests/argumentHttp/**"
+				"tests/argumentHttp/**",
+				"src/ArgumentDisplayedTitlePolicy.php",
+				"src/ArgumentTargetMaintenance.php",
+				"maintenance/AuditRedundantDisplayedTitles.php",
+				"src/ArgumentTitleMigrationGraphGate.php",
+				"tests/argumentTitleMigrationGraphGate.php",
+				"maintenance/PreviewRedundantDisplayedTitles.php",
+				"src/ArgumentTitleMigrationJournal.php",
+				"maintenance/MigrateRedundantDisplayedTitles.php",
+				"tests/argumentTitleMigrationJournal.php",
+				"docs/redundant-displayed-title-migration.md",
+				"maintenance/runRedundantTitleMigration.py",
+				"tests/test_redundant_title_launcher.py",
+				"maintenance/ArgumentGraphSettings.php",
+				"maintenance/runRedundantTitleCampaign.py",
+				"tests/test_redundant_title_campaign.py",
+				"docs/redundant-displayed-title-campaign.md"
 			]
 		},
 		"workflow_dispatch": {}
@@ -57,7 +89,7 @@
 				},
 				{
 					"name": "Lint and run byte-preserving transformation tests",
-					"run": "php -l src/ArgumentTitleUpdate.php\nphp -l src/ArgumentRename.php\nphp -l src/SpecialUpdateArgumentTitles.php\nphp tests/argumentTitleUpdate.php\nphp tests/autoParentLinkSyntax.php\nnode --check modules/features/argumentRename.js"
+					"run": "php -l src/ArgumentDisplayedTitlePolicy.php\nphp -l src/ArgumentTargetMaintenance.php\nphp -l maintenance/AuditRedundantDisplayedTitles.php\nphp -l src/ArgumentTitleUpdate.php\nphp -l src/ArgumentRename.php\nphp -l src/SpecialUpdateArgumentTitles.php\nphp tests/argumentTitleUpdate.php\nphp tests/autoParentLinkSyntax.php\nnode --check modules/features/argumentRename.js\nphp -l src/ArgumentTitleMigrationGraphGate.php\nphp tests/argumentTitleMigrationGraphGate.php\nphp -l maintenance/PreviewRedundantDisplayedTitles.php\nphp -l src/ArgumentTitleMigrationJournal.php\nphp -l maintenance/MigrateRedundantDisplayedTitles.php\nphp tests/argumentTitleMigrationJournal.php\npython3 tests/test_redundant_title_launcher.py\npython3 tests/test_redundant_title_campaign.py"
 				}
 			]
 		}

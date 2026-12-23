@@ -3,7 +3,7 @@ const test = require( 'node:test' );
 const path = require( 'node:path' );
 const http = require( 'node:http' );
 const { chromium } = require( 'playwright-core' );
-const { resourceModuleFiles } = require( '../resourceModuleFiles.cjs' );
+const { resourceModuleFiles, parseModuleFiles } = require( '../resourceModuleFiles.cjs' );
 
 const root = path.resolve( __dirname, '../..' );
 const longTitle = 'Un argument avec un titre particulièrement long qui doit rester lisible sur plusieurs lignes pendant la lecture et défiler naturellement avec son contenu sur mobile';
@@ -56,7 +56,7 @@ async function fixture( t, skin = 'minerva', prepared = false, localOrigin = fal
 			}
 		};
 	}, { skin, prepared } );
-	for ( const file of [ 'modules/common/core.js', 'modules/common/parse.js',
+	for ( const file of [ 'modules/common/core.js', ...parseModuleFiles(),
 		...resourceModuleFiles( 'ext.wikidebates.reading.core' ),
 		...resourceModuleFiles( 'ext.wikidebates.reading.ui.' + ( skin === 'minerva' ? 'minerva' : 'vector' ) ) ] ) {
 		await page.addScriptTag( { path: path.join( root, file ) } );
@@ -688,6 +688,8 @@ test( 'vertical edge gestures still reveal the parent and open the contents shee
 	await touch( 'touchmove', 195, 294 );
 	assert.equal( ( await touch( 'touchmove', 195, 220 ) ).sheet, true );
 	assert.equal( ( await touch( 'touchend' ) ).sheet, true );
+	assert.equal( await page.locator( '#wk-reading-left' ).evaluate( el => el.inert ), false );
+	assert.equal( await page.locator( '#wk-reading-left' ).getAttribute( 'aria-hidden' ), null );
 } );
 
 test( 'a fresh pull from the top still opens the parent argument', async ( t ) => {
@@ -762,6 +764,72 @@ test( 'a real mobile opening promotes its queued neighbor without waiting for an
 	await f.page.evaluate( () => schedulerCalls[ 0 ].reply.resolve( { parse: { text: '<p>Unused neighbor</p>' } } ) );
 	await f.settle();
 	assert.deepEqual( await f.page.evaluate( () => schedulerCalls.map( ( call ) => call.page ) ), [ 'Slow neighbor', 'Argument 2' ], 'obsolete queued work was never sent' );
+} );
+
+test( 'a trusted Minerva swipe loads its neighbor even while optional prefetch is deferred', async ( t ) => {
+	const { page, beginOpen, settle } = await fixture( t, 'minerva', true );
+	await page.evaluate( () => {
+		// Hold only the optional quiet-interval timer. The real Deferred,
+		// fragment renderer, preview and touch event processing remain active.
+		const set = window.setTimeout.bind( window );
+		const clear = window.clearTimeout.bind( window );
+		window.quietTimers = new Map();
+		let id = 0;
+		window.setTimeout = ( callback, delay, ...args ) => {
+			if ( delay !== 750 ) return set( callback, delay, ...args );
+			window.quietTimers.set( --id, () => callback( ...args ) );
+			return id;
+		};
+		window.clearTimeout = timer => timer < 0 ? window.quietTimers.delete( timer ) : clear( timer );
+		window.readCalls = [];
+		Wikidebates.wkGetApi().get = params => {
+			const reply = jQuery.Deferred();
+			window.readCalls.push( { page: params.page, reply } );
+			return reply.promise();
+		};
+		Wikidebates.WK_READING.state.siblingsByDepth[ 1 ] = [
+			{ page: 'Previous', title: 'Previous' },
+			{ page: 'Argument 1', title: 'Current' },
+			{ page: 'Next', title: 'Next' }
+		];
+	} );
+	await beginOpen( 'Current', 900 );
+	const requestedPages = () => page.evaluate( () => window.readCalls.map( call => call.page ) );
+	assert.deepEqual( await requestedPages(), [ 'Argument 1' ] );
+	assert.equal( await page.evaluate( () => window.quietTimers.size ), 0, 'no prefetch timer during the foreground load' );
+	await page.evaluate( () => window.readCalls[ 0 ].reply.resolve( { wikidebatesreading: {
+		html: '<h2 id="Summary">Summary</h2><p id="current-body">Current fragment</p>'
+	} } ) );
+	await page.waitForFunction( () => document.querySelector( '#current-body' ) && window.quietTimers.size === 1 );
+	assert.deepEqual( await requestedPages(), [ 'Argument 1' ], 'automatic neighbors are not sent at first display' );
+	await page.evaluate( () => {
+		window.trustedHorizontalMoves = 0;
+		document.getElementById( 'wk-reading-content' ).addEventListener( 'touchmove', event => {
+			if ( event.isTrusted ) window.trustedHorizontalMoves++;
+		} );
+	} );
+	await settle();
+	const session = await page.context().newCDPSession( page );
+	try {
+		await session.send( 'Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [ { x: 195, y: 300 } ] } );
+		for ( const x of [ 165, 115, 75 ] ) {
+			await session.send( 'Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [ { x, y: 300 } ] } );
+		}
+		await page.waitForFunction( () => window.readCalls.some( call => call.page === 'Next' ) );
+		assert.ok( await page.evaluate( () => window.trustedHorizontalMoves > 0 ) );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ], 'the explicit swipe requests its own neighbor immediately' );
+		await session.send( 'Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] } );
+		await page.waitForFunction( () => Wikidebates.WK_READING.state._wkCurrentPage === 'Next' );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ], 'commit joins the in-flight swipe request' );
+		await page.evaluate( () => window.readCalls[ 1 ].reply.resolve( { wikidebatesreading: {
+			html: '<h2 id="Summary">Summary</h2><p id="next-body">Next fragment</p>'
+		} } ) );
+		await page.waitForSelector( '#wk-reading-content #next-body' );
+		assert.equal( await page.locator( '#wk-reading-content .wk-reading-full-title' ).textContent(), 'Next' );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ] );
+	} finally {
+		await session.detach();
+	}
 } );
 
 test( 'mobile swipe previews preserve the displayed title of a quoted backslash page name', async ( t ) => {
@@ -969,6 +1037,7 @@ test( 'dynamically inserted collapsible roots keep hidden links out of the real 
 		document.body.appendChild( after );
 		mw.hook( 'wikipage.content' ).fire( jQuery( section ) );
 	} );
+	await page.locator( '#dynamic-content[inert]' ).waitFor( { state: 'attached' } );
 	assert.equal( await page.locator( '#dynamic-content' ).getAttribute( 'inert' ), '' );
 	await page.focus( '#dynamic-toggle' );
 	await page.keyboard.press( 'Tab' );
@@ -1014,42 +1083,51 @@ test( 'an early title click in Chromium is remembered until the lazy UI resolves
 	assert.equal( await page.locator( '#lazy-click' ).getAttribute( 'aria-busy' ), null );
 } );
 
-test( 'a failed extra-content request stays retryable in Chromium without waiting for the throttle', async ( t ) => {
-	const { page } = await fixture( t, 'vector' );
-	await page.evaluate( () => {
-		const originalGet = mw.config.get;
-		mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames'
-			? { 'wk-param-page': 'page', 'wk-tpl-more-content': 'More_content' } : originalGet( key );
-		mw.message = () => ( { exists: () => true } );
-		mw.msg = ( key ) => ( { 'wk-expand-loading': 'Chargement...',
-			'wk-expand-load-error': 'Chargement impossible. Cliquez pour reessayer.' } )[ key ] || key;
-		window.expandCalls = [];
-		mw.Api = function () {
-			this.post = ( params ) => {
-				const deferred = jQuery.Deferred();
-				window.expandCalls.push( { params, deferred } );
-				return deferred.promise();
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( 'a failed native extra-content request stays retryable in Chromium (' + skin + ')', async ( t ) => {
+		const { page } = await fixture( t, skin );
+		await page.evaluate( () => {
+			const originalGet = mw.config.get;
+			mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames'
+				? {} : originalGet( key );
+			mw.message = () => ( { exists: () => true } );
+			mw.msg = ( key ) => ( { 'wk-expand-loading': 'Chargement...',
+				'wk-expand-load-error': 'Chargement impossible. Cliquez pour reessayer.' } )[ key ] || key;
+			window.expandCalls = [];
+			mw.Api = function () {
+				this.post = ( params ) => {
+					const deferred = jQuery.Deferred();
+					window.expandCalls.push( { params, deferred } );
+					return deferred.promise();
+				};
 			};
+			document.getElementById( 'bodyContent' ).innerHTML =
+				'<section><div id="browser-more" class="more-content-button" data-recent-debates="modified" data-recent-debates-ids="17,42,3">Show more</div>' +
+				'<div class="more-content-wrapper"></div></section>';
+		} );
+		await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
+		await page.addScriptTag( { path: path.join( root, 'modules/features/moreContent.js' ) } );
+		await page.click( '#browser-more' );
+		await page.waitForFunction( () => window.expandCalls.length === 1 );
+		const expected = {
+			action: 'wikidebatesrecentdebates', mode: 'modified', ids: '17,42,3', uselang: 'fr', formatversion: 2
 		};
-		document.getElementById( 'bodyContent' ).innerHTML =
-			'<section><div id="browser-more" class="more-content-button" data-page="Example">Show more</div>' +
-			'<div class="more-content-wrapper"></div></section>';
+		assert.deepEqual( await page.evaluate( () => window.expandCalls[ 0 ].params ), expected );
+		assert.equal( await page.getAttribute( '#browser-more', 'aria-busy' ), 'true' );
+		await page.evaluate( () => { expandCalls[ 0 ].deferred.reject( 'http' ); } );
+		await page.waitForSelector( '.wk-expand-status[role="alert"]' );
+		assert.equal( await page.isVisible( '#browser-more' ), true );
+		await page.click( '#browser-more' );
+		await page.waitForFunction( () => window.expandCalls.length === 2 );
+		assert.deepEqual( await page.evaluate( () => window.expandCalls[ 1 ].params ), expected );
+		await page.evaluate( () => { expandCalls[ 1 ].deferred.resolve( { wikidebatesrecentdebates: {
+			html: '<div class="mw-parser-output"><div class="wk-recent-debates-extra"><p id="recovered-more">Recovered</p></div></div>'
+		} } ); } );
+		await page.waitForSelector( '#recovered-more' );
+		assert.equal( await page.isVisible( '#browser-more' ), false );
+		assert.equal( await page.locator( '.wk-expand-status' ).count(), 0 );
 	} );
-	await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
-	await page.addScriptTag( { path: path.join( root, 'modules/features/moreContent.js' ) } );
-	await page.click( '#browser-more' );
-	await page.waitForFunction( () => window.expandCalls.length === 1 );
-	assert.equal( await page.getAttribute( '#browser-more', 'aria-busy' ), 'true' );
-	await page.evaluate( () => { expandCalls[ 0 ].deferred.reject( 'http' ); } );
-	await page.waitForSelector( '.wk-expand-status[role="alert"]' );
-	assert.equal( await page.isVisible( '#browser-more' ), true );
-	await page.click( '#browser-more' );
-	await page.waitForFunction( () => window.expandCalls.length === 2 );
-	await page.evaluate( () => { expandCalls[ 1 ].deferred.resolve( { parse: { text: '<p id="recovered-more">Recovered</p>' } } ); } );
-	await page.waitForSelector( '#recovered-more' );
-	assert.equal( await page.isVisible( '#browser-more' ), false );
-	assert.equal( await page.locator( '.wk-expand-status' ).count(), 0 );
-} );
+}
 
 test( 'recent-contributions requests operate only on the clicked block in Chromium', async ( t ) => {
 	const { page } = await fixture( t, 'minerva' );
@@ -1135,3 +1213,729 @@ test( 'Vector hover uses the user language in its element-local cache and reject
 	await page.waitForFunction( () => document.querySelector( '#browser-hover .hover-wrapper' )?.textContent === 'French result' );
 	assert.equal( await page.evaluate( () => tooltipRequests.length ), 2, 'the shared parse cache already holds the French response' );
 } );
+
+// Exercise the actual reader navigation and the same heading renderer in hosted
+// activities. The synthetic site stylesheet deliberately defaults titles to pro;
+// only the reader's explicit side should win, regardless of theme or CSS order.
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( skin + ': contextual reading heading icons match the argument side in both modes and themes', async ( t ) => {
+		const { page, settle } = await fixture( t, skin, false, true );
+		await page.addStyleTag( { content: `
+			:root {
+				--wd-arg-icon-pro: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#pro-light");
+				--wd-arg-icon-con: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#con-light");
+			}
+			@media (prefers-color-scheme: dark) {
+				:root {
+					--wd-arg-icon-pro: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#pro-dark");
+					--wd-arg-icon-con: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#con-dark");
+				}
+			}
+			.wk-icon-argument::before { content: ""; background-image: var(--wd-arg-icon-pro); }
+			#wk-reading-panel .wk-icon-argument::before { background-image: var(--wd-arg-icon-pro) !important; }
+			#wk-reading-panel.is-con .argument-list.pour .wk-icon-argument::before,
+			#wk-reading-panel.is-pro .argument-list.contre .wk-icon-argument::before {
+				background-image: var(--wd-arg-icon-con) !important;
+			}
+		` } );
+		const titles = page.locator( '.wk-reading-h1__title, .wk-reading-full-title' );
+		async function assertIcons( side, theme, hasFragment ) {
+			const icons = await titles.evaluateAll( nodes => nodes.map( node => ( {
+				side: node.classList.contains( 'is-con' ) ? 'con' : node.classList.contains( 'is-pro' ) ? 'pro' : null,
+				image: getComputedStyle( node, '::before' ).backgroundImage
+			} ) ) );
+			assert.equal( icons.length, skin === 'minerva' ? 2 : 1 );
+			for ( const icon of icons ) {
+				assert.equal( icon.side, side );
+				assert.ok( icon.image.includes( '#' + side + '-' + theme ), icon.image );
+			}
+			if ( hasFragment ) {
+				for ( const [ id, expected ] of [ [ 'justification', side ], [ 'objection', side === 'pro' ? 'con' : 'pro' ] ] ) {
+					const image = await page.locator( '#wk-reading-content #' + id ).evaluate( node => getComputedStyle( node, '::before' ).backgroundImage );
+					assert.ok( image.includes( '#' + expected + '-' + theme ), image );
+				}
+			}
+		}
+		async function current( title ) {
+			await page.waitForFunction( title => Wikidebates.WK_READING.state._wkCurrentPage === title &&
+				!document.getElementById( 'wk-reading-content' ).hasAttribute( 'aria-busy' ) &&
+				document.querySelector( '.wk-reading-h1__title' )?.textContent === title, title );
+			await settle();
+		}
+		await page.emulateMedia( { colorScheme: 'light' } );
+		await page.evaluate( () => {
+			window.argumentHTML = '<h2 id="Summary">Summary</h2>' +
+				'<ul class="argument-list pour"><li class="argument"><div id="justification" class="argument-title wk-icon-argument"><a href="/w/index.php?title=Support">Support</a></div></li></ul>' +
+				'<ul class="argument-list contre"><li class="argument"><div id="objection" class="argument-title wk-icon-argument"><a href="/w/index.php?title=Objection">Objection</a></div></li></ul>' +
+				'<h2 id="Parent_debates">Parents</h2>';
+			document.getElementById( 'bodyContent' ).innerHTML = '<h1 id="firstHeading">Debate</h1>' +
+				'<ul class="argument-list contre"><li class="argument level-1"><div id="root-con" class="argument-title"><a href="/w/index.php?title=Against">Against</a></div></li></ul>';
+			Wikidebates.wkOpenReadingModeFromTitleEl( document.getElementById( 'root-con' ) );
+		} );
+		await current( 'Against' );
+		// No assessment stylesheet has been loaded: ordinary reading must work independently.
+		await assertIcons( 'con', 'light', true );
+		await page.emulateMedia( { colorScheme: 'dark' } );
+		await assertIcons( 'con', 'dark', true );
+		await page.evaluate( () => Wikidebates.wkOpenReadingModeFromTitleEl( document.querySelector( '#wk-reading-content #justification' ) ) );
+		await current( 'Support' );
+		await assertIcons( 'con', 'dark', true );
+		await page.evaluate( () => Wikidebates.wkOpenReadingModeFromTitleEl( document.querySelector( '#wk-reading-content #objection' ) ) );
+		await current( 'Objection' );
+		await assertIcons( 'pro', 'dark', true );
+		await page.emulateMedia( { colorScheme: 'light' } );
+		await assertIcons( 'pro', 'light', true );
+		await page.goBack();
+		await current( 'Support' );
+		await assertIcons( 'con', 'light', true );
+		await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+		await page.waitForFunction( () => !document.getElementById( 'wk-reading-mode' ) &&
+			!Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+		assert.equal( await page.evaluate( () => Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount() {} } ) ), true );
+		for ( const theme of [ 'light', 'dark' ] ) {
+			await page.emulateMedia( { colorScheme: theme } );
+			for ( const side of [ 'con', 'pro', 'con' ] ) {
+				assert.equal( await page.evaluate( side => Wikidebates.wkReadingSetActivityHeading( 'Argument ' + side, side ), side ), true );
+				await assertIcons( side, theme, false );
+			}
+		}
+		assert.equal( await page.evaluate( () => Wikidebates.wkReadingSetActivityHeading( 'Summary' ) ), true );
+		assert.equal( await titles.evaluateAll( nodes => nodes.every( node =>
+			!node.classList.contains( 'wk-icon-argument' ) && !node.classList.contains( 'is-pro' ) && !node.classList.contains( 'is-con' ) ) ), true );
+	} );
+}
+
+// Regression: hosted assessment uses the exact ordinary mobile heading and viewport.
+test( 'hosted activity shares the full mobile title, fade, side and exit gestures', async ( t ) => {
+	const { page, open, metrics, scroll, settle } = await fixture( t, 'minerva', false, true );
+	await open( longTitle );
+	const ordinary = await metrics();
+	await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+	await page.evaluate( title => {
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+			const probe = document.createElement( 'div' );
+			probe.style.height = '1800px';
+			probe.innerHTML = '<span id="body-line">Argument</span>';
+			content.appendChild( probe );
+			Wikidebates.wkReadingSetActivityHeading( title, 'con', true );
+		} } );
+	}, longTitle );
+	await settle();
+	const activity = await metrics();
+	assert.equal( activity.titleHeight, ordinary.titleHeight );
+	assert.equal( activity.headerHeight, ordinary.headerHeight );
+	assert.equal( activity.contentTop, ordinary.contentTop );
+	assert.equal( await page.textContent( 'h1.wk-reading-full-title' ), longTitle );
+	assert.equal( await page.locator( '.wk-reading-full-title.is-con,.wk-reading-h1__title.is-con' ).count(), 2 );
+	assert.equal( await page.getAttribute( '.wk-reading-h1__title', 'aria-hidden' ), 'true' );
+	assert.equal( ( await scroll( activity.exit + 32 ) ).opacity, 1 );
+	assert.equal( ( await scroll( 0 ) ).opacity, 0 );
+	await page.evaluate( () => history.back() );
+	await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
+	for ( const direction of [ 1, -1 ] ) {
+		await page.evaluate( direction => {
+			Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+				const probe = document.createElement( 'div' );
+				probe.style.height = '1800px'; content.appendChild( probe );
+			} } );
+			const content = document.getElementById( 'wk-reading-content' );
+			if ( direction < 0 ) content.scrollTop = content.scrollHeight;
+			const send = ( type, y ) => {
+				const event = new Event( type, { bubbles: true, cancelable: true } );
+				Object.defineProperty( event, 'touches', { value: type === 'touchend' ? [] : [ { clientX: 120, clientY: y } ] } );
+				content.dispatchEvent( event );
+			};
+			send( 'touchstart', 250 ); send( 'touchmove', 250 + direction * 80 ); send( 'touchend', 250 + direction * 80 );
+		}, direction );
+		await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+	}
+} );
+
+// A questionnaire must not restyle the native argument nested in its panel.
+test( 'hosted assessment CSS leaves native argument content styled by the reader', async ( t ) => {
+	const { page, open, settle } = await fixture( t );
+	await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
+	await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+	await open( 'Argument' );
+	const html = '<div id="native-probe"><h3 class="wk-icon-argument">Title</h3><details><summary>Details</summary>Text</details><label>Label</label><meter min="0" max="10" value="5"></meter><fieldset><legend>Legend</legend><button class="cdx-button">Button</button></fieldset></div>';
+	const styles = () => page.evaluate( () => {
+		const props = [ 'display', 'position', 'fontWeight', 'fontSize', 'marginBlockStart', 'paddingInlineStart', 'overflowWrap', 'whiteSpace', 'maxWidth', 'clipPath' ];
+		return Array.from( document.querySelectorAll( '#native-probe, #native-probe *' ), node => {
+			const css = getComputedStyle( node );
+			return props.map( prop => css[ prop ] );
+		} );
+	} );
+	await page.evaluate( html => { document.getElementById( 'wk-reading-content' ).insertAdjacentHTML( 'beforeend', html ); }, html );
+	const ordinary = await styles();
+	await page.evaluate( html => {
+		Wikidebates.wkCloseReadingMode();
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount( content ) {
+			const panel = document.createElement( 'section' );
+			panel.className = 'wde-activity wde-assessment wk-assessment-hosted';
+			panel.innerHTML = '<div><div class="wk-assessment-fragment">' + html + '</div></div>';
+			content.appendChild( panel );
+		} } );
+	}, html );
+	await settle();
+	assert.deepEqual( await styles(), ordinary );
+} );
+
+// Synthetic browser checks; no opinion data, network content or site-specific CSS.
+for ( const skin of [ 'minerva', 'vector-2022' ] ) {
+	test( skin + ': original advice and evaluation spacing, assessment controls, narrow pie label and neutral progress', async ( t ) => {
+		const { page, settle } = await fixture( t, skin );
+		const fs = require( 'node:fs' );
+		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js', 'assessment-controls.js', 'assessment-navigation.js', 'assessment-summary.js', 'assessment-chart.js' ].map( name =>
+			[ name, fs.readFileSync( path.join( root, 'modules/assessment', name ), 'utf8' ) ] ) );
+		const catalog = JSON.parse( fs.readFileSync( path.join( root, 'i18n/en.json' ), 'utf8' ) );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+		// Isolate layout from external site styles while checking native theme tokens.
+		// Simulate the legacy banner separator and a pro ancestor winning a site icon rule.
+		await page.addStyleTag( { content: ':root { --color-base:#202122; --color-subtle:#54595d; --background-color-neutral:#eaecf0; } @media (prefers-color-scheme:dark) { :root { --color-base:#eaecf0; --color-subtle:#a2a9b1; --background-color-neutral:#404244; --background-color-base:#202122; } body { background:#202122; color:#eaecf0; } } .cdx-button { box-sizing:border-box; border:1px solid; padding:.5em; font:inherit; }' } );
+		await page.addStyleTag( { content: ':root { --wd-arg-icon-pro: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#pro"); --wd-arg-icon-con: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#con"); } .bandeau-en-tete { border-bottom: 3px solid red; } .wk-icon-argument::before { content: ""; position: absolute; background-image: var(--wd-arg-icon-pro); }' } );
+		await page.evaluate( ( { files, catalog } ) => {
+			const cache = {};
+			function load( name ) {
+				if ( cache[ name ] ) return cache[ name ].exports;
+				const module = cache[ name ] = { exports: {} };
+				const req = key => load( key === 'ext.wikidebates.assessment.model' ? 'assessment-model.js' : key.replace( /^\.\//, '' ) );
+				new Function( 'require', 'module', 'exports', files[ name ] )( req, module, module.exports );
+				return module.exports;
+			}
+			const m = {};
+			for ( const [ key, value ] of Object.entries( catalog ) ) {
+				if ( key.startsWith( 'wk-assessment-' ) ) m[ key.slice( 'wk-assessment-'.length ) ] = value;
+				if ( key.startsWith( 'wk-assessment-hosted-' ) ) m[ key.slice( 'wk-assessment-hosted-'.length ) ] = value;
+			}
+			Object.assign( m, { banner: ( s, n, total ) => s + ' ' + n + '/' + total, adviceIntro: m.adviceintro,
+				noWeight: m.noweight, oneSide: m.oneside, notApplicable: m.notapplicable, hostedDetails: m.details,
+				sideHeading: side => side, pointCount: n => n + ' points',
+				history: ( key, ...params ) => catalog[ 'wk-assessment-hosted-history-' + key ].replace( /\$(\d+)/g, ( _, n ) => params[ Number( n ) - 1 ] ?? '' ) } );
+			const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
+				arguments: [ { id: 'a', side: 'pro', label: 'A deliberately long argument title that should wrap naturally across several lines', summary: 'Content', justifications: [], objections: [] },
+					{ id: 'b', side: 'con', label: 'Second argument', summary: 'Content', justifications: [], objections: [] } ] };
+			Wikidebates.wkOpenReadingActivity( { title: 'Fixture', mount( target ) {
+				const host = document.createElement( 'div' ); target.append( host );
+				load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
+					setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ) } );
+			} } );
+		}, { files, catalog } );
+		await page.setViewportSize( { width: 320, height: 700 } );
+		await settle();
+		const progress = page.locator( '.wk-assessment-progress' );
+		assert.equal( await progress.evaluate( e => e.getBoundingClientRect().height ), 3 );
+		assert.equal( await page.locator( '.wk-assessment-banner.bandeau-en-tete' ).count(), 0 );
+		assert.equal( await progress.evaluate( e => e.previousElementSibling.classList.contains( 'wk-assessment-banner' ) ), true );
+		const evaluation = page.locator( '.wk-assessment-evaluation' );
+		const advice = evaluation.locator( ':scope > .wk-assessment-advice.boite-info' );
+		assert.equal( await advice.isVisible(), true );
+		assert.equal( await evaluation.locator( '.wk-assessment-advice-disclosure' ).count(), 0 );
+		const spacing = await evaluation.evaluate( e => {
+			const css = getComputedStyle( e ), title = getComputedStyle( e.querySelector( '.wk-assessment-evaluate' ) );
+			return { margin: css.marginBlockStart, padding: css.paddingBlockStart, border: css.borderBlockStartWidth,
+				titleMargin: parseFloat( title.marginBlockStart ) / parseFloat( title.fontSize ) };
+		} );
+		assert.deepEqual( { ...spacing, titleMargin: undefined }, { margin: '0px', padding: '0px', border: '0px', titleMargin: undefined } );
+		assert.ok( Math.abs( spacing.titleMargin - 1.5 ) < 0.001, 'The original title margin is 1.5em' );
+		const foundation = page.getByRole( 'button', { name: catalog['wk-assessment-founded'], exact: true } );
+		const before = await foundation.boundingBox();
+		assert.ok( before );
+		assert.ok( before.height >= 44, 'Evaluation buttons retain a 44px touch target' );
+		await foundation.press( 'Enter' );
+		const after = await foundation.boundingBox();
+		assert.equal( after.width, before.width );
+		assert.equal( after.height, before.height );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-very'], exact: true } ).press( 'Enter' );
+		assert.equal( await progress.evaluate( e => e.value ), 1 );
+		const conTitle = page.locator( skin === 'minerva' ? '.wk-reading-full-title' : '.wk-reading-h1__title' );
+		assert.match( await conTitle.evaluate( e => getComputedStyle( e, '::before' ).backgroundImage ), /#con/ );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-debatable'], exact: true } ).press( 'Enter' );
+		await page.getByRole( 'button', { name: catalog['wk-assessment-little'], exact: true } ).press( 'Enter' );
+		await page.waitForSelector( '.wk-assessment-share-label--outside' );
+		const conHeading = page.locator( '.wk-assessment-summary > h3.is-con' );
+		assert.match( await conHeading.evaluate( e => getComputedStyle( e, '::before' ).backgroundImage ), /#con/ );
+		assert.equal( await conHeading.evaluate( e => getComputedStyle( e, '::before' ).position ), 'static' );
+		assert.equal( await page.locator( '.wk-assessment-review-link' ).first().evaluate( e => getComputedStyle( e ).paddingInlineStart ), '0px' );
+		assert.equal( await page.getByRole( 'button', { name: catalog['wk-assessment-next'], exact: true } ).count(), 0 );
+		const layout = await page.locator( '.wk-assessment-detail-row' ).first().evaluate( row => {
+			const copy = row.querySelector( '.wk-assessment-detail-text' ), title = copy.firstChild;
+			// Use a narrow representative text column independently of skin geometry.
+			copy.style.inlineSize = '220px';
+			const boxes = Array.from( title.getClientRects() );
+			const colon = document.createRange();
+			colon.setStart( title.nextSibling, 1 );
+			colon.setEnd( title.nextSibling, 2 );
+			const mark = colon.getBoundingClientRect();
+			return {
+				lineCount: boxes.length,
+				colonText: colon.toString(),
+				colonOnTitleLine: Math.abs( mark.top - boxes[ boxes.length - 1 ].top ) < 3,
+				titleDisplay: getComputedStyle( title ).display,
+				textAlign: getComputedStyle( copy ).textAlign,
+				scoreMargin: getComputedStyle( row.querySelector( '.wk-assessment-detail-points' ) ).marginBlockStart
+			};
+		} );
+		assert.ok( layout.lineCount > 1, 'Long title participates in the surrounding inline text flow' );
+		assert.equal( layout.colonText, ':' );
+		assert.equal( layout.colonOnTitleLine, true, 'Colon never starts a line on its own' );
+		assert.equal( layout.titleDisplay, 'inline' );
+		assert.equal( layout.textAlign, 'start' );
+		assert.equal( layout.scoreMargin, '0px' );
+		for ( const width of [ 320, 390 ] ) {
+			await page.setViewportSize( { width, height: 700 } );
+			for ( const colorScheme of [ 'light', 'dark' ] ) {
+				await page.emulateMedia( { colorScheme } );
+				await settle();
+				const measures = await page.evaluate( () => {
+					const pie = document.querySelector( '.wk-assessment-share' );
+					const label = pie.querySelector( '.wk-assessment-share-label--outside' );
+					const r = label.getBoundingClientRect(), p = pie.getBoundingClientRect();
+					const style = getComputedStyle( label );
+					const inside = pie.querySelector( '.wk-assessment-share-label.is-pro' );
+					return { text: label.textContent, outside: r.bottom < p.top + 6, color: style.color,
+						insideColor: getComputedStyle( inside ).color,
+						contained: r.left >= 0 && r.right <= innerWidth, visible: r.width > 0 && r.height > 0 };
+				} );
+				assert.equal( measures.text, '8 %' );
+				assert.ok( measures.outside && measures.contained && measures.visible );
+				assert.equal( measures.color, colorScheme === 'dark' ? 'rgb(234, 236, 240)' : 'rgb(32, 33, 34)' );
+				assert.equal( measures.insideColor, 'rgb(32, 33, 34)' );
+			}
+		}
+	} );
+}
+
+
+test( 'Vector pinned reading sidebar keeps its final argument reachable in both reading modes', async ( t ) => {
+	const { page, settle } = await fixture( t, 'vector-2022' );
+	await page.setViewportSize( { width: 1280, height: 460 } );
+	// Reproduce the pinned Vector fork's sticky wrapper, independent max-height,
+	// clipped column and bottom fade, including content above the TOC.
+	await page.addStyleTag( { content:
+		'body { display:grid; grid-template-columns: 220px minmax(0,1fr); } ' +
+		'.vector-column-start { margin-top:45px; contain:paint; } ' +
+		'#fixture-main-menu { height:70px; } #bodyContent { min-height:1600px; position:relative; } ' +
+		'.vector-sticky-pinned-container { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:hidden auto; box-sizing:border-box; } ' +
+		'.vector-sticky-pinned-container::after { content:""; display:block; position:sticky; bottom:0; height:16px; background:white; pointer-events:none; }'
+	} );
+	await page.evaluate( () => {
+		document.getElementById( 'bodyContent' ).insertAdjacentHTML( 'beforebegin',
+			'<aside class="vector-column-start"><div id="fixture-main-menu"></div><div class="vector-sticky-pinned-container">' +
+			'<nav id="mw-panel-toc">Native TOC</nav></div></aside>' );
+		window.argumentHTML = '<h2 id="Summary">Summary</h2><p>Argument content</p><h2 id="Parent_debates">Parents</h2>';
+	} );
+	for ( const activity of [ false, true ] ) {
+		await page.setViewportSize( { width: 1280, height: 460 } );
+		await page.evaluate( activity => {
+			document.getElementById( 'fixture-main-menu' ).style.height = '70px';
+			const items = Array.from( { length: 35 }, ( _, i ) => ( {
+				id: String( i ), page: 'Argument ' + i,
+				title: 'Argument ' + i + ': a long title on several lines that must remain completely readable',
+				completed: true, completedLabel: 'Evaluated'
+			} ) );
+			if ( activity ) {
+				Wikidebates.wkOpenReadingActivity( { title: 'Assessment', debateTitle: 'Debate', siblings: true, mount( content ) {
+					Wikidebates.wkReadingSetActivityHeading( items[0].title, 'pro', false );
+					Wikidebates.wkReadingSetActivitySiblings( 'pro', 'Arguments', items, '0', () => {} );
+					content.textContent = 'Argument content';
+				} } );
+			} else {
+				Wikidebates.WK_READING.state.siblingsByDepth = { 1: items };
+				Wikidebates.wkOpenReadingModeFromPageTitle( items[0].page, [
+					{ page: '', title: 'Debate' }, { page: items[0].page, title: items[0].title, type: 'pour' }
+				], { history: false } );
+			}
+		}, activity );
+		await page.waitForSelector( '.wk-reading-siblings__item:last-child' );
+		const checkEnd = async () => {
+			await settle();
+			await page.waitForFunction( () => {
+				const left = document.getElementById( 'wk-reading-left' );
+				return left && left.style.getPropertyValue( '--wk-reading-left-available-height' ) &&
+					left.getBoundingClientRect().bottom <= innerHeight;
+			} );
+			const metrics = await page.evaluate( () => {
+				const left = document.getElementById( 'wk-reading-left' ), pinned = left.parentElement;
+				left.scrollTop = left.scrollHeight;
+				const last = left.querySelector( '.wk-reading-siblings__item:last-child' );
+				const r = last.getBoundingClientRect(), l = left.getBoundingClientRect();
+				const hit = document.elementFromPoint( r.left + r.width / 2, r.bottom - 2 );
+				return {
+					count: left.querySelectorAll( '.wk-reading-siblings__item' ).length,
+					scrollable: left.scrollHeight > left.clientHeight,
+					atEnd: left.scrollTop + left.clientHeight >= left.scrollHeight - 1,
+					inside: r.top >= l.top && r.bottom <= Math.min( l.bottom, innerHeight ) + 1,
+					lastHit: !!hit && last.contains( hit ),
+					outerOverflow: getComputedStyle( pinned ).overflowY,
+					fade: getComputedStyle( pinned, '::after' ).display,
+					top: l.top
+				};
+			} );
+			assert.equal( metrics.count, 35 );
+			assert.ok( metrics.top >= 100, 'The fixture reserves real space above the reading sidebar' );
+			assert.ok( metrics.scrollable && metrics.atEnd && metrics.inside && metrics.lastHit, JSON.stringify( metrics ) );
+			assert.equal( metrics.outerOverflow, 'visible' );
+			assert.equal( metrics.fade, 'none' );
+		};
+		await checkEnd();
+		await page.setViewportSize( { width: 1280, height: 360 } );
+		await checkEnd();
+		// Moving the menu without resizing the viewport must update the bound.
+		await page.locator( '#fixture-main-menu' ).evaluate( el => { el.style.height = '105px'; } );
+		await checkEnd();
+		await page.evaluate( () => Wikidebates.wkCloseReadingMode( { fromPop: true } ) );
+		assert.equal( await page.locator( '#wk-reading-left' ).count(), 0 );
+		const native = page.locator( '.vector-column-start .vector-sticky-pinned-container' );
+		assert.equal( await native.evaluate( el => getComputedStyle( el ).overflowY ), 'auto' );
+		assert.equal( await native.evaluate( el => getComputedStyle( el, '::after' ).display ), 'block' );
+	}
+} );
+
+test( 'Vector native fallback sidebar is bounded and keeps long argument titles inside the reading panel', async ( t ) => {
+	const { page, settle } = await fixture( t, 'vector-2022' );
+	await page.setViewportSize( { width: 390, height: 700 } );
+	await page.evaluate( () => {
+		Wikidebates.wkOpenReadingActivity( { title: 'Assessment', siblings: true, mount( content ) {
+			const items = Array.from( { length: 25 }, (_, i) => ( { id: String( i ), title: 'Long argument ' + i + ' with an intentionally long title ' + 'x'.repeat( 45 ) } ) );
+			Wikidebates.wkReadingSetActivitySiblings( 'pro', 'Arguments « pour »', items, '0', () => {} );
+			content.innerHTML = '<div style="height:1200px">Argument content</div>';
+		} } );
+	} );
+	await settle();
+	const metrics = await page.evaluate( () => {
+		const left = document.getElementById( 'wk-reading-left' );
+		const content = document.getElementById( 'wk-reading-content' );
+		const item = left.querySelector( 'button.wk-reading-siblings__link' );
+		return { height: left.getBoundingClientRect().height, scrollHeight: left.scrollHeight,
+			width: left.clientWidth, scrollWidth: left.scrollWidth, contentHeight: content.clientHeight,
+			itemHeight: item.getBoundingClientRect().height, limit: innerHeight * .3 };
+	} );
+	assert.ok( metrics.height <= metrics.limit + 1 );
+	assert.ok( metrics.scrollHeight > metrics.height );
+	assert.ok( metrics.scrollWidth <= metrics.width + 1 );
+	assert.ok( metrics.contentHeight > 200 );
+	assert.ok( metrics.itemHeight > 24 );
+} );
+
+test( 'Minerva assessment shares the ordinary breadcrumb and contents sheet, with accessible touch and keyboard navigation', async ( t ) => {
+	const { page, settle } = await fixture( t, 'minerva', false, true );
+	await page.evaluate( () => {
+		document.getElementById( 'bodyContent' ).insertAdjacentHTML( 'beforebegin', '<h1 id="firstHeading">Visible debate title</h1>' );
+		window.argumentHTML = '<h2 id="Summary">Summary</h2><p>Text</p><h2 id="Parent_debates">Parents</h2>';
+		Wikidebates.wkOpenReadingModeFromPageTitle( 'A', [ { page: '', title: 'Visible debate title' }, { page: 'A', title: 'First argument', type: 'pour' } ], { history: false } );
+	} );
+	await page.waitForFunction( () => !document.getElementById( 'wk-reading-content' ).hasAttribute( 'aria-busy' ) );
+	await page.locator( '#wk-reading-navbtn' ).click();
+	await settle();
+	const geometry = () => page.evaluate( () => {
+		const sheet = document.getElementById( 'wk-reading-left' ), stack = document.getElementById( 'wk-reading-stack' );
+		const button = document.getElementById( 'wk-reading-navbtn' );
+		const properties = [ 'backgroundColor', 'fontSize', 'paddingInlineStart', 'paddingBlockStart', 'borderTopLeftRadius', 'maxHeight', 'position' ];
+		return [ sheet, stack, button, ...stack.querySelectorAll( '.wk-reading__title' ) ].map( node => {
+			const style = getComputedStyle( node );
+			return properties.map( property => style[ property ] );
+		} );
+	} );
+	const ordinary = await geometry();
+	await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+	await page.evaluate( () => {
+		const WK = Wikidebates;
+		WK.wkOpenReadingActivity( { title: 'Assessment', debateTitle: 'Fallback debate', siblings: true, mount( content ) {
+			const probe = document.createElement( 'div' ); probe.style.height = '1800px'; probe.textContent = 'Content'; content.append( probe );
+			const items = [ { id: 'a', title: 'First argument' }, { id: 'b', title: 'Second argument' } ];
+			function select( id ) {
+				WK.wkReadingSetActivityHeading( items.find( a => a.id === id ).title, 'pro', true );
+				WK.wkReadingSetActivitySiblings( 'pro', 'Arguments « pour »', items, id, select );
+			}
+			select( 'a' );
+		} } );
+	} );
+	const sheet = page.locator( '#wk-reading-left' ), nav = page.locator( '#wk-reading-navbtn' );
+	await nav.focus(); await page.keyboard.press( 'Enter' ); await settle();
+	assert.equal( await sheet.evaluate( e => e.inert ), false );
+	assert.equal( await sheet.getAttribute( 'aria-hidden' ), null );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'true' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-root' ).innerText(), 'Visible debate title' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-current' ).innerText(), 'First argument' );
+	assert.deepEqual( await geometry(), ordinary, 'The same native sheet and breadcrumb styles are used' );
+	assert.equal( await page.evaluate( () => document.activeElement.matches( '#wk-reading-stack button.is-root' ) ), true );
+	await page.keyboard.press( 'Tab' );
+	assert.equal( await page.evaluate( () => document.activeElement.textContent ), 'Second argument' );
+	await page.keyboard.press( 'Enter' );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '.wk-reading-full-title' ).innerText(), 'Second argument' );
+	assert.equal( await page.locator( '#wk-reading-stack .is-current' ).textContent(), 'Second argument' );
+	assert.equal( await page.evaluate( () => document.activeElement.matches( '.wk-reading-full-title' ) ), true );
+	const historyState = await page.evaluate( () => JSON.stringify( history.state ) );
+	async function pull( end ) {
+		await page.evaluate( end => {
+			const content = document.getElementById( 'wk-reading-content' );
+			content.scrollTop = content.scrollHeight;
+			const send = ( type, y ) => {
+				const event = new Event( type, { bubbles: true, cancelable: true } );
+				Object.defineProperty( event, 'touches', { value: type === 'touchend' || type === 'touchcancel' ? [] : [ { clientX: 120, clientY: y } ] } );
+				content.dispatchEvent( event );
+			};
+			send( 'touchstart', 250 ); send( 'touchmove', 150 ); send( end, 150 );
+		}, end );
+		await settle();
+	}
+	await pull( 'touchcancel' );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '#wk-reading-overlay' ).evaluate( e => e.style.pointerEvents ), '' );
+	await pull( 'touchend' );
+	assert.equal( await sheet.evaluate( e => e.inert ), false );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'true' );
+	assert.equal( await sheet.getAttribute( 'aria-hidden' ), null );
+	await page.keyboard.press( 'Escape' );
+	assert.equal( await nav.getAttribute( 'aria-expanded' ), 'false' );
+	assert.equal( await page.locator( '#wk-reading-mode' ).count(), 1 );
+	assert.equal( await page.evaluate( () => JSON.stringify( history.state ) ), historyState );
+	await page.evaluate( () => {
+		Wikidebates.wkReadingSetActivityHeading( 'Bilan', null, true );
+		Wikidebates.wkReadingSetActivitySiblings( null, '', [], null, null );
+	} );
+	assert.equal( await nav.isVisible(), false );
+	assert.equal( await sheet.isVisible(), false );
+	assert.equal( await sheet.evaluate( e => e.inert ), true );
+	assert.equal( await page.locator( '#wk-reading-stack > *' ).count(), 0 );
+	await page.keyboard.press( 'Escape' );
+	await page.waitForSelector( '#wk-reading-mode', { state: 'detached' } );
+} );
+
+
+// The approval covers only completion marks, the review return anchor and
+// narrow-sector labels. Exercise their geometry in both native reading skins.
+for ( const skin of [ 'minerva', 'vector-2022' ] ) {
+	test( skin + ': assessment returns to the revised result even after ranking changes and keeps extreme pie labels readable', async ( t ) => {
+		const { page, settle } = await fixture( t, skin );
+		const fs = require( 'node:fs' );
+		const files = Object.fromEntries( [ 'assessment.js', 'assessment-model.js', 'argument-titles.js', 'assessment-controls.js', 'assessment-navigation.js', 'assessment-summary.js', 'assessment-chart.js' ].map( name =>
+			[ name, fs.readFileSync( path.join( root, 'modules/assessment', name ), 'utf8' ) ] ) );
+		const catalog = JSON.parse( fs.readFileSync( path.join( root, 'i18n/en.json' ), 'utf8' ) );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/assessment.css' ) } );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+		await page.addStyleTag( { content: ':root { --color-base:#202122; --color-subtle:#54595d; --background-color-neutral:#eaecf0; } @media (prefers-color-scheme:dark) { :root { --color-base:#eaecf0; --color-subtle:#a2a9b1; --background-color-base:#202122; } body { background:#202122; color:#eaecf0; } } .cdx-button { box-sizing:border-box; border:1px solid; padding:.5em; font:inherit; }' } );
+		await page.evaluate( ( { files, catalog } ) => {
+			const cache = {};
+			function load( name ) {
+				if ( cache[ name ] ) return cache[ name ].exports;
+				const module = cache[ name ] = { exports: {} };
+				const req = key => load( key === 'ext.wikidebates.assessment.model' ? 'assessment-model.js' : key.replace( /^\.\//, '' ) );
+				new Function( 'require', 'module', 'exports', files[ name ] )( req, module, module.exports );
+				return module.exports;
+			}
+			const m = {};
+			for ( const [ key, value ] of Object.entries( catalog ) ) {
+				if ( key.startsWith( 'wk-assessment-' ) ) m[ key.slice( 'wk-assessment-'.length ) ] = value;
+				if ( key.startsWith( 'wk-assessment-hosted-' ) ) m[ key.slice( 'wk-assessment-hosted-'.length ) ] = value;
+			}
+			Object.assign( m, { banner: ( s, n, total ) => s + ' ' + n + '/' + total, adviceIntro: m.adviceintro,
+				noWeight: m.noweight, oneSide: m.oneside, notApplicable: m.notapplicable, hostedDetails: m.details,
+				sideHeading: side => side, pointCount: n => n + ' points' } );
+			const host = document.createElement( 'div' );
+			let controller;
+			function open() {
+				if ( !Wikidebates.wkOpenReadingActivity( { title: 'Fixture', siblings: true, mount( target ) {
+					target.append( host );
+					if ( controller ) controller.resume();
+				}, onClose( top ) { if ( controller ) controller.suspend( top ); } } ) ) {
+					throw new Error( 'Cannot reopen fixture' );
+				}
+			}
+			open();
+			const click = ( key, choice = true ) => {
+				const b = Array.from( host.querySelectorAll( choice ? '.wk-assessment-choice' : 'button' ) ).find( n => n.textContent === m[ key ] && !n.disabled );
+				if ( !b ) throw new Error( 'Missing choice ' + key );
+				b.click();
+			};
+			const weights = total => {
+				const list = [];
+				for ( const n of [ 12, 8, 6, 4, 2, 1 ] ) while ( total >= n ) { list.push( n ); total -= n; }
+				return list.length ? list : [ 0 ];
+			};
+			const choices = { 0: [ 'unknown' ], 1: [ 'debatable', 'little' ], 2: [ 'founded', 'little' ],
+				4: [ 'founded', 'some' ], 6: [ 'debatable', 'very' ], 8: [ 'founded', 'important' ], 12: [ 'founded', 'very' ] };
+			function mount( pro, con ) {
+				const args = [ [ 'pro', pro ], [ 'con', con ] ].flatMap( ( [ side, list ] ) => list.map( ( score, i ) => ( {
+					id: side + '-' + i, side, label: 'Fixture ' + side + ' ' + i + ': a reasonably long argument title that wraps naturally',
+					summary: 'Content', justifications: [], objections: [], score
+				} ) ) );
+				const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
+					arguments: args.map( ( { score, ...arg } ) => arg ) };
+				controller = load( 'assessment.js' ).mount( host, data, m, null, null, null, { hosted: true,
+					setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ),
+					setSiblings: ( ...args ) => Wikidebates.wkReadingSetActivitySiblings( ...args ) } );
+				for ( const arg of args ) for ( const key of choices[ arg.score ] ) click( key );
+			}
+			const scroller = () => document.getElementById( 'wk-reading-content' );
+			const target = () => host.querySelector( '[data-wk-assessment-argument="pro-8"] .wk-assessment-review-link' );
+			const location = () => ( {
+				offset: target().getBoundingClientRect().top - scroller().getBoundingClientRect().top - scroller().clientTop,
+				top: scroller().scrollTop,
+				rank: Array.from( target().closest( 'ol' ).children ).indexOf( target().closest( 'li' ) ),
+				focused: document.activeElement === target()
+			} );
+			let savedTarget,savedPie;
+			window.assessmentFixture = {
+				mount, click, location, open,
+				rememberNodes() { savedTarget = target(); savedPie = host.querySelector( '.wk-assessment-share' ); },
+				sameNodes() { return savedTarget === target() && savedPie === host.querySelector( '.wk-assessment-share' ); },
+				close() { Wikidebates.wkCloseReadingMode(); },
+				openReview() { target().click(); },
+				mountAsync() {
+					const data = { schemaVersion: 1, id: 'fixture', type: 'assessment', title: 'Fixture', prompt: 'Prompt',
+						arguments: [ { id: 'async', side: 'pro', label: 'Long argument', page: 'Long argument' } ] };
+					controller = load( 'assessment.js' ).mount( host, data, m, {
+						display( target, page, parents, ready ) {
+							window.finishAssessmentFragment = () => {
+								target.innerHTML = '<div style="height:2000px">Long argument body</div>';
+								ready();
+							};
+						}
+					}, null, null, { hosted: true,
+						setHeading: ( title, side, focus ) => Wikidebates.wkReadingSetActivityHeading( title, side, focus ),
+						setSiblings: ( ...args ) => Wikidebates.wkReadingSetActivitySiblings( ...args ) } );
+				},
+				scroll( top ) { if ( top !== undefined ) scroller().scrollTop = top; return scroller().scrollTop; },
+				positionReview() { scroller().scrollTop += location().offset - 140; return location(); },
+				pie( pro, con ) { mount( weights( pro ), weights( con ) ); }
+			};
+			mount( [ 12, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0 ], Array( 8 ).fill( 0 ) );
+		}, { files, catalog } );
+		await settle();
+		const before = await page.evaluate( () => assessmentFixture.positionReview() );
+		assert.ok( before.top > 0 );
+		assert.equal( before.rank, 8 );
+		await page.evaluate( () => { assessmentFixture.rememberNodes(); assessmentFixture.close(); } );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.evaluate( () => assessmentFixture.open() );
+		await settle();
+		const reopenedSummary = await page.evaluate( () => assessmentFixture.location() );
+		assert.ok( Math.abs( reopenedSummary.top - before.top ) <= 2, 'Closing and reopening the summary preserves its real scroll offset' );
+		assert.equal( await page.evaluate( () => assessmentFixture.sameNodes() ), true, 'Closing and reopening retains both title and pie nodes' );
+		await page.evaluate( () => { assessmentFixture.openReview(); assessmentFixture.click( 'results', false ); } );
+		await settle();
+		const unchanged = await page.evaluate( () => assessmentFixture.location() );
+		assert.ok( Math.abs( unchanged.top - before.top ) <= 2, 'An unchanged review preserves scroll position' );
+		assert.ok( unchanged.focused );
+		assert.equal( await page.evaluate( () => assessmentFixture.sameNodes() ), true, 'Unchanged review reuses the rendered summary' );
+		await page.evaluate( () => {
+			assessmentFixture.openReview();
+			assessmentFixture.click( 'founded' );
+			assessmentFixture.click( 'very' );
+		} );
+		await settle();
+		const revised = await page.evaluate( () => assessmentFixture.location() );
+		assert.equal( revised.rank, 3, 'Changed score moves this argument in the sorted results' );
+		assert.equal( await page.evaluate( () => assessmentFixture.sameNodes() ), false, 'A revised answer replaces the old summary nodes' );
+		assert.ok( Math.abs( revised.offset - before.offset ) <= 2, 'The same argument stays at the same viewport offset' );
+		assert.ok( revised.top < before.top && revised.focused );
+		await page.evaluate( () => {
+			assessmentFixture.mountAsync();
+			finishAssessmentFragment();
+			assessmentFixture.scroll( 812 );
+		} );
+		await settle();
+		const argumentTop = await page.evaluate( () => assessmentFixture.scroll() );
+		assert.equal( argumentTop, 812 );
+		await page.evaluate( () => assessmentFixture.close() );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.evaluate( () => assessmentFixture.open() );
+		assert.equal( await page.evaluate( () => assessmentFixture.scroll() ), 0, 'An unfinished fragment has not restored the offset yet' );
+		// Closing the loading placeholder again must not discard the offset.
+		await page.evaluate( () => assessmentFixture.close() );
+		await page.waitForFunction( () => !Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.evaluate( () => { assessmentFixture.open(); finishAssessmentFragment(); } );
+		await settle();
+		assert.equal( await page.evaluate( () => assessmentFixture.scroll() ), argumentTop, 'Restore real scroll after delayed native content' );
+		await page.evaluate( () => assessmentFixture.click( 'unknown' ) );
+		await settle();
+		assert.equal( await page.evaluate( () => assessmentFixture.scroll() ), 0, 'Normal progression still starts the summary at the top' );
+		for ( const width of [ 280, 320, 390, 768 ] ) {
+			await page.setViewportSize( { width, height: 700 } );
+			for ( const colorScheme of [ 'light', 'dark' ] ) {
+				await page.emulateMedia( { colorScheme } );
+				for ( const [ pro, con ] of [ [ 1, 240 ], [ 240, 1 ], [ 1, 12 ], [ 12, 1 ], [ 2, 10 ], [ 10, 2 ], [ 1, 4 ], [ 4, 1 ], [ 1, 1 ], [ 1, 0 ], [ 0, 1 ], [ 0, 0 ] ] ) {
+					await page.evaluate( ( [ pro, con ] ) => assessmentFixture.pie( pro, con ), [ pro, con ] );
+					const geometry = await page.evaluate( () => {
+						const pie = document.querySelector( '.wk-assessment-share' );
+						if ( !pie ) return null;
+						const p = pie.getBoundingClientRect();
+						const leader = getComputedStyle( pie, '::before' );
+						return {
+							labels: Array.from( pie.querySelectorAll( '.wk-assessment-share-label' ), label => {
+								const r = label.getBoundingClientRect(), style = getComputedStyle( label );
+								const corners = [ [ r.left, r.top ], [ r.right, r.top ], [ r.left, r.bottom ], [ r.right, r.bottom ] ];
+								return {
+									side: label.classList.contains( 'is-pro' ) ? 'pro' : 'con', text: label.textContent,
+									outside: label.classList.contains( 'wk-assessment-share-label--outside' ),
+									above: r.bottom < p.top, visible: r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth,
+									insideCircle: corners.every( ( [ x, y ] ) => Math.hypot( x - p.left - p.width / 2, y - p.top - p.height / 2 ) <= p.width / 2 + 1 ),
+									center: Math.abs( ( r.left + r.right ) / 2 - p.left - p.width / 2 ) <= 1 &&
+										Math.abs( ( r.top + r.bottom ) / 2 - p.top - p.height / 2 ) <= 1,
+									color: style.color
+								};
+							} ),
+							leader: { left: parseFloat( leader.left ), top: parseFloat( leader.top ), height: parseFloat( leader.height ),
+								width: p.width, heightOfPie: p.height }
+						};
+					} );
+					if ( pro + con === 0 ) { assert.equal( geometry, null ); continue; }
+					assert.equal( geometry.labels.length, Number( pro > 0 ) + Number( con > 0 ) );
+					for ( const label of geometry.labels ) {
+						const pct = 100 * ( label.side === 'pro' ? pro : con ) / ( pro + con );
+						assert.equal( label.text, Math.round( pct ) + ' %' );
+						assert.ok( label.visible, JSON.stringify( { width, colorScheme, pro, con, label } ) );
+						assert.equal( label.outside, pct <= 18 );
+						if ( label.outside ) {
+							assert.ok( label.above, 'Exterior labels must not overlap the circle' );
+							assert.equal( label.color, colorScheme === 'dark' ? 'rgb(234, 236, 240)' : 'rgb(32, 33, 34)' );
+							const l = geometry.leader;
+							assert.ok( Math.abs( Math.hypot( l.left - l.width / 2, l.top + l.height - l.heightOfPie / 2 ) - l.width / 2 ) < 2, 'Leader ends on the sector arc' );
+						} else {
+							assert.ok( label.insideCircle );
+							if ( pct === 100 ) assert.ok( label.center );
+						}
+					}
+				}
+			}
+		}
+	} );
+}
+
+
+test( 'native static help and citation popovers work without a tooltip script', async (t) => {
+	const { page } = await fixture(t, 'vector');
+	await page.addStyleTag({path:path.join(root,'modules/features/staticTooltips.css')});
+	await page.evaluate(()=>{
+		document.body.classList.add('skin-vector-2022');
+		const container=document.createElement('div');
+		container.id='native-static-help-fixture';
+		container.innerHTML='<button id="native-help-button" class="wk-native-help-trigger" popovertarget="native-help">Help</button>'+
+			'<span id="native-help" data-wk-popover="help" popover="auto"><a href="#help-link">Help link</a></span>'+
+			'<sup class="reference wk-native-cite-ready"><a class="wk-native-cite-fallback" href="#cite_note-fixture">[1]</a>'+
+			'<button id="native-cite-button" class="wk-native-cite-trigger" popovertarget="native-cite">[1]</button></sup>'+
+			'<ol><li id="cite_note-fixture"><span id="native-cite" data-wk-popover="reference" popover="auto"><a href="#source">Source</a></span></li></ol>';
+		document.body.appendChild(container);
+	});
+	const help=page.locator('#native-help'),cite=page.locator('#native-cite');
+	assert.equal(await help.isVisible(),false);
+	assert.equal(await cite.isVisible(),true,'Bibliography remains visible with closed popover');
+	await page.locator('#native-help-button').focus();
+	await page.keyboard.press('Enter');
+	assert.equal(await help.evaluate(n=>n.matches(':popover-open')),true);
+	await page.keyboard.press('Escape');
+	assert.equal(await help.isVisible(),false);
+	await page.locator('#native-cite-button').click();
+	assert.equal(await cite.evaluate(n=>n.matches(':popover-open')),true);
+	await page.keyboard.press('Escape');
+	assert.equal(await cite.evaluate(n=>n.matches(':popover-open')),false);
+	assert.equal(await cite.isVisible(),true);
+	assert.equal(await page.locator('#native-cite a').count(),1);
+});
