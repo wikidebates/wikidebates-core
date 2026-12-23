@@ -73,11 +73,12 @@ final class GraphScopedNavigationProof {
 		}
 		if ( array_key_exists( 'directional', $witness ) ) {
 			$d = $witness['directional'];
-			if ( !is_array( $d ) || array_keys( $d ) !== [ 'affected', 'current' ] ||
+			if ( !is_array( $d ) || array_keys( $d ) !== [ 'affected', 'current', 'aliases' ] ||
 				!is_array( $d['affected'] ) || !array_is_list( $d['affected'] ) ||
 				count( $d['affected'] ) > self::MAX_IMPACT ||
 				!is_array( $d['current'] ) || !array_is_list( $d['current'] ) ||
-				!$d['current'] || count( $d['current'] ) > 10 ) {
+				!$d['current'] || count( $d['current'] ) > 10 || !is_array( $d['aliases'] ) ||
+				!array_is_list( $d['aliases'] ) || count( $d['aliases'] ) > 1 ) {
 				return null;
 			}
 			$previous = 0;
@@ -90,14 +91,22 @@ final class GraphScopedNavigationProof {
 			$previous = 0;
 			$currentIds = [];
 			foreach ( $d['current'] as $entry ) {
-				if ( !is_array( $entry ) || array_keys( $entry ) !== [ 'id', 'revision', 'touched' ] ||
+				if ( !is_array( $entry ) || array_keys( $entry ) !== [ 'id', 'revision', 'touched', 'title' ] ||
 					!self::validId( $entry['id'] ) || $entry['id'] <= $previous || !isset( $seen[$entry['id']] ) ||
 					!self::validId( $entry['revision'] ) || !is_string( $entry['touched'] ) ||
-					!preg_match( '/^[0-9]{14}$/D', $entry['touched'] ) ) {
+					!preg_match( '/^[0-9]{14}$/D', $entry['touched'] ) || !is_string( $entry['title'] ) ||
+					$entry['title'] === '' || strlen( $entry['title'] ) > 255 || str_contains( $entry['title'], "\0" ) ||
+					preg_match( '//u', $entry['title'] ) !== 1 ) {
 					return null;
 				}
 				$previous = $entry['id'];
 				$currentIds[$entry['id']] = true;
+			}
+			foreach ( $d['aliases'] as $alias ) {
+				if ( !self::validId( $alias ) || !isset( $seen[$alias] ) || isset( $currentIds[$alias] ) ) {
+					return null;
+				}
+				$currentIds[$alias] = true;
 			}
 		}
 		if ( $continued ) {
