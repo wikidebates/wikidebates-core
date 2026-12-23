@@ -109,9 +109,17 @@ identity of every affected source is independently verified; unchanged
 incoming paths can use the old graph without waiting for outgoing writes.
 The read remains private, uncacheable, bound to all dirty tokens and the
 index seal, and is re-observed before the editorial GET is released.
-No proof is carried into multi-chunk continuation. Creation, title/kind
-changes, unresolved targets, exclusions, larger or ambiguous batches
-and unavailable proof retain the ordinary conservative path.
+One native move can use the same path when its fresh old-title redirect
+has no old graph state and the independently verified redirect bytes
+name the new title of the same stable positive page ID. Resolved typed
+edges are compared by their terminal IDs; the current titles are used
+for permissions, rendering and root selection. A pure rename with
+identical ordered logical edges and dependency bytes can also carry
+forward the old bounded checkpoint in the verified final transaction.
+No directional proof is carried into multi-chunk continuation. Creation,
+moves without a proved fresh alias, unresolved targets, kind changes,
+other exclusions, larger or ambiguous batches and unavailable proof
+retain the ordinary conservative path.
 The private observer must still prepare and publish the proof: this is
 not an unconditional immediate read or a guarantee of worker latency.
 
