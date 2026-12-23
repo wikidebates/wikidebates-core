@@ -79,6 +79,7 @@ final class ArgumentGraphMaintenancePass {
 				'scope_storage' => $initial['scope_storage'], 'scope_prepared' => 0,
 				'scope_published' => 0, 'scope_refused' => 0, 'scope_guard_refusals' => 0,
 				'scope_last_reason' => null, 'scope_preparation_ms' => 0,
+				'equivalent_checkpoints' => 0,
 			];
 			if ( $initial['ready'] ) {
 				if ( ( $initial['seal']['ready'] ?? false ) === true ) {
@@ -224,6 +225,9 @@ final class ArgumentGraphMaintenancePass {
 						// No second parse or plan: the actual verified writer
 						// consumes precisely the independently checked batch.
 						$repair = $reference->runPublishedReviewed( 10, $synchronize );
+						if ( ( $repair['equivalent_checkpoint'] ?? false ) === true ) {
+							$observationReport['equivalent_checkpoints']++;
+						}
 					}
 				}
 				if ( $repair === null ) {
