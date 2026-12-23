@@ -45,10 +45,76 @@ final class GraphStoredAudit {
 			$target->getFragment() === '' && $target->canExist() ? $target->getDBkey() : null;
 	}
 
+	/** Exact staged state bytes, including columns not watched by the index seal. */
+	private static function stateDigest(): \HashContext {
+		$hash = hash_init( 'sha256' );
+		hash_update( $hash, "wikidebates-quarantine-state-v1\0" );
+		return $hash;
+	}
+
+	private static function appendState( \HashContext $hash, object $row ): void {
+		$fields = (array)$row;
+		ksort( $fields, SORT_STRING );
+		foreach ( $fields as &$value ) {
+			if ( !is_string( $value ) && !is_int( $value ) ) {
+				throw new \UnexpectedValueException( 'Unexpected staged state column type' );
+			}
+			$value = (string)$value;
+		}
+		unset( $value );
+		hash_update( $hash, serialize( $fields ) );
+	}
+
+	/**
+	 * Exceptional publication only, never on an ordinary maintenance round.
+	 * Caller holds the exact journal ranges and index mutation seal under
+	 * MariaDB RR. The index guard deliberately ignores expiry and other
+	 * nondependency columns, so its counter cannot prove this inventory.
+	 * Compare CURRENT state rows in primary-key order, retaining the row
+	 * and gap locks (including the empty final range) until publication.
+	 * Bounded memory; no parsing or editor page locks in this scan.
+	 */
+	public static function lockedQuarantineStateDigest( IDatabase $db, int $limit ): ?string {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || !$db->trxLevel() ||
+			$limit < 1 || $limit > 100000 ) {
+			throw new \InvalidArgumentException( 'Expected bounded locked quarantine state inventory' );
+		}
+		$hash = self::stateDigest();
+		$after = null;
+		$count = 0;
+		while ( true ) {
+			$query = $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
+				->orderBy( 'wagp_page' )->limit( min( 500, $limit - $count + 1 ) )
+				->forUpdate()->caller( __METHOD__ );
+			if ( $after !== null ) {
+				$query->where( $db->expr( 'wagp_page', '>', $after ) );
+			}
+			$found = false;
+			foreach ( $query->fetchResultSet() as $row ) {
+				if ( ++$count > $limit ) {
+					return null;
+				}
+				$found = true;
+				$after = (int)$row->wagp_page;
+				self::appendState( $hash, $row );
+			}
+			if ( !$found ) {
+				return hash_final( $hash );
+			}
+		}
+	}
+
 	/** The caller owns a dedicated primary read transaction. No title in results. */
 	public static function inspectBatch( array $ids, string $language, int $now, bool $literal = false,
 		bool $fresh = false, bool $storage = false, ?array $prepared = null,
-		bool $deferTerminalStates = false ): array {
+		bool $deferTerminalStates = false, bool $identifyIssues = false,
+		?\HashContext $quarantineStates = null ): array {
+		if ( $quarantineStates !== null && !$identifyIssues ) {
+			throw new \InvalidArgumentException( 'State witness requires quarantine source diagnostics' );
+		}
+		if ( $identifyIssues && ( PHP_SAPI !== 'cli' || !$literal || !$fresh || !$storage ) ) {
+			throw new \InvalidArgumentException( 'Source diagnostics require fresh literal storage evidence in CLI' );
+		}
 		if ( !$ids || count( $ids ) > 100 || !in_array( $language, [ 'fr', 'en' ], true ) || $now < 1 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit batch' );
 		}
@@ -87,6 +153,12 @@ final class GraphStoredAudit {
 		foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
 			->where( [ 'wagp_page' => $ids ] )->caller( __METHOD__ )->fetchResultSet() as $row ) {
 			$states[(int)$row->wagp_page] = $row;
+		}
+		if ( $quarantineStates !== null ) {
+			ksort( $states, SORT_NUMERIC );
+			foreach ( $states as $state ) {
+				self::appendState( $quarantineStates, $state );
+			}
 		}
 		$edgeCount = 0;
 		foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
@@ -262,6 +334,9 @@ final class GraphStoredAudit {
 						default => 'invalid',
 					};
 					$literalUnwitnessed[$kind] = ( $literalUnwitnessed[$kind] ?? 0 ) + 1;
+					if ( $identifyIssues && $kind !== 'nonargument' ) {
+						$mark( $id, 'literal-unwitnessed-positive' );
+					}
 				}
 				if ( in_array( $status, [ 'different', 'source-unavailable' ], true ) ) {
 					$mark( $id, 'literal-' . $status );
@@ -424,7 +499,8 @@ final class GraphStoredAudit {
 			'fresh_matched_by_kind' => $freshMatchedKinds,
 			'storage' => $storageCounts,
 			'template_witnessed_sources' => $templateWitnessed, 'template_fetches' => $templateFetches,
-		] + ( $deferTerminalStates ? [ 'deferred_terminal_occurrences' => $deferred ] : [] );
+		] + ( $deferTerminalStates ? [ 'deferred_terminal_occurrences' => $deferred ] : [] ) +
+			( $identifyIssues ? [ 'issue_source_ids' => array_values( array_intersect( $ids, array_keys( $issues ) ) ) ] : [] );
 	}
 
 	private static function terminalClaim( array $edge, array $terminal ): array {
@@ -726,6 +802,22 @@ final class GraphStoredAudit {
 		return $report + [ 'excluded' => count( $excluded ), 'coverage_certified' => false ];
 	}
 
+	/**
+	 * A redirect without any staged state or outgoing edge is outside stored
+	 * coverage. Do not exclude redirects carrying obsolete state or orphan edges.
+	 */
+	private static function quarantineSourceIds( IDatabase $db, array $ids ): array {
+		$states = $db->tableName( GraphStore::PAGES );
+		$edges = $db->tableName( GraphStore::EDGES );
+		$excluded = $db->newSelectQueryBuilder()->select( 'p.page_id' )->from( 'page', 'p' )
+			->where( [
+				'p.page_id' => $ids, 'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 1,
+				"NOT EXISTS (SELECT 1 FROM $states AS g WHERE g.wagp_page=p.page_id)",
+				"NOT EXISTS (SELECT 1 FROM $edges AS e WHERE e.wage_parent=p.page_id)",
+			] )->caller( __METHOD__ )->fetchFieldValues();
+		return array_values( array_diff( $ids, array_map( 'intval', $excluded ) ) );
+	}
+
 	private static function hasPending( IDatabase $db ): bool {
 		return $db->newSelectQueryBuilder()->select( 'wagc_page' )->from( GraphChangeJournal::TABLE )
 			->where( 'wagc_namespace <> -1' )->limit( 1 )->caller( __METHOD__ )->fetchField() !== false;
@@ -740,15 +832,22 @@ final class GraphStoredAudit {
 	 * the report is NOT a durable permission to publish a checkpoint.
 	 * An epoch change, dirty queue or incomplete scan prevents a clean report.
 	 * This fence is conditional on complete capture, not established here.
+	 * Explicit quarantine observation instead binds the complete bounded dirty
+	 * set across the same audit, never reports a clean journal or authorizes
+	 * acknowledgement. It releases all locks before returning like clean mode.
 	 */
 	public static function run( string $language, int $limit = 100000, int $batchSize = 100,
-		?callable $progress = null, bool $literal = false, bool $fresh = false, bool $context = false ): array {
+		?callable $progress = null, bool $literal = false, bool $fresh = false, bool $context = false,
+		bool $quarantine = false ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $limit < 1 ||
 			$batchSize < 1 || $batchSize > 100 ) {
 			throw new \InvalidArgumentException( 'Invalid stored audit bounds' );
 		}
 		if ( $context && ( !$fresh || !$literal ) ) {
 			throw new \InvalidArgumentException( 'Context-bound audit requires fresh and literal evidence' );
+		}
+		if ( $quarantine && ( PHP_SAPI !== 'cli' || !$context || !$literal || !$fresh || $limit > 100000 ) ) {
+			throw new \InvalidArgumentException( 'Quarantine observation requires bounded fresh literal context-bound CLI audit' );
 		}
 		$db = GraphStore::database();
 		if ( $db->trxLevel() ) {
@@ -770,6 +869,19 @@ final class GraphStoredAudit {
 		}
 		$epoch = GraphChangeJournal::epoch( $db );
 		$dirtyStart = self::hasPending( $db );
+		$quarantineEntries = $quarantine ?
+			GraphChangeJournal::pending( $db, GraphChangeJournal::MAX_QUARANTINE_ENTRIES + 1 ) : [];
+		if ( $quarantine && ( ( $quarantineEntries[0]['namespace'] ?? null ) !== -2 ||
+			count( $quarantineEntries ) > GraphChangeJournal::MAX_QUARANTINE_ENTRIES ) ) {
+			$commit();
+			return [
+				'status' => ( $quarantineEntries[0]['namespace'] ?? null ) !== -2 ?
+					'quarantine-absent' : 'quarantine-journal-budget',
+				'journal_stable' => false, 'quarantine_tokens_stable' => false,
+				'quarantine_entries_observed' => count( $quarantineEntries ),
+				'journal_acknowledged' => 0, 'publication_authorized' => false, 'coverage_certified' => false,
+			];
+		}
 		$modelStorage = [];
 		if ( $context ) {
 			// Check all six model definitions, including unused models.
@@ -777,8 +889,12 @@ final class GraphStoredAudit {
 				[ 'status' => 'public', 'identity' => $model['identity'] ], $modelContract['models'] );
 			$modelStorage = array_count_values( GraphInputEvidence::inspect( $db, $inputs ) );
 		}
-		$through = (int)$db->newSelectQueryBuilder()->select( 'MAX(wagp_page)' )->from( GraphStore::PAGES )
-			->caller( __METHOD__ )->fetchField();
+		$through = $quarantine ? GraphInventory::upperBound( $db, true ) :
+			(int)$db->newSelectQueryBuilder()->select( 'MAX(wagp_page)' )->from( GraphStore::PAGES )
+				->caller( __METHOD__ )->fetchField();
+		$inventoryScanned = $redirectsExcluded = 0;
+		$issueSample = [];
+		$quarantineStates = $quarantine ? self::stateDigest() : null;
 		$commit();
 		$after = 0;
 		$totals = [
@@ -788,18 +904,37 @@ final class GraphStoredAudit {
 			'fresh' => [], 'fresh_unavailable' => [], 'fresh_matched_by_kind' => [], 'storage' => [],
 			'template_witnessed_sources' => 0, 'template_fetches' => 0,
 		];
-		while ( $after < $through && $totals['sources'] < $limit ) {
-			$ids = array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
-				->where( [ $db->expr( 'wagp_page', '>', $after ), $db->expr( 'wagp_page', '<=', $through ) ] )
-				->orderBy( 'wagp_page' )->limit( min( $batchSize, $limit - $totals['sources'] ) )
-				->caller( __METHOD__ )->fetchFieldValues() );
+		while ( $after < $through && ( $quarantine ? $inventoryScanned : $totals['sources'] ) < $limit ) {
+			$remaining = min( $batchSize, $limit - ( $quarantine ? $inventoryScanned : $totals['sources'] ) );
+			$ids = $quarantine ? GraphInventory::nextIds( $db, true, $after, $through, $remaining ) :
+				array_map( 'intval', $db->newSelectQueryBuilder()->select( 'wagp_page' )->from( GraphStore::PAGES )
+					->where( [ $db->expr( 'wagp_page', '>', $after ), $db->expr( 'wagp_page', '<=', $through ) ] )
+					->orderBy( 'wagp_page' )->limit( $remaining )->caller( __METHOD__ )->fetchFieldValues() );
 			if ( !$ids ) {
 				$after = $through;
 				$commit();
 				break;
 			}
-			$result = self::inspectBatch( $ids, $language, MWTimestamp::time(), $literal, $fresh, $context );
 			$after = end( $ids );
+			if ( $quarantine ) {
+				$inventoryScanned += count( $ids );
+				$before = count( $ids );
+				$ids = self::quarantineSourceIds( $db, $ids );
+				$redirectsExcluded += $before - count( $ids );
+				if ( !$ids ) {
+					$commit();
+					continue;
+				}
+			}
+			$result = self::inspectBatch( $ids, $language, MWTimestamp::time(), $literal, $fresh, $context,
+				null, false, $quarantine, $quarantineStates );
+			if ( $quarantine ) {
+				// IDs are diagnostic only. A source may be unavailable, not
+				// repairable; neither this sample nor the report grants a write.
+				// A refused batch budget leaves every member unverified.
+				$issueSample = array_merge( $issueSample,
+					array_slice( $result['issue_source_ids'] ?? $ids, 0, 100 - count( $issueSample ) ) );
+			}
 			foreach ( [ 'sources', 'edges', 'issue_sources' ] as $key ) {
 				$totals[$key] += $result[$key];
 			}
@@ -838,14 +973,18 @@ final class GraphStoredAudit {
 		if ( $context && $db->trxLevel() ) {
 			throw new \LogicException( 'Final audit boundary requires a fresh transaction' );
 		}
-		$finish = static function () use ( $db, $language, $epoch, $literal, $modelContract, $context ): array {
-			$boundary = $context ? GraphChangeJournal::lockCleanEpoch( $db, $epoch ) : 'not-requested';
+		$finish = static function () use (
+			$db, $language, $epoch, $literal, $modelContract, $context, $quarantine, $quarantineEntries
+		): array {
+			$boundary = $quarantine ? GraphChangeJournal::lockQuarantineEpoch( $db, $epoch, $quarantineEntries ) :
+				( $context ? GraphChangeJournal::lockCleanEpoch( $db, $epoch ) : 'not-requested' );
 			$structural = GraphCoverage::inspect( $db, $language, MWTimestamp::time() );
 			$endEpoch = GraphChangeJournal::epoch( $db );
 			$dirtyEnd = self::hasPending( $db );
 			$modelStable = !$literal || GraphLiteralEvidence::inspectModels( $language ) === $modelContract;
 			$contextEnd = $context ? GraphValidationContext::inspect( $db ) : null;
-			return compact( 'boundary', 'structural', 'endEpoch', 'dirtyEnd', 'modelStable', 'contextEnd' );
+			$inventoryEnd = $quarantine ? GraphInventory::upperBound( $db, true ) : null;
+			return compact( 'boundary', 'structural', 'endEpoch', 'dirtyEnd', 'modelStable', 'contextEnd', 'inventoryEnd' );
 		};
 		$boundaryStart = hrtime( true );
 		$final = $context ? $db->doAtomicSection( __METHOD__, $finish, IDatabase::ATOMIC_CANCELABLE ) : $finish();
@@ -859,8 +998,11 @@ final class GraphStoredAudit {
 		$contextStable = !$context || ( $contextEnd['status'] === 'context-observed' &&
 			$contextStart['context_sha256'] === $contextEnd['context_sha256'] );
 		$complete = $after >= $through;
-		$stable = $epoch === $endEpoch && !$dirtyStart && !$dirtyEnd &&
+		$cleanStable = $epoch === $endEpoch && !$dirtyStart && !$dirtyEnd &&
 			( !$context || $final['boundary'] === 'locked' );
+		$quarantineStable = $quarantine && $epoch === $endEpoch && $dirtyStart && $dirtyEnd &&
+			$final['boundary'] === 'quarantine-locked';
+		$stable = $quarantine ? $quarantineStable : $cleanStable;
 		$structuralGaps = array_filter( [
 			$structural['source_gap'], $structural['obsolete_state'], $structural['orphan_edge'],
 		], static fn ( ?int $value ): bool => $value !== null );
@@ -869,17 +1011,24 @@ final class GraphStoredAudit {
 		$status = match ( true ) {
 			!$complete => 'incomplete-scan',
 			!$stable => 'journal-not-stable',
+			$quarantine && $final['inventoryEnd'] !== $through => 'inventory-changed',
 			!$modelStable => 'model-contract-changed',
 			!$contextStable => 'context-changed',
 			$totals['issue_sources'] > 0 || $structuralGaps || $expired || ( $fresh && $freshMissing !== 0 ) ||
 				( $context && ( ( $modelStorage['agrees'] ?? 0 ) !== count( $modelContract['models'] ) ||
 					$totals['template_witnessed_sources'] !== $totals['sources'] ) ) => 'discrepancies',
-			default => 'observations-match',
+			// A quarantined audit cannot accept unwitnessed positive
+			// sources, even when the ordinary diagnostic would report
+			// matching observations. Preserve the existing clean mode.
+			$quarantine && ( !$totals['sources'] || $totals['min_valid_until'] === null ||
+				$totals['sources'] - ( $totals['literal']['agrees'] ?? 0 ) !==
+				( $totals['literal_unwitnessed_by_kind']['nonargument'] ?? 0 ) ) => 'discrepancies',
+			default => $quarantine ? 'quarantine-observations-match' : 'observations-match',
 		};
 		ksort( $totals['issues'], SORT_STRING );
 		return [
 			'status' => $status, 'complete_staged_scan' => $complete,
-			'journal_stable' => $stable, 'pending_at_start' => $dirtyStart, 'pending_at_end' => $dirtyEnd,
+			'journal_stable' => $cleanStable, 'pending_at_start' => $dirtyStart, 'pending_at_end' => $dirtyEnd,
 			'epoch_start' => $epoch, 'epoch_end' => $endEpoch,
 			'final_boundary' => $final['boundary'], 'final_boundary_ms' => $boundaryMs,
 			'structural_gaps' => [
@@ -900,7 +1049,18 @@ final class GraphStoredAudit {
 			'literal_sources_without_agreement' => $literal ?
 				$totals['sources'] - ( $totals['literal']['agrees'] ?? 0 ) : null,
 			'coverage_certified' => false,
-		] + $totals;
+		] + $totals + ( $quarantine ? [
+			'quarantine_tokens_stable' => $quarantineStable,
+			'quarantine_entries_observed' => count( $quarantineEntries ),
+			'quarantine_inventory_through' => $through,
+			'quarantine_inventory_scanned' => $inventoryScanned,
+			'quarantine_state_sha256' => hash_final( $quarantineStates ),
+			'quarantine_inventory_complete' => $complete && $final['inventoryEnd'] === $through,
+			'quarantine_redirects_excluded' => $redirectsExcluded,
+			'quarantine_issue_source_sample' => $issueSample,
+			'quarantine_issue_sample_truncated' => $totals['issue_sources'] > count( $issueSample ),
+			'journal_acknowledged' => 0, 'publication_authorized' => false,
+		] : [] );
 	}
 }
 
