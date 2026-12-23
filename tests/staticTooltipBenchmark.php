@@ -58,24 +58,50 @@ function tooltipPercentile(array $samples, float $p): float {
 	return $samples[max(0, (int)ceil(count($samples) * $p) - 1)];
 }
 
+// Exercise the exact output modes, with deterministic native header and mobile fixtures.
+$header = '<span id="bouton-renommer" style="display: none;"><a href="/wiki/Special:MovePage/Example">Rename</a></span>';
+$section = '<h2 class="section-heading section-modifiable"><span class="mw-headline" id="Topic">Topic' .
+	'<span class="wk-adddata-link bouton-modifier" data-wk-tooltip="Edit section">' .
+	'<a href="/wiki/Special:AddData/Example/Topic">&nbsp;</a></span></span></h2>' .
+	'<section id="mf-section-1"><p>Content</p></section>';
+foreach (['fr', 'en'] as $lang) {
+	foreach (['vector', 'minerva'] as $mode) {
+		$cases['native-' . $mode . '-' . $lang] = [
+			'<div class="mw-parser-output">' . $header . $section . '</div>',
+			$lang, true, 'synthetic native output controls', $mode
+		];
+	}
+}
+
 $results = [];
 $repeats = 25;
 $warmups = 3;
-foreach ($cases as $name => [$html, $lang, $expectChange, $source]) {
-	$expected = StaticTooltipMarkup::enhance($html, $lang);
+foreach ($cases as $name => $case) {
+	[$html, $lang, $expectChange, $source] = $case;
+	$mode = $case[4] ?? 'tooltip-only';
+	$expectedControls = $mode === 'tooltip-only' ? null : [];
+	$expected = StaticTooltipMarkup::enhance($html, $lang, $expectedControls, $mode === 'minerva');
+	if ($mode !== 'tooltip-only') {
+		check(isset($expectedControls['bouton-renommer']), 'Native header capture: ' . $name);
+		check(str_contains($expected, 'wk-native-section-editor') === ($mode === 'minerva'),
+			'Mobile section transformation: ' . $name);
+	}
 	check(($expected !== $html) === $expectChange, 'Expected transformation: ' . $name);
-	same($expected, StaticTooltipMarkup::enhance($expected, $lang), 'Idempotence: ' . $name);
+	$secondControls = $mode === 'tooltip-only' ? null : [];
+	same($expected, StaticTooltipMarkup::enhance($expected, $lang, $secondControls, $mode === 'minerva'), 'Idempotence: ' . $name);
 	$times = [];
 	$peaks = [];
 	for ($i = -$warmups; $i < $repeats; $i++) {
+		$controls = $mode === 'tooltip-only' ? null : [];
 		memory_reset_peak_usage();
 		$startMemory = memory_get_usage();
 		$start = hrtime(true);
-		$result = StaticTooltipMarkup::enhance($html, $lang);
+		$result = StaticTooltipMarkup::enhance($html, $lang, $controls, $mode === 'minerva');
 		$elapsed = (hrtime(true) - $start) / 1e6;
 		$peak = max(0, memory_get_peak_usage() - $startMemory);
 		same($expected, $result, 'Stable result: ' . $name);
-		unset($result);
+		same($expectedControls, $controls, 'Stable header capture: ' . $name);
+		unset($result, $controls);
 		if ($i >= 0) {
 			$times[] = $elapsed;
 			$peaks[] = $peak;
@@ -85,6 +111,8 @@ foreach ($cases as $name => [$html, $lang, $expectChange, $source]) {
 		'case' => $name,
 		'input' => $source,
 		'language' => $lang,
+		'mode' => $mode,
+		'captured_header_controls' => count($expectedControls ?? []),
 		'input_bytes' => strlen($html),
 		'output_bytes' => strlen($expected),
 		'added_bytes' => strlen($expected) - strlen($html),
