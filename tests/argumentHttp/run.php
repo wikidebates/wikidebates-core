@@ -898,8 +898,8 @@ try {
 	ensure( $dom->query( '//*[@id="wk-rename-heading"]' )->length === 1, 'Proposal on native success screen' );
 	$formNode = $dom->query( '//form[@id="wk-rename-form"]' )->item( 0 );
 	$heading = $lang === 'fr' ? 'Renommer le titre affiché dans les pages parentes' : 'Rename the displayed title in parent pages';
-	$intro = $lang === 'fr' ? 'Choisissez les pages où actualiser le titre affiché. Les autres conserveront leur titre ; leurs liens seront actualisés par la maintenance.' :
-		'Choose which pages should display the new title. Other pages keep their displayed title; maintenance will update their links.';
+	$intro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans les pages suivantes :' :
+		'You can also rename the displayed title in the following pages:';
 	ensure( $formNode && str_contains( $formNode->textContent, $heading ) &&
 		str_contains( $formNode->textContent, $intro ), 'Compact proposal uses the requested heading and plural introduction' );
 	ensure( !str_contains( $formNode->textContent, $oldName ) &&
@@ -923,8 +923,11 @@ try {
 		' and contains(@class,"oo-ui-flaggedElement-progressive")]/button[@type="submit"]' )->length === 1,
 		'Confirmation uses a native primary progressive submit button' );
 	ensure( trim( $dom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
-		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Actualiser les titres affichés' : 'Update displayed titles' ),
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour les titres affichés' : 'Update displayed titles' ),
 		'Plural confirmation label has no number' );
+	ensure( trim( $dom->query( '//*[@id="wk-rename-skip"]//span[contains(@class,"oo-ui-labelElement-label")]' )
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Les conserver tels quels' : 'Keep them as they are' ),
+		'Plural refusal preserves all offered displayed titles' );
 	ensure( $dom->query( '//form[@id="wk-rename-form"]//*[contains(@class,"oo-ui-checkboxInputWidget")]' .
 		'/input[@name="parents[]" and @checked]' )->length === 8,
 		'All offered parents use native selected checkboxes' );
@@ -1039,8 +1042,11 @@ try {
 	ensure( revision( 'WD HTTP rename mobile parent', $editor ) === $mobileBefore,
 		'Empty selection leaves the parent for maintenance' );
 	ensure( trim( $mobileDom->query( '//*[@id="wk-rename-submit"]//span[contains(@class,"oo-ui-labelElement-label")]' )
-		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Actualiser le titre affiché' : 'Update displayed title' ),
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Mettre à jour le titre affiché' : 'Update displayed title' ),
 		'Singular confirmation label has no number' );
+	ensure( trim( $mobileDom->query( '//*[@id="wk-rename-skip"]//span[contains(@class,"oo-ui-labelElement-label")]' )
+		->item( 0 )->textContent ) === ( $lang === 'fr' ? 'Le conserver tel quel' : 'Keep it as is' ),
+		'Singular refusal preserves the offered displayed title' );
 	$successOld = 'WD HTTP rename success argument';
 	$successNew = 'WD HTTP rename success corrected';
 	$successParent = 'WD HTTP rename success parent';
@@ -1050,8 +1056,8 @@ try {
 	$successDom = document( $successMoved['body'] );
 	ensure( $successDom->query( '//*[@id="wk-rename-toggle"]' )->length === 0,
 		'One eligible parent needs no select-all control' );
-	$singleIntro = $lang === 'fr' ? 'Choisissez les pages où actualiser le titre affiché. Les autres conserveront leur titre ; leurs liens seront actualisés par la maintenance.' :
-		'Choose which pages should display the new title. Other pages keep their displayed title; maintenance will update their links.';
+	$singleIntro = $lang === 'fr' ? 'Vous pouvez renommer du même coup le titre affiché dans la page suivante :' :
+		'You can also rename the displayed title in the following page:';
 	ensure( str_contains( $successDom->query( '//form[@id="wk-rename-form"]' )->item( 0 )->textContent, $singleIntro ),
 		'Compact singular introduction uses locale-correct colon spacing' );
 	$successValues = formFields( $successDom, 'wk-rename-form' );

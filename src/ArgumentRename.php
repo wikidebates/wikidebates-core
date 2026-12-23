@@ -360,7 +360,8 @@ final class ArgumentRename {
 				] ),
 				new \OOUI\ButtonWidget( [
 					'href' => $new->getLocalURL(),
-					'label' => $msg( 'skip' ),
+					'id' => 'wk-rename-skip',
+					'label' => $msg( 'skip', $count ),
 					'framed' => false,
 				] ),
 			],
