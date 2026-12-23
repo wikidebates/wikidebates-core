@@ -1,7 +1,7 @@
 const assert = require( 'node:assert/strict' );
 const fs = require( 'node:fs' );
 const path = require( 'node:path' );
-const { chromium } = require( 'playwright-core' );
+const { chromium, devices } = require( 'playwright-core' );
 
 const lab = process.env.WD_VE_LAB;
 assert.ok( lab && path.basename( lab ).startsWith( 'wd-ve-http-' ) &&
@@ -12,7 +12,8 @@ async function main() {
 	const browser = await chromium.launch( { headless: true, args: [ '--no-sandbox' ] } );
 	try {
 		const context = await browser.newContext( {
-			viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1
+			viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+			deviceScaleFactor: 1, userAgent: devices[ 'Pixel 5' ].userAgent
 		} );
 		await context.route( '**/*', route =>
 			new URL( route.request().url() ).origin === origin ? route.continue() : route.abort() );
@@ -44,7 +45,8 @@ async function main() {
 			}
 		} );
 		const url = origin + '/index.php?' + new URLSearchParams( {
-			title: 'Special:FormEdit', form: 'WDVE', target: 'WD VE target', useskin: 'minerva'
+			title: 'Special:FormEdit', form: 'WDVE', target: 'WD VE target', useskin: 'minerva',
+			useformat: 'mobile'
 		} );
 		await page.goto( url );
 		await page.waitForFunction( () => window.mw &&
@@ -67,6 +69,8 @@ async function main() {
 				errors: conversionBody.errors,
 				resultKeys: Object.keys( conversionBody )
 			} ) );
+		assert.equal( await page.evaluate( () => OO.ui.isMobile() ), true,
+			'Mobile mediawiki/OOUI integration must select the real mobile VE context' );
 		const field = page.locator( '#pfForm textarea.visualeditor' );
 		assert.equal( await field.count(), 1 );
 		assert.ok( await field.evaluate( el => el.getBoundingClientRect().top > innerHeight + 240 ),
@@ -84,52 +88,20 @@ async function main() {
 		}
 		assert.equal( before.target, false );
 		assert.equal( before.marks, 0 );
-		// Diagnostic only: hold the actual API response to capture errors thrown
-		// when the real VisualEditor surface is created. Never synthesize a reply.
-		let releaseConversion;
-		let conversionRoute;
-		const blockedConversion = new Promise( resolve => { releaseConversion = resolve; } );
-		await page.route( origin + '/api.php', route => {
-			const post = new URLSearchParams( route.request().postData() || '' );
-			if ( route.request().method() === 'POST' &&
-				post.get( 'action' ) === 'veforall-parsoid-utils' ) {
-				conversionRoute = route;
-				releaseConversion();
-			} else {
-				return route.continue();
-			}
-		} );
 		const started = Date.now();
 		await field.scrollIntoViewIfNeeded();
-		await Promise.race( [ blockedConversion, new Promise( ( _, reject ) =>
-			setTimeout( () => reject( new Error( 'No editor conversion request' ) ), 30000 ) ) ] );
-		assert.equal( await page.evaluate( () => {
-			const prototype = mw.veForAll?.Target?.prototype;
-			if ( !prototype?.createWithHtmlContent ) return false;
-			const original = prototype.createWithHtmlContent;
-			prototype.createWithHtmlContent = function ( html ) {
-				try {
-					return original.call( this, html );
-				} catch ( error ) {
-					window.__wdVeSurfaceError = String( error.stack || error );
-					throw error;
-				}
-			};
-			return true;
-		} ), true, 'real target class must be loaded when conversion is requested' );
-		await conversionRoute.continue();
 		try {
 			await page.waitForFunction( () => {
 				const textarea = jQuery( '#pfForm textarea.visualeditor' );
 				const target = textarea.data( 'veForAllTarget' );
-				return window.__wdVeSurfaceError || ( target && target.getSurface() && !textarea.data( 'veForAllInitializing' ) &&
-					performance.getEntriesByName( 'veforall-first-editor-ready' ).length > 0 );
+				return target && target.getSurface() && !textarea.data( 'veForAllInitializing' ) &&
+					performance.getEntriesByName( 'veforall-first-editor-ready' ).length > 0;
 			}, null, { timeout: 60000 } );
 		} catch ( error ) {
 			const diagnostics = await page.evaluate( () => {
 				const field = jQuery( '#pfForm textarea.visualeditor' );
 				return {
-					creationError: window.__wdVeSurfaceError || null,
+					ooMobile: OO.ui.isMobile(),
 					configuredTargetName: mw.config.get( 'wgPageFormsTargetName' ),
 					pageName: mw.config.get( 'wgPageName' ),
 					pluginModules: ( mw.config.get( 'wgVisualEditorConfig' )?.pluginModules || [] )
@@ -149,8 +121,6 @@ async function main() {
 			} ) );
 			throw error;
 		}
-		assert.equal( await page.evaluate( () => window.__wdVeSurfaceError || null ), null,
-			'VisualEditor surface creation threw an exception' );
 		const firstActivationMs = Date.now() - started;
 		const ready = await page.evaluate( () => ( {
 			mobile: mw.loader.getState( 'ext.visualEditor.core.mobile' ),
