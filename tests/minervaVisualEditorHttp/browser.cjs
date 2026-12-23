@@ -99,6 +99,8 @@ async function main() {
 				return {
 					configuredTargetName: mw.config.get( 'wgPageFormsTargetName' ),
 					pageName: mw.config.get( 'wgPageName' ),
+					pluginModules: ( mw.config.get( 'wgVisualEditorConfig' )?.pluginModules || [] )
+						.map( name => [ name, mw.loader.getState( name ) ] ),
 					states: Object.fromEntries( [ 'ext.veforall.main', 'ext.veforall.core',
 						'ext.veforall.core.mobile', 'ext.visualEditor.core.mobile' ].map( name =>
 						[ name, mw.loader.getState( name ) ] ) ),
