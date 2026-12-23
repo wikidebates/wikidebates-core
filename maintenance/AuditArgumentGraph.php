@@ -33,6 +33,7 @@ class AuditArgumentGraph extends Maintenance {
 		$this->addOption( 'cycle-guard-seconds', 'Cycle parity audit time budget (1-3600, default 300).', false, true );
 		$this->addOption( 'literal-evidence', 'Compare literal source relation fields independently during --verify-stored.' );
 		$this->addOption( 'verify-stored', 'Read-only batch verification of staged evidence, journal stability and structural gaps; no checkpoint.' );
+		$this->addOption( 'observe-quarantine', 'Explicit read-only quarantine audit; requires --verify-stored, --fresh-projection, --literal-evidence, --verify-capture-contract and explicit --limit. Never acknowledges journal entries.' );
 		$this->addOption( 'pending', 'Plan a bounded dirty batch from the experimental journal; never acknowledge it.' );
 		$this->addOption( 'pending-limit', 'Maximum journal identities in a targeted batch (default 100).', false, true );
 		$this->addOption( 'after', 'Resume after this page ID (default 0).', false, true );
@@ -44,6 +45,14 @@ class AuditArgumentGraph extends Maintenance {
 	public function execute() {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
+		$quarantine = $this->hasOption( 'observe-quarantine' );
+		if ( $quarantine ) {
+			foreach ( [ 'verify-stored', 'fresh-projection', 'literal-evidence', 'verify-capture-contract', 'limit' ] as $required ) {
+				if ( !$this->hasOption( $required ) ) {
+					$this->fatalError( '--observe-quarantine requires --' . $required );
+				}
+			}
+		}
 		if ( $this->hasOption( 'cycle-guard-parity' ) ) {
 			foreach ( [ 'write', 'parse-missing', 'fresh-projection', 'export-candidates', 'pending', 'pending-limit',
 				'verify-stored', 'literal-evidence', 'verify-model-contract', 'verify-capture-contract',
@@ -168,7 +177,8 @@ class AuditArgumentGraph extends Maintenance {
 			// Dedicated read-only maintenance process. No caller-owned writes.
 			$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 			$this->emit( [ 'event' => 'start', 'mode' => 'verify-stored', 'language' => $language,
-				'fresh_projection' => $fresh, 'verify_capture_contract' => $context, 'limit' => $limit ] );
+				'fresh_projection' => $fresh, 'verify_capture_contract' => $context, 'observe_quarantine' => $quarantine,
+				'limit' => $limit ] );
 			// A parse is much more expensive than a stored observation.
 			// Keep fresh verification transactions small, with the same
 			// epoch spanning the entire scan, not one epoch per chunk.
@@ -177,7 +187,7 @@ class AuditArgumentGraph extends Maintenance {
 				if ( $pause > 0 ) {
 					usleep( $pause * 1000 );
 				}
-			}, $literal, $fresh, $context );
+			}, $literal, $fresh, $context, $quarantine );
 			$this->emit( [ 'event' => 'complete', 'mode' => 'verify-stored', 'language' => $language ] + $result );
 			return;
 		}

@@ -3,8 +3,20 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard as Capture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInputEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
+use MediaWiki\MediaWikiServices;
 use Wikimedia\Rdbms\DBQueryError;
 use Wikimedia\Rdbms\IDatabase;
+
+require_once __DIR__ . '/ArgumentGraphCheckpointAssessment.php';
+require_once __DIR__ . '/ArgumentGraphCheckpointCycle.php';
 
 /**
  * Durable integrity proof for the reverse dependency planner, NOT a reader
@@ -21,7 +33,7 @@ final class ArgumentGraphDependencySeal {
 	private ?array $plannedScopeMetadata = null;
 	private bool $locked = false;
 
-	public function __construct( private readonly IDatabase $db, string $token,
+	public function __construct( private readonly IDatabase $db, private readonly string $token,
 		private readonly string $contract ) {
 		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' ||
 			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
@@ -503,15 +515,10 @@ final class ArgumentGraphDependencySeal {
 					$fence->wagc_contract !== $this->contract || (int)$fence->wagc_valid_until <= time() ) {
 					return [ 'status' => 'unavailable', 'reason' => 'seal-recovery-baseline-superseded' ];
 				}
-				$repaired = ArgumentGraphDependencyIndex::applyAuditedDelta( $this->db, $audit );
-				if ( $repaired !== null ) {
-					$writes = $repaired['inserted'] + $repaired['deleted'];
-					$fresh = $this->row( true );
-					if ( $fresh === null || $row['revision'] >= PHP_INT_MAX - $writes ||
-						$fresh !== array_replace( $row, [ 'revision' => $row['revision'] + $writes ] ) ) {
-						throw new RuntimeException( 'Dependency recovery mutation revision mismatch' );
-					}
-					$row = $fresh;
+				$delta = $this->applyRecoveryDelta( $audit, $row );
+				if ( $delta !== null ) {
+					$repaired = $delta['recovery'];
+					$row = $delta['row'];
 					$count = $audit['expected'];
 				}
 			}
@@ -531,6 +538,228 @@ final class ArgumentGraphDependencySeal {
 				'adopted_control' => $current && $control['rows'] === $count ? null : $control['kind'],
 				'recovery' => $repaired ];
 		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/** Shared bounded delta and exact mutation-counter proof. */
+	private function applyRecoveryDelta( array $audit, array $row ): ?array {
+		$repaired = ArgumentGraphDependencyIndex::applyAuditedDelta( $this->db, $audit );
+		if ( $repaired === null ) {
+			return null;
+		}
+		$writes = $repaired['inserted'] + $repaired['deleted'];
+		$fresh = $this->row( true );
+		if ( $fresh === null || $row['revision'] >= PHP_INT_MAX - $writes ||
+			$fresh !== array_replace( $row, [ 'revision' => $row['revision'] + $writes ] ) ) {
+			throw new RuntimeException( 'Dependency recovery mutation revision mismatch' );
+		}
+		return [ 'recovery' => $repaired, 'row' => $fresh ];
+	}
+
+	/**
+	 * Explicit private final recovery; never a periodic worker default.
+	 * The caller holds the native installation lock and
+	 * supplies the existing reviewed runtime/deployment guard (which may
+	 * commit, so it is invoked only outside the publication transaction).
+	 *
+	 * Keep the original exact journal AND graph/index mutation witness
+	 * across a new exhaustive audit. No imported report, supplied source
+	 * list or historical reader checkpoint can authorize recovery.
+	 */
+	public function publishRecoveredQuarantine( string $language, int $inventoryLimit, int $seconds,
+		callable $guard, ?callable $progress = null ): array {
+		$db = $this->db;
+		if ( $db->trxLevel() || $inventoryLimit < 1 || $inventoryLimit > 100000 ||
+			$seconds < 1 || $seconds > 300 || GraphReadReview::configuredContract( $language ) !== $this->contract ) {
+			throw new InvalidArgumentException( 'Expected fresh reviewed reader quarantine recovery' );
+		}
+		$installation = new GraphInstallation( $db, $this->token );
+		$commit = static fn () => MediaWikiServices::getInstance()->getDBLoadBalancerFactory()
+			->commitPrimaryChanges( __METHOD__ );
+		$blocked = [ 'status' => 'blocked', 'checkpoint_written' => false, 'acknowledged' => 0,
+			'coverage_certified' => false ];
+		$guard();
+		$installed = $installation->verifyInstalled( $this->contract );
+		$commit();
+		$witness = $db->doAtomicSection( __METHOD__, function () use ( $db, $installation ): array {
+			$installation->assertLock();
+			if ( !$this->sameConnection( GraphStore::database() ) ) {
+				throw new RuntimeException( 'Quarantine audit and owned seal use different sessions' );
+			}
+			$binding = $this->binding();
+			$epoch = Journal::epoch( $db );
+			$entries = Journal::pending( $db, Journal::MAX_QUARANTINE_ENTRIES + 1 );
+			$row = $binding === null ? null : $this->row( false );
+			$control = $row === null ? null : $this->retainedControl( $epoch, false );
+			return compact( 'binding', 'epoch', 'entries', 'row', 'control' );
+		}, IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		$epoch = $witness['epoch'];
+		$entries = $witness['entries'];
+		if ( ( $entries[0]['namespace'] ?? null ) !== -2 ) {
+			return [ 'reason' => 'quarantine-absent' ] + $blocked;
+		}
+		if ( count( $entries ) > Journal::MAX_QUARANTINE_ENTRIES ) {
+			return [ 'reason' => 'quarantine-journal-budget' ] + $blocked;
+		}
+		if ( $witness['row'] === null || $witness['control'] === null ) {
+			return [ 'reason' => 'quarantine-seal-unavailable' ] + $blocked;
+		}
+		$audit = GraphStoredAudit::run( $language, $inventoryLimit, 10, $progress, true, true, true, true );
+		if ( $audit['status'] !== 'quarantine-observations-match' ) {
+			return [ 'reason' => $audit['status'] ] + $blocked;
+		}
+		if ( $audit['epoch_start'] !== $epoch || $audit['epoch_end'] !== $epoch ||
+			!$audit['quarantine_tokens_stable'] || !$audit['quarantine_inventory_complete'] ||
+			$audit['quarantine_entries_observed'] !== count( $entries ) ||
+			$audit['min_valid_until'] === null ) {
+			return [ 'reason' => 'quarantine-audit-superseded' ] + $blocked;
+		}
+		$guard();
+		$again = $installation->verifyInstalled( $this->contract );
+		$commit();
+		foreach ( [ 'database_sha256', 'schema_sha256', 'capture' ] as $key ) {
+			if ( $installed[$key] !== $again[$key] ) {
+				return [ 'reason' => 'quarantine-installation-changed' ] + $blocked;
+			}
+		}
+		try {
+			$result = $db->doAtomicSection( __METHOD__, function () use (
+				$db, $installation, $witness, $epoch, $entries, $audit, $language, $seconds, $blocked, $inventoryLimit
+			): array {
+				$installation->assertLock();
+				$binding = $this->binding();
+				$row = $this->row( false );
+				$control = $this->retainedControl( $epoch, false );
+				if ( $binding === null || $binding !== $witness['binding'] ||
+					$row !== $witness['row'] || $control !== $witness['control'] ) {
+					return [ 'reason' => 'quarantine-seal-superseded' ] + $blocked;
+				}
+				// Full index comparison BEFORE acquiring the dirty ranges.
+				// Its bounded delta is derived from this snapshot, not from
+				// the historical mutation seal or an external repair plan.
+				$index = ArgumentGraphDependencyIndex::auditForRecovery( $db );
+				$boundary = Journal::lockQuarantineEpoch( $db, $epoch, $entries );
+				if ( $boundary !== 'quarantine-locked' ) {
+					return [ 'reason' => $boundary ] + $blocked;
+				}
+				if ( $this->row( true ) !== $row || $this->retainedControl( $epoch, true ) !== $control ) {
+					return [ 'reason' => 'quarantine-seal-superseded' ] + $blocked;
+				}
+				// The existing dependency mutation guard watches only the
+				// dependency projection of staged page updates. The exact
+				// locked state inventory covers every remaining column,
+				// including expiry, revision, kind and edge digest.
+				$stateStart = hrtime( true );
+				$stateDigest = GraphStoredAudit::lockedQuarantineStateDigest( $db, $inventoryLimit );
+				$stateMs = round( ( hrtime( true ) - $stateStart ) / 1e6, 3 );
+				if ( $stateDigest === null || !hash_equals( $audit['quarantine_state_sha256'], $stateDigest ) ) {
+					return [ 'reason' => 'quarantine-state-superseded', 'state_boundary_ms' => $stateMs ] + $blocked;
+				}
+				$context = GraphValidationContext::inspect( $db );
+				$models = GraphLiteralEvidence::inspectModels( $language );
+				if ( $context['status'] !== 'context-observed' ||
+					$context['context_sha256'] !== $audit['context_start']['context_sha256'] ||
+					$models['status'] !== 'compatible-models' ||
+					hash( 'sha256', serialize( $models ) ) !== $audit['model_contract_sha256'] ||
+					GraphInventory::upperBound( $db, true ) !== $audit['quarantine_inventory_through'] ||
+					GraphReadReview::configuredContract( $language ) !== $this->contract ||
+					$audit['min_valid_until'] <= time() ) {
+					return [ 'reason' => 'quarantine-evidence-superseded' ] + $blocked;
+				}
+				$inputs = array_map( static fn ( array $model ): array =>
+					[ 'status' => 'public', 'identity' => $model['identity'] ], $models['models'] );
+				if ( array_count_values( GraphInputEvidence::inspect( $db, $inputs ) ) !== [ 'agrees' => 6 ] ) {
+					return [ 'reason' => 'quarantine-model-storage-unavailable' ] + $blocked;
+				}
+				$fence = $db->newSelectQueryBuilder()
+					->select( [ 'wagc_checkpoint', 'wagc_contract', 'wagc_valid_until' ] )
+					->from( Journal::TABLE )->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+					->forUpdate()->caller( __METHOD__ )->fetchRow();
+				$empty = $fence && $fence->wagc_checkpoint === null && $fence->wagc_contract === null &&
+					(int)$fence->wagc_valid_until === 0;
+				$owned = $fence && (int)$fence->wagc_checkpoint === $epoch &&
+					$fence->wagc_contract === $this->contract && (int)$fence->wagc_valid_until > 0;
+				if ( !$empty && !$owned ) {
+					return [ 'reason' => 'foreign-or-inconsistent-checkpoint' ] + $blocked;
+				}
+				if ( !in_array( $index['status'], [ 'matching', 'different' ], true ) ) {
+					return [ 'reason' => 'quarantine-index-audit-unavailable' ] + $blocked;
+				}
+				$count = $control['rows'];
+				$repaired = null;
+				if ( $index['status'] !== 'matching' || $index['actual'] !== $count ) {
+					$delta = $this->applyRecoveryDelta( $index, $row );
+					if ( $delta === null ) {
+						return [ 'reason' => 'quarantine-index-recovery-budget-or-shape' ] + $blocked;
+					}
+					$repaired = $delta['recovery'];
+					$row = $delta['row'];
+					$count = $index['expected'];
+				}
+				// From this point any refusal MUST cancel the entire outer
+				// transaction, including index corrections. The global
+				// marker is acknowledged last, and never commits alone.
+				foreach ( array_reverse( $entries ) as $entry ) {
+					if ( !Journal::acknowledge( $db, $entry ) ) {
+						throw new ArgumentGraphQuarantinePublicationRefusal( 'superseded-quarantine' );
+					}
+				}
+				$after = Journal::epoch( $db, true );
+				if ( $after !== $epoch + count( $entries ) || $this->row( true ) !== $row ) {
+					throw new ArgumentGraphQuarantinePublicationRefusal( 'quarantine-acknowledgement-boundary' );
+				}
+				$row = $this->adoptRetainedControl( $control, $row, $after, $count );
+				$this->stamp( $row, $binding, $after, $count );
+				$published = ArgumentGraphCheckpointAssessment::publishQuarantineLocked(
+					$db, $language, $this->contract, $after, $seconds, $audit['min_valid_until'] );
+				if ( !$published['checkpoint_written'] ) {
+					throw new ArgumentGraphQuarantinePublicationRefusal( $published['reason'] );
+				}
+				$installation->assertLock();
+				return [ 'status' => 'quarantine-recovered', 'reason' => null, 'epoch' => $after,
+					'checkpoint_written' => true, 'acknowledged' => count( $entries ),
+					'index_rows' => $count, 'index_recovery' => $repaired,
+					'state_boundary_ms' => $stateMs,
+					'potential_valid_until' => $published['potential_valid_until'], 'coverage_certified' => false ];
+			}, IDatabase::ATOMIC_CANCELABLE );
+		} catch ( ArgumentGraphQuarantinePublicationRefusal $error ) {
+			$result = [ 'reason' => $error->getMessage() ] + $blocked;
+		}
+		$commit();
+		if ( $result['checkpoint_written'] ) {
+			try {
+				// Exact tokens were acknowledged. A changed runtime must
+				// restore quarantine rather than just revoke a checkpoint.
+				$guard( true );
+				$installation->verifyInstalled( $this->contract );
+				$commit();
+			} catch ( Throwable $error ) {
+				MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
+				$current = $installation->verifyInstalled( $this->contract );
+				$commit();
+				foreach ( [ 'database_sha256', 'schema_sha256', 'capture' ] as $key ) {
+					if ( $installed[$key] !== $current[$key] ) {
+						throw $error;
+					}
+				}
+				$db->doAtomicSection( __METHOD__, static function () use ( $db ): void {
+					$pending = Journal::pending( $db, 1 );
+					if ( ( $pending[0]['namespace'] ?? null ) !== -2 ) {
+						Journal::invalidateAll( $db );
+					}
+				}, IDatabase::ATOMIC_CANCELABLE );
+				$commit();
+				ArgumentGraphCheckpointCycle::revoke( $db, $this->contract );
+				$commit();
+				throw $error;
+			}
+			if ( !Journal::matchesFence( $db, $this->contract, time() ) ) {
+				$result['status'] = 'blocked';
+				$result['reason'] = 'superseded-after-publication';
+			}
+			$commit();
+		}
+		return $result;
 	}
 
 	private static function parked( ?array $row, ?string $binding ): bool {
@@ -628,4 +857,8 @@ final class ArgumentGraphDependencySeal {
 		}
 		$this->planned = $this->stamp( $row, $planned['binding'], $after, $count );
 	}
+}
+
+/** Internal cancellation of the complete owned recovery publication. */
+final class ArgumentGraphQuarantinePublicationRefusal extends RuntimeException {
 }
