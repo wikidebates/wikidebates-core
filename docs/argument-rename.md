@@ -88,11 +88,22 @@ edit with a refresh problem is not an invitation to rewrite its revision.
 
 ## Native graph responsiveness
 
-The HTTP response does not poll the graph worker after a committed edit.
-A dirty graph closes graph-dependent navigation and cache admission, not
-ordinary article rendering. The editorial continuation can still send a
-bounded coalesced wakeup hint. An exceptional stamp invalidated during
-render retains the existing fail-closed response; no unverified graph
-navigation is published. Graph mutation capture, repair, cycle checks and
-cache admission are unchanged. Review FR/EN runtime seals and cache
-compatibility before changing the deployed code.
+The saving POST never polls the graph worker or repeats a successful
+write. For creation, reuse, ordinary source/form saves, undo, rollback
+and moves, the session-local editorial continuation admits the article
+only when the actual current navigation has been rendered and checked.
+A ready global or reviewed unaffected scoped read has no artificial
+delay. During pending work a private non-storable response retries the
+same authorized GET every second for at most 120 seconds, with a bounded
+coalesced wakeup hint to the existing worker. A missing or superseded
+render proof also takes this continuation. No stale parent banners or
+incomplete successful article are shown. On a longer failure the saved
+edit is preserved and the terminal response explains the condition.
+
+Ordinary article reads outside that continuation are unchanged. Mutation
+capture still journals even body-only revisions and touches: matching
+literal relation fields alone do not prove equivalence of the full
+expanded graph. This change does not waive revision or visibility checks
+or authorize graph repair in a web request. Faster proof-preserving
+publication for such edits is a separate optimization under #403.
+Review FR/EN runtime seals and cache compatibility before deployment.
