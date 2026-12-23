@@ -34,6 +34,10 @@ same( 'Renommer : Exemple', wfMessage( 'move-page', 'Exemple' )->inLanguage( 'fr
 	'French runtime move message preserves its parameter' );
 same( 'Rename: Example', wfMessage( 'move-page', 'Example' )->inLanguage( 'en' )->useDatabase( false )->plain(),
 	'English runtime move message preserves its parameter' );
+foreach ( [ 'anonnotice', 'sitenotice' ] as $noticeKey ) {
+	check( wfMessage( $noticeKey )->inLanguage( 'fr' )->useDatabase( false )->isBlank(),
+		'French notice remains blank and does not fall back: ' . $noticeKey );
+}
 echo "OK: versioned site messages in the native localisation cache\n";
 
 check(!$services->getMainConfig()->has('DebatePHPMode'), 'No production renderer mode configuration');
