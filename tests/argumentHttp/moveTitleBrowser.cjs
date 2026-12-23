@@ -106,19 +106,26 @@ async function main() {
 					const boxes = page.locator( '#wk-rename-form input[name="parents[]"]' );
 					const submit = page.locator( '#wk-rename-submit button' );
 					const label = submit.locator( '.oo-ui-labelElement-label' );
-					const singular = lang === 'fr' ? 'Actualiser le titre affiché' : 'Update displayed title';
-					const plural = lang === 'fr' ? 'Actualiser les titres affichés' : 'Update displayed titles';
+					const singular = lang === 'fr' ? 'Mettre à jour le titre affiché' : 'Update displayed title';
+					const plural = lang === 'fr' ? 'Mettre à jour les titres affichés' : 'Update displayed titles';
+					const skip = page.locator( '#wk-rename-skip .oo-ui-labelElement-label' );
+					const skipExpected = lang === 'fr' ?
+						( count === 1 ? 'Le conserver tel quel' : 'Les conserver tels quels' ) :
+						( count === 1 ? 'Keep it as is' : 'Keep them as they are' );
+					assert.equal( await skip.textContent(), skipExpected );
 					assert.equal( await boxes.count(), count );
 					assert.equal( await label.textContent(), count === 1 ? singular : plural );
 					for ( const box of await boxes.all() ) {
 						await box.uncheck();
 					}
 					assert.ok( await submit.isDisabled() );
+					assert.equal( await skip.textContent(), skipExpected );
 					// The language's plural rule for zero need not match English.
 					assert.ok( [ singular, plural ].includes( await label.textContent() ) );
 					await boxes.first().check();
 					assert.ok( await submit.isEnabled() );
 					assert.equal( await label.textContent(), singular );
+					assert.equal( await skip.textContent(), skipExpected );
 					if ( count > 1 ) {
 						await boxes.last().check();
 						assert.equal( await label.textContent(), plural );
