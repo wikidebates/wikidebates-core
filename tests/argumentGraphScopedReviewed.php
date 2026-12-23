@@ -691,6 +691,50 @@ try {
 		$httpLab = null;
 	}
 
+	// The native Core staging workflow also exercises a true move when
+	// the Farm-only HTTP harness is disabled. No synthetic page-row update.
+	if ( !$httpEnabled ) {
+		$moveStatus = $services->getMovePageFactory()->newMovePage( $moveSourceTitle, $moveDestination )
+			->move( $user, 'Fixture directional move', true );
+		check( $moveStatus->isOK(), 'Native fixture move with redirect' );
+		$flush();
+		foreach ( [ $moveSource, $moveParent, $moveChild ] as $revision ) {
+			$cold( $revision->getPageId() );
+		}
+		$reference = $prepare();
+		$scope = Publication::load( $db, $contract, time() );
+		check( isset( $scope['directional'] ) && count( $scope['directional']['aliases'] ) === 1,
+			'Actual move has a verified fresh old-title alias' );
+		same( [], Publication::incomingImpact( $scope ), 'Actual rename preserves typed topology' );
+		check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+			'Native move is still pending' );
+		$commit();
+		$current = $services->getRevisionLookup()->getRevisionByTitle( $moveDestination, 0, IDBAccessObject::READ_LATEST );
+		check( $current && $current->getPageId() === $moveSource->getPageId(), 'Native move preserves the exact page ID' );
+		$commit();
+		foreach ( [ [ $moveDestination, $current, $moveParentTitle ], [ $moveChildTitle, $moveChild, $moveDestination ] ] as $case ) {
+			$reference = $prepare();
+			$output = $render( $case[0], $case[1]->getId() );
+			check( str_contains( $output->getText(), $case[2]->getPrefixedText() ) ||
+				str_contains( $output->getText(), $case[2]->getDBkey() ), 'Actual current parent title before rename repair' );
+			check( !str_contains( $output->getText(), 'wk-graph-navigation-unavailable' ),
+				'Actual native move does not block unrelated incoming navigation' );
+			same( 0, $output->getCacheExpiry(), 'Native move proof is not cacheable' );
+		}
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $pass['status'], 'Actual native rename repair' );
+		same( [], Journal::pending( $db ), 'Actual rename repair drains journal' );
+		same( 1, $pass['dependency_observation']['equivalent_checkpoints'], 'Pure move retains reviewed baseline' );
+		$commit();
+		check( Journal::matchesFence( $db, $contract, time() ), 'Global read ready before full assessment after pure move' );
+		$commit();
+		$checkpoint();
+		echo "WD_GRAPH_DIRECTIONAL_MOVE=PASS $language mysql\n";
+	}
+
 	// A real ordinary repair must still work with SELECT revoked.
 	// Keep the fixture's global authority lifecycle explicit; do not
 	// restore the optional view until the fallback and checkpoint pass.
