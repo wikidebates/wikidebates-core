@@ -3,6 +3,11 @@
 set -euo pipefail
 umask 077
 source_root=$(cd "$(dirname "$0")/../.." && pwd)
+lang="${WD_VE_LANG:-en}"
+case "$lang" in
+	en|fr) ;;
+	*) echo "Unsupported disposable wiki language." >&2; exit 2 ;;
+esac
 mw=$(realpath "${MW_INSTALL_PATH:?Set MW_INSTALL_PATH}")
 if [[ ${WD_VE_DISPOSABLE:-} != 1 || -e "$mw/LocalSettings.php" ||
 	-L "$mw/LocalSettings.php" || -n ${MW_CONFIG_FILE:-} ||
@@ -33,7 +38,7 @@ printf '%s' ve-http > "$lab/.disposable"
 export WD_VE_LAB="$lab" WD_VE_MANIFEST="$source_root/extension.json"
 cd "$mw"
 php maintenance/run.php install --confpath "$lab" --dbtype sqlite --dbpath "$lab" \
-	--dbname wd_ve_lab --server http://127.0.0.1:8769 --scriptpath '' --lang en \
+	--dbname wd_ve_lab --server http://127.0.0.1:8769 --scriptpath '' --lang "$lang" \
 	--pass 'Disposable-VE-lab-only-2026!' 'Disposable visual editor lab' Admin
 export MW_CONFIG_FILE="$lab/LocalSettings.php"
 cat >> "$MW_CONFIG_FILE" <<'PHP'

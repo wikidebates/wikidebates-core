@@ -96,11 +96,21 @@
 					"name": "Verify lazy editor startup, real mobile window manager and save",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.ve-lab/mediawiki",
-						"WD_VE_DISPOSABLE": "1"
+						"WD_VE_DISPOSABLE": "1",
+						"WD_VE_LANG": "${{ matrix.language }}"
 					},
 					"run": "bash tests/minervaVisualEditorHttp/run.sh"
 				}
-			]
+			],
+			"strategy": {
+				"fail-fast": false,
+				"matrix": {
+					"language": [
+						"en",
+						"fr"
+					]
+				}
+			}
 		}
 	}
 }
