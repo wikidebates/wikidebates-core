@@ -421,11 +421,28 @@ $largeGraph = '|' . $graphParam . '=' . $largeList;
 same( 'ok', $validateGraph( $graphA, $graphText( $largeGraph ),
 	$graphText( $largeGraph . '|' . $summaryField . '=Editorial change' ) ),
 	'An unchanged large graph does not consume the traversal budget' );
-same( 'budget', $validateGraph( $graphA, $blankGraph, $graphText( $largeGraph ) ),
-	'Large new graphs fail closed with a distinct budget result' );
+same( 'ok', $validateGraph( $graphA, $blankGraph, $graphText( $largeGraph ) ),
+	'251 distinct titles no longer exhaust the ordinary edit budget' );
 
-// A redirect has a separate live proof budget. The normal edit limit still
-// applies above. Check a real wide argument and a cycle beyond that limit.
+// Test the actual new boundary, rather than removing the fail-closed check.
+same( [ 2000, 12000 ], \MediaWiki\Extension\Wikidebates\ArgumentCycleGuard::limits(),
+	'Default ordinary and redirect cycle proof budgets are shared' );
+$limitList = $largeList;
+for ( $i = 251; $i < 2000; $i++ ) {
+	$limitList .= '{{' . $graphRole . '|page=WD cycle guard absent ' . $i . '}}';
+}
+$limitGraph = '|' . $graphParam . '=' . $limitList;
+same( 'ok', $validateGraph( $graphA, $blankGraph, $graphText( $limitGraph ) ),
+	'Exactly 2000 distinct missing targets remain within the title budget' );
+$overLimitGraph = $limitGraph . '{{' . $graphRole . '|page=WD cycle guard absent 2000}}';
+same( 'budget', $validateGraph( $graphA, $blankGraph, $graphText( $overLimitGraph ) ),
+	'2001 distinct titles fail closed with a distinct budget result' );
+same( 'ok', $validateGraph( $graphA, $graphText( $overLimitGraph ),
+	$graphText( $overLimitGraph . '|' . $summaryField . '=Editorial change' ) ),
+	'Unchanged relations above the new title budget do not block editorial edits' );
+
+// Redirects and ordinary relation edits share the larger live proof budget.
+// Check a real wide argument and a cycle beyond the former 250-title limit.
 $graphWide = Title::newFromText( 'WD cycle guard wide redirect destination' );
 $graphWideSource = Title::newFromText( 'WD cycle guard wide redirect source' );
 $save( $graphWide, $graphText( $largeGraph ) );

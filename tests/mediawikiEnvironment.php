@@ -21,18 +21,107 @@ if ($testSocket !== null) {
 	checkIsolatedSocket($testSocket);
 	$testDatabase = 'wd_isolated_' . bin2hex(random_bytes(8));
 	$connection = new mysqli('localhost', 'root', '', '', 0, $testSocket);
-	$connection->query('CREATE DATABASE `' . $testDatabase . '` CHARACTER SET binary');
-	$connection->select_db($testDatabase);
-	register_shutdown_function(static function() use ($testSocket, $testDatabase): void {
-		$connection = new mysqli('localhost', 'root', '', '', 0, $testSocket);
-		$connection->query('DROP DATABASE `' . $testDatabase . '`');
-	});
-	$connection->multi_query(file_get_contents($install . '/maintenance/tables-generated.sql'));
-	do {
-		$result = $connection->store_result();
-		if ($result) { $result->free(); }
-	} while ($connection->more_results() && $connection->next_result());
+	$databases = [$testDatabase];
+	if (defined('WD_TEST_DUAL_WIKI_HTTP')) {
+		require_once __DIR__ . '/argumentGraphHttpFixtureIdentity.php';
+		$language = getenv('WD_TEST_LANGUAGE');
+		if (!wdGraphHttpCiSocket($testSocket) || !in_array($language, ['fr', 'en'], true) ||
+			(int)$connection->query('SELECT @@skip_networking')->fetch_row()[0] !== 1 ||
+			$connection->query('SELECT @@socket')->fetch_row()[0] !== '/run/mysqld/mariadb.sock') {
+			throw new RuntimeException('Named fixture needs the isolated CI MariaDB container');
+		}
+		$existing = array_column($connection->query('SHOW DATABASES')->fetch_all(), 0);
+		if (array_diff($existing, ['information_schema', 'mysql', 'performance_schema', 'sys'])) {
+			throw new RuntimeException('Named fixture refuses any pre-existing user database');
+		}
+		$testDatabase = $language . 'wikidebates';
+		$databases = [$testDatabase, ($language === 'fr' ? 'en' : 'fr') . 'wikidebates'];
+	}
+	foreach ($databases as $database) {
+		// Never use IF NOT EXISTS. Cleanup is registered only for a database
+		// this invocation actually created on the guarded disposable socket.
+		$connection->query('CREATE DATABASE `' . $database . '` CHARACTER SET binary');
+		register_shutdown_function(static function() use ($testSocket, $database): void {
+			$connection = new mysqli('localhost', 'root', '', '', 0, $testSocket);
+			$connection->query('DROP DATABASE `' . $database . '`');
+		});
+		$connection->select_db($database);
+		$connection->multi_query(file_get_contents($install . '/maintenance/tables-generated.sql'));
+		do {
+			$result = $connection->store_result();
+			if ($result) { $result->free(); }
+		} while ($connection->more_results() && $connection->next_result());
+	}
+
+	if (defined('WD_TEST_GRAPH_RESTRICTED_IDENTITY')) {
+		// Isolate the same fixed production view names in the disposable
+		// server only; never use pre-existing accounts or admin schemas.
+		$language = getenv('WD_TEST_LANGUAGE');
+		if (defined('WD_TEST_DUAL_WIKI_HTTP') || !in_array($language, ['fr', 'en'], true) ||
+			!preg_match('/^wd_isolated_[0-9a-f]{16}$/D', $testDatabase)) {
+			throw new RuntimeException('Restricted identity fixture requires an isolated single wiki');
+		}
+		$identitySchema = 'wikidebates_graph_guard';
+		$identityDefiner = 'wikidebates_graph_identity';
+		$identityUser = 'wd_graph_' . substr($testDatabase, -16);
+		$identityView = $identitySchema . '.identity_' . $language;
+		$connection->query("CREATE DATABASE $identitySchema");
+		register_shutdown_function(static function() use ($testSocket, $identitySchema): void {
+			$admin = new mysqli('localhost', 'root', '', '', 0, $testSocket);
+			$admin->query("DROP DATABASE $identitySchema");
+			$admin->close();
+		});
+		$connection->query("CREATE USER '$identityDefiner'@'localhost' ACCOUNT LOCK");
+		register_shutdown_function(static function() use ($testSocket, $identityDefiner): void {
+			$admin = new mysqli('localhost', 'root', '', '', 0, $testSocket);
+			$admin->query("DROP USER '$identityDefiner'@'localhost'");
+			$admin->close();
+		});
+		$connection->query("GRANT PROCESS ON *.* TO '$identityDefiner'@'localhost'");
+		$connection->query("CREATE USER '$identityUser'@'localhost'");
+		register_shutdown_function(static function() use ($testSocket, $identityUser): void {
+			$admin = new mysqli('localhost', 'root', '', '', 0, $testSocket);
+			$admin->query("DROP USER '$identityUser'@'localhost'");
+			$admin->close();
+		});
+		$connection->query("GRANT ALL PRIVILEGES ON $testDatabase.* TO '$identityUser'@'localhost'");
+		$identityNames = array_map(static fn ($name) => "'$testDatabase/$name'", [
+			'wk_argument_graph_page', 'wk_argument_graph_edge', 'wd_lab_graph_dependency_index',
+			'wd_lab_graph_dependency_generation', 'wd_lab_graph_dependency_build', 'wd_lab_graph_dependency_seal'
+		]);
+		$identityDefinition = "CREATE ALGORITHM=TEMPTABLE DEFINER='$identityDefiner'@'localhost'" .
+			" SQL SECURITY DEFINER VIEW $identityView AS SELECT NAME,TABLE_ID,SPACE" .
+			" FROM information_schema.INNODB_SYS_TABLES WHERE NAME IN (" . implode(',', $identityNames) . ")";
+		$connection->query($identityDefinition);
+		$connection->query("GRANT SELECT, SHOW VIEW ON $identityView TO '$identityUser'@'localhost'");
+		// Fixture review calculated independently from the exact DDL just
+		// created on the guarded server; no production auto-approval.
+		$identityFields = ['DATABASE()', 'TABLE_SCHEMA', 'TABLE_NAME', 'VIEW_DEFINITION',
+			'CHECK_OPTION', 'IS_UPDATABLE', 'DEFINER', 'SECURITY_TYPE',
+			'CHARACTER_SET_CLIENT', 'COLLATION_CONNECTION', 'ALGORITHM'];
+		$identityHash = "SHA2(CONCAT(" . implode(",':',", array_map(
+			static fn ($field) => "HEX($field)", $identityFields
+		)) . "),256)";
+		$identityReview = $connection->query("SELECT $identityHash FROM information_schema.VIEWS" .
+			" WHERE TABLE_SCHEMA='$identitySchema' AND TABLE_NAME='identity_$language'")->fetch_row()[0];
+		if (!is_string($identityReview) || !preg_match('/^[0-9a-f]{64}$/D', $identityReview)) {
+			throw new RuntimeException('Missing exact fixture identity view review');
+		}
+		define('WD_TEST_GRAPH_IDENTITY_USER', $identityUser);
+		define('WD_TEST_GRAPH_IDENTITY_REVIEW', $identityReview);
+		// Only the guarded scoped HTTP lab inherits these fixture values.
+		putenv('WD_TEST_GRAPH_IDENTITY_USER=' . $identityUser);
+		putenv('WD_TEST_GRAPH_IDENTITY_REVIEW=' . $identityReview);
+	}
 	$connection->close();
+	if (defined('WD_TEST_DUAL_WIKI_HTTP')) {
+		$marker = $temporary . '/dual-wiki-fixture.json';
+		$bytes = json_encode(['socket' => $testSocket, 'primary' => $testDatabase,
+			'peer' => $databases[1]], JSON_THROW_ON_ERROR);
+		if (file_put_contents($marker, $bytes) !== strlen($bytes) || !chmod($marker, 0600)) {
+			throw new RuntimeException('Cannot publish private named fixture marker');
+		}
+	}
 } elseif (defined('WD_TEST_LUA_ARCHIVE_FIXTURE')) {
 	// A private SQLite snapshot created by the archive migration regression.
 	$fixture = WD_TEST_LUA_ARCHIVE_FIXTURE;
@@ -69,12 +158,19 @@ function wikidebatesTestConfig($settings): void {
 		'LanguageCode' => getenv('WD_TEST_LANGUAGE') ?: 'en',
 		'DBtype' => $testSocket === null ? 'sqlite' : 'mysql',
 		'DBserver' => $testSocket === null ? 'localhost' : 'localhost:' . $testSocket,
-		'DBuser' => $testSocket === null ? '' : 'root',
+		'DBuser' => $testSocket === null ? '' : (defined('WD_TEST_GRAPH_IDENTITY_USER') ? WD_TEST_GRAPH_IDENTITY_USER : 'root'),
 		'DBpassword' => '',
 		'DBname' => $testDatabase,
 		'SQLiteDataDir' => $temporary,
-		'SecretKey' => 'isolated-wikidebates-tests',
+		'SecretKey' => getenv('WD_TEST_PARENT_FILE_RETENTION') === '1' ?
+			'disposable-parent-file-retention-main-fixture-key-only' : 'isolated-wikidebates-tests',
 		'CacheDirectory' => $temporary,
+		...(defined('WD_TEST_MIGRATION_RC_DIAGNOSTICS') ? [
+			'DebugLogGroups' => [
+				'exception' => $temporary . '/migration-exception.log',
+				'DeferredUpdates' => $temporary . '/migration-DeferredUpdates.log',
+			],
+		] : []),
 		'MainCacheType' => CACHE_NONE,
 		'MessageCacheType' => CACHE_NONE,
 		'ParserCacheType' => (defined('WD_TEST_SEO_PUBLICATION_CACHE') || defined('WD_TEST_CREATION_CACHE') || $semanticCacheLab) ? CACHE_DB : CACHE_NONE,
@@ -102,6 +198,12 @@ function wikidebatesTestConfig($settings): void {
 		...(defined('WD_TEST_GRAPH_READ_REVIEW') ? [
 			'WikidebatesNativeGraphReadReview' => WD_TEST_GRAPH_READ_REVIEW
 		] : []),
+		...(defined('WD_TEST_GRAPH_IDENTITY_REVIEW') ? [
+			'WikidebatesNativeGraphDependencyIdentityReview' => WD_TEST_GRAPH_IDENTITY_REVIEW
+		] : []),
+		...(defined('WD_TEST_GRAPH_SCOPED_CONTRACT') ? [
+			'WikidebatesNativeGraphScopedReadContract' => WD_TEST_GRAPH_SCOPED_CONTRACT
+		] : []),
 		...(defined('WD_TEST_GRAPH_SMW_REVIEW') ? [
 			'WikidebatesNativeGraphCachePilotTitles' => WD_TEST_GRAPH_SMW_REVIEW['pilot_titles'],
 			'WikidebatesNativeGraphCachePilotContract' => WD_TEST_GRAPH_SMW_CONTRACT,
@@ -110,9 +212,13 @@ function wikidebatesTestConfig($settings): void {
 		'WikidebatesReadingFragments' => $semanticCacheLab || defined('WD_TEST_GRAPH_RENDER_CACHE'),
 		'WikidebatesReadingCacheDirectory' => $semanticCacheLab || defined('WD_TEST_GRAPH_RENDER_CACHE') ? $temporary : false,
 		...(defined('WD_TEST_GRAPH_RENDER_CACHE') ? [
-			'WikidebatesNativeGraphCacheReuse' => true
+			'WikidebatesNativeGraphCacheReuse' => true,
+			'WikidebatesNativeGraphParentFileRetention' => getenv('WD_TEST_PARENT_FILE_RETENTION') === '1'
 		] : []),
-		'WikidebatesCachePreparationDirectory' => defined('WD_TEST_SEO_PUBLICATION_CACHE') ? $temporary : false,
+		...(defined('WD_TEST_GRAPH_PREWARM_WINDOW') ? [
+			'WikidebatesNativeGraphHtmlCacheReuse' => true
+		] : []),
+		'WikidebatesCachePreparationDirectory' => defined('WD_TEST_SEO_PUBLICATION_CACHE') || defined('WD_TEST_GRAPH_QUEUE') ? $temporary : false,
 		'ShowExceptionDetails' => true,
 		...(defined('WD_TEST_STORED_RENDER_PROFILE') ? StoredRenderProfile::settings(true) : [])
 	]);
@@ -162,7 +268,8 @@ function wikidebatesTestConfig($settings): void {
 	if (defined('WD_TEST_LINK_PREVIEW')) {
 		$GLOBALS['wgPFEnableStringFunctions'] = true;
 	}
-	if ($semanticCacheLab || defined('WD_TEST_LINK_PREVIEW') || defined('WD_TEST_GRAPH_RENDER_CACHE')) {
+	if ($semanticCacheLab || defined('WD_TEST_LINK_PREVIEW') || defined('WD_TEST_GRAPH_RENDER_CACHE') ||
+		defined('WD_TEST_GRAPH_PANEL_SKIN')) {
 		wfLoadSkin('Vector');
 	}
 	if (defined('WD_TEST_LUA_ARCHIVE')) {

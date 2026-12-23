@@ -114,6 +114,26 @@ $toLeaf = $argument( $field( 'Objection', $leaf ) );
 same( false, GraphStore::available( $db ), 'Ordinary edits do not create SQL tables' );
 same( 'cycle', $validate( $a, $blank, $toCycle ), 'Literal guard works without SQL' );
 same( 'ok', $validate( $a, $blank, $toLeaf ), 'Safe literal edit works without SQL' );
+// Regression: the exact same wide branch previously worked for a redirect
+// but was refused for a single ordinary relation. Keep the live proof and
+// actually write the revision, without SQL approval or a synthetic bypass.
+$wideEdit = $argument( $field( 'Justification', $wide ) );
+$liveProof = $sqlProof = [];
+same( 'ok', ArgumentCycleGuard::validate( $context, $a, $blank, $wideEdit, $config,
+	$liveProof, $sqlProof ), 'Single safe edge into a branch beyond the old 250-title limit' );
+check( count( $liveProof ) > 250 && !$sqlProof, 'Wide ordinary edit retains the complete live proof' );
+check( ArgumentCycleGuard::stage( $a, $ar, $wideEdit, $config, $liveProof, $sqlProof ),
+	'Stage exact wide ordinary relation proof' );
+$commit();
+same( true, $nativeSave( $a, $wideEdit ), 'Wide ordinary relation commits in the native transaction' );
+$written = $services->getRevisionLookup()->getRevisionByTitle( $a, 0,
+	\Wikimedia\Rdbms\IDBAccessObject::READ_LATEST );
+same( $wideEdit, $written->getContent( SlotRecord::MAIN )->getText(), 'Wide ordinary relation persisted' );
+// The wide branch contains missing names; making any one of them the
+// proposed source must still be refused, including late traversal hits.
+$wideMissing = Title::newFromText( 'WD integration wide missing 250' );
+same( 'cycle', $validate( $wideMissing, null, $wideEdit ), 'Wide branch cannot close a cycle' );
+$ar = $save( $a, $blank );
 same( 'cycle', $validate( $missing, null, $argument( $field( 'Objection', $incoming ) ) ),
 	'Prospective missing subject must not be reduced to a missing SQL row' );
 $commit();

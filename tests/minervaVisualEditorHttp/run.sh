@@ -14,11 +14,12 @@ if php -r '$s = @fsockopen("127.0.0.1", 8769, $e, $m, 0.1); exit($s ? 0 : 1);'; 
 	echo 'Disposable HTTP port is occupied.' >&2
 	exit 2
 fi
-for extension in MobileFrontend VisualEditor VEForAll PageFormsWikidebates; do
+for extension in MobileFrontend VisualEditor PageFormsWikidebates; do
 	test -f "$mw/extensions/$extension/extension.json"
 done
+test ! -e "$mw/extensions/VEForAll"
 test -f "$mw/skins/MinervaNeue/skin.json"
-lab=$(mktemp -d "${TMPDIR:-/tmp}/wd-ve-http.XXXXXX")
+lab=$(mktemp -d "${TMPDIR:-/tmp}/wd-ve-http-XXXXXX")
 server_pid=''
 cleanup() {
 	if [[ -n "$server_pid" ]]; then
@@ -48,7 +49,6 @@ $wgShowExceptionDetails = true;
 wfLoadSkin( 'MinervaNeue' );
 wfLoadExtension( 'MobileFrontend' );
 wfLoadExtension( 'VisualEditor' );
-wfLoadExtension( 'VEForAll' );
 wfLoadExtension( 'PageFormsWikidebates' );
 wfLoadExtension( 'Wikidebates', getenv( 'WD_VE_MANIFEST' ) );
 $wgVEForAllLazyPageForms = true;

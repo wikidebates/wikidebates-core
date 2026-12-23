@@ -24,6 +24,15 @@ final class Registration {
 			$flags['WikidebatesNativeSearchTypeIndexEnabled'], $wgSearchType,
 			ExtensionRegistry::getInstance()->isLoaded( 'CirrusSearch' ) );
 
+		// Only cold Wikipedia preview requests count against this limit.
+		// Sites may override the limits in LocalSettings.php.
+		$GLOBALS['wgRateLimits']['wikidebateswikipediapreview'] ??= [
+			'anon' => [ 20, 60 ],
+			'user' => [ 60, 60 ],
+			'ip' => [ 30, 60 ],
+			'subnet' => [ 100, 60 ],
+		];
+
 		$historicalWiki = in_array( $wgLanguageCode, [ 'fr', 'en' ], true );
 
 		if ( $historicalWiki ) {

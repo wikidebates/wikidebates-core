@@ -21,6 +21,20 @@ const html = '<section id="first"><div class="more-content-button" data-recent-d
 	'<div class="latest-changes-button mw-ui-button" data-page="Debate B">Show B</div>' +
 	'<div class="latest-changes-wrapper"></div></section>';
 
+function response( params, html ) {
+	return params.action === 'wikidebatesrecentdebates' ?
+		{ wikidebatesrecentdebates: { html: html } } : { parse: { text: html } };
+}
+
+function assertRecentRequest( params, mode, ids, language = 'fr' ) {
+	assert.equal( params.action, 'wikidebatesrecentdebates' );
+	assert.equal( params.mode, mode );
+	assert.equal( params.ids, ids );
+	assert.equal( params.uselang, language );
+	assert.equal( params.formatversion, 2 );
+	assert.deepEqual( Object.keys( params ).sort(), [ 'action', 'formatversion', 'ids', 'mode', 'uselang' ] );
+}
+
 async function fixture( t, language = 'fr' ) {
 	const env = await environment( html, {
 		wgUserLanguage: language,
@@ -45,7 +59,7 @@ async function fixture( t, language = 'fr' ) {
 	run( 'modules/features/view.ns0.idle.js' );
 	return { ...env, calls, catalog,
 		click: ( selector ) => $( selector ).trigger( 'click' ),
-		resolve: ( n, html ) => calls[ n ].deferred.resolve( { parse: { text: html } } ),
+		resolve: ( n, html ) => calls[ n ].deferred.resolve( response( calls[ n ].params, html ) ),
 		reject: ( n ) => calls[ n ].deferred.reject( 'http' ) };
 }
 
@@ -55,7 +69,7 @@ test( 'more content keeps the button visible during loading and restores it on e
 	click( '#first .more-content-button' );
 	await tick();
 	assert.equal( calls.length, 1, 'simultaneous clicks never send duplicate requests' );
-	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
+	assertRecentRequest( calls[ 0 ].params, 'modified', '17,42,3' );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-busy' ), 'true' );
 	assert.notEqual( $( '#first .more-content-button' ).css( 'display' ), 'none' );
 	assert.equal( $( '#first .wk-expand-status' ).text(), catalog[ 'wk-expand-loading' ] );
@@ -68,7 +82,7 @@ test( 'more content keeps the button visible during loading and restores it on e
 	click( '#first .more-content-button' );
 	await tick();
 	assert.equal( calls.length, 2, 'an explicit retry bypasses the fifteen-second failure throttle' );
-	assert.equal( calls[ 1 ].params.text, calls[ 0 ].params.text );
+	assertRecentRequest( calls[ 1 ].params, 'modified', '17,42,3' );
 	resolve( 1, '<div class="wk-recent-debates-extra"><p id="loaded-more">Available</p></div>' );
 	await tick();
 	assert.equal( $( '#loaded-more' ).text(), 'Available' );
@@ -100,6 +114,130 @@ test( 'recent changes targets only its clicked button, not the heading or other 
 	assert.notEqual( $( '#latest-a .mw-ui-button' ).css( 'display' ), 'none' );
 } );
 
+test( 'recent contributions can retry a successful HTTP response containing a parser error', async ( t ) => {
+	const { $, calls, catalog, click, resolve } = await fixture( t );
+	click( '#latest-b .mw-ui-button' );
+	await tick();
+	resolve( 0, '<div class="mw-parser-output"><div class="error">' +
+		catalog[ 'wikidebates-recent-changes-error-internal' ] + '</div></div>' );
+	await tick();
+	assert.equal( $( '#latest-b .wk-expand-status' ).attr( 'role' ), 'alert' );
+	assert.equal( $( '#latest-b .wk-expand-status' ).text(), catalog[ 'wk-expand-load-error' ] );
+	assert.equal( $( '#latest-b .latest-changes-wrapper .error' ).length, 0 );
+	assert.notEqual( $( '#latest-b .mw-ui-button' ).css( 'display' ), 'none' );
+	assert.equal( $( '#latest-b .mw-ui-button' ).attr( 'aria-disabled' ), undefined );
+	click( '#latest-b .mw-ui-button' );
+	await tick();
+	assert.equal( calls.length, 2, 'The same button reissues the parse request' );
+	resolve( 1, '<div class="mw-parser-output"><div class="aucun-contenu">No contributions</div></div>' );
+	await tick();
+	assert.equal( $( '#latest-b .aucun-contenu' ).text(), 'No contributions' );
+	assert.equal( $( '#latest-b .mw-ui-button' ).css( 'display' ), 'none' );
+	assert.equal( $( '#latest-a .wk-expand-status' ).length, 0 );
+} );
+
+// Control only the one-second feedback timer, not AJAX or jQuery scheduling.
+function feedbackTimers( window ) {
+	const set = window.setTimeout.bind( window ), clear = window.clearTimeout.bind( window );
+	const pending = new Map();
+	let nextId = -1;
+	window.setTimeout = ( callback, delay, ...args ) => {
+		if ( delay !== 1000 ) return set( callback, delay, ...args );
+		const id = nextId--;
+		pending.set( id, () => callback( ...args ) );
+		return id;
+	};
+	window.clearTimeout = id => id < 0 ? pending.delete( id ) : clear( id );
+	return { pending, fire() {
+		for ( const [ id, callback ] of pending ) {
+			pending.delete( id );
+			callback();
+		}
+	} };
+}
+
+for ( const language of [ 'fr', 'en' ] ) {
+	test( language + ': recent contributions stay silent until slow, clear feedback, and retain retry', async ( t ) => {
+		const { $, window, calls, catalog, click, reject, resolve } = await fixture( t, language );
+		const timers = feedbackTimers( window );
+		const button = $( '#latest-a .mw-ui-button' );
+		const status = () => $( '#latest-a .wk-expand-status' );
+		click( '#latest-a .mw-ui-button' );
+		assert.equal( button.css( 'display' ), 'none', 'Hide synchronously, before any request settles' );
+		click( '#latest-a .mw-ui-button' );
+		await tick();
+		assert.equal( calls.length, 1 );
+		assert.equal( timers.pending.size, 1 );
+		assert.equal( button.attr( 'aria-busy' ), 'true' );
+		assert.equal( $( '#latest-a .latest-changes-wrapper' ).attr( 'aria-busy' ), 'true' );
+		assert.equal( button.attr( 'aria-disabled' ), 'true' );
+		assert.equal( button.css( 'display' ), 'none' );
+		assert.equal( status().length, 0, 'No loading status for the fast path' );
+		reject( 0 );
+		await tick();
+		assert.equal( timers.pending.size, 0 );
+		assert.equal( status().attr( 'role' ), 'alert' );
+		assert.equal( status().text(), catalog[ 'wk-expand-load-error' ] );
+		assert.equal( button.attr( 'aria-disabled' ), undefined );
+		assert.notEqual( button.css( 'display' ), 'none' );
+		assert.equal( $( '#latest-a .latest-changes-wrapper' ).attr( 'aria-busy' ), undefined );
+		click( '#latest-a .mw-ui-button' );
+		assert.equal( button.css( 'display' ), 'none', 'Retry hides the trigger synchronously' );
+		await tick();
+		assert.equal( calls.length, 2 );
+		assert.equal( status().length, 0, 'Old error clears without replacing it with loading text' );
+		assert.equal( timers.pending.size, 1 );
+		timers.fire();
+		assert.equal( status().attr( 'role' ), 'status' );
+		assert.equal( status().text(), catalog[ 'wk-expand-loading' ] );
+		assert.equal( status()[ 0 ].tagName, 'DIV' );
+		assert.equal( $( '#latest-b .wk-expand-status' ).length, 0 );
+		assert.equal( button.css( 'display' ), 'none' );
+		reject( 1 );
+		await tick();
+		assert.equal( status().attr( 'role' ), 'alert' );
+		assert.equal( status().text(), catalog[ 'wk-expand-load-error' ] );
+		assert.notEqual( button.css( 'display' ), 'none' );
+		click( '#latest-a .mw-ui-button' );
+		await tick();
+		assert.equal( calls.length, 3 );
+		resolve( 2, '<ul id="fast-contributions"><li>Changed</li></ul>' );
+		await tick();
+		assert.equal( timers.pending.size, 0, 'Fast success cancels delayed status' );
+		timers.fire();
+		assert.equal( status().length, 0 );
+		assert.equal( $( '#fast-contributions' ).length, 1 );
+		assert.equal( button.css( 'display' ), 'none' );
+		assert.equal( button.attr( 'aria-busy' ), undefined );
+		assert.equal( $( '#latest-a .latest-changes-wrapper' ).attr( 'aria-busy' ), undefined );
+		click( '#latest-b .mw-ui-button' );
+		await tick();
+		timers.fire();
+		assert.equal( $( '#latest-b .wk-expand-status' ).attr( 'role' ), 'status' );
+		resolve( 3, '<ul id="slow-contributions"><li>Changed</li></ul>' );
+		await tick();
+		assert.equal( $( '#slow-contributions' ).length, 1 );
+		assert.equal( $( '#latest-b .wk-expand-status' ).length, 0 );
+	} );
+}
+
+test( 'detached contributions never receive a late loading status or response', async ( t ) => {
+	const { $, window, calls, click, resolve } = await fixture( t );
+	const timers = feedbackTimers( window );
+	click( '#latest-a .mw-ui-button' );
+	await tick();
+	const detached = $( '#latest-a' ).detach();
+	timers.fire();
+	assert.equal( detached.find( '.wk-expand-status' ).length, 0 );
+	resolve( 0, '<p id="late-contributions">Late</p>' );
+	await tick();
+	assert.equal( detached.find( '#late-contributions' ).length, 0 );
+	assert.notEqual( detached.find( '.mw-ui-button' )[ 0 ].style.display, 'none' );
+	assert.equal( detached.find( '.latest-changes-wrapper' ).attr( 'aria-busy' ), undefined );
+	assert.equal( calls.length, 1 );
+	assert.equal( timers.pending.size, 0 );
+} );
+
 test( 'two independent more-content buttons never share their busy state', async ( t ) => {
 	const { $, calls, click, resolve } = await fixture( t );
 	click( '#first .more-content-button' );
@@ -108,8 +246,8 @@ test( 'two independent more-content buttons never share their busy state', async
 	assert.equal( calls.length, 2 );
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-busy' ), 'true' );
 	assert.equal( $( '#second .more-content-button' ).attr( 'aria-busy' ), 'true' );
-	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
-	assert.equal( calls[ 1 ].params.text, '{{#recentdebates:created|view=extra|ids=19,21}}' );
+	assertRecentRequest( calls[ 0 ].params, 'modified', '17,42,3' );
+	assertRecentRequest( calls[ 1 ].params, 'created', '19,21' );
 	resolve( 1, '<div class="wk-recent-debates-extra">Second</div>' );
 	await tick();
 	assert.equal( $( '#second .more-content-button' ).css( 'display' ), 'none' );
@@ -123,7 +261,7 @@ test( 'the status and error use the selected UI language, without new network re
 	const { $, calls, click, reject, catalog } = await fixture( t, 'en' );
 	click( '#latest-a .mw-ui-button' );
 	await tick();
-	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalog[ 'wk-expand-loading' ] );
+	assert.equal( $( '#latest-a .wk-expand-status' ).length, 0 );
 	reject( 0 );
 	await tick();
 	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalog[ 'wk-expand-load-error' ] );
@@ -151,7 +289,7 @@ test( 'unexpected successful markup insertion errors leave the original button r
 	assert.equal( $( '#first .more-content-button' ).attr( 'aria-disabled' ), undefined );
 } );
 
-test( 'native recent portal expands exact IDs, rejects parser errors and keeps a working retry', async ( t ) => {
+test( 'native recent portal expands exact IDs, rejects malformed native HTML and keeps a working retry', async ( t ) => {
 	const { $, calls, click, resolve } = await fixture( t );
 	$( '#first .more-content-button' ).attr( {
 		'data-recent-debates': 'modified', 'data-recent-debates-ids': '17,42,3'
@@ -159,7 +297,7 @@ test( 'native recent portal expands exact IDs, rejects parser errors and keeps a
 	click( '#first .more-content-button' );
 	await tick();
 	assert.equal( calls.length, 1 );
-	assert.equal( calls[ 0 ].params.text, '{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
+	assertRecentRequest( calls[ 0 ].params, 'modified', '17,42,3' );
 	resolve( 0, '<div class="error">Unavailable</div>' );
 	await tick();
 	assert.equal( $( '#first .wk-expand-status' ).attr( 'role' ), 'alert' );
@@ -225,7 +363,7 @@ test( 'recent contributions and portal expansions share a click-only wikitext lo
 	window.mw.Api = function () {
 		this.post = params => {
 			posts.push( params );
-			return $.Deferred().resolve( { parse: { text: '<div class="wk-recent-debates-extra">Loaded</div>' } } ).promise();
+			return $.Deferred().resolve( response( params, '<div class="wk-recent-debates-extra">Loaded</div>' ) ).promise();
 		};
 	};
 	run( 'modules/common/i18n.js' );
@@ -239,7 +377,7 @@ test( 'recent contributions and portal expansions share a click-only wikitext lo
 	await tick();
 	assert.deepEqual( modules, [ 'ext.wikidebates.common.wikitextParse' ] );
 	assert.equal( posts.length, 0 );
-	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalogs.fr['wk-expand-loading'] );
+	assert.equal( $( '#latest-a .wk-expand-status' ).length, 0 );
 	loading.reject( 'offline' );
 	await tick();
 	assert.equal( $( '#latest-a .wk-expand-status' ).text(), catalogs.fr['wk-expand-load-error'] );
@@ -253,6 +391,8 @@ test( 'recent contributions and portal expansions share a click-only wikitext lo
 	$( '#first .more-content-button' ).trigger( 'click' );
 	await tick();
 	assert.equal( posts.length, 2 );
+	assert.equal( posts[ 0 ].action, 'parse' );
+	assertRecentRequest( posts[ 1 ], 'modified', '17,42,3' );
 	assert.equal( modules.length, 2, 'The same engine is reused for other expansions' );
 } );
 
@@ -315,7 +455,7 @@ test( 'simultaneous expansions join one initial ResourceLoader request', async (
 	window.mw.loader.using=name=>{moduleRequests.push(name);return loading.promise();};
 	window.mw.Api=function(){this.post=params=>{
 		posts.push(params);
-		return $.Deferred().resolve({parse:{text:'<div class="wk-recent-debates-extra">Loaded</div>'}}).promise();
+		return $.Deferred().resolve( response( params, '<div class="wk-recent-debates-extra">Loaded</div>' ) ).promise();
 	};};
 	run('modules/common/i18n.js');
 	run('modules/common/parse-shared.js');
@@ -331,6 +471,56 @@ test( 'simultaneous expansions join one initial ResourceLoader request', async (
 	loading.resolve();
 	await tick();
 	assert.equal(posts.length,2);
+	assert.equal( posts[ 0 ].action, 'parse' );
+	assertRecentRequest( posts[ 1 ], 'modified', '17,42,3' );
 	assert.equal($('#latest-a .wk-expand-status').length,0);
 	assert.equal($('#first .wk-expand-status').length,0);
 });
+
+test( 'native snapshot validation rejects repeated and out-of-range IDs before dispatch', async ( t ) => {
+	const { $, calls, click } = await fixture( t );
+	for ( const ids of [ '1,1', '4294967296', '1,2,3,4,5,6,7', '01' ] ) {
+		$( '#first .more-content-button' ).attr( 'data-recent-debates-ids', ids );
+		click( '#first .more-content-button' );
+		await tick();
+	}
+	assert.equal( calls.length, 0 );
+} );
+
+test( 'same pending snapshot shares the native request, while a later activation revalidates', async ( t ) => {
+	const { $, calls, click, resolve, window } = await fixture( t, 'en' );
+	$( '#second .more-content-button' ).attr( {
+		'data-recent-debates': 'modified', 'data-recent-debates-ids': '17,42,3'
+	} );
+	click( '#first .more-content-button' );
+	click( '#second .more-content-button' );
+	await tick();
+	assert.equal( calls.length, 1 );
+	assertRecentRequest( calls[ 0 ].params, 'modified', '17,42,3', 'en' );
+	resolve( 0, '<div class="wk-recent-debates-extra">Public</div>' );
+	await tick();
+	assert.equal( $( '#first .wk-recent-debates-extra' ).text(), 'Public' );
+	assert.equal( $( '#second .wk-recent-debates-extra' ).text(), 'Public' );
+	const pending = window.Wikidebates.wkParseWikitext( '{{#recentdebates:modified|view=extra|ids=17,42,3}}', 'latest',
+		{ retry: true, recentDebates: { mode: 'modified', ids: '17,42,3' } } );
+	assert.equal( calls.length, 2 );
+	assertRecentRequest( calls[ 1 ].params, 'modified', '17,42,3', 'en' );
+	// A legacy parse-shaped response cannot be accepted by the native route.
+	calls[ 1 ].deferred.resolve( { parse: { text: 'Old response' } } );
+	await assert.rejects( pending, /invalid-response/ );
+} );
+
+test( 'native and legacy requests with the same expression never coalesce', async ( t ) => {
+	const { window, calls, resolve } = await fixture( t );
+	const text = '{{#recentdebates:modified|view=extra|ids=17,42,3}}';
+	const WK = window.Wikidebates;
+	const old = WK.wkParseWikitext( text, 'latest' );
+	const direct = WK.wkParseWikitext( text, 'latest', { recentDebates: { mode: 'modified', ids: '17,42,3' } } );
+	assert.equal( calls.length, 2 );
+	assert.equal( calls[ 0 ].params.action, 'parse' );
+	assertRecentRequest( calls[ 1 ].params, 'modified', '17,42,3' );
+	resolve( 0, 'Legacy' );
+	resolve( 1, 'Native' );
+	assert.equal( await old, 'Legacy' );
+	assert.equal( await direct, 'Native' );
+} );

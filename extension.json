@@ -26,6 +26,7 @@
 		}
 	},
 	"Hooks": {
+		"LocalisationCacheRecacheFallback": "MediaWiki\\Extension\\Wikidebates\\SiteMessageOverrides::onLocalisationCacheRecacheFallback",
 		"SpecialSearchProfiles": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchProfiles",
 		"SpecialSearchResults": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchResults",
 		"ShowSearchHit": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypePresentation::onShowSearchHit",
@@ -38,11 +39,14 @@
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onBeforePageDisplay",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onBeforePageDisplay",
-			"MediaWiki\\Extension\\Wikidebates\\Assessment\\Hooks::onBeforePageDisplay"
+			"MediaWiki\\Extension\\Wikidebates\\Assessment\\Hooks::onBeforePageDisplay",
+			"MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onBeforePageDisplay"
 		],
+		"SkinTemplateNavigation::Universal": "MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onSkinTemplateNavigation",
 		"PageForms::NormalizeSubmittedTemplate": "MediaWiki\\Extension\\Wikidebates\\ArgumentDisplayedTitleHooks::onNormalizeSubmittedTemplate",
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
 		"PageSaveComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageSaveComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageSaveComplete"
 		],
@@ -51,11 +55,16 @@
 		"RejectParserCacheValue": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue",
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
+		"WikidebatesBeforeSourceVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\FileSecurityFence::onBeforeSourceVisibilityReduction",
+		"WikidebatesBeforeInterlanguageVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\InterlanguageReplayFence::onBeforeVisibilityReduction",
 		"ArticleRevisionVisibilitySet": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleRevisionVisibilitySet",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onArticleRevisionVisibilitySet"
 		],
+		"ArticleViewHeader": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphMoveViewGate::onArticleViewHeader",
 		"OutputPageParserOutput": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphMoveViewGate::onOutputPageParserOutput",
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onOutputPageParserOutput",
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onOutputPageParserOutput"
 		],
@@ -63,9 +72,18 @@
 		"WikiSEOPageMetadataMode": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPageMetadataMode",
 		"WikiSEOPageRevisionMode": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPageRevisionMode",
 		"WikiSEOPreAddMetadata": "MediaWiki\\Extension\\Wikidebates\\Seo\\Metadata::onWikiSEOPreAddMetadata",
-		"AfterImportPage": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage",
-		"ArticleMergeComplete": "MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete",
+		"AfterImportPage": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onAfterImportPage",
+			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onAfterImportPage",
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::onAfterImportPage"
+		],
+		"ArticleMergeComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onArticleMergeComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onArticleMergeComplete"
+		],
 		"PageUndeleteComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Seo\\PublicationHistory::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageUndeleteComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageUndeleteComplete"
@@ -81,11 +99,17 @@
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentCreation::onSpecialPageAfterExecute"
 		],
 		"PageMoveCompleting": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onPageMoveCompleting",
 			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageMoveCompleting"
 		],
 		"SpecialMovepageAfterMove": "MediaWiki\\Extension\\Wikidebates\\ArgumentRename::onSpecialMovepageAfterMove",
-		"PageDeleteComplete": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete",
+		"PageDeleteComplete": [
+			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",
+			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageDeleteComplete",
+			"MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onPageDeleteComplete"
+		],
+		"PageMoveComplete": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageMoveComplete",
 		"LoadExtensionSchemaUpdates": "MediaWiki\\Extension\\Wikidebates\\Bibliography\\BibliographyHooks::onLoadExtensionSchemaUpdates",
 		"EditFilterMergedContent": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onEditFilterMergedContent",
 		"MultiContentSave": "MediaWiki\\Extension\\Wikidebates\\ArgumentCycleGuard::onMultiContentSave",
@@ -97,6 +121,11 @@
 		"remoteExtPath": "Wikidebates/modules"
 	},
 	"ResourceModules": {
+		"ext.wikidebates.authNavigation": {
+			"scripts": [
+				"navigation/authNavigation.js"
+			]
+		},
 		"ext.wikidebates.metadataSearch.cloud": {
 			"packageFiles": [
 				"search/metadataCloud.js",
@@ -316,6 +345,15 @@
 		"ext.wikidebates.minerva.styles": {
 			"styles": [
 				"minerva/styles.css"
+			]
+		},
+		"ext.wikidebates.minerva.menuFallback": {
+			"scripts": [
+				"minerva/menuFallback.js"
+			],
+			"dependencies": [
+				"ext.wikidebates.common.core",
+				"ext.wikidebates.common.i18n"
 			]
 		},
 		"ext.wikidebates.boot.minerva": {
@@ -960,6 +998,9 @@
 			"scripts": [
 				"features/argumentRename.js"
 			],
+			"dependencies": [
+				"mediawiki.jqueryMsg"
+			],
 			"messages": [
 				"wikidebates-rename-title-select-all",
 				"wikidebates-rename-title-deselect-all",
@@ -1134,7 +1175,8 @@
 	"MessagesDirs": {
 		"Wikidebates": [
 			"i18n",
-			"i18n/compat"
+			"i18n/compat",
+			"i18n/site-overrides"
 		]
 	},
 	"config": {
@@ -1165,6 +1207,14 @@
 		"WikidebatesReadingFragments": {
 			"value": true
 		},
+		"WikidebatesReadingSharedFragments": {
+			"value": false,
+			"description": "Experimental public Reading file-first path, including authenticated readers. May derive from strictly admitted canonical public HTML, never publish a personalized render."
+		},
+		"WikidebatesReadingReviewedCookieNames": {
+			"value": [],
+			"description": "Experimental exact external cookie names, independently reviewed, for replay of existing reviewed public reading fragments only. Empty denies all. Never permits cookie-bearing publication."
+		},
 		"WikidebatesReadingCacheDirectory": {
 			"value": false
 		},
@@ -1177,6 +1227,10 @@
 		"WikidebatesCachePreparationDirectory": {
 			"value": false,
 			"description": "Optional absolute private directory outside the web root for a durable per-wiki queue of directly edited pages; disabled until explicitly configured."
+		},
+		"WikidebatesCachePreparationFarmDirectory": {
+			"value": false,
+			"description": "Optional identical private absolute directory for both FR and EN parallel/daily coordinators; mandatory for massive trials. Enable only after coordinated verification of both wikis."
 		},
 		"WikidebatesReadingPrewarm": {
 			"value": true
@@ -1239,6 +1293,22 @@
 			"value": false,
 			"description": "General reviewed graph reader descriptor; disabled by default. Requires independent runtime and cache review."
 		},
+		"WikidebatesNativeGraphDependencyIdentityReview": {
+			"value": false,
+			"description": "Optional independently reviewed SHA-256 of the fixed per-wiki admin-owned restricted InnoDB identity view. False retains direct access only with existing privileges; no automatic grants or view creation."
+		},
+		"WikidebatesNativeGraphScopedReadContract": {
+			"value": false,
+			"description": "Explicitly reviewed current reader contract for sealed local navigation publications. Disabled by default; requires an owned publication schema and separate HTTP/cache approval."
+		},
+		"WikidebatesArgumentRelationMaxTitles": {
+			"value": 2000,
+			"description": "Maximum public title observations in a live cycle proof, shared by ordinary edits, attachments and redirects (2000-10000)."
+		},
+		"WikidebatesArgumentRelationMaxEdges": {
+			"value": 12000,
+			"description": "Maximum relation visits in a live cycle proof (12000-60000)."
+		},
 		"WikidebatesNativeGraphCycleReview": {
 			"value": false,
 			"description": "Separate exact-epoch approval for SQL negative cycle proofs on existing argument-to-redirect edits. Disabled by default; reader approval alone is insufficient."
@@ -1250,6 +1320,74 @@
 		"WikidebatesNativeGraphHtmlCacheReuse": {
 			"value": false,
 			"description": "Use proof-bound local HTML snapshots for Vector and Minerva only with the reviewed graph renderer and compatible farm boundaries. Disabled by default."
+		},
+		"WikidebatesNativeGraphReviewedReplacement": {
+			"value": false,
+			"description": "Opt-in independent second ordinary reviewed HTML and Reading slots after an authenticated original is retained but currently inadmissible. Requires global indirect retention and a compatible Farm store; no pair publication or permission bypass."
+		},
+		"WikidebatesNativeGraphParentFileRetention": {
+			"value": false,
+			"description": "Optional reviewed retention of existing anonymous files across ordinary parent edits with exact original public-source witness; never applies to ParserCache or new publication. Disabled by default."
+		},
+		"WikidebatesNativeGraphEditorialLanguageLinks": {
+			"value": false,
+			"description": "Publication-only review, equal to the current local security epoch, of ordinary public editorial language links from the restored Interlanguage producer. Existing local V3 seals and invalidation policy apply; no foreign-pair proof or freshness requirement. No promotion of old files."
+		},
+		"WikidebatesNativeGraphIndependentFileDeadline": {
+			"value": false,
+			"description": "Publication-only independent file TTL for new globally reviewed V3 entries, explicitly matching the current file security epoch. Fresh original source is mandatory. Does not extend or re-sign existing files."
+		},
+		"WikidebatesInterlanguageReplayFence": {
+			"value": false,
+			"description": "Independent opt-in for a reviewed two-wiki visibility fence. False by default. Requires paired native guards, a private shared directory and distinct live approvals. Does not authorize any retained representation or serving path."
+		},
+		"WikidebatesNativeGraphIndirectFileRetention": {
+			"value": false,
+			"description": "False by default. An explicit matching file replay security epoch approves dependency retention only after the complete dynamic renderer, media, interface and extension sources have been reviewed. Requires paired stores and hard native event hooks."
+		},
+		"WikidebatesNativeGraphFileReplayReview": {
+			"value": false,
+			"description": "Independent anonymous file replay security epoch and explicit legacy source approvals. Disabled by default. Ordinary software releases preserve the epoch; security revocation rotates it and withdraws predecessor approvals. Not a graph or parser certification."
+		},
+		"WikidebatesNativeGraphLiteralFileClassReview": {
+			"value": false,
+			"description": "Independent literal French argument file class review; disabled by default. Separate read epoch and exact new-publication approval. No global, indirect, legacy or shared-profile approval."
+		},
+		"WikidebatesNativeGraphStandardProfileTransition": {
+			"value": false,
+			"description": "Separately reviewed canonical exact V3 sources for standard-profile transition. Disabled by default. Exact original runtime source tuples and security epoch; no re-signing or page scope expansion."
+		},
+		"WikidebatesGenericAuthNavigation": {
+			"value": false,
+			"description": "Opt-in stable anonymous navigation links for login, signup and mobile options on ordinary public article views. Restore the native return URL on activation. No cache invalidation or authentication policy change."
+		},
+		"WikidebatesNativeGraphStandardVectorProfile": {
+			"value": false,
+			"description": "Explicitly reviewed standard anonymous default Vector profile for canonical FR/EN views. Disabled by default; incompatible requests render normally. Does not authorize historical file replay."
+		},
+		"WikidebatesNativeGraphHtmlProfileReview": {
+			"value": false,
+			"description": "Independent finite anonymous HTML request-cohort approval bound to the current reviewed graph contract and renderer environment. Disabled by default; unknown requests retain exact variants."
+		},
+		"WikidebatesInterlanguageHtmlReplay": {
+			"value": false,
+			"description": "Disabled by default. Independently reviewed private direct-pair transport descriptor for the strict isolated interlanguage file handoff. Requires exact pair and local visibility approvals."
+		},
+		"WikidebatesInterlanguageHtmlPublication": {
+			"value": false,
+			"description": "Disabled by default. Allow an exact-profile anonymous Article miss to publish a new original positive direct-pair file under the independently reviewed private transport and both visibility fences. No independent deadline, standard-profile or Reading approval."
+		},
+		"WikidebatesInterlanguageDurableFileReplay": {
+			"value": false,
+			"description": "Disabled by default. Separate explicit review of all local and foreign sources for direct-pair durable files, equal to the current local security epoch. Requires the ordinary global indirect and independent-deadline approvals, exact transport review, live pair leases and durable Store companion. Never promotes an old strict envelope."
+		},
+		"WikidebatesInterlanguageReadingReplay": {
+			"value": false,
+			"description": "Disabled by default. Separate local security epoch approval for durable positive-pair Reading derivation and native JSON replay; requires the reviewed native API boundary and all HTML/pair approvals."
+		},
+		"WikidebatesInterlanguageSharedProfileReview": {
+			"value": false,
+			"description": "Disabled by default. Separate explicit review of positive direct-pair HTML under the existing native standard Vector and Minerva profiles. Must equal the current local security epoch and requires the global all-source review. No exact-file migration or optional-cohort promotion."
 		}
 	},
 	"manifest_version": 2,
@@ -1264,6 +1402,8 @@
 	"APIModules": {
 		"wikidebatesargumentmap": "MediaWiki\\Extension\\DebatePHP\\ApiArgumentMap",
 		"wikidebateslinkpreview": "MediaWiki\\Extension\\Wikidebates\\ApiLinkPreview",
+		"wikidebateswikipediapreview": "MediaWiki\\Extension\\Wikidebates\\ApiWikipediaPreview",
+		"wikidebatesrecentdebates": "MediaWiki\\Extension\\Wikidebates\\ApiRecentDebateExpansion",
 		"wikidebatesreading": "MediaWiki\\Extension\\Wikidebates\\Reading\\ApiReadingFragment",
 		"wikidebatesgroupedcompletion": "MediaWiki\\Extension\\Wikidebates\\Search\\ApiGroupedCompletion",
 		"wikidebatesargumentcandidates": "MediaWiki\\Extension\\Wikidebates\\ApiArgumentCandidates",

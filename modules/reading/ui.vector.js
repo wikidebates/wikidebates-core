@@ -7,6 +7,7 @@
 
 	var WK = W.Wikidebates || ( W.Wikidebates = {} );
 	var stopActivityViewport = null;
+	var stopPinnedViewport = null;
 
 	var UI_IDS = {
 		rootId: 'wk-reading-mode',
@@ -70,6 +71,53 @@
 			W.cancelAnimationFrame( frame );
 			W.removeEventListener( 'scroll', sync, true );
 			W.removeEventListener( 'resize', sync );
+		};
+	}
+
+	// Vector's sticky TOC wrapper normally owns its own viewport and fade.
+	// Reading uses a single inner scroller, sized from its actual position:
+	// the column can start below a site notice or a pinned main menu.
+	function wkReadingBindPinnedViewport( pinned, left ) {
+		var frame = null;
+		var observer = null;
+
+		function sync() {
+			frame = null;
+			if ( !left.isConnected || left.parentNode !== pinned || left.hidden ) return;
+			var top = left.getBoundingClientRect().top;
+			var gutter = Math.max( 0, parseFloat( W.getComputedStyle( pinned ).top ) || 0 );
+			var height = Math.max( 0, Math.floor( W.innerHeight - Math.max( 0, top ) - gutter ) ) + 'px';
+			if ( left.style.getPropertyValue( '--wk-reading-left-available-height' ) !== height ) {
+				left.style.setProperty( '--wk-reading-left-available-height', height );
+			}
+		}
+
+		function schedule( event ) {
+			// Scrolling the list itself does not move its viewport.
+			if ( event && event.type === 'scroll' &&
+				event.target instanceof W.Node && pinned.contains( event.target ) ) return;
+			if ( frame === null ) frame = W.requestAnimationFrame( sync );
+		}
+
+		W.addEventListener( 'resize', schedule );
+		W.addEventListener( 'scroll', schedule, true );
+		if ( typeof W.ResizeObserver === 'function' ) {
+			observer = new W.ResizeObserver( schedule );
+			observer.observe( left );
+			observer.observe( pinned );
+			if ( pinned.parentElement ) observer.observe( pinned.parentElement );
+			// Changes above the sticky element can move it without resizing it.
+			if ( pinned.previousElementSibling ) observer.observe( pinned.previousElementSibling );
+			var siteNotice = D.querySelector( '.vector-sitenotice-container' );
+			if ( siteNotice ) observer.observe( siteNotice );
+		}
+		schedule();
+
+		return function () {
+			if ( frame !== null ) W.cancelAnimationFrame( frame );
+			if ( observer ) observer.disconnect();
+			W.removeEventListener( 'resize', schedule );
+			W.removeEventListener( 'scroll', schedule, true );
 		};
 	}
 
@@ -138,6 +186,7 @@
 		if ( pinned ) {
 			pinned.appendChild( left );
 			D.documentElement.classList.add( 'wk-reading-left-in-vector' );
+			stopPinnedViewport = wkReadingBindPinnedViewport( pinned, left );
 		} else if ( showLeft ) {
 			panel.appendChild( left );
 		}
@@ -256,9 +305,9 @@
 		var h1 = ensureH1Dom( ui );
 		if ( !h1 ) return;
 
-		var links = ( WK.WK_READING && WK.WK_READING.state && WK.WK_READING.state.h1Links )
+		var links = ui.activityHeadingLinks || ( ( WK.WK_READING && WK.WK_READING.state && WK.WK_READING.state.h1Links )
 			? WK.WK_READING.state.h1Links
-			: { editHref: '#', detailHref: '' };
+			: { editHref: '#', detailHref: '' } );
 
 		var editTxt = wkMsgD( 'wk-edit-display-title' );
 		var detailTxt = wkMsgD( 'wk-view-detailed-page' );
@@ -312,11 +361,28 @@
 		updateH1Actions( ui );
 	}
 
+	function setActivityHeading( ui, text, side ) {
+		var heading = WK.readingActions.setActivityHeading( ui, text, side );
+		if ( !heading ) return null;
+		var h1 = ui.panel.querySelector( '.wk-reading-h1' );
+		WK.readingActions.closeMenu( h1, false );
+		if ( ui.activityHeadingLinks ) updateH1Actions( ui );
+		else {
+			var actions = h1.querySelector( '.wk-reading-h1__actions' );
+			if ( actions ) actions.remove();
+		}
+		return heading;
+	}
+
 	function getParseParams() {
 		return { useskin: 'vector' };
 	}
 
 	function closeUi() {
+		if ( stopPinnedViewport ) {
+			stopPinnedViewport();
+			stopPinnedViewport = null;
+		}
 		if ( stopActivityViewport ) {
 			stopActivityViewport();
 			stopActivityViewport = null;
@@ -339,6 +405,7 @@
 		isClickInsideReading: isClickInsideReading,
 		updateH1Actions: updateH1Actions,
 		prependH1: prependH1,
+		setActivityHeading: setActivityHeading,
 		applyContentTypeClass: function ( ui, chain ) { WK.readingActions.applyContentTypeClass( ui, chain ); },
 		getParseParams: getParseParams,
 		closeUi: closeUi

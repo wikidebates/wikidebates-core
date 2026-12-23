@@ -4,7 +4,7 @@
 require __DIR__ . '/bootstrap.php';
 
 if ( PHP_SAPI !== 'cli' || $wdArgumentDb !== 'mariadb' ||
-	getenv( 'WD_ARGUMENT_HTTP_SEMANTIC' ) !== '1' ||
+	getenv( 'WD_ARGUMENT_HTTP_NATIVE_FULL' ) !== '1' ||
 	!in_array( $argv[1] ?? '', [ 'first', 'second' ], true ) ||
 	!in_array( $argv[2] ?? '', [ 'OFF', 'ON' ], true ) ) {
 	throw new RuntimeException( 'Only the disposable MariaDB cycle race is supported' );

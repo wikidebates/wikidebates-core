@@ -114,6 +114,11 @@
 		prependH1: prependH1,
 		applyContentTypeClass: function ( ui, chain ) { WK.readingActions.applyContentTypeClass( ui, chain ); },
 		setActivityHeading: M.header.setActivityHeading,
+		onFragmentReady: function ( ui, openSeq ) {
+			if ( typeof ui.content._wkScheduleSiblingPrefetch === 'function' ) {
+				ui.content._wkScheduleSiblingPrefetch( openSeq );
+			}
+		},
 		getParseParams: getParseParams,
 		closeUi: closeUi
 	};

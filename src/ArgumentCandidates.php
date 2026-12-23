@@ -182,7 +182,12 @@ final class ArgumentCandidates {
 		return $title ? self::title( EditorialTitle::normalize( $title->getText() ) ) : null;
 	}
 
-	/** A historical final-period page is also an exact duplicate of a proposed title. */
+	/**
+	 * Editorial duplicate lookup only. Preserve literal MediaWiki identity:
+	 * prefer the requested spelling (including its historical final period),
+	 * then try uniform straight and typographic apostrophes. Never rename a
+	 * page or turn an existing redirect into a different selection.
+	 */
 	public static function exactForCreation( IContextSource $context, string $query, array $parent ): array {
 		$title = self::creationTitle( $query );
 		$result = self::exact( $context, $title ? $title->getText() : '', $parent );
@@ -190,11 +195,30 @@ final class ArgumentCandidates {
 			return $result;
 		}
 		$canonical = $title->getText();
-		$legacy = $canonical . '.';
-		if ( EditorialTitle::normalize( $legacy ) === $canonical && self::title( $legacy ) ) {
-			// Canonical wins when both exist. Preserve the actual legacy page
-			// ID/revision and permissions when only the old spelling exists.
-			return self::exact( $context, $legacy, $parent );
+		// At most three spellings, not an exponential enumeration of mixed
+		// punctuation. An invalid or overlong alternative is not a match.
+		$spellings = array_unique( [
+			$canonical,
+			str_replace( '’', "'", $canonical ),
+			str_replace( "'", '’', $canonical ),
+		] );
+		foreach ( $spellings as $spelling ) {
+			if ( $spelling !== $canonical ) {
+				if ( !self::title( $spelling ) ) {
+					continue;
+				}
+				$alternate = self::exact( $context, $spelling, $parent );
+				if ( $alternate['status'] !== 'missing' ) {
+					return $alternate;
+				}
+			}
+			$legacy = $spelling . '.';
+			if ( EditorialTitle::normalize( $legacy ) === $spelling && self::title( $legacy ) ) {
+				$alternate = self::exact( $context, $legacy, $parent );
+				if ( $alternate['status'] !== 'missing' ) {
+					return $alternate;
+				}
+			}
 		}
 		return $result;
 	}
@@ -272,6 +296,9 @@ final class ArgumentCandidates {
 	 * The Dice score also penalizes long, weakly related titles.
 	 */
 	public static function titleScore( string $query, string $title, string $language ): float {
+		if ( ArgumentCandidatePolarity::conflicts( $query, $title, $language ) ) {
+			return 0.0;
+		}
 		$a = self::comparisonWords( $query, $language );
 		$b = self::comparisonWords( $title, $language );
 		$shared = count( array_intersect( $a, $b ) );
@@ -368,7 +395,8 @@ final class ArgumentCandidates {
 			}
 			$title = $page->getTitle();
 			if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
-				$title->getText() !== $candidate['title'] || $title->equals( $parent['title'] ) ) {
+				$title->getText() !== $candidate['title'] || $title->equals( $parent['title'] ) ||
+				ArgumentCandidatePolarity::conflicts( $query, $title->getText(), $language ) ) {
 				continue;
 			}
 			$argument = self::resolveArgument( $context, $title, $parent['config'], IDBAccessObject::READ_LATEST );
@@ -430,7 +458,8 @@ final class ArgumentCandidates {
 				}
 				$argument = self::resolveArgument( $context, $candidate['title'], $config, IDBAccessObject::READ_NORMAL );
 				if ( $argument['status'] !== 'argument' || $argument['title']->equals( $parent['title'] ) ||
-					isset( $seen[$argument['title']->getDBkey()] ) ) {
+					isset( $seen[$argument['title']->getDBkey()] ) ||
+					ArgumentCandidatePolarity::conflicts( $query, $argument['title']->getText(), $language ) ) {
 					continue;
 				}
 				$seen[$argument['title']->getDBkey()] = true;

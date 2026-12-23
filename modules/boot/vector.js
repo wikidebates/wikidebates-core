@@ -41,7 +41,10 @@
 		/*	NS0 view : Vector UI */
 		try {
 			if ( typeof WK.wkIsNs === 'function' && typeof WK.wkIsView === 'function' && WK.wkIsNs( 0 ) && WK.wkIsView() ) {
-				WK.wkLoadOnce( 'ext.wikidebates.vector.headerButtons' );
+				var heading = D.getElementById( 'firstHeading' );
+				if ( !heading || !heading.hasAttribute( 'data-wk-native-header-ready' ) ) {
+					WK.wkLoadOnce( 'ext.wikidebates.vector.headerButtons' );
+				}
 			}
 		} catch ( e2 ) {}
 	}

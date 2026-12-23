@@ -766,6 +766,72 @@ test( 'a real mobile opening promotes its queued neighbor without waiting for an
 	assert.deepEqual( await f.page.evaluate( () => schedulerCalls.map( ( call ) => call.page ) ), [ 'Slow neighbor', 'Argument 2' ], 'obsolete queued work was never sent' );
 } );
 
+test( 'a trusted Minerva swipe loads its neighbor even while optional prefetch is deferred', async ( t ) => {
+	const { page, beginOpen, settle } = await fixture( t, 'minerva', true );
+	await page.evaluate( () => {
+		// Hold only the optional quiet-interval timer. The real Deferred,
+		// fragment renderer, preview and touch event processing remain active.
+		const set = window.setTimeout.bind( window );
+		const clear = window.clearTimeout.bind( window );
+		window.quietTimers = new Map();
+		let id = 0;
+		window.setTimeout = ( callback, delay, ...args ) => {
+			if ( delay !== 750 ) return set( callback, delay, ...args );
+			window.quietTimers.set( --id, () => callback( ...args ) );
+			return id;
+		};
+		window.clearTimeout = timer => timer < 0 ? window.quietTimers.delete( timer ) : clear( timer );
+		window.readCalls = [];
+		Wikidebates.wkGetApi().get = params => {
+			const reply = jQuery.Deferred();
+			window.readCalls.push( { page: params.page, reply } );
+			return reply.promise();
+		};
+		Wikidebates.WK_READING.state.siblingsByDepth[ 1 ] = [
+			{ page: 'Previous', title: 'Previous' },
+			{ page: 'Argument 1', title: 'Current' },
+			{ page: 'Next', title: 'Next' }
+		];
+	} );
+	await beginOpen( 'Current', 900 );
+	const requestedPages = () => page.evaluate( () => window.readCalls.map( call => call.page ) );
+	assert.deepEqual( await requestedPages(), [ 'Argument 1' ] );
+	assert.equal( await page.evaluate( () => window.quietTimers.size ), 0, 'no prefetch timer during the foreground load' );
+	await page.evaluate( () => window.readCalls[ 0 ].reply.resolve( { wikidebatesreading: {
+		html: '<h2 id="Summary">Summary</h2><p id="current-body">Current fragment</p>'
+	} } ) );
+	await page.waitForFunction( () => document.querySelector( '#current-body' ) && window.quietTimers.size === 1 );
+	assert.deepEqual( await requestedPages(), [ 'Argument 1' ], 'automatic neighbors are not sent at first display' );
+	await page.evaluate( () => {
+		window.trustedHorizontalMoves = 0;
+		document.getElementById( 'wk-reading-content' ).addEventListener( 'touchmove', event => {
+			if ( event.isTrusted ) window.trustedHorizontalMoves++;
+		} );
+	} );
+	await settle();
+	const session = await page.context().newCDPSession( page );
+	try {
+		await session.send( 'Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [ { x: 195, y: 300 } ] } );
+		for ( const x of [ 165, 115, 75 ] ) {
+			await session.send( 'Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [ { x, y: 300 } ] } );
+		}
+		await page.waitForFunction( () => window.readCalls.some( call => call.page === 'Next' ) );
+		assert.ok( await page.evaluate( () => window.trustedHorizontalMoves > 0 ) );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ], 'the explicit swipe requests its own neighbor immediately' );
+		await session.send( 'Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] } );
+		await page.waitForFunction( () => Wikidebates.WK_READING.state._wkCurrentPage === 'Next' );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ], 'commit joins the in-flight swipe request' );
+		await page.evaluate( () => window.readCalls[ 1 ].reply.resolve( { wikidebatesreading: {
+			html: '<h2 id="Summary">Summary</h2><p id="next-body">Next fragment</p>'
+		} } ) );
+		await page.waitForSelector( '#wk-reading-content #next-body' );
+		assert.equal( await page.locator( '#wk-reading-content .wk-reading-full-title' ).textContent(), 'Next' );
+		assert.deepEqual( await requestedPages(), [ 'Argument 1', 'Next' ] );
+	} finally {
+		await session.detach();
+	}
+} );
+
 test( 'mobile swipe previews preserve the displayed title of a quoted backslash page name', async ( t ) => {
 	const { page, touch, scroll, open, settle } = await gestureFixture( t );
 	const target = 'C:\\temp "Quoted"';
@@ -1017,84 +1083,111 @@ test( 'an early title click in Chromium is remembered until the lazy UI resolves
 	assert.equal( await page.locator( '#lazy-click' ).getAttribute( 'aria-busy' ), null );
 } );
 
-test( 'a failed extra-content request stays retryable in Chromium without waiting for the throttle', async ( t ) => {
-	const { page } = await fixture( t, 'vector' );
-	await page.evaluate( () => {
-		const originalGet = mw.config.get;
-		mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames'
-			? {} : originalGet( key );
-		mw.message = () => ( { exists: () => true } );
-		mw.msg = ( key ) => ( { 'wk-expand-loading': 'Chargement...',
-			'wk-expand-load-error': 'Chargement impossible. Cliquez pour reessayer.' } )[ key ] || key;
-		window.expandCalls = [];
-		mw.Api = function () {
-			this.post = ( params ) => {
-				const deferred = jQuery.Deferred();
-				window.expandCalls.push( { params, deferred } );
-				return deferred.promise();
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( 'a failed native extra-content request stays retryable in Chromium (' + skin + ')', async ( t ) => {
+		const { page } = await fixture( t, skin );
+		await page.evaluate( () => {
+			const originalGet = mw.config.get;
+			mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames'
+				? {} : originalGet( key );
+			mw.message = () => ( { exists: () => true } );
+			mw.msg = ( key ) => ( { 'wk-expand-loading': 'Chargement...',
+				'wk-expand-load-error': 'Chargement impossible. Cliquez pour reessayer.' } )[ key ] || key;
+			window.expandCalls = [];
+			mw.Api = function () {
+				this.post = ( params ) => {
+					const deferred = jQuery.Deferred();
+					window.expandCalls.push( { params, deferred } );
+					return deferred.promise();
+				};
 			};
+			document.getElementById( 'bodyContent' ).innerHTML =
+				'<section><div id="browser-more" class="more-content-button" data-recent-debates="modified" data-recent-debates-ids="17,42,3">Show more</div>' +
+				'<div class="more-content-wrapper"></div></section>';
+		} );
+		await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
+		await page.addScriptTag( { path: path.join( root, 'modules/features/moreContent.js' ) } );
+		await page.click( '#browser-more' );
+		await page.waitForFunction( () => window.expandCalls.length === 1 );
+		const expected = {
+			action: 'wikidebatesrecentdebates', mode: 'modified', ids: '17,42,3', uselang: 'fr', formatversion: 2
 		};
-		document.getElementById( 'bodyContent' ).innerHTML =
-			'<section><div id="browser-more" class="more-content-button" data-recent-debates="modified" data-recent-debates-ids="17,42,3">Show more</div>' +
-			'<div class="more-content-wrapper"></div></section>';
+		assert.deepEqual( await page.evaluate( () => window.expandCalls[ 0 ].params ), expected );
+		assert.equal( await page.getAttribute( '#browser-more', 'aria-busy' ), 'true' );
+		await page.evaluate( () => { expandCalls[ 0 ].deferred.reject( 'http' ); } );
+		await page.waitForSelector( '.wk-expand-status[role="alert"]' );
+		assert.equal( await page.isVisible( '#browser-more' ), true );
+		await page.click( '#browser-more' );
+		await page.waitForFunction( () => window.expandCalls.length === 2 );
+		assert.deepEqual( await page.evaluate( () => window.expandCalls[ 1 ].params ), expected );
+		await page.evaluate( () => { expandCalls[ 1 ].deferred.resolve( { wikidebatesrecentdebates: {
+			html: '<div class="mw-parser-output"><div class="wk-recent-debates-extra"><p id="recovered-more">Recovered</p></div></div>'
+		} } ); } );
+		await page.waitForSelector( '#recovered-more' );
+		assert.equal( await page.isVisible( '#browser-more' ), false );
+		assert.equal( await page.locator( '.wk-expand-status' ).count(), 0 );
 	} );
-	await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
-	await page.addScriptTag( { path: path.join( root, 'modules/features/moreContent.js' ) } );
-	await page.click( '#browser-more' );
-	await page.waitForFunction( () => window.expandCalls.length === 1 );
-	assert.equal( await page.evaluate( () => window.expandCalls[ 0 ].params.text ),
-		'{{#recentdebates:modified|view=extra|ids=17,42,3}}' );
-	assert.equal( await page.getAttribute( '#browser-more', 'aria-busy' ), 'true' );
-	await page.evaluate( () => { expandCalls[ 0 ].deferred.reject( 'http' ); } );
-	await page.waitForSelector( '.wk-expand-status[role="alert"]' );
-	assert.equal( await page.isVisible( '#browser-more' ), true );
-	await page.click( '#browser-more' );
-	await page.waitForFunction( () => window.expandCalls.length === 2 );
-	await page.evaluate( () => { expandCalls[ 1 ].deferred.resolve( { parse: { text: '<div class="wk-recent-debates-extra"><p id="recovered-more">Recovered</p></div>' } } ); } );
-	await page.waitForSelector( '#recovered-more' );
-	assert.equal( await page.isVisible( '#browser-more' ), false );
-	assert.equal( await page.locator( '.wk-expand-status' ).count(), 0 );
-} );
+}
 
-test( 'recent-contributions requests operate only on the clicked block in Chromium', async ( t ) => {
-	const { page } = await fixture( t, 'minerva' );
-	await page.evaluate( () => {
-		const originalGet = mw.config.get;
-		mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames' ? {} : originalGet( key );
-		mw.message = () => ( { exists: () => true } );
-		mw.msg = ( key ) => key;
-		window.expandCalls = [];
-		mw.Api = function () {
-			this.post = ( params ) => {
-				const deferred = jQuery.Deferred();
-				window.expandCalls.push( { params, deferred } );
-				return deferred.promise();
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( 'recent contributions stay silent initially, show slow feedback and retry only their own block (' + skin + ')', async ( t ) => {
+		const { page } = await fixture( t, skin );
+		await page.evaluate( () => {
+			const originalGet = mw.config.get;
+			mw.config.get = ( key ) => key === 'wgWikidebatesWikiNames' ? {} : originalGet( key );
+			mw.message = () => ( { exists: () => true } );
+			mw.msg = ( key ) => key;
+			window.expandCalls = [];
+			mw.Api = function () {
+				this.post = ( params ) => {
+					const deferred = jQuery.Deferred();
+					window.expandCalls.push( { params, deferred } );
+					return deferred.promise();
+				};
 			};
-		};
-		document.getElementById( 'bodyContent' ).innerHTML = [ 'A', 'B' ].map( ( id ) =>
-			'<section id="recent-' + id + '"><h2 class="latest-changes-button">Recent</h2>' +
-			'<div class="latest-changes-button mw-ui-button" data-page="Debate ' + id + '">Show</div>' +
-			'<div class="latest-changes-wrapper"></div></section>' ).join( '' );
+			document.getElementById( 'bodyContent' ).innerHTML = [ 'A', 'B' ].map( ( id ) =>
+				'<section id="recent-' + id + '"><h2 class="latest-changes-button">Recent</h2>' +
+				'<div class="latest-changes-button mw-ui-button" tabindex="0" data-page="Debate ' + id + '">Show</div>' +
+				'<div class="latest-changes-wrapper"></div></section>' ).join( '' );
+		} );
+		await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
+		await page.addScriptTag( { path: path.join( root, 'modules/features/view.ns0.idle.js' ) } );
+		await page.click( '#recent-B h2' );
+		assert.equal( await page.evaluate( () => window.expandCalls.length ), 0 );
+		const initial = await page.evaluate( () => {
+			const button = document.querySelector( '#recent-B .mw-ui-button' );
+			button.focus();
+			button.click();
+			return { busy: button.getAttribute( 'aria-busy' ), status: !!document.querySelector( '#recent-B .wk-expand-status' ),
+				display: getComputedStyle( button ).display };
+		} );
+		assert.deepEqual( initial, { busy: 'true', status: false, display: 'none' } );
+		await page.waitForFunction( () => window.expandCalls.length === 1 );
+		assert.equal( await page.evaluate( () => window.expandCalls[ 0 ].params.text ),
+			'{{#recentdebatechanges: page=Debate B|limit=100}}' );
+		await page.waitForSelector( '#recent-B .wk-expand-status[role="status"]' );
+		assert.equal( await page.locator( '#recent-B .wk-expand-status' ).evaluate( node => node.tagName ), 'DIV' );
+		assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), false );
+		assert.equal( await page.locator( '#recent-A .wk-expand-status' ).count(), 0 );
+		await page.evaluate( () => { window.expandCalls[ 0 ].deferred.reject( 'http' ); } );
+		await page.waitForSelector( '#recent-B .wk-expand-status[role="alert"]' );
+		assert.equal( await page.isVisible( '#recent-A .mw-ui-button' ), true );
+		assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), true );
+		assert.equal( await page.evaluate( () => document.activeElement.matches( '#recent-B .mw-ui-button' ) ), true );
+		assert.deepEqual( await page.evaluate( () => {
+			const button = document.querySelector( '#recent-B .mw-ui-button' );
+			button.click();
+			return { status: !!document.querySelector( '#recent-B .wk-expand-status' ), display: getComputedStyle( button ).display };
+		} ), { status: false, display: 'none' } );
+		await page.waitForFunction( () => window.expandCalls.length === 2 );
+		await page.evaluate( () => { window.expandCalls[ 1 ].deferred.resolve( { parse: { text: '<ul id="recovered-latest"><li>New</li></ul>' } } ); } );
+		await page.waitForSelector( '#recent-B #recovered-latest' );
+		assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), false );
+		assert.equal( await page.locator( '#recent-B .wk-expand-status' ).count(), 0 );
+		assert.equal( await page.evaluate( () => document.activeElement.matches( '#recent-B .latest-changes-wrapper' ) ), true );
+		assert.equal( await page.isVisible( '#recent-A .mw-ui-button' ), true );
 	} );
-	await page.addScriptTag( { path: path.join( root, 'modules/common/i18n.js' ) } );
-	await page.addScriptTag( { path: path.join( root, 'modules/features/view.ns0.idle.js' ) } );
-	await page.click( '#recent-B h2' );
-	assert.equal( await page.evaluate( () => window.expandCalls.length ), 0 );
-	await page.click( '#recent-B .mw-ui-button' );
-	await page.waitForFunction( () => window.expandCalls.length === 1 );
-	assert.equal( await page.evaluate( () => window.expandCalls[ 0 ].params.text ),
-		'{{#recentdebatechanges: page=Debate B|limit=100}}' );
-	await page.evaluate( () => { window.expandCalls[ 0 ].deferred.reject( 'http' ); } );
-	await page.waitForSelector( '#recent-B .wk-expand-status[role="alert"]' );
-	assert.equal( await page.isVisible( '#recent-A .mw-ui-button' ), true );
-	assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), true );
-	await page.click( '#recent-B .mw-ui-button' );
-	await page.waitForFunction( () => window.expandCalls.length === 2 );
-	await page.evaluate( () => { window.expandCalls[ 1 ].deferred.resolve( { parse: { text: '<ul id="recovered-latest"><li>New</li></ul>' } } ); } );
-	await page.waitForSelector( '#recent-B #recovered-latest' );
-	assert.equal( await page.isVisible( '#recent-B .mw-ui-button' ), false );
-	assert.equal( await page.isVisible( '#recent-A .mw-ui-button' ), true );
-} );
+}
 
 test( 'Vector hover uses the user language in its element-local cache and rejects late stale replies', async ( t ) => {
 	const { page } = await fixture( t, 'vector' );
@@ -1140,6 +1233,98 @@ test( 'Vector hover uses the user language in its element-local cache and reject
 	await page.waitForFunction( () => document.querySelector( '#browser-hover .hover-wrapper' )?.textContent === 'French result' );
 	assert.equal( await page.evaluate( () => tooltipRequests.length ), 2, 'the shared parse cache already holds the French response' );
 } );
+
+// Exercise the actual reader navigation and the same heading renderer in hosted
+// activities. The synthetic site stylesheet deliberately defaults titles to pro;
+// only the reader's explicit side should win, regardless of theme or CSS order.
+for ( const skin of [ 'vector', 'minerva' ] ) {
+	test( skin + ': contextual reading heading icons match the argument side in both modes and themes', async ( t ) => {
+		const { page, settle } = await fixture( t, skin, false, true );
+		await page.addStyleTag( { content: `
+			:root {
+				--wd-arg-icon-pro: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#pro-light");
+				--wd-arg-icon-con: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#con-light");
+			}
+			@media (prefers-color-scheme: dark) {
+				:root {
+					--wd-arg-icon-pro: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#pro-dark");
+					--wd-arg-icon-con: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#con-dark");
+				}
+			}
+			.wk-icon-argument::before { content: ""; background-image: var(--wd-arg-icon-pro); }
+			#wk-reading-panel .wk-icon-argument::before { background-image: var(--wd-arg-icon-pro) !important; }
+			#wk-reading-panel.is-con .argument-list.pour .wk-icon-argument::before,
+			#wk-reading-panel.is-pro .argument-list.contre .wk-icon-argument::before {
+				background-image: var(--wd-arg-icon-con) !important;
+			}
+		` } );
+		const titles = page.locator( '.wk-reading-h1__title, .wk-reading-full-title' );
+		async function assertIcons( side, theme, hasFragment ) {
+			const icons = await titles.evaluateAll( nodes => nodes.map( node => ( {
+				side: node.classList.contains( 'is-con' ) ? 'con' : node.classList.contains( 'is-pro' ) ? 'pro' : null,
+				image: getComputedStyle( node, '::before' ).backgroundImage
+			} ) ) );
+			assert.equal( icons.length, skin === 'minerva' ? 2 : 1 );
+			for ( const icon of icons ) {
+				assert.equal( icon.side, side );
+				assert.ok( icon.image.includes( '#' + side + '-' + theme ), icon.image );
+			}
+			if ( hasFragment ) {
+				for ( const [ id, expected ] of [ [ 'justification', side ], [ 'objection', side === 'pro' ? 'con' : 'pro' ] ] ) {
+					const image = await page.locator( '#wk-reading-content #' + id ).evaluate( node => getComputedStyle( node, '::before' ).backgroundImage );
+					assert.ok( image.includes( '#' + expected + '-' + theme ), image );
+				}
+			}
+		}
+		async function current( title ) {
+			await page.waitForFunction( title => Wikidebates.WK_READING.state._wkCurrentPage === title &&
+				!document.getElementById( 'wk-reading-content' ).hasAttribute( 'aria-busy' ) &&
+				document.querySelector( '.wk-reading-h1__title' )?.textContent === title, title );
+			await settle();
+		}
+		await page.emulateMedia( { colorScheme: 'light' } );
+		await page.evaluate( () => {
+			window.argumentHTML = '<h2 id="Summary">Summary</h2>' +
+				'<ul class="argument-list pour"><li class="argument"><div id="justification" class="argument-title wk-icon-argument"><a href="/w/index.php?title=Support">Support</a></div></li></ul>' +
+				'<ul class="argument-list contre"><li class="argument"><div id="objection" class="argument-title wk-icon-argument"><a href="/w/index.php?title=Objection">Objection</a></div></li></ul>' +
+				'<h2 id="Parent_debates">Parents</h2>';
+			document.getElementById( 'bodyContent' ).innerHTML = '<h1 id="firstHeading">Debate</h1>' +
+				'<ul class="argument-list contre"><li class="argument level-1"><div id="root-con" class="argument-title"><a href="/w/index.php?title=Against">Against</a></div></li></ul>';
+			Wikidebates.wkOpenReadingModeFromTitleEl( document.getElementById( 'root-con' ) );
+		} );
+		await current( 'Against' );
+		// No assessment stylesheet has been loaded: ordinary reading must work independently.
+		await assertIcons( 'con', 'light', true );
+		await page.emulateMedia( { colorScheme: 'dark' } );
+		await assertIcons( 'con', 'dark', true );
+		await page.evaluate( () => Wikidebates.wkOpenReadingModeFromTitleEl( document.querySelector( '#wk-reading-content #justification' ) ) );
+		await current( 'Support' );
+		await assertIcons( 'con', 'dark', true );
+		await page.evaluate( () => Wikidebates.wkOpenReadingModeFromTitleEl( document.querySelector( '#wk-reading-content #objection' ) ) );
+		await current( 'Objection' );
+		await assertIcons( 'pro', 'dark', true );
+		await page.emulateMedia( { colorScheme: 'light' } );
+		await assertIcons( 'pro', 'light', true );
+		await page.goBack();
+		await current( 'Support' );
+		await assertIcons( 'con', 'light', true );
+		await page.evaluate( () => Wikidebates.wkCloseReadingMode() );
+		await page.waitForFunction( () => !document.getElementById( 'wk-reading-mode' ) &&
+			!Wikidebates.WK_READING.state._wkHistorySkipNextPop );
+		await page.addStyleTag( { path: path.join( root, 'modules/assessment/hosted.css' ) } );
+		assert.equal( await page.evaluate( () => Wikidebates.wkOpenReadingActivity( { title: 'Assessment', mount() {} } ) ), true );
+		for ( const theme of [ 'light', 'dark' ] ) {
+			await page.emulateMedia( { colorScheme: theme } );
+			for ( const side of [ 'con', 'pro', 'con' ] ) {
+				assert.equal( await page.evaluate( side => Wikidebates.wkReadingSetActivityHeading( 'Argument ' + side, side ), side ), true );
+				await assertIcons( side, theme, false );
+			}
+		}
+		assert.equal( await page.evaluate( () => Wikidebates.wkReadingSetActivityHeading( 'Summary' ) ), true );
+		assert.equal( await titles.evaluateAll( nodes => nodes.every( node =>
+			!node.classList.contains( 'wk-icon-argument' ) && !node.classList.contains( 'is-pro' ) && !node.classList.contains( 'is-con' ) ) ), true );
+	} );
+}
 
 // Regression: hosted assessment uses the exact ordinary mobile heading and viewport.
 test( 'hosted activity shares the full mobile title, fade, side and exit gestures', async ( t ) => {
@@ -1342,6 +1527,92 @@ for ( const skin of [ 'minerva', 'vector-2022' ] ) {
 		}
 	} );
 }
+
+
+test( 'Vector pinned reading sidebar keeps its final argument reachable in both reading modes', async ( t ) => {
+	const { page, settle } = await fixture( t, 'vector-2022' );
+	await page.setViewportSize( { width: 1280, height: 460 } );
+	// Reproduce the pinned Vector fork's sticky wrapper, independent max-height,
+	// clipped column and bottom fade, including content above the TOC.
+	await page.addStyleTag( { content:
+		'body { display:grid; grid-template-columns: 220px minmax(0,1fr); } ' +
+		'.vector-column-start { margin-top:45px; contain:paint; } ' +
+		'#fixture-main-menu { height:70px; } #bodyContent { min-height:1600px; position:relative; } ' +
+		'.vector-sticky-pinned-container { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:hidden auto; box-sizing:border-box; } ' +
+		'.vector-sticky-pinned-container::after { content:""; display:block; position:sticky; bottom:0; height:16px; background:white; pointer-events:none; }'
+	} );
+	await page.evaluate( () => {
+		document.getElementById( 'bodyContent' ).insertAdjacentHTML( 'beforebegin',
+			'<aside class="vector-column-start"><div id="fixture-main-menu"></div><div class="vector-sticky-pinned-container">' +
+			'<nav id="mw-panel-toc">Native TOC</nav></div></aside>' );
+		window.argumentHTML = '<h2 id="Summary">Summary</h2><p>Argument content</p><h2 id="Parent_debates">Parents</h2>';
+	} );
+	for ( const activity of [ false, true ] ) {
+		await page.setViewportSize( { width: 1280, height: 460 } );
+		await page.evaluate( activity => {
+			document.getElementById( 'fixture-main-menu' ).style.height = '70px';
+			const items = Array.from( { length: 35 }, ( _, i ) => ( {
+				id: String( i ), page: 'Argument ' + i,
+				title: 'Argument ' + i + ': a long title on several lines that must remain completely readable',
+				completed: true, completedLabel: 'Evaluated'
+			} ) );
+			if ( activity ) {
+				Wikidebates.wkOpenReadingActivity( { title: 'Assessment', debateTitle: 'Debate', siblings: true, mount( content ) {
+					Wikidebates.wkReadingSetActivityHeading( items[0].title, 'pro', false );
+					Wikidebates.wkReadingSetActivitySiblings( 'pro', 'Arguments', items, '0', () => {} );
+					content.textContent = 'Argument content';
+				} } );
+			} else {
+				Wikidebates.WK_READING.state.siblingsByDepth = { 1: items };
+				Wikidebates.wkOpenReadingModeFromPageTitle( items[0].page, [
+					{ page: '', title: 'Debate' }, { page: items[0].page, title: items[0].title, type: 'pour' }
+				], { history: false } );
+			}
+		}, activity );
+		await page.waitForSelector( '.wk-reading-siblings__item:last-child' );
+		const checkEnd = async () => {
+			await settle();
+			await page.waitForFunction( () => {
+				const left = document.getElementById( 'wk-reading-left' );
+				return left && left.style.getPropertyValue( '--wk-reading-left-available-height' ) &&
+					left.getBoundingClientRect().bottom <= innerHeight;
+			} );
+			const metrics = await page.evaluate( () => {
+				const left = document.getElementById( 'wk-reading-left' ), pinned = left.parentElement;
+				left.scrollTop = left.scrollHeight;
+				const last = left.querySelector( '.wk-reading-siblings__item:last-child' );
+				const r = last.getBoundingClientRect(), l = left.getBoundingClientRect();
+				const hit = document.elementFromPoint( r.left + r.width / 2, r.bottom - 2 );
+				return {
+					count: left.querySelectorAll( '.wk-reading-siblings__item' ).length,
+					scrollable: left.scrollHeight > left.clientHeight,
+					atEnd: left.scrollTop + left.clientHeight >= left.scrollHeight - 1,
+					inside: r.top >= l.top && r.bottom <= Math.min( l.bottom, innerHeight ) + 1,
+					lastHit: !!hit && last.contains( hit ),
+					outerOverflow: getComputedStyle( pinned ).overflowY,
+					fade: getComputedStyle( pinned, '::after' ).display,
+					top: l.top
+				};
+			} );
+			assert.equal( metrics.count, 35 );
+			assert.ok( metrics.top >= 100, 'The fixture reserves real space above the reading sidebar' );
+			assert.ok( metrics.scrollable && metrics.atEnd && metrics.inside && metrics.lastHit, JSON.stringify( metrics ) );
+			assert.equal( metrics.outerOverflow, 'visible' );
+			assert.equal( metrics.fade, 'none' );
+		};
+		await checkEnd();
+		await page.setViewportSize( { width: 1280, height: 360 } );
+		await checkEnd();
+		// Moving the menu without resizing the viewport must update the bound.
+		await page.locator( '#fixture-main-menu' ).evaluate( el => { el.style.height = '105px'; } );
+		await checkEnd();
+		await page.evaluate( () => Wikidebates.wkCloseReadingMode( { fromPop: true } ) );
+		assert.equal( await page.locator( '#wk-reading-left' ).count(), 0 );
+		const native = page.locator( '.vector-column-start .vector-sticky-pinned-container' );
+		assert.equal( await native.evaluate( el => getComputedStyle( el ).overflowY ), 'auto' );
+		assert.equal( await native.evaluate( el => getComputedStyle( el, '::after' ).display ), 'block' );
+	}
+} );
 
 test( 'Vector native fallback sidebar is bounded and keeps long argument titles inside the reading panel', async ( t ) => {
 	const { page, settle } = await fixture( t, 'vector-2022' );

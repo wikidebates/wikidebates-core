@@ -30,7 +30,21 @@ final class CachePreparationResults {
 			'RETRY_REVIEWED_DISABLED',
 			'RETRY_REVIEWED_ORIGIN',
 			'RETRY_REVIEWED_TRANSPORT',
-			'RETRY_REVIEWED_RESPONSE'
+			'RETRY_REVIEWED_RESPONSE',
+			'RETRY_REVIEWED_COOKIE_CHRONOLOGY',
+			'RETRY_REVIEWED_COOKIE_OTHER',
+			'RETRY_REVIEWED_COOKIE_UNOBSERVED',
+			'RETRY_REVIEWED_GRAPH_PROOF',
+			'RETRY_REVIEWED_PARSER_PROOF',
+			'RETRY_REVIEWED_PARSER_BLOCKED',
+			'RETRY_REVIEWED_RETAINED_FILE',
+			'RETRY_REVIEWED_SECURITY_FENCE',
+			'RETRY_REVIEWED_PROFILE',
+			'RETRY_REVIEWED_PARSER_EXPIRY',
+			'RETRY_REVIEWED_PARSER_DEADLINE',
+			'RETRY_REVIEWED_NOT_STORED',
+			'RETRY_REVIEWED_NO_HEADER',
+			'RETRY_REVIEWED_BYPASS'
 		], true) ? $status : null;
 	}
 
@@ -47,6 +61,15 @@ final class CachePreparationResults {
 				return ['ok' => false, 'status' => 'invalid-vector-report'];
 			}
 			$status = (string)($report['state'] ?? '');
+			// REUSED historically meant a local disk check with no GET.
+			// The reviewed Vector command currently performs a real GET
+			// even on a hit, so retain that distinction for pacing.
+			if ($status === 'REUSED' && ($report['mode'] ?? null) === 'reviewed-http') {
+				return ['ok' => true, 'status' => 'HTTP_HIT'];
+			}
+			if ($status === 'LOCAL_HIT') {
+				return ['ok' => ($report['mode'] ?? null) === 'reviewed-local', 'status' => 'LOCAL_HIT'];
+			}
 			return [
 				'ok' => in_array($status, ['CREATED', 'REUSED', 'SKIPPED_NONCONTENT', 'SKIPPED_NONPUBLIC',
 					'SKIPPED_CACHE_POLICY', 'SKIPPED_REDIRECT_OR_INVALID', 'SKIPPED_SMW_ARTICLE',
@@ -65,8 +88,9 @@ final class CachePreparationResults {
 				return ['ok' => true, 'status' => 'not-an-argument'];
 			}
 			$statuses = (array)($report['statuses'] ?? []);
-			// Deferred preparation is a deliberate no-op, not a cache failure.
-			$accepted = ['created', 'already-valid', 'skipped', 'not-cacheable', 'deferred-no-html'];
+			// Historical no-HTML skips are retained for legacy mode. A reviewed
+			// absence is an explicit retry and must not acknowledge the queue.
+			$accepted = ['created', 'already-valid', 'skipped', 'not-cacheable', 'deferred-no-html', 'deferred-reviewed-html'];
 			$ok = 0;
 			$status = '';
 			foreach ($statuses as $name => $count) {
@@ -80,7 +104,8 @@ final class CachePreparationResults {
 				$ok++;
 				$status = $name;
 			}
-			return ['ok' => $ok === 1, 'status' => $status ?: 'reading-not-prepared'];
+			return ['ok' => $ok === 1 && $status !== 'deferred-reviewed-html',
+				'status' => $status ?: 'reading-not-prepared'];
 		}
 		if ($phase === 'minerva') {
 			if (!preg_match('/^Completed ([0-9]+) pages; (\{[^\r\n]*\})$/mD',

@@ -49,7 +49,7 @@ final class ArgumentGraphCheckpointAssessment {
 	 * This intentionally does not repair or acknowledge any tokens.
 	 */
 	public static function observe( IDatabase $db, string $language, int $maxSeconds = 300 ): array {
-		return self::check( $db, $language, $maxSeconds, null, null );
+		return self::check( $db, $language, $maxSeconds, null, null, null );
 	}
 
 	/**
@@ -61,27 +61,47 @@ final class ArgumentGraphCheckpointAssessment {
 	 * its only caller today is the disposable installation test.
 	 */
 	public static function publishReviewed( IDatabase $db, string $language, string $contract,
-		int $expectedEpoch, int $maxSeconds = 300 ): array {
-		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $expectedEpoch < 1 ) {
-			throw new InvalidArgumentException( 'Expected reviewed contract and positive epoch' );
+		int $expectedEpoch, int $maxSeconds = 300, ?string $previousContract = null ): array {
+		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $expectedEpoch < 1 ||
+			( $previousContract !== null && ( $previousContract === $contract ||
+				!preg_match( '/^[0-9a-f]{64}$/D', $previousContract ) ) ) ) {
+			throw new InvalidArgumentException( 'Expected reviewed contract pair and positive epoch' );
 		}
-		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch );
+		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch, $previousContract );
+	}
+
+	/**
+	 * Internal continuation of the owned quarantine transaction. The caller
+	 * has independently audited all sources, locked the original journal
+	 * and mutation seal, and acknowledged those exact tokens. The outer
+	 * transaction MUST roll back if this assessment refuses publication.
+	 * An exported audit report is never an input to this primitive.
+	 */
+	public static function publishQuarantineLocked( IDatabase $db, string $language, string $contract,
+		int $expectedEpoch, int $maxSeconds, int $freshDeadline ): array {
+		if ( PHP_SAPI !== 'cli' || !$db->trxLevel() || $expectedEpoch < 1 ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $freshDeadline < 1 ) {
+			throw new InvalidArgumentException( 'Expected owned quarantine publication transaction' );
+		}
+		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch, null, $freshDeadline );
 	}
 
 	private static function check( IDatabase $db, string $language, int $maxSeconds,
-		?string $contract, ?int $expectedEpoch ): array {
+		?string $contract, ?int $expectedEpoch, ?string $previousContract, ?int $freshDeadline = null ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $maxSeconds < 1 || $maxSeconds > 3600 ||
-			$db->trxLevel() ) {
+			( $freshDeadline === null ? (bool)$db->trxLevel() : !$db->trxLevel() ) ) {
 			throw new InvalidArgumentException( 'Expected a fresh dedicated primary and bounded assessment' );
 		}
 		$started = time();
 		$start = hrtime( true );
 		$result = $db->doAtomicSection( __METHOD__, static function () use (
-			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch
+			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch, $previousContract, $freshDeadline
 		): array {
 			$epoch = GraphChangeJournal::epoch( $db );
 			$pending = GraphChangeJournal::pending( $db, 1 );
+			$phase = hrtime( true );
 			$expiry = self::expiry( $db, $started );
+			$phases = [ 'expiry' => round( ( hrtime( true ) - $phase ) / 1e6, 3 ) ];
 			$report = [
 				'epoch' => $epoch, 'observed_at' => $started, 'expiry' => $expiry,
 				'pending_count' => (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )
@@ -89,6 +109,7 @@ final class ArgumentGraphCheckpointAssessment {
 					->caller( __METHOD__ )->fetchField(),
 				'potential_valid_until' => null, 'coverage_certified' => false,
 				'full_validation_performed' => false, 'checkpoint_written' => false,
+				'assessment_phases_ms' => $phases,
 			];
 			if ( $expectedEpoch !== null && $epoch !== $expectedEpoch ) {
 				return [ 'status' => 'blocked', 'reason' => 'superseded-epoch' ] + $report;
@@ -100,11 +121,17 @@ final class ArgumentGraphCheckpointAssessment {
 			if ( !$expiry['sources'] || $expiry['min_valid_until'] === null ) {
 				return [ 'status' => 'blocked', 'reason' => 'empty-inventory' ] + $report;
 			}
+			$phase = hrtime( true );
 			$report['structural_gaps'] = GraphCoverage::inspect( $db, $language, $started );
+			$report['assessment_phases_ms']['structural'] = round( ( hrtime( true ) - $phase ) / 1e6, 3 );
+			$phase = hrtime( true );
 			$unresolved = GraphCoverage::unresolvedEdges( $db );
 			$report['unresolved_sample_count'] = count( $unresolved['unresolved_sample'] );
 			$report['unresolved_sample_truncated'] = $unresolved['unresolved_sample_truncated'];
-			$report['terminal_coverage'] = GraphStoredAudit::terminalCoverage( $db, $language, $started );
+			$report['assessment_phases_ms']['unresolved'] = round( ( hrtime( true ) - $phase ) / 1e6, 3 );
+			$phase = hrtime( true );
+			$report['terminal_coverage'] = GraphStoredAudit::terminalCoverageCompact( $db, $language, $started );
+			$report['assessment_phases_ms']['terminal'] = round( ( hrtime( true ) - $phase ) / 1e6, 3 );
 			if ( $expiry['expired'] || $report['structural_gaps']['source_gap'] !== null ||
 				$report['structural_gaps']['obsolete_state'] !== null ||
 				$report['structural_gaps']['orphan_edge'] !== null ||
@@ -118,7 +145,7 @@ final class ArgumentGraphCheckpointAssessment {
 			if ( $boundary !== 'locked' ) {
 				return [ 'status' => 'blocked', 'reason' => $boundary ] + $report;
 			}
-			$until = min( $started + $maxSeconds, $expiry['min_valid_until'] );
+			$until = min( $started + $maxSeconds, $expiry['min_valid_until'], $freshDeadline ?? PHP_INT_MAX );
 			if ( $until <= time() ) {
 				return [ 'status' => 'blocked', 'reason' => 'expired-during-assessment' ] + $report;
 			}
@@ -135,12 +162,24 @@ final class ArgumentGraphCheckpointAssessment {
 					$control->wagc_contract === null && (int)$control->wagc_valid_until === 0;
 				$owned = $control && (int)$control->wagc_checkpoint === $epoch &&
 					$control->wagc_contract === $contract && (int)$control->wagc_valid_until > 0;
-				if ( !$empty && !$owned ) {
+				$predecessor = $control && $previousContract !== null && $control->wagc_contract === $previousContract &&
+					(int)$control->wagc_checkpoint === $epoch && (int)$control->wagc_valid_until > 0;
+				if ( !$empty && !$owned && !$predecessor ) {
 					return [ 'status' => 'blocked', 'reason' => 'foreign-or-inconsistent-checkpoint' ] + $report;
 				}
 				$now = time();
 				if ( $until <= $now ) {
 					return [ 'status' => 'blocked', 'reason' => 'expired-during-assessment' ] + $report;
+				}
+				// Replace only an approved predecessor, within this transaction.
+				// Advance even on rollback so old cache proofs cannot revive.
+				if ( $predecessor ) {
+					GraphChangeJournal::advance( $db, $epoch );
+					$epoch++;
+					$report['epoch'] = $epoch;
+				}
+				if ( $previousContract !== null ) {
+					$report['handoff'] = $predecessor ? 'transferred' : ( $owned ? 'already-current' : 'unsealed' );
 				}
 				if ( !GraphChangeJournal::checkpoint( $db, $epoch, $contract, $until, $now ) ) {
 					// Under the locked boundary this is unexpected.

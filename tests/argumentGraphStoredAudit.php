@@ -147,7 +147,30 @@ $partial = $db->doAtomicSection( __METHOD__, static function () use ( $parentPre
 }, IDatabase::ATOMIC_CANCELABLE );
 same( 2, $partial['deferred_terminal_occurrences'], 'Both direct and redirected terminal checks deferred' );
 $commit();
-$pendingTerminals = GraphStoredAudit::terminalCoverage( $db, $language, time() );
+// Compare the actual compact checkpoint algorithm to the independent
+// original reference in exactly the same database snapshot and clock.
+$terminalCompare = static function ( ?int $clock = null ) use ( $db, $language, $commit ): array {
+	$commit();
+	$now = $clock ?? time();
+	$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $language, $now ): array {
+		$reference = GraphStoredAudit::terminalCoverage( $db, $language, $now );
+		$compact = GraphStoredAudit::terminalCoverageCompact( $db, $language, $now );
+		same( $reference, array_intersect_key( $compact, $reference ),
+			'Compact terminal coverage matches every reference field' );
+		if ( $db->getType() === 'mysql' ) {
+			same( 'compact', $compact['method'], 'Real MariaDB SQL discharge used' );
+			same( $compact['checked_occurrences'],
+				$compact['sql_direct_matches'] + $compact['php_reviewed_occurrences'],
+				'All occurrences checked by exactly one path' );
+		} else {
+			same( 'reference', $compact['method'], 'SQLite preserves reference algorithm' );
+		}
+		return $compact;
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	return $result;
+};
+$pendingTerminals = $terminalCompare();
 same( 'discrepancies', $pendingTerminals['status'], 'Final check cannot pass during mixed v2/v3' );
 same( 2, $pendingTerminals['mismatch_occurrences'], 'Both references to unrefreshed child detected' );
 same( [ $parentId ], $pendingTerminals['source_sample'], 'Numeric parent diagnostic' );
@@ -171,10 +194,14 @@ same( 3, $verified['template_witnessed_sources'], 'Actual template fetches witne
 same( 2, $verified['literal']['agrees'], 'All argumentative sources independently witnessed' );
 same( false, $verified['coverage_certified'], 'One verified refresh does not certify coverage' );
 $commit();
-$terminals = GraphStoredAudit::terminalCoverage( $db, $language, time() );
+$terminals = $terminalCompare();
 same( 'observations-match', $terminals['status'], 'All terminal states agree after both lots' );
 same( 2, $terminals['checked_occurrences'], 'Direct and redirected arguments checked, not missing target' );
 same( 0, $terminals['mismatch_occurrences'], 'No terminal mismatch after migration' );
+if ( $db->getType() === 'mysql' ) {
+	same( 1, $terminals['sql_direct_matches'], 'Healthy direct occurrence checked entirely in SQL' );
+	same( 1, $terminals['php_reviewed_occurrences'], 'Real redirect still independently checked in PHP' );
+}
 $commit();
 // Exercise the actual periodic worker on a complete real native fixture.
 $progress = [];
@@ -609,7 +636,7 @@ $update( GraphStore::PAGES, [
 	'wagp_kind' => GraphCandidate::NO_NATIVE_CALL, 'wagp_status' => GraphCandidate::NO_CALL_STATUS,
 ], [ 'wagp_page' => $childId ] );
 $expectIssue( $parentId, 'terminal-state-mismatch' );
-same( 'discrepancies', GraphStoredAudit::terminalCoverage( $db, $language, time() )['status'],
+same( 'discrepancies', $terminalCompare()['status'],
 	'Global final check also rejects corrupted terminal kind' );
 $commit();
 $update( GraphStore::PAGES, [
@@ -617,6 +644,93 @@ $update( GraphStore::PAGES, [
 ], [ 'wagp_page' => $childId ] );
 
 $first = [ 'wage_parent' => $parentId, 'wage_type' => 3, 'wage_position' => 1 ];
+$direct = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+	->where( $first )->caller( __METHOD__ )->fetchRow();
+$commit();
+foreach ( [
+	[ 'wage_child' => null ],
+	[ 'wage_child' => $plainRevision->getPageId() ],
+	[ 'wage_target_title' => '' ],
+	[ 'wage_target_title' => $direct['wage_target_title'] . ' ' ],
+	[ 'wage_target_page' => null ],
+	[ 'wage_target_revision' => 0 ],
+	[ 'wage_trace' => '{' ],
+	[ 'wage_trace' => '[]' ],
+	[ 'wage_resolution' => 'wrong-kind', 'wage_child' => null ],
+] as $damage ) {
+	$update( GraphStore::EDGES, $damage, $first );
+	same( 'discrepancies', $terminalCompare()['status'], 'Compact audit refuses malformed or mismatched direct claim' );
+	$update( GraphStore::EDGES, array_intersect_key( $direct, $damage ), $first );
+}
+// Wrong-kind is a real resolved terminal, not an omitted occurrence.
+// Use an existing valid target state with the debate kind in this
+// isolated terminal-contract fixture; restore every altered field.
+$update( GraphStore::PAGES, [ 'wagp_kind' => RelationRows::DEBATE ], [ 'wagp_page' => $childId ] );
+$update( GraphStore::EDGES, [ 'wage_resolution' => 'wrong-kind', 'wage_child' => null ], $first );
+$wrongKind = $terminalCompare();
+same( 1, $wrongKind['mismatch_occurrences'], 'Valid wrong-kind direct claim passes; old redirected argument fails' );
+if ( $db->getType() === 'mysql' ) {
+	same( 1, $wrongKind['sql_direct_matches'], 'Valid direct wrong-kind checked in SQL' );
+}
+$update( GraphStore::EDGES, array_intersect_key( $direct, [ 'wage_resolution' => true, 'wage_child' => true ] ), $first );
+$update( GraphStore::PAGES, [ 'wagp_kind' => $childState['wagp_kind'] ], [ 'wagp_page' => $childId ] );
+same( 'observations-match', $terminalCompare()['status'], 'Terminal bytes restored exactly' );
+$update( GraphStore::PAGES, [ 'wagp_valid_until' => time() ], [ 'wagp_page' => $childId ] );
+same( 'discrepancies', $terminalCompare()['status'], 'Expired direct and redirected terminal cannot pass' );
+$update( GraphStore::PAGES, [ 'wagp_valid_until' => $childState['wagp_valid_until'] ], [ 'wagp_page' => $childId ] );
+if ( $db->getType() === 'mysql' ) {
+	// Scale the terminal-only contract, not the global source coverage.
+	// Use exact copies of actual stored direct and redirect observations
+	// with synthetic parent IDs on this disposable database only.
+	$redirect = (array)$db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
+		->where( [ 'wage_parent' => $parentId, 'wage_type' => 3, 'wage_position' => 2 ] )
+		->caller( __METHOD__ )->fetchRow();
+	$commit();
+	check( $redirect['wage_trace'] !== null, 'Real redirect trace for compact audit scale fixture' );
+	$copies = [];
+	for ( $i = 1; $i <= 4000; $i++ ) {
+		$copies[] = array_replace( $direct, [ 'wage_parent' => 4000000000 + $i ] );
+	}
+	for ( $i = 4001; $i <= 4300; $i++ ) {
+		$copies[] = array_replace( $redirect, [ 'wage_parent' => 4000000000 + $i ] );
+	}
+	for ( $i = 4301; $i <= 4420; $i++ ) {
+		$copies[] = array_replace( $direct, [ 'wage_parent' => 4000000000 + $i, 'wage_child' => null ] );
+	}
+	foreach ( array_chunk( $copies, 100 ) as $rows ) {
+		$db->insert( GraphStore::EDGES, $rows, __METHOD__ );
+	}
+	$commit();
+	$timings = $db->doAtomicSection( __METHOD__, static function () use ( $db, $language ): array {
+		$now = time();
+		$start = hrtime( true );
+		$reference = GraphStoredAudit::terminalCoverage( $db, $language, $now );
+		$referenceMs = ( hrtime( true ) - $start ) / 1e6;
+		$start = hrtime( true );
+		$compact = GraphStoredAudit::terminalCoverageCompact( $db, $language, $now );
+		$compactMs = ( hrtime( true ) - $start ) / 1e6;
+		same( $reference, array_intersect_key( $compact, $reference ),
+			'Large mixed terminal report and first 100 bad sources match exactly' );
+		same( 4422, $compact['checked_occurrences'], 'Every actual stored and synthetic resolved occurrence checked' );
+		same( 4001, $compact['sql_direct_matches'], 'Healthy direct observations need no PHP transfer' );
+		same( 421, $compact['php_reviewed_occurrences'], 'Multiple bounded exception batches exercised' );
+		same( 120, $compact['mismatch_sources'], 'All distinct malformed sources counted' );
+		same( 100, count( $compact['source_sample'] ), 'Diagnostic sample remains bounded' );
+		return [
+			'reference_ms' => round( $referenceMs, 3 ), 'compact_ms' => round( $compactMs, 3 ),
+			'checked' => $compact['checked_occurrences'], 'sql' => $compact['sql_direct_matches'],
+			'php' => $compact['php_reviewed_occurrences'],
+		];
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$db->delete( GraphStore::EDGES, [ 'wage_parent > 4000000000' ], __METHOD__ );
+	$commit();
+	same( 'observations-match', $terminalCompare()['status'], 'Scale fixture rows fully removed' );
+	echo 'WD_COMPACT_TERMINAL_TIMINGS ' . json_encode(
+		[ 'language' => $language, 'scope' => 'disposable-terminal-only' ] + $timings, JSON_THROW_ON_ERROR
+	) . "\n";
+}
+echo "WD_COMPACT_TERMINAL_COVERAGE=PASS $language {$db->getType()}\n";
 $update( GraphStore::EDGES, [ 'wage_child' => $plainRevision->getPageId() ], $first );
 $expectIssue( $parentId, 'edge-digest-mismatch' );
 $expectIssue( $parentId, 'invalid-edge-contract' );
@@ -949,6 +1063,205 @@ if ( $db->getType() === 'mysql' ) {
 	same( 'journal-not-stable', $lateEpoch['status'], 'Late competing graph write vetoes final report' );
 	same( 'superseded-epoch', $lateEpoch['final_boundary'], 'Current locked epoch differs' );
 	same( false, $lateEpoch['pending_at_end'], 'Epoch conflict detected despite empty queue' );
+
+	// Quarantine observations are explicitly distinct from clean audits.
+	// Retain the exact marker even on full agreement: a diagnostic is
+	// never a durable authorization for a later maintenance process.
+	$runQuarantine = static fn ( ?callable $progress = null, int $limit = 100000 ): array =>
+		GraphStoredAudit::run( $language, $limit, 2, $progress, true, true, true, true );
+	same( 'quarantine-absent', $runQuarantine()['status'], 'Clean journal is not a quarantined audit' );
+	$markGlobal = static function () use ( $db, $commit ): void {
+		$db->doAtomicSection( __METHOD__, static fn () => Journal::invalidateAll( $db ), IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+	};
+	$markGlobal();
+	$quarantineEntries = Journal::pending( $db );
+	$quarantineEpoch = Journal::epoch( $db );
+	$commit();
+	same( 'journal-not-stable', $runBound()['status'], 'Existing clean audit cannot accept quarantine' );
+	$quarantined = $runQuarantine();
+	same( 'quarantine-observations-match', $quarantined['status'],
+		'Fresh independent audit of unchanged graph under quarantine: ' . json_encode( $quarantined, JSON_THROW_ON_ERROR ) );
+	same( 'quarantine-locked', $quarantined['final_boundary'], 'Exact current dirty ranges locked' );
+	same( false, $quarantined['journal_stable'], 'Quarantine observation is never clean' );
+	same( true, $quarantined['quarantine_tokens_stable'], 'Exact global token remained stable' );
+	same( 0, $quarantined['journal_acknowledged'], 'No acknowledgement' );
+	same( false, $quarantined['publication_authorized'], 'No publication authority' );
+	same( false, $quarantined['coverage_certified'], 'No certification' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Matching audit leaves exact marker untouched' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Matching audit makes no graph write' );
+	$commit();
+	same( 'incomplete-scan', $runQuarantine( null, 1 )['status'], 'Truncated scan cannot establish agreement' );
+	same( true, $quarantined['quarantine_inventory_complete'], 'Union inventory completely scanned' );
+	same( $sourceCount, $quarantined['sources'], 'Clean redirects do not require staged source evidence' );
+	check( $quarantined['quarantine_redirects_excluded'] > 0, 'Actual redirect-only identity included in inventory budget' );
+	same( $sourceCount + $quarantined['quarantine_redirects_excluded'],
+		$quarantined['quarantine_inventory_scanned'], 'Every inventory identity counted, including excluded redirects' );
+	same( [], $quarantined['quarantine_issue_source_sample'], 'No source discrepancy in matching quarantine' );
+	same( 'incomplete-scan', $runQuarantine( null, $sourceCount )['status'],
+		'Inventory budget counts redirects, not just staged sources' );
+
+	// Fixture-only structural damage: a missing live state, a redirect
+	// with an orphan outgoing edge, and an orphan edge beyond every page.
+	// All must be identified, not merely the first structural gap.
+	$plainState = $state( $plainId );
+	$aliasId = $aliasRevision->getPageId();
+	$orphanId = 4000000001;
+	check( $orphanId > $quarantined['quarantine_inventory_through'], 'Orphan beyond original inventory bound' );
+	$db->delete( GraphStore::PAGES, [ 'wagp_page' => $plainId ], __METHOD__ );
+	$db->insert( GraphStore::EDGES, [
+		array_replace( $direct, [ 'wage_parent' => $aliasId ] ),
+		array_replace( $direct, [ 'wage_parent' => $orphanId ] ),
+	], __METHOD__ );
+	$commit();
+	try {
+		$damaged = $runQuarantine();
+		same( 'discrepancies', $damaged['status'], 'Complete quarantined inventory detects structural damage' );
+		same( true, $damaged['quarantine_inventory_complete'], 'Damaged inventory still completely examined' );
+		same( true, $damaged['quarantine_tokens_stable'], 'Exact quarantine remains, not a clean journal' );
+		same( $orphanId, $damaged['quarantine_inventory_through'], 'Orphan edge extends the inventory' );
+		$expectedIssues = [ $plainId, $aliasId, $orphanId ];
+		sort( $expectedIssues, SORT_NUMERIC );
+		same( $expectedIssues, $damaged['quarantine_issue_source_sample'],
+			'Missing live state and both orphan edge sources identified exactly' );
+		same( false, $damaged['quarantine_issue_sample_truncated'], 'All fixture issues identified within budget' );
+		same( true, $damaged['structural_gaps']['source_gap'], 'Original independent structural gate retained' );
+		same( true, $damaged['structural_gaps']['orphan_edge'], 'Orphan structural gate retained' );
+		same( 0, $damaged['journal_acknowledged'], 'Damaged audit acknowledges nothing' );
+		same( false, $damaged['publication_authorized'], 'Source IDs cannot authorize publication' );
+		same( $quarantineEntries, Journal::pending( $db ), 'Exact marker retained after damaged audit' );
+		same( $quarantineEpoch, Journal::epoch( $db ), 'Damaged audit does not advance repair epoch' );
+		$commit();
+	} finally {
+		$db->delete( GraphStore::EDGES, [ 'wage_parent' => [ $aliasId, $orphanId ] ], __METHOD__ );
+		$db->insert( GraphStore::PAGES, $plainState, __METHOD__ );
+		$commit();
+	}
+	same( 'quarantine-observations-match', $runQuarantine()['status'],
+		'Only fixture cleanup restores matching observations; global marker still retained' );
+	echo "WD_GRAPH_QUARANTINE_INVENTORY=PASS $language mysql\n";
+
+	// Exercise the real selective writer. No-op audits must leave every
+	// staged byte and the epoch intact; a truncated audit cannot write.
+	$repair = static fn ( int $limit = 10, ?callable $progress = null, int $inventory = 100000 ): array =>
+		GraphRepairBatch::repairQuarantine( $language, $inventory, $limit, $progress );
+	$healthyParent = $state( $parentId );
+	$healthyChild = $state( $childId );
+	$noop = $repair();
+	same( 'quarantine-no-repair-needed', $noop['status'], 'Matching full audit requires no rewrites' );
+	same( 0, $noop['processed_sources'], 'No matching source rewritten' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Matching recovery leaves repair epoch alone' );
+	$commit();
+	same( 'incomplete-scan', $repair( 10, null, 1 )['status'], 'Partial inventory cannot write' );
+	$db->delete( GraphStore::PAGES, [ 'wagp_page' => $plainId ], __METHOD__ );
+	$db->insert( GraphStore::EDGES, [
+		array_replace( $direct, [ 'wage_parent' => $aliasId ] ),
+		array_replace( $direct, [ 'wage_parent' => $orphanId ] ),
+	], __METHOD__ );
+	$commit();
+	$refused = $repair( 2 );
+	same( 'quarantine-repair-budget', $refused['status'], 'All divergences must fit the bounded batch' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Refused batch leaves epoch untouched' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Refused batch leaves marker untouched' );
+	$commit();
+	$repaired = $repair();
+	same( 'quarantine-candidates-repaired', $repaired['status'], 'Selective verified repair: ' .
+		json_encode( $repaired, JSON_THROW_ON_ERROR ) );
+	same( 3, $repaired['processed_sources'], 'Only the three damaged identities rewritten' );
+	same( 1, $repaired['verified'], 'Missing public state reconstructed and independently verified' );
+	same( 2, $repaired['verified_exclusions'], 'Both excluded orphan sources verified' );
+	same( 0, $repaired['acknowledged'], 'Selective repair never acknowledges a marker' );
+	same( false, $repaired['publication_authorized'], 'Repair alone cannot publish' );
+	same( $quarantineEntries, Journal::pending( $db ), 'Exact quarantine retained after real repair' );
+	$quarantineEpoch = Journal::epoch( $db );
+	same( $repaired['epoch'], $quarantineEpoch, 'Result identifies the committed repair epoch' );
+	$commit();
+	same( $healthyParent, $state( $parentId ), 'Concordant parent state byte-for-byte unchanged' );
+	same( $healthyChild, $state( $childId ), 'Concordant child state byte-for-byte unchanged' );
+	same( 'quarantine-observations-match', $runQuarantine()['status'],
+		'Fresh full audit agrees after actual selective repair, without clearing quarantine' );
+	echo "WD_GRAPH_QUARANTINE_SELECTIVE_REPAIR=PASS $language mysql\n";
+
+	// Equal token count and equal graph epoch do not prove stability.
+	$retokened = $runQuarantine( static function ( array $report ) use ( $sourceCount, $markGlobal ): void {
+		if ( $report['sources'] === $sourceCount ) {
+			$markGlobal();
+		}
+	} );
+	same( 'journal-not-stable', $retokened['status'], 'Retokening global marker vetoes all observed evidence' );
+	same( 'superseded-quarantine', $retokened['final_boundary'], 'Current lock detects changed global token' );
+	same( $quarantineEpoch, Journal::epoch( $db ), 'Retokening does not advance repair epoch' );
+	$commit();
+	$recordLocal = static function () use ( $db, $identity, $commit ): void {
+		$db->doAtomicSection( __METHOD__, static fn () => Journal::record( $db, [ $identity ] ), IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+	};
+	$added = $runQuarantine( static function ( array $report ) use ( $sourceCount, $recordLocal ): void {
+		if ( $report['sources'] === $sourceCount ) {
+			$recordLocal();
+		}
+	} );
+	same( 'journal-not-stable', $added['status'], 'New local identity invalidates quarantined audit' );
+	same( 'superseded-quarantine', $added['final_boundary'], 'Current lock detects extra local token' );
+	$both = $runQuarantine();
+	same( 'quarantine-observations-match', $both['status'], 'Complete stable global and local set can be observed' );
+	same( 2, $both['quarantine_entries_observed'], 'Both exact identities were included' );
+	$localRetokened = $runQuarantine( static function ( array $report ) use ( $sourceCount, $recordLocal ): void {
+		if ( $report['sources'] === $sourceCount ) {
+			$recordLocal();
+		}
+	} );
+	same( 'superseded-quarantine', $localRetokened['final_boundary'], 'Equal-count local retokening also refused' );
+
+	// The journal is still present. Use actual originating mutations
+	// on an independent connection to test replacement and insertion
+	// while the final quarantine boundary is held, not just row counts.
+	$expectedQuarantine = Journal::pending( $db );
+	$quarantineEpoch = Journal::epoch( $db );
+	$commit();
+	$lockedCases = [];
+	foreach ( [
+		'global-replacement' => "INSERT INTO page_restrictions (pr_page,pr_type,pr_level,pr_cascade,pr_expiry)
+			VALUES ($parentId,'edit','sysop',0,'infinity')",
+		'local-replacement' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=$parentId",
+		'local-insertion' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=$childId",
+	] as $kind => $sql ) {
+		$db->startAtomic( __METHOD__, IDatabase::ATOMIC_CANCELABLE );
+		try {
+			same( 'quarantine-locked', Journal::lockQuarantineEpoch( $db, $quarantineEpoch, $expectedQuarantine ),
+				'Current complete quarantine set locked' );
+			check( $conn->begin_transaction(), 'Start actual competing mutation' );
+			check( $conn->query( $sql, MYSQLI_ASYNC ) === true, 'Launch actual competing mutation' );
+			$read = [ $conn ];
+			$error = $reject = [];
+			$ready = mysqli_poll( $read, $error, $reject, 0, 300000 );
+		} finally {
+			$db->cancelAtomic( __METHOD__ );
+			$commit();
+		}
+		try {
+			if ( $ready === 0 ) {
+				$read = [ $conn ];
+				$error = $reject = [];
+				same( 1, mysqli_poll( $read, $error, $reject, 6, 0 ), 'Writer resumes after quarantine lock release' );
+			}
+			check( $conn->reap_async_query() === true, 'Actual originating mutation executes' );
+			same( 0, $ready, "New or replaced $kind token cannot commit through quarantine lock" );
+		} finally {
+			$conn->rollback();
+		}
+		same( $expectedQuarantine, Journal::pending( $db ), 'Rollback preserves exact quarantine set' );
+		$commit();
+		$lockedCases[] = $kind;
+	}
+	// The fixture cleanup is explicitly NOT a recovery implementation.
+	$drain();
+	same( 'observations-match', $runBound()['status'], 'Clean diagnostic unchanged after fixture-only cleanup' );
+	echo 'WD_GRAPH_QUARANTINE_OBSERVATION ' . json_encode( [
+		'language' => $language, 'locked_cases' => $lockedCases, 'journal_acknowledged_by_audit' => 0,
+		'publication_authorized' => false,
+	], JSON_THROW_ON_ERROR ) . "\n";
+	echo "WD_GRAPH_QUARANTINE_OBSERVATION=PASS $language mysql\n";
 
 	// Check the EXACT shared production-adapter helper, not a second
 	// raw-SQL implementation. While it holds clean empty ranges,

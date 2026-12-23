@@ -182,7 +182,7 @@ namespace {
 	$context = new class implements IContextSource {
 		public function getAuthority(): self { return $this; }
 		public function authorizeRead( string $right, Title $title ): bool {
-			return $title->getText() !== 'Private argument';
+			return !in_array( $title->getText(), [ 'Private argument', "Private author's argument" ], true );
 		}
 	};
 	$add = static function (
@@ -236,6 +236,64 @@ namespace {
 	same( '72:172', $find( 'Examples include etc.' )['exact']['selection'], 'Abbreviation is a literal title' );
 	$add( 73, 'Examples include etc' );
 	same( '73:173', $find( 'Examples include etc' )['exact']['selection'], 'Protected abbreviation punctuation is not collapsed' );
+
+	// Replay the two apostrophe spellings reported by the authenticated API.
+	$pagesBeforeApostrophes = $services->pages;
+	$add( 80, "La conscience ne s'explique pas par le cerveau" );
+	$curlyQuery = 'La conscience ne s’explique pas par le cerveau';
+	$curly = $find( $curlyQuery );
+	same( 'exact', $curly['status'], 'Typographic apostrophe finds existing straight spelling' );
+	same( [
+		'title' => "La conscience ne s'explique pas par le cerveau",
+		'url' => '/wiki/' . rawurlencode( "La conscience ne s'explique pas par le cerveau" ),
+		'selection' => '80:180',
+	], $curly['exact'], 'Return the stored title, URL and revision, not the input spelling' );
+	same( [], $curly['similar'], 'Editorial exact match never runs similarity' );
+	check( empty( $curly['additionalSimilar'] ), 'Editorial exact match never has secondary candidates' );
+	same( 'missing', ArgumentCandidates::exact( $context, $curlyQuery, $parent )['status'],
+		'Literal page identity remains distinct from editorial duplicate detection' );
+	$add( 81, 'La langue n’influence pas la pensée' );
+	same( '81:181', $find( "La langue n'influence pas la pensée" )['exact']['selection'],
+		'Straight apostrophe finds existing typographic spelling' );
+	$add( 82, $curlyQuery );
+	same( '82:182', $find( $curlyQuery )['exact']['selection'], 'When both exist, keep the exact typed page' );
+	same( '80:180', $find( "La conscience ne s'explique pas par le cerveau" )['exact']['selection'],
+		'The straight literal page also keeps priority' );
+
+	$add( 83, "L'histoire de l'art." );
+	same( '83:183', $find( 'L’histoire de l’art.' )['exact']['selection'],
+		'Alternate apostrophes compose with historical final period lookup' );
+	same( '83:183', $find( "L'histoire de l’art" )['exact']['selection'],
+		'Mixed input finds a uniform historical spelling' );
+	$add( 84, 'L’histoire de l’art' );
+	same( '83:183', $find( "L'histoire de l'art" )['exact']['selection'],
+		'Existing same-spelling historical title has priority' );
+	same( '84:184', $find( 'L’histoire de l’art.' )['exact']['selection'],
+		'Undotted exact spelling keeps priority over alternatives' );
+
+	$add( 85, "L'alias historique", '', 0, $lexicalA );
+	same( '2:102', $find( 'L’alias historique' )['exact']['selection'],
+		'Alternate spelling of a redirect resolves to its stored target' );
+	$add( 86, "L'article ordinaire", '{{Debate}}' );
+	same( 'occupied', $find( 'L’article ordinaire' )['status'], 'An occupied alternate is not a reusable argument' );
+	$add( 87, "Private author's argument" );
+	$privateAlternate = $find( 'Private author’s argument' );
+	same( 'occupied', $privateAlternate['status'], 'Alternate lookup cannot bypass read authorization' );
+	same( null, $privateAlternate['exact'], 'No inaccessible alternate title or selection is exposed' );
+	// Use the terminal page as parent: alternate redirect must not offer a self-edge.
+	$selfParent = [ 'title' => $lexicalA, 'config' => $parent['config'] ];
+	$selfMatch = ArgumentCandidates::find( $context, 'L’alias historique', $selfParent );
+	same( 'exact', $selfMatch['status'], 'Alternate self-reference remains an existing title' );
+	same( null, $selfMatch['exact'], 'Alternate self-reference cannot be attached' );
+	same( 'missing', ArgumentCandidates::exactForCreation( $context, 'La conscience ne s`explique pas par le cerveau', $parent )['status'],
+		'Grave accent is not treated as an apostrophe' );
+	same( 'missing', ArgumentCandidates::exactForCreation( $context, 'La langue n’influence pas la pensee', $parent )['status'],
+		'Accent differences do not become exact identity' );
+	same( 'missing', ArgumentCandidates::exactForCreation( $context, str_repeat( 'a', 250 ) . "'abc", $parent )['status'],
+		'An overlong typographic alternative cannot invalidate a valid missing title' );
+	// The later polarity fixtures reuse one of these literal titles with a
+	// different synthetic ID. Restore the original database of doubles.
+	$services->pages = $pagesBeforeApostrophes;
 	same( '4:104', $find( 'Old alias' )['exact']['selection'], 'Exact redirect' );
 	same( 'occupied', $find( 'Not an argument' )['status'], 'Occupied title' );
 	same( 'invalid-title', $find( 'Bad#title' )['status'], 'Invalid title' );
@@ -367,5 +425,249 @@ namespace {
 	$oldItem = [ 'selection' => '8:80', 'title' => 'Old', 'url' => '/old' ];
 	$newItem = [ 'selection' => '8:81', 'title' => 'New', 'url' => '/new' ];
 	same( [ $newItem ], SemanticCandidateRanking::merge( [ $oldItem ], [ $newItem ] ), 'Deduplicate revisions by page identity' );
+
+	// Direct opposition, causal voice changes and conservative unknown cases.
+	$polarityCases = [
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience ne s’explique pas par le cerveau', true ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Le cerveau ne crée pas la conscience', true ],
+		[ 'fr', 'La conscience est produite par le cerveau', "La conscience n'est pas produite par le cerveau", true ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience ne peut pas être expliquée par le cerveau', true ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Le cerveau produit la conscience', false ],
+		[ 'fr', 'Le cerveau ne produit pas la conscience', 'La conscience ne s’explique pas par le cerveau', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Le cerveau ne crée pas seulement la conscience', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Le cerveau ne crée pas nécessairement la conscience', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Le cerveau ne crée que la conscience', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Le cerveau ne s’explique pas par la conscience', false ],
+		[ 'fr', 'La conscience est indépendante du cerveau', 'La conscience ne dépend pas du cerveau', false ],
+		[ 'fr', 'Le cerveau peut expliquer la conscience', 'Le cerveau ne peut pas ne pas expliquer la conscience', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is not explained by the brain', true ],
+		[ 'en', 'The brain creates consciousness', "The brain doesn't create consciousness", true ],
+		[ 'en', 'The brain produces consciousness', 'The brain does not produce consciousness', true ],
+		[ 'en', 'The brain can produce consciousness', 'The brain cannot produce consciousness', true ],
+		[ 'en', 'Vaccines prevent disease', 'Vaccines do not prevent disease', true ],
+		[ 'en', 'The policy has benefits', 'The policy does not have benefits', true ],
+		[ 'en', 'The brain creates consciousness', 'The brain generates consciousness', false ],
+		[ 'en', 'The brain does not create consciousness', 'Consciousness is not produced by the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'The brain does not only create consciousness', false ],
+		[ 'en', 'The brain creates consciousness', 'The brain does not necessarily create consciousness', false ],
+		[ 'en', 'Consciousness is independent of the brain', 'Consciousness does not depend on the brain', false ],
+		[ 'en', 'The brain can produce consciousness', 'The brain cannot not produce consciousness', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience ne résulte pas du cerveau', true ],
+		[ 'fr', 'La conscience résulte du cerveau', 'Le cerveau ne crée pas la conscience', true ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience n’est pas due au cerveau', true ],
+		[ 'fr', 'Une mutation cause la maladie', 'La maladie ne résulte pas d\'une mutation', true ],
+		[ 'fr', 'L’activité neuronale crée la conscience', 'La conscience ne résulte pas de l’activité neuronale', true ],
+		[ 'fr', 'La pollution cause la maladie', 'La maladie n’est pas due à la pollution', true ],
+		[ 'fr', 'Les neurones produisent la conscience', 'La conscience n’est pas due aux neurones', true ],
+		[ 'fr', 'Les neurones produisent la conscience', 'La conscience ne résulte pas des neurones', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience ne résulte pas seulement du cerveau', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Le cerveau ne résulte pas de la conscience', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience résulte du cerveau', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience ne résulte pas du cerveau humain', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience ne résulte pas du seul cerveau', false ],
+		[ 'fr', 'La conscience ne résulte pas du cerveau', 'La conscience n’est pas due au cerveau', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness does not result from the brain', true ],
+		[ 'en', 'Consciousness results from the brain', 'The brain does not create consciousness', true ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is not due to the brain', true ],
+		[ 'en', 'Vaccines cause side effects', 'Side effects do not result from vaccines', true ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness does not necessarily result from the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is not due solely to the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'The brain does not result from consciousness', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness results from the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is not due to the human brain', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is not due to the brain alone', false ],
+		[ 'en', 'Consciousness does not result from the brain', 'Consciousness is not due to the brain', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Les Expériences de Mort Imminente prouvent que la conscience est indépendante du cerveau', true ],
+		[ 'fr', 'Le cerveau produit la conscience', 'Les Expériences de Mort Imminente prouvent que la conscience est indépendante du cerveau', true ],
+		[ 'fr', 'Le cerveau ne produit pas la conscience', 'La conscience est une propriété émergente du cerveau', true ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience est une propriété émergente du cerveau', false ],
+		[ 'fr', 'Le cerveau ne produit pas la conscience', 'Les Expériences de Mort Imminente prouvent que la conscience est indépendante du cerveau', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'La conscience est indépendante du cerveau', true ],
+		[ 'fr', 'La conscience dépend du cerveau', 'La conscience est indépendante du cerveau', true ],
+		[ 'fr', 'La conscience ne dépend pas du cerveau', 'La conscience est une propriété émergente du cerveau', true ],
+		[ 'fr', 'La conscience dépend du cerveau', 'Le cerveau ne produit pas la conscience', false ],
+		[ 'fr', 'La conscience est indépendante du cerveau', 'Le cerveau dépend de la conscience', false ],
+		[ 'fr', 'Le cerveau produit la conscience', 'Les expériences ne prouvent pas que la conscience est indépendante du cerveau', false ],
+		[ 'fr', 'Le cerveau produit la conscience', 'Les chercheurs pensent que la conscience est indépendante du cerveau', false ],
+		[ 'fr', 'Le cerveau produit la conscience', 'Les expériences prouvent que la conscience est partiellement indépendante du cerveau', false ],
+		[ 'fr', 'Le cerveau produit la conscience', 'La conscience n\'est pas indépendante du cerveau', false ],
+		[ 'fr', 'Le cerveau produit la conscience', 'La conscience est indépendante du cerveau après sa création', false ],
+		[ 'fr', 'Le cerveau produit la conscience', 'La conscience est indépendante du cerveau humain', false ],
+		[ 'fr', 'Le cerveau peut produire la conscience', 'La conscience est indépendante du cerveau', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Les neurosciences s\'orientent de plus en plus vers une vision dualiste conscience/cerveau', false ],
+		[ 'fr', 'Le cerveau crée la conscience', 'Les divergences religieuses viennent de la conscience ordinaire, qui crée l\'illusion de la division', false ],
+		[ 'fr', 'La conscience ne s\'explique pas par le cerveau', 'Dieu explique l\'existence de la conscience', false ],
+		[ 'fr', 'La conscience émerge du cerveau', 'Le cerveau ne produit pas la conscience', true ],
+		[ 'fr', 'La conscience émerge du cerveau', 'La conscience est indépendante du cerveau', true ],
+		[ 'fr', 'La conscience n\'est pas une propriété émergente du cerveau', 'Le cerveau produit la conscience', false ],
+		[ 'fr', 'La conscience est indépendante du cerveau', 'Les expériences prouvent que la conscience ne dépend pas du cerveau', false ],
+		[ 'en', 'The brain creates consciousness', 'Near-death experiences prove that consciousness is independent of the brain', true ],
+		[ 'en', 'The brain produces consciousness', 'Consciousness is independent of the brain', true ],
+		[ 'en', 'The brain does not produce consciousness', 'Consciousness is an emergent property of the brain', true ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is an emergent property of the brain', false ],
+		[ 'en', 'The brain does not produce consciousness', 'Near-death experiences prove that consciousness is independent of the brain', false ],
+		[ 'en', 'Consciousness depends on the brain', 'Consciousness is independent of the brain', true ],
+		[ 'en', 'Consciousness does not depend on the brain', 'Consciousness emerges from the brain', true ],
+		[ 'en', 'Consciousness depends on the brain', 'The brain does not produce consciousness', false ],
+		[ 'en', 'The brain creates consciousness', 'Experiments do not prove that consciousness is independent of the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'Researchers believe that consciousness is independent of the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is partly independent of the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is not independent of the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'The brain is independent of consciousness', false ],
+		[ 'en', 'The brain can produce consciousness', 'Consciousness is independent of the brain', false ],
+		[ 'en', 'The brain creates consciousness', 'Consciousness is independent of the brain after its creation', false ],
+		[ 'en', 'The brain produces consciousness', 'Consciousness is not an emergent property of the brain', false ],
+		[ 'es', 'The brain creates consciousness', 'The brain does not create consciousness', false ],
+	];
+	foreach ( $polarityCases as [ $language, $a, $b, $expected ] ) {
+		same( $expected, \MediaWiki\Extension\Wikidebates\ArgumentCandidatePolarity::conflicts( $a, $b, $language ),
+			'Polarity guard: ' . $a . ' / ' . $b );
+		same( $expected, \MediaWiki\Extension\Wikidebates\ArgumentCandidatePolarity::conflicts( $b, $a, $language ),
+			'Polarity is symmetric: ' . $b . ' / ' . $a );
+	}
+
+	// Run both production retrieval paths. Opposite high-scoring hits must
+	// disappear even from the secondary list and after redirect resolution.
+	foreach ( [
+		'fr' => [
+			'Le cerveau crée la conscience',
+			'La conscience ne s’explique pas par le cerveau',
+			'Le cerveau produit la conscience',
+			'Le cerveau génère la conscience',
+			'La conscience n’est pas générée par le cerveau',
+			'La conscience provient du cerveau',
+			'Le cerveau ne crée pas la conscience',
+			'La conscience ne résulte pas du cerveau',
+		],
+		'en' => [
+			'The brain creates consciousness',
+			'Consciousness is not explained by the brain',
+			'The brain produces consciousness',
+			'The brain generates consciousness',
+			'Consciousness is not generated by the brain',
+			'Consciousness originates in the brain',
+			'The brain does not create consciousness',
+			'Consciousness does not result from the brain',
+		],
+	] as $language => [
+		$positive, $opposite, $paraphrase, $alias, $oppositeOnlySemantic, $semanticParaphrase, $negative, $causalOpposite
+	] ) {
+		$services->language = $language;
+		SemanticSearchClient::$expectedWiki = $language;
+		$offset = $language === 'fr' ? 100 : 200;
+		$oppositeTitle = $add( $offset + 1, $opposite );
+		$paraphraseTitle = $add( $offset + 2, $paraphrase );
+		$aliasTitle = $add( $offset + 3, $alias, '', 0, $oppositeTitle );
+		$add( $offset + 4, $oppositeOnlySemantic );
+		$add( $offset + 5, $semanticParaphrase );
+		$causalTitle = $add( $offset + 6, $causalOpposite );
+		$services->lexical = [ $oppositeTitle, $aliasTitle, $causalTitle, $paraphraseTitle ];
+		$services->config['WikidebatesSemanticSearchSocket'] = false;
+		same( 0.0, ArgumentCandidates::titleScore( $positive, $opposite, $language ), 'Opposite title scores zero' );
+		check( ArgumentCandidates::titleScore( $positive, $paraphrase, $language ) > 0, 'Positive lexical paraphrase retained' );
+		same( [ $paraphrase ], array_column( $find( $positive )['similar'], 'title' ),
+			'Lexical-only search rejects opposite title and its misleading redirect' );
+
+		$services->config['WikidebatesSemanticSearchSocket'] = '/private/test.sock';
+		SemanticSearchClient::$response = [ 'status' => 'ok', 'candidates' => [
+			$hit( $offset + 1, $opposite, 0.99 ),
+			$hit( $offset + 2, $paraphrase, 0.98 ),
+			$hit( $offset + 6, $causalOpposite, 0.97 ),
+			$hit( $offset + 4, $oppositeOnlySemantic, 0.95 ),
+			$hit( $offset + 5, $semanticParaphrase, 0.93 ),
+		] ];
+		$filtered = $find( $positive );
+		same( [ $paraphrase ], array_column( $filtered['similar'], 'title' ), 'Opposite hits cannot occupy a visible slot' );
+		same( [ $semanticParaphrase ], array_column( $filtered['additionalSimilar'], 'title' ),
+			'Opposite hits cannot appear in the expanded list; valid later hit retained' );
+		same( true, $filtered['searchAvailable'], 'Filtering opposition does not report a search failure' );
+
+		$services->lexicalFailure = true;
+		$semanticOnly = $find( $positive );
+		same( [ $paraphrase ], array_column( $semanticOnly['similar'], 'title' ), 'Semantic fallback uses the same opposition guard' );
+		same( [ $semanticParaphrase ], array_column( $semanticOnly['additionalSimilar'], 'title' ), 'Semantic fallback keeps valid secondary hit' );
+		$services->lexicalFailure = false;
+
+		$services->lexical = [ $oppositeTitle, $paraphraseTitle ];
+		SemanticSearchClient::$response = [ 'status' => 'ok', 'candidates' => [
+			$hit( $offset + 2, $paraphrase, 0.99 ),
+			$hit( $offset + 1, $opposite, 0.98 ),
+			$hit( $offset + 4, $oppositeOnlySemantic, 0.97 ),
+			$hit( $offset + 6, $causalOpposite, 0.96 ),
+		] ];
+		$negativeResult = $find( $negative );
+		$negativeTitles = array_column( array_merge( $negativeResult['similar'], $negativeResult['additionalSimilar'] ?? [] ), 'title' );
+		same( [ $opposite, $oppositeOnlySemantic, $causalOpposite ], $negativeTitles, 'Negative paraphrases remain eligible; positive opposite is excluded' );
+		same( $opposite, $find( $opposite )['exact']['title'], 'Exact negative title lookup remains authoritative' );
+	}
+
+	// Replay the reported production titles through both candidate paths.
+	// Reset only the standalone doubles, not an actual wiki.
+	$services->pages = [ 1 => $services->pages[1] ];
+	foreach ( [
+		'fr' => [
+			'Le cerveau crée la conscience', 'Le cerveau produit la conscience', 'Le cerveau ne produit pas la conscience',
+			'La conscience est une propriété émergente du cerveau',
+			'Les Expériences de Mort Imminente prouvent que la conscience est indépendante du cerveau',
+			"La conscience ne s'explique pas par le cerveau",
+			"Les neurosciences s'orientent de plus en plus vers une vision dualiste conscience/cerveau",
+			"Les divergences religieuses viennent de la conscience ordinaire, qui crée l'illusion de la division",
+		],
+		'en' => [
+			'The brain creates consciousness', 'The brain produces consciousness', 'The brain does not produce consciousness',
+			'Consciousness is an emergent property of the brain',
+			'Near-death experiences prove that consciousness is independent of the brain',
+			'Consciousness is not explained by the brain',
+			'Neuroscience is increasingly adopting a dualist view of consciousness and the brain',
+			'Religious differences arise from ordinary consciousness, which creates the illusion of division',
+		],
+	] as $language => [
+		$creates, $produces, $deniesProduction, $emergent, $independent, $deniesExplanation, $dualism, $unrelated
+	] ) {
+		$services->language = $language;
+		SemanticSearchClient::$expectedWiki = $language;
+		$offset = $language === 'fr' ? 300 : 400;
+		$pages = [];
+		$hits = [];
+		foreach ( [ $emergent, $independent, $deniesExplanation, $dualism, $unrelated ] as $i => $title ) {
+			$pages[] = $add( $offset + $i, $title );
+			$hits[] = $hit( $offset + $i, $title, 0.99 - $i * 0.01 );
+		}
+		$allTitles = static fn ( array $result ): array =>
+			array_column( array_merge( $result['similar'], $result['additionalSimilar'] ?? [] ), 'title' );
+		$services->lexical = $pages;
+		$services->config['WikidebatesSemanticSearchSocket'] = false;
+		foreach ( [ $creates, $produces ] as $positive ) {
+			$lexical = $allTitles( $find( $positive ) );
+			check( !in_array( $independent, $lexical, true ), 'Independence is not a positive lexical duplicate' );
+			same( 0.0, ArgumentCandidates::titleScore( $positive, $independent, $language ),
+				'Explicit independence is rejected before lexical ranking' );
+		}
+		$negativeLexical = $allTitles( $find( $deniesProduction ) );
+		check( !in_array( $emergent, $negativeLexical, true ), 'Emergence is not a negative lexical duplicate' );
+		same( 0.0, ArgumentCandidates::titleScore( $deniesProduction, $emergent, $language ),
+			'Explicit emergence is rejected before lexical ranking' );
+
+		$services->config['WikidebatesSemanticSearchSocket'] = '/private/test.sock';
+		SemanticSearchClient::$response = [ 'status' => 'ok', 'candidates' => $hits ];
+		foreach ( [ false, true ] as $lexicalFailure ) {
+			$services->lexicalFailure = $lexicalFailure;
+			foreach ( [ $creates, $produces ] as $positive ) {
+				$titles = $allTitles( $find( $positive ) );
+				check( in_array( $emergent, $titles, true ), 'Emergent property remains eligible for positive query' );
+				check( !in_array( $independent, $titles, true ), 'Opposite independent claim excluded from both lists' );
+				check( !in_array( $deniesExplanation, $titles, true ), 'Existing explicit opposition still excluded' );
+				check( in_array( $dualism, $titles, true ), 'A related view is not automatically classified as a contradiction' );
+			}
+			$titles = $allTitles( $find( $deniesProduction ) );
+			check( !in_array( $emergent, $titles, true ), 'Opposite emergent property excluded from both lists' );
+			check( in_array( $independent, $titles, true ), 'Independent claim remains eligible for negative query' );
+			check( in_array( $deniesExplanation, $titles, true ), 'Explicit negative paraphrase retained' );
+		}
+		$services->lexicalFailure = false;
+		same( $deniesExplanation, $find( $deniesExplanation )['exact']['title'],
+			'Exact title remains authoritative after dependency filtering' );
+	}
+
 	echo "OK: semantic candidates, native fallback, exact priority, validation and ranking\n";
 }

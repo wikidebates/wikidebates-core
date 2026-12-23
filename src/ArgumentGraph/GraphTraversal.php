@@ -3,7 +3,9 @@
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
+use Wikimedia\Rdbms\DBConnRef;
 use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\ILoadBalancer;
 
 /**
  * Diagnostic reads of staged graph rows. No production caller or permission
@@ -284,12 +286,17 @@ final class GraphTraversal {
 	 * The old optimizer-chosen join is retained only for comparison.
 	 */
 	private static function walkSql( IDatabase $db, int|array $id, string $direction, int $maxRows,
-		?string $contract, ?int $now, bool $legacyPlan, ?int $expectedEpoch = null ): string {
+		?string $contract, ?int $now, bool $legacyPlan, ?int $expectedEpoch = null,
+		?array $publishedScope = null ): string {
 		[ $from, $to ] = self::validate( is_array( $id ) ? $id[0] : $id, $direction, $maxRows );
-		$condition = self::readCondition( $db, $contract, $now, $expectedEpoch );
+		$condition = $publishedScope === null ? self::readCondition( $db, $contract, $now, $expectedEpoch ) :
+			GraphScopedNavigationProof::predicate( $db, $id, $contract, $publishedScope, $now, true );
 		$pages = $db->tableName( GraphStore::PAGES );
 		$edges = $db->tableName( GraphStore::EDGES );
 		$fields = self::nodeFields( 's' );
+		if ( $publishedScope !== null ) {
+			$fields .= ', s.wagp_valid_until AS scope_until';
+		}
 		// Use a wide anchor on MariaDB; a small integer literal must not
 		// determine the width of all recursively produced page IDs.
 		if ( is_array( $id ) ) {
@@ -361,24 +368,85 @@ final class GraphTraversal {
 	public static function walk( IDatabase $db, int $id, string $direction = 'up',
 		int $maxRows = self::MAX_ROWS, ?string $contract = null, ?int $now = null,
 		bool $legacyPlan = false, ?int $expectedEpoch = null ): array {
+		return self::walkObserved( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan, $expectedEpoch, null );
+	}
+
+	/**
+	 * Disposable CLI reference read only. Load the published proof on the
+	 * official primary, release that snapshot, then bind its exact bytes
+	 * and entire journal in the SAME recursive graph SELECT. The caller
+	 * cannot supply a witness or a SQL condition. No HTTP/cache caller.
+	 */
+	public static function walkPublishedReference( int $id, string $contract, int $maxRows = self::MAX_ROWS ): array {
+		$db = GraphStore::database();
+		self::validate( $id, 'up', $maxRows );
+		if ( PHP_SAPI !== 'cli' || $db->trxLevel() || !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
+			return self::unavailable( 'fresh-reference-required' );
+		}
+		$commit = static fn () => \MediaWiki\MediaWikiServices::getInstance()
+			->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+		$scope = GraphScopedNavigationProof::load( $db, $contract, time() );
+		$commit();
+		if ( $scope === null ) {
+			return self::unavailable( 'publication-unavailable' );
+		}
+		$result = self::walkObserved( $db, $id, 'up', $maxRows, $contract, time(), false, null, $scope );
+		$commit();
+		return $scope['valid_until'] <= time() ? self::unavailable( 'expired-publication' ) : $result;
+	}
+
+	/**
+	 * Actual scoped navigation query on the reader's separate autocommit
+	 * primary. The supplied bytes came from the private publication
+	 * table; the recursive SELECT must itself match them and the current
+	 * complete journal and dependency seal. No caller-supplied SQL.
+	 * The result still requires current identity and permission checks.
+	 */
+	public static function walkReviewedScope( DBConnRef $db, int $id, string $contract,
+		array $scope, int $maxRows = self::MAX_ROWS ): array {
+		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ||
+			!GraphScopedNavigationProof::enabledForContract( $contract ) ||
+			!isset( $scope['index_seal'], $scope['publication'] ) ) {
+			return self::unavailable( 'reviewed-scope-unavailable' );
+		}
+		return self::walkObserved( $db, $id, 'up', $maxRows, $contract, time(), false, null, $scope );
+	}
+
+	private static function walkObserved( IDatabase $db, int $id, string $direction, int $maxRows,
+		?string $contract, ?int $now, bool $legacyPlan, ?int $expectedEpoch, ?array $publishedScope ): array {
 		self::validate( $id, $direction, $maxRows );
 		if ( !in_array( $db->getType(), [ 'mysql', 'sqlite' ], true ) ) {
 			return self::unavailable( 'unsupported-database' );
 		}
-		$sql = self::walkSql( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan, $expectedEpoch );
+		$sql = self::walkSql( $db, $id, $direction, $maxRows, $contract, $now, $legacyPlan, $expectedEpoch,
+			$publishedScope );
 		$rows = $db->query( $sql, __METHOD__ );
 
 		$nodes = $adjacency = $observed = [];
 		$direct = self::emptyRoles();
 		$count = 0;
+		$impact = $publishedScope === null ? [] : array_fill_keys( GraphScopedNavigationProof::incomingImpact( $publishedScope ), true );
+		$deadline = $publishedScope['valid_until'] ?? PHP_INT_MAX;
+		$currentTitles = array_column( $publishedScope['directional']['current'] ?? [], 'title', 'id' );
 		foreach ( $rows as $row ) {
 			if ( ++$count > $maxRows ) {
 				return self::unavailable( 'row-budget' );
 			}
 			$source = (int)$row->reached_id;
+			if ( $publishedScope !== null ) {
+				if ( isset( $impact[$source] ) || (int)$row->scope_until <= $now ) {
+					return self::unavailable( 'impacted-or-expired-ancestor' );
+				}
+				$deadline = min( $deadline, (int)$row->scope_until );
+			}
 			$node = self::node( $row );
 			if ( $node === null ) {
 				return self::unavailable( 'missing-or-invalid-state' );
+			}
+			// Use the independently proved current title before ranking roots and paths.
+			if ( isset( $currentTitles[$source] ) ) {
+				$node['title'] = $currentTitles[$source];
 			}
 			$nodes[$source] = $node;
 			if ( $row->neighbor !== null ) {
@@ -452,12 +520,16 @@ final class GraphTraversal {
 				$paths[$root] = $path;
 			}
 		}
+		if ( $publishedScope !== null && $deadline <= time() ) {
+			return self::unavailable( 'expired-publication' );
+		}
 		return [
 			'status' => 'candidate', 'authoritative' => false, 'direction' => $direction,
 			'nodes' => $nodes, 'distances' => $distance, 'cycle_member' => $cycle,
 			'direct' => self::sortRoles( $direct ), 'roots' => $roots,
 			'selected_paths' => $paths,
-		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
+		] + ( $contract === null ? [] : [ 'fence_matched' => true ] ) +
+			( $publishedScope === null ? [] : [ 'scoped_reference_matched' => true ] );
 	}
 
 	/** Shared root policy for article navigation and recent-debate ranking. */
@@ -493,7 +565,7 @@ final class GraphTraversal {
 	 */
 	public static function walkUpBatch( IDatabase $db, array $ids, int $maxRows = self::MAX_ROWS,
 		?string $contract = null, ?int $now = null, ?int $expectedEpoch = null,
-		int $maxWork = 1000000 ): array {
+		int $maxWork = 1000000, ?int $pathRoot = null ): array {
 		if ( !array_is_list( $ids ) || !$ids || count( $ids ) > 250 ||
 			$maxWork < 1 || $maxWork > 1000000 ) {
 			throw new \InvalidArgumentException( 'Invalid recent graph batch' );
@@ -543,12 +615,20 @@ final class GraphTraversal {
 			}
 		}
 		unset( $observed );
-		$selected = $covered = [];
+		$selected = $covered = $firstHops = [];
+		if ( $pathRoot !== null ) {
+			self::validate( $pathRoot, 'up', $maxRows );
+			foreach ( $adjacency as &$neighbors ) {
+				ksort( $neighbors, SORT_NUMERIC );
+			}
+			unset( $neighbors );
+		}
 		$work = 0;
 		foreach ( $ids as $id ) {
 			$distance = [ $id => 0 ];
 			$queue = [ $id ];
 			$roots = [];
+			$predecessor = [];
 			for ( $i = 0; $i < count( $queue ); $i++ ) {
 				if ( ++$work > $maxWork ) {
 					return self::unavailable( 'work-budget' );
@@ -564,12 +644,18 @@ final class GraphTraversal {
 					}
 					if ( !isset( $distance[$parent] ) ) {
 						$distance[$parent] = $distance[$current] + 1;
+						if ( $pathRoot !== null ) {
+							$predecessor[$parent] = $current;
+						}
 						$queue[] = $parent;
 					}
 				}
 			}
 			ksort( $roots, SORT_NUMERIC );
 			$selected[$id] = self::selectRoots( $roots, $nodes );
+			if ( $pathRoot !== null && isset( $selected[$id][$pathRoot] ) ) {
+				$firstHops[$id] = $selected[$id][$pathRoot] > 1 ? $predecessor[$pathRoot] : null;
+			}
 		}
 		if ( count( $covered ) !== count( $nodes ) ) {
 			return self::unavailable( 'incomplete-closure' );
@@ -578,6 +664,7 @@ final class GraphTraversal {
 			'status' => 'candidate', 'authoritative' => false,
 			'nodes' => $nodes, 'selected_roots' => $selected,
 			'rows_read' => $count, 'work' => $work,
-		] + ( $contract === null ? [] : [ 'fence_matched' => true ] );
+		] + ( $pathRoot === null ? [] : [ 'selected_first_hops' => $firstHops ] ) +
+			( $contract === null ? [] : [ 'fence_matched' => true ] );
 	}
 }

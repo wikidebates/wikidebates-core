@@ -6,9 +6,12 @@ MediaWiki 1.43 / PHP 8.4 / SMW 7.4.1, French and English.
 
 The native move leaves its redirects intact. Only parents chosen for a
 displayed-title change are edited immediately. A selected parent gets one
-revision: the explicit displayed titles equal to the old title change, and
-the verified literal targets of that same argument are canonicalized.
-Other explicit labels, warnings and unrelated source are preserved.
+revision: automatic labels follow the rewritten literal target, explicit
+labels exactly equal to the old title change, and verified targets of that
+same argument are canonicalized. Other explicit labels, warnings and
+unrelated source are preserved. The renderer never follows a redirect to
+derive an automatic displayed title: the literal page parameter is the
+fallback. A redirect still works as a link and as a graph relationship.
 Unselected parents, Skip, an abandoned proposal, API moves and parents
 with no eligible displayed title are left to maintenance. The renamed
 argument itself is never edited by the follow-up.
@@ -56,9 +59,11 @@ save stdout/stderr in a private dated log. Schedule only after the
 experimental results and the production preview have been reviewed.
 No cron installation, merge or deployment is part of this change.
 
-The writer does not change a displayed-title parameter (including an empty
-or absent parameter), warnings, or redirects. An empty or missing displayed
-title naturally falls back to the new canonical page name in the renderer.
+The writer preserves existing nonempty displayed titles, warnings and
+redirects. Before replacing an alias with the canonical page, it fills an
+empty or missing displayed title with the old literal page parameter so
+that choosing Skip, or leaving a page unselected, survives maintenance.
+The old address must remain a valid redirect until canonicalization.
 It refuses ambiguous duplicate parameters, invalid or nonargument leaves,
 self references and redirect loops/overlong chains. It uses the same
 literal template scanner as interactive renaming, and resolves all remaining
@@ -80,3 +85,54 @@ An interrupted or refused edit remains eligible for a subsequent run if its
 current source still contains a resolvable redirect. Inspect nonzero exits,
 recorded attempts/results and MediaWiki deferred-update logs; a committed
 edit with a refresh problem is not an invitation to rewrite its revision.
+
+## Native graph responsiveness
+
+The saving POST never polls the graph worker or repeats a successful
+write. For creation, reuse, ordinary source/form saves, undo, rollback
+and moves, the session-local editorial continuation admits the article
+only when the actual current navigation has been rendered and checked.
+A ready global or reviewed unaffected scoped read has no artificial
+delay. During pending work a private non-storable response retries the
+same authorized GET every second for at most 120 seconds, with a bounded
+coalesced wakeup hint to the existing worker. A missing or superseded
+render proof also takes this continuation. No stale parent banners or
+incomplete successful article are shown. On a longer failure the saved
+edit is preserved and the terminal response explains the condition.
+
+A sealed, complete positive local batch of at most ten existing sources
+can now publish a directional reverse-navigation proof before repair.
+Its impact starts at the old/new changed typed children, not at every
+edited source, and includes the old descendant closure (including cycles
+and the suffix of paths with newly added edges). The exact current public
+identity of every affected source is independently verified; unchanged
+incoming paths can use the old graph without waiting for outgoing writes.
+The read remains private, uncacheable, bound to all dirty tokens and the
+index seal, and is re-observed before the editorial GET is released.
+One native move can use the same path when its fresh old-title redirect
+has no old graph state and the independently verified redirect bytes
+name the new title of the same stable positive page ID. Resolved typed
+edges are compared by their terminal IDs; the current titles are used
+for permissions, rendering and root selection. A pure rename with
+identical ordered logical edges and dependency bytes can also carry
+forward the old bounded checkpoint in the verified final transaction.
+No directional proof is carried into multi-chunk continuation. Creation,
+moves without a proved fresh alias, unresolved targets, kind changes,
+other exclusions, larger or ambiguous batches and unavailable proof
+retain the ordinary conservative path.
+The private observer must still prepare and publish the proof: this is
+not an unconditional immediate read or a guarantee of worker latency.
+
+Ordinary article reads outside that continuation are unchanged. Mutation
+capture still journals even body-only revisions and touches: matching
+literal relation fields alone do not prove equivalence of the full
+expanded graph. This change does not waive revision or visibility checks
+or authorize graph repair in a web request. For a complete single-chunk
+positive reviewed batch with equivalent topology and unchanged dependency
+bytes, the verified private writer may carry forward the unexpired global
+checkpoint at the new repair epoch, after checking exact current evidence,
+acknowledging all tokens, synchronizing the index and locking clean dirty
+ranges. This never renews the checkpoint lifetime, nor avoids journaling
+or private verification. Ambiguous, structural and larger batches retain
+ordinary full assessment. Review FR/EN runtime seals and cache compatibility
+before deployment.

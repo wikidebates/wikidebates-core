@@ -2,7 +2,9 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -11,6 +13,79 @@ use Wikimedia\Rdbms\IDatabase;
  * No cursor reset, table/trigger DDL, checkpoint or reader authority.
  */
 final class ArgumentGraphMaintenancePass {
+	/**
+	 * Explicit one-shot exceptional pass through the SAME reviewed runner.
+	 * Never called by ordinary periodic maintenance. No loop, renewal or
+	 * compact-only fallback can acknowledge a global marker.
+	 * Publication is already the checkpoint; do not renew it afterward.
+	 */
+	public static function recoverQuarantine( IDatabase $db, string $language, string $contract,
+		int $inventoryLimit, int $seconds, callable $commit, callable $guard, callable $progress,
+		ArgumentGraphDependencyObservationInstallation $observation ): array {
+		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' || $db->trxLevel() ||
+			$inventoryLimit < 1 || $inventoryLimit > 100000 || $seconds < 1 || $seconds > 300 ||
+			$observation->reviewedContract() !== $contract ||
+			GraphReadReview::configuredContract( $language ) !== $contract ) {
+			throw new InvalidArgumentException( 'Expected explicit owned reader quarantine recovery' );
+		}
+		$started = hrtime( true );
+		$guard();
+		$commit();
+		$pending = GraphChangeJournal::pending( $db, 1 );
+		$before = self::pendingCount( $db );
+		$commit();
+		$blocked = [ 'status' => 'blocked', 'checkpoint_written' => false, 'acknowledged' => 0,
+			'coverage_certified' => false ];
+		$repair = null;
+		$publication = null;
+		if ( ( $pending[0]['namespace'] ?? null ) !== -2 ) {
+			$publication = [ 'reason' => 'quarantine-absent' ] + $blocked;
+		} else {
+			$status = $observation->runLocked( 'status' );
+			$seal = $status['seal'] ?? [];
+			if ( !$status['ready'] || $status['scope_storage'] !== 'owned' ||
+				!( $seal['ready'] ?? false ) || !( $seal['binding_available'] ?? false ) ||
+				!( $seal['retained_candidate'] ?? false ) ) {
+				$publication = [ 'reason' => 'quarantine-seal-unavailable' ] + $blocked;
+			} else {
+				$guard();
+				$commit();
+				$repair = GraphRepairBatch::repairQuarantine( $language, $inventoryLimit );
+				$guard();
+				$commit();
+				$progress( 'maintenance-quarantine-repair', $repair );
+				if ( !in_array( $repair['status'], [ 'quarantine-no-repair-needed',
+					'quarantine-candidates-repaired' ], true ) ) {
+					$publication = [ 'reason' => $repair['status'] ] + $blocked;
+				} else {
+					// Repeat the full audit; never trust a repair receipt.
+					$publication = $observation->plannerSeal()->publishRecoveredQuarantine(
+						$language, $inventoryLimit, $seconds, $guard );
+				}
+			}
+		}
+		$progress( 'maintenance-quarantine-publication', $publication );
+		$pending = GraphChangeJournal::pending( $db, 1 );
+		$after = self::pendingCount( $db );
+		$success = $publication['status'] === 'quarantine-recovered' && !$pending &&
+			GraphChangeJournal::matchesFence( $db, $contract, time() );
+		$commit();
+		return [
+			'status' => $success ? 'processed' : 'blocked',
+			'reason' => $success ? null : ( $publication['reason'] ?? 'superseded-after-publication' ),
+			'checkpoint_written' => $publication['checkpoint_written'],
+			'journal_pending_observed' => (bool)$pending,
+			'global_pending_observed' => $pending && $pending[0]['namespace'] < 0,
+			'pending_count_before_observed' => $before, 'pending_count_after_observed' => $after,
+			'acknowledged' => $publication['acknowledged'],
+			'processed_sources' => $repair['processed_sources'] ?? 0,
+			'full_validation_performed' => $publication['checkpoint_written'],
+			'coverage_certified' => false, 'quarantine_repair' => $repair,
+			'quarantine_publication' => $publication,
+			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ),
+		];
+	}
+
 	/** Earliest expiry first; no reparse or locking scan of wiki content. */
 	public static function dueIds( IDatabase $db, int $cutoff, int $limit ): array {
 		if ( $cutoff < 1 || $limit < 0 || $limit > 100 ) {
@@ -41,20 +116,145 @@ final class ArgumentGraphMaintenancePass {
 	 * An incomplete/global/unavailable scope is explicitly blocked.
 	 */
 	public static function run( IDatabase $db, int $rounds, int $renewLimit, int $renewBefore,
-		callable $commit, callable $guard, callable $progress ): array {
+		callable $commit, callable $guard, callable $progress, ?array $reviewedRenewal = null,
+		?ArgumentGraphDependencyObservationInstallation $observation = null ): array {
 		if ( $rounds < 1 || $rounds > 100 || $renewLimit < 0 || $renewLimit > 100 ||
 			$renewBefore < 0 || $renewBefore > 1209600 ) {
 			throw new InvalidArgumentException( 'Invalid maintenance budget' );
 		}
+		if ( $observation !== null && ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' ) ) {
+			throw new InvalidArgumentException( 'Observation maintenance requires reviewed CLI mode' );
+		}
 		$started = hrtime( true );
 		$guard();
 		$commit();
-		$renewed = 0;
+		$observationReport = null;
+		$synchronize = $observePlan = $seal = null;
+		$scopeRefusal = null;
+		$scopeEnabled = false;
+		if ( $observation !== null ) {
+			$initial = $observation->runLocked( 'status' );
+			$observationReport = [
+				'format' => $initial['format'], 'schema_ready' => $initial['ready'],
+				'indexed_chunks' => 0, 'unindexed_chunks' => 0, 'refused_chunks' => 0, 'last_refusal' => null,
+				'step_status' => null, 'step_reason' => null, 'recheck_status' => null, 'recheck_reason' => null,
+				'authoritative' => false, 'readers_enabled' => false,
+				'planner_matching' => 0, 'planner_different' => 0, 'planner_unavailable' => 0, 'planner_skipped' => 0,
+				'planner_last_status' => null, 'planner_last_reason' => null,
+				'planner_scan_us' => 0, 'planner_index_us' => 0,
+				'planner_scanned_states' => 0, 'planner_scanned_edges' => 0, 'planner_matched_rows' => 0,
+				'planner_suppressed_chunks' => 0, 'index_write_attempts' => 0, 'index_write_us' => 0,
+				'planner_indexed' => 0, 'planner_fallback' => 0, 'planner_guard_refusals' => 0,
+				'planner_verified_index_us' => 0, 'planner_verified_matched_rows' => 0,
+				'indexed_repair_ms' => 0, 'fallback_repair_ms' => 0,
+				'seal' => $initial['seal'] ?? null, 'seal_audit_status' => null,
+				'seal_audit_reason' => null, 'seal_audit_elapsed_ms' => null,
+				'seal_audit_adopted_control' => null, 'seal_recovery' => null,
+				'scope_storage' => $initial['scope_storage'], 'scope_prepared' => 0,
+				'scope_published' => 0, 'scope_refused' => 0, 'scope_guard_refusals' => 0,
+				'scope_last_reason' => null, 'scope_preparation_ms' => 0,
+				'equivalent_checkpoints' => 0,
+			];
+			if ( $initial['ready'] ) {
+				if ( ( $initial['seal']['ready'] ?? false ) === true ) {
+					$seal = $observation->plannerSeal();
+					$scopeEnabled = $reviewedRenewal !== null && $initial['scope_storage'] === 'owned' &&
+						Publication::enabledForContract( $reviewedRenewal['contract'] );
+				}
+				$observePlan = static function ( IDatabase $connection, int $epoch, array $changes,
+					array $reference, int $scanUs ) use ( &$observationReport, &$scopeRefusal ): void {
+					$result = ArgumentGraphDependencyIndex::comparePlanForObservation(
+						$connection, $epoch, $changes, $reference, $scanUs );
+					$observationReport['planner_' . $result['status']]++;
+					$observationReport['planner_last_status'] = $result['status'];
+					$observationReport['planner_last_reason'] = $result['reason'];
+					foreach ( [ 'scan_us', 'index_us', 'scanned_states', 'scanned_edges', 'matched_rows' ] as $key ) {
+						$observationReport['planner_' . $key] += $result[$key] ?? 0;
+					}
+					// A proven discrepancy/invalid row is not a harmless
+					// budget refusal. Do not advance this optional index
+					// with the next ordinary verified write. Its old
+					// generation will become stale on real graph advance.
+					// Partial builds and ordinary lookup budget refusals
+					// still use the existing synchronizer.
+					if ( $result['status'] === 'different' ||
+						$result['reason'] === 'invalid-index-row' ) {
+						$scopeRefusal = $result['reason'];
+					}
+				};
+				// This is ONLY the existing verified writer, with an
+				// optional shadow update inside the owning transaction.
+				// Never adopt a stale generation or an absent build.
+				$synchronize = static function ( IDatabase $connection, int $before, int $after,
+					array $sources ) use ( &$observationReport, &$scopeRefusal, $seal ): void {
+					if ( $scopeRefusal !== null ) {
+						$result = $scopeRefusal;
+						$observationReport['planner_suppressed_chunks']++;
+					} else {
+						$started = hrtime( true );
+						$result = ArgumentGraphDependencyIndex::synchronizeForObservation( $connection, $before, $after, $sources );
+						$observationReport['index_write_attempts']++;
+						$observationReport['index_write_us'] += (int)round( ( hrtime( true ) - $started ) / 1000 );
+					}
+					$seal?->finish( $connection, $before, $after, $result === 'synchronized' );
+					$key = $result === 'synchronized' ? 'indexed_chunks' : 'unindexed_chunks';
+					$observationReport[$key]++;
+					if ( !in_array( $result, [ 'synchronized', 'stale-or-absent' ], true ) ) {
+						$observationReport['refused_chunks']++;
+						$observationReport['last_refusal'] = $result;
+					}
+				};
+			}
+		}
+		$renewed = $identical = 0;
 		$initialPending = self::pendingCount( $db );
 		$pending = GraphChangeJournal::pending( $db, 1 );
 		if ( !$pending ) {
 			$ids = self::dueIds( $db, time() + $renewBefore, $renewLimit );
 			$commit();
+			if ( $ids && $reviewedRenewal !== null ) {
+				// Do not queue synthetic dirty tokens for an observation that
+				// can be revalidated byte-for-byte. Real edits always use the
+				// original durable repair path. No new checkpoint is issued.
+				$remaining = [];
+				foreach ( array_chunk( $ids, 10 ) as $chunk ) {
+					$epoch = GraphChangeJournal::epoch( $db );
+					$live = GraphChangeJournal::matchesFence( $db, $reviewedRenewal['contract'], time() );
+					$commit();
+					if ( !$live ) {
+						$remaining = array_merge( $remaining, $chunk );
+						continue;
+					}
+					$guard();
+					$commit();
+					$sources = [];
+					foreach ( $chunk as $id ) {
+						$sources[] = GraphStore::preparePage( $id, false, true, true );
+					}
+					$commit();
+					$result = GraphStore::renewIdentical( $sources, $reviewedRenewal['language'],
+						$reviewedRenewal['contract'], $epoch );
+					$commit();
+					$guard( $result['renewed'] > 0 );
+					$commit();
+					$identical += $result['renewed'];
+					$progress( 'maintenance-identical-renewal', [
+						'selected' => count( $chunk ), 'renewed' => $result['renewed'],
+						'status' => $result['status'], 'reason' => $result['reason'] ?? null,
+					] );
+					if ( $result['renewed'] !== count( $chunk ) ) {
+						$remaining = array_merge( $remaining, $chunk );
+					}
+				}
+				$ids = $remaining;
+				// A real edit that arrived while preparing gets priority.
+				// Remaining due IDs will be selected in a later pass.
+				$pending = GraphChangeJournal::pending( $db, 1 );
+				$commit();
+				if ( $pending ) {
+					$ids = [];
+				}
+			}
 			if ( $ids ) {
 				$guard();
 				$commit();
@@ -69,7 +269,7 @@ final class ArgumentGraphMaintenancePass {
 			}
 		}
 		$commit();
-		$counts = [ 'renewal_queued' => $renewed, 'rounds' => 0, 'acknowledged' => 0,
+		$counts = [ 'renewal_queued' => $renewed, 'renewal_identical' => $identical, 'rounds' => 0, 'acknowledged' => 0,
 			'processed_sources' => 0, 'coverage_certified' => false ];
 		$status = 'idle';
 		$reason = null;
@@ -82,7 +282,82 @@ final class ArgumentGraphMaintenancePass {
 			$guard();
 			$commit();
 			$repairStart = hrtime( true );
-			$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true );
+			$seal?->resetPlan();
+			$repair = null;
+			if ( $scopeEnabled ) {
+				require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
+				$scopeStart = hrtime( true );
+				$prepared = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
+				$observationReport['scope_preparation_ms'] += round( ( hrtime( true ) - $scopeStart ) / 1e6, 3 );
+				$publication = $prepared;
+				if ( $prepared['status'] === 'prepared' ) {
+					$observationReport['scope_prepared']++;
+					$reference = $prepared['reference'];
+					$publication = $reference->publishReviewed();
+					if ( $publication['status'] === 'published' ) {
+						$observationReport['scope_published']++;
+						// No second parse or plan: the actual verified writer
+						// consumes precisely the independently checked batch.
+						$repair = $reference->runPublishedReviewed( 10, $synchronize );
+						if ( ( $repair['equivalent_checkpoint'] ?? false ) === true ) {
+							$observationReport['equivalent_checkpoints']++;
+						}
+					}
+				}
+				if ( $repair === null ) {
+					$observationReport['scope_refused']++;
+					$observationReport['scope_last_reason'] = $publication['reason'] ?? $publication['status'];
+				}
+			}
+			if ( $repair === null ) {
+				$seal?->resetPlan();
+				$repair = GraphRepairBatch::runCampaign( 100, 10, false, 4000, null, true, true, true,
+					$synchronize, $observePlan, $seal === null ? null : $seal->plan( ... ),
+					$seal === null ? null : $seal->lockPlanned( ... ) );
+			}
+			if ( $seal !== null ) {
+				$firstMs = round( ( hrtime( true ) - $repairStart ) / 1e6, 3 );
+				if ( ( $repair['planner_mode'] ?? null ) === 'indexed' ) {
+					$observationReport['planner_indexed']++;
+					$observationReport['planner_verified_index_us'] += $repair['planner_elapsed_us'];
+					$observationReport['planner_verified_matched_rows'] += $repair['planner_matched_rows'];
+					$observationReport['indexed_repair_ms'] += $firstMs;
+				} elseif ( ( $repair['planner_mode'] ?? null ) === 'scan-fallback' ) {
+					$observationReport['planner_fallback']++;
+					$observationReport['fallback_repair_ms'] += $firstMs;
+				}
+				// The witness changed after planning. No refused chunk was
+				// written. Replan in this SAME pass, preserving the original
+				// dirty entries and the remaining verified chunk budget.
+				if ( in_array( $repair['status'], [ 'index-proof-superseded', 'scope-publication-unavailable' ], true ) ) {
+					if ( $repair['status'] === 'scope-publication-unavailable' ) {
+						$observationReport['scope_guard_refusals']++;
+						$scopeEnabled = false;
+					} else {
+						$observationReport['planner_guard_refusals']++;
+					}
+					$remaining = 4000 - ( $repair['committed_chunks'] ?? 0 );
+					if ( $remaining > 0 ) {
+						$first = $repair;
+						$seal->resetPlan();
+						$guard();
+						$commit();
+						$fallbackStart = hrtime( true );
+						$repair = GraphRepairBatch::runCampaign( 100, 10, false, $remaining, null, true, true, true,
+							$synchronize, $observePlan );
+						$observationReport['planner_fallback']++;
+						$observationReport['fallback_repair_ms'] += round( ( hrtime( true ) - $fallbackStart ) / 1e6, 3 );
+						foreach ( [ 'processed_sources', 'committed_chunks', 'verified', 'verified_exclusions',
+							'deferred_terminal_occurrences' ] as $key ) {
+							$repair[$key] = ( $repair[$key] ?? 0 ) + ( $first[$key] ?? 0 );
+						}
+						$repair['planner_mode'] = 'scan-fallback-after-guard';
+					}
+				}
+			}
+			if ( $observationReport !== null && $synchronize === null ) {
+				$observationReport['unindexed_chunks'] += $repair['committed_chunks'] ?? 0;
+			}
 			$repair['repair_elapsed_ms'] = round( ( hrtime( true ) - $repairStart ) / 1e6, 3 );
 			// A runtime change observed after writes must stop this pass.
 			// Nothing here authorizes serving any candidate, even on idle.
@@ -102,7 +377,7 @@ final class ArgumentGraphMaintenancePass {
 				continue;
 			}
 			$reason = $repair['status'];
-			if ( in_array( $reason, [ 'superseded-token', 'superseded-epoch' ], true ) ||
+			if ( in_array( $reason, [ 'superseded-token', 'superseded-epoch', 'index-proof-superseded', 'scope-publication-unavailable' ], true ) ||
 				( $reason === 'unavailable-source' && in_array( $repair['reason'] ?? '',
 					[ 'changed-observation', 'source-changed-or-redirect' ], true ) ) ) {
 				$status = 'pending';
@@ -111,12 +386,82 @@ final class ArgumentGraphMaintenancePass {
 			$status = 'blocked';
 			break;
 		}
+		if ( $observation !== null ) {
+			// Editorial work takes priority. A complete installed seal
+			// can independently recertify retained rows in one snapshot;
+			// without it the old bounded audit remains the safe fallback.
+			// Neither path starts an empty fill or executes DDL.
+			$pending = GraphChangeJournal::pending( $db, 1 );
+			$commit();
+			$observed = $observation->runLocked( 'status' );
+			$build = $observed['build'] ?? null;
+			$sealState = $observed['seal'] ?? [];
+			$useRetainedSeal = $status !== 'blocked' && !$pending && $observed['ready'] &&
+				( $sealState['ready'] ?? false ) && ( $sealState['binding_available'] ?? false ) &&
+				( $sealState['retained_candidate'] ?? false ) && !$sealState['planner_current'];
+			$canAudit = $useRetainedSeal && !$sealState['audit_parked'] &&
+				$status === 'idle' && !$initialPending && !$counts['rounds'];
+			if ( $canAudit && $reviewedRenewal !== null ) {
+				// The production caller publishes/renews the global reader
+				// checkpoint after this pass. Do not put an optional full
+				// index audit ahead of repair completion or that publication.
+				$canAudit = GraphChangeJournal::matchesFence(
+					$db, $reviewedRenewal['contract'], time() + 30 );
+				$commit();
+			}
+			if ( $canAudit ) {
+				$guard();
+				$commit();
+				$observed = $observation->runLocked( 'seal-audit', 50, false, true, $reviewedRenewal !== null );
+				$observationReport['seal_audit_status'] = $observed['detail']['status'];
+				$observationReport['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
+				$observationReport['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
+				$observationReport['seal_audit_adopted_control'] = $observed['detail']['adopted_control'] ?? null;
+				$observationReport['seal_recovery'] = $observed['detail']['recovery'] ?? null;
+				$guard();
+				$commit();
+				$build = $observed['build'] ?? null;
+			}
+			// A refused or parked exact audit is not advanced by a
+			// redundant bounded step. That would change the revision and
+			// repeatedly wake the very same failed full audit. Retained
+			// rows and tokens remain available for verified recovery.
+			if ( !$useRetainedSeal && $status === 'idle' && !$initialPending && !$counts['rounds'] && !$pending &&
+				$observed['ready'] && !$observed['generation_matches_observed'] &&
+				( ( $build === null && $observed['retained_generation'] ) ||
+					( $build !== null && $build['phase'] === 'audit' && !$build['epoch_matches_observed'] ) ) ) {
+				$guard();
+				$commit();
+				$observed = $observation->runLocked( 'recheck' );
+				$observationReport['recheck_status'] = $observed['detail']['status'];
+				$observationReport['recheck_reason'] = $observed['detail']['reason'] ?? null;
+				$build = $observed['build'] ?? null;
+			}
+			if ( !$useRetainedSeal && $status !== 'blocked' && !$pending && $observed['ready'] && $build &&
+				$build['epoch_matches_observed'] && in_array( $build['phase'], [ 'build', 'audit' ], true ) ) {
+				$guard();
+				$commit();
+				$step = $observation->runLocked( 'step', 100, true );
+				$observationReport['step_status'] = $step['detail']['status'];
+				$observationReport['step_reason'] = $step['detail']['reason'] ?? null;
+				$observationReport['step_sources'] = $step['detail']['sources'] ?? 0;
+				$observationReport['step_elapsed_ms'] = $step['elapsed_ms'];
+				$observed = $step;
+				$guard();
+				$commit();
+			}
+			$observationReport['schema_ready'] = $observed['ready'];
+			$observationReport['generation_matches_observed'] = $observed['generation_matches_observed'] ?? false;
+			$observationReport['build'] = $observed['build'] ?? null;
+			$observationReport['seal'] = $observed['seal'] ?? null;
+			$progress( 'maintenance-dependency-observation', $observationReport );
+		}
 		$pending = GraphChangeJournal::pending( $db, 1 );
 		$due = self::dueIds( $db, time() + $renewBefore, 1 );
 		$finalPending = self::pendingCount( $db );
 		$commit();
 		if ( $status !== 'blocked' ) {
-			$status = $pending ? 'pending' : ( $counts['rounds'] ? 'processed' : 'idle' );
+			$status = $pending ? 'pending' : ( $counts['rounds'] || $identical ? 'processed' : 'idle' );
 		}
 		return [
 			'status' => $status, 'reason' => $pending || $status === 'blocked' ? $reason : null,
@@ -128,7 +473,7 @@ final class ArgumentGraphMaintenancePass {
 			'renewal_window_seconds' => $renewBefore,
 			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ),
 			'full_validation_performed' => false,
-		] + $counts;
+		] + $counts + ( $observationReport === null ? [] : [ 'dependency_observation' => $observationReport ] );
 	}
 
 	private static function pendingCount( IDatabase $db ): int {

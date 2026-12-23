@@ -222,6 +222,18 @@ foreach ( $batchIds as $id ) {
 		$batch['selected_roots'][$id], 'Batch and single selected roots agree' );
 }
 same( [], $batch['selected_roots'][23], 'Known isolated source is empty' );
+foreach ( [ 1, 2, 3 ] as $root ) {
+	$batchWithPath = GraphTraversal::walkUpBatch( $db, $batchIds, 100000, null, null, null, 1000000, $root );
+	$expectedHops = [];
+	foreach ( $batchIds as $id ) {
+		$single = $walk( $id );
+		if ( isset( $single['selected_paths'][$root] ) ) {
+			$path = $single['selected_paths'][$root];
+			$expectedHops[$id] = count( $path ) > 2 ? $path[1] : null;
+		}
+	}
+	same( $expectedHops, $batchWithPath['selected_first_hops'], 'Root-specific first hop matches deterministic single walk' );
+}
 same( 'unavailable', GraphTraversal::walkUpBatch( $db, [ 10, 999 ] )['status'],
 	'Missing source cannot become empty or partially ranked' );
 same( 'row-budget', GraphTraversal::walkUpBatch( $db, [ 10, 23 ], 1 )['reason'],

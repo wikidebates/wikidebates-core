@@ -18,7 +18,10 @@ final class DailyCacheDeferral {
 	 * @param callable(int):?int $latestRevision Read page_latest from PRIMARY.
 	 * @return bool Whether the caller may checkpoint this deferred page.
 	 */
-	public function enqueue(int $pageId, callable $latestRevision, string $reason): bool {
+	public function enqueue(
+		int $pageId, callable $latestRevision, string $reason, bool $recordFailure = true,
+		array $result = []
+	): bool {
 		$build = $this->queue->lockBuildPage($pageId);
 		try {
 			$revision = $latestRevision($pageId);
@@ -34,13 +37,15 @@ final class DailyCacheDeferral {
 				return false;
 			}
 			// enqueue() refuses stale revisions and preserves newer edits.
-			$this->queue->enqueue($pageId, $revision);
+			$this->queue->enqueueAfterScanFailure($pageId, $revision, $result);
 			$queued = $this->queue->current($pageId);
 			if ($queued === null || $queued['schema'] === 3 ||
 				$queued['revisionId'] < $revision) {
 				return false;
 			}
-			$this->failures->record($pageId, $queued['revisionId'], $reason);
+			if ($recordFailure) {
+				$this->failures->record($pageId, $queued['revisionId'], $reason);
+			}
 			return true;
 		} finally {
 			fclose($build);

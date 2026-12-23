@@ -18,6 +18,10 @@ final class GraphReadReview {
 	public static function maintenanceContract( mixed $review, string $language ): ?string {
 		$digests = [ 'database_sha256', 'capture_sha256', 'producer_runtime_sha256',
 			'maintenance_runtime_sha256', 'review_sha256' ];
+		$compatible = is_array( $review ) && array_key_exists( 'maintenance_compatibility_sha256', $review );
+		if ( $compatible ) {
+			$digests[] = 'maintenance_compatibility_sha256';
+		}
 		$keys = [ 'language', 'campaign_id', 'schema_sha256', ...$digests ];
 		if ( !is_array( $review ) || count( $review ) !== count( $keys ) ||
 			array_diff_key( array_fill_keys( $keys, true ), $review ) ||
@@ -25,7 +29,8 @@ final class GraphReadReview {
 			!is_string( $review['campaign_id'] ) || !preg_match( '/^[0-9a-f]{32}$/D', $review['campaign_id'] ) ) {
 			return null;
 		}
-		$parts = [ 'wikidebates-graph-reviewed-maintenance-v1', $language, $review['campaign_id'] ];
+		$parts = [ $compatible ? 'wikidebates-graph-reviewed-maintenance-v2' :
+			'wikidebates-graph-reviewed-maintenance-v1', $language, $review['campaign_id'] ];
 		foreach ( $digests as $key ) {
 			if ( !is_string( $review[$key] ) || !preg_match( '/^[0-9a-f]{64}$/D', $review[$key] ) ) {
 				return null;

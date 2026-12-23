@@ -5,7 +5,7 @@
 			"paths": [
 				"modules/boot/minerva.js",
 				"tests/minervaVisualEditorHttp/**",
-				"tests/js/minerva-ve-startup.test.cjs",
+				"tests/js/minerva-ve-preload.test.cjs",
 				".github/workflows/minerva-ve-startup.yml"
 			]
 		}
@@ -37,7 +37,7 @@
 					"uses": "actions/checkout@v5",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-farm",
-						"ref": "ede8c61fc9889979088e580a4f4321f729ed5eb3",
+						"ref": "d20ffb75996a5514b2e9cfe66c1b12e54e670052",
 						"path": ".ve-lab/farm",
 						"sparse-checkout": "extensions/PageFormsWikidebates",
 						"persist-credentials": false
@@ -65,19 +65,10 @@
 					"uses": "actions/checkout@v5",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-VisualEditor",
-						"ref": "2776e03e7edfb086897bbfeca9913df6770aeed0",
+						"ref": "5d5d9fd73b6f53be3d618d3c097580bac8905565",
 						"path": ".ve-lab/mediawiki/extensions/VisualEditor",
 						"persist-credentials": false,
 						"submodules": "recursive"
-					}
-				},
-				{
-					"uses": "actions/checkout@v5",
-					"with": {
-						"repository": "wikidebates/wikidebates-veforall",
-						"ref": "87ce2e44c73cf14f2602bec24dcacd30c7d8488c",
-						"path": ".ve-lab/mediawiki/extensions/VEForAll",
-						"persist-credentials": false
 					}
 				},
 				{
@@ -98,8 +89,8 @@
 					}
 				},
 				{
-					"name": "Prepare real public Minerva / PageForms / VEForAll lab",
-					"run": "set -euo pipefail\nbash -n tests/minervaVisualEditorHttp/run.sh\nnode --check tests/minervaVisualEditorHttp/browser.cjs\nmv .ve-lab/farm/extensions/PageFormsWikidebates .ve-lab/mediawiki/extensions/\ncomposer install --working-dir=.ve-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode --test tests/js/minerva-ve-startup.test.cjs\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+					"name": "Prepare public Minerva / integrated PageForms provider",
+					"run": "set -euo pipefail\nbash -n tests/minervaVisualEditorHttp/run.sh\nnode --check tests/minervaVisualEditorHttp/browser.cjs\nmv .ve-lab/farm/extensions/PageFormsWikidebates .ve-lab/mediawiki/extensions/\ncomposer install --working-dir=.ve-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode --test tests/js/minerva-ve-preload.test.cjs\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
 				},
 				{
 					"name": "Verify lazy editor startup, real mobile window manager and save",

@@ -68,7 +68,8 @@ class PrepareVectorViewCache extends Maintenance {
 	 * The reviewed HTML format is owned by the web renderer. Maintenance
 	 * must not manufacture a ParserOutput witness or write a legacy file.
 	 */
-	private function prepareReviewed(int $id, Title $title, string $skin, string $identity): bool {
+	private function prepareReviewed(int $id, Title $title, string $skin, string $identity,
+		int $revision, string $touched): bool {
 		$config = $this->getServiceContainer()->getMainConfig();
 		if ($this->hasOption('force-view') || $this->hasOption('existing-only')) {
 			$this->report($id, 'RETRY_REVIEWED_LEGACY_OPTIONS');
@@ -90,6 +91,11 @@ class PrepareVectorViewCache extends Maintenance {
 			$this->report($id, 'WOULD_REQUEST_REVIEWED_HTTP');
 			return true;
 		}
+		if (GraphHtmlCache::prewarmLocalHit($title, $id, $revision, $touched, $skin, $url,
+			VectorCacheEligibility::REVIEWED_DESKTOP_UA) && AnonymousCacheSafety::fingerprint($id) === $identity) {
+			$this->report($id, 'LOCAL_HIT', ['mode' => 'reviewed-local']);
+			return true;
+		}
 		try {
 			$http = $this->getServiceContainer()->getHttpRequestFactory();
 			if (!$http->canMakeRequests()) {
@@ -107,14 +113,21 @@ class PrepareVectorViewCache extends Maintenance {
 				$this->report($id, 'RETRY_REVIEWED_TRANSPORT');
 				return false;
 			}
-			$state = VectorCacheEligibility::reviewedResponseState((int)$request->getStatus(),
-				(string)$request->getResponseHeader('X-Wikidebates-Graph-HTML-Cache'),
-				(string)$request->getResponseHeader('Cache-Control'),
-				(string)$request->getContent(), $skin,
-				(string)$request->getResponseHeader('X-Minerva-File-Cache') !== '');
+			$diagnostic = (string)$request->getResponseHeader('X-Wikidebates-Graph-HTML-Cache');
+			$status = (int)$request->getStatus();
+			$transport = (string)$request->getResponseHeader('Cache-Control');
+			$html = (string)$request->getContent();
+			$legacy = (string)$request->getResponseHeader('X-Minerva-File-Cache') !== '';
+			$cookies = $request->getResponseHeaders()['set-cookie'] ?? [];
+			$state = VectorCacheEligibility::reviewedResponseState($status, $diagnostic,
+				$transport, $html, $skin, $legacy);
 			if (!in_array($state, ['CREATED', 'REUSED'], true)) {
-				$this->report($id, $state);
-				return false;
+				if (!VectorCacheEligibility::reviewedNoCachePolicy($status, $diagnostic,
+					$transport, $html, $skin, $legacy, $cookies)) {
+					$this->report($id, VectorCacheEligibility::reviewedResponseFailure($diagnostic, $cookies));
+					return false;
+				}
+				$state = 'SKIPPED_CACHE_POLICY';
 			}
 			if (AnonymousCacheSafety::fingerprint($id) !== $identity) {
 				$this->report($id, 'RETRY_PUBLIC_IDENTITY_CHANGED');
@@ -185,9 +198,10 @@ class PrepareVectorViewCache extends Maintenance {
 		}
 
 		// Old repair options concern only legacy files; the reviewed domain
-		// is entered before any native file access, and uses the real HTTP path.
+		// is entered before any legacy file access, and uses exact reviewed local admission or HTTP.
 		if (GraphReadReview::enabled()) {
-			return $this->prepareReviewed($id, $title, $skinName, $publicIdentity);
+			return $this->prepareReviewed($id, $title, $skinName, $publicIdentity,
+				(int)$row->page_latest, (string)$row->page_touched);
 		}
 
 		$context = new RequestContext();

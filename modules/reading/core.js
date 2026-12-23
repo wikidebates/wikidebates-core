@@ -37,6 +37,7 @@
 		prependH1: null,
 		applyContentTypeClass: null,
 		setActivityHeading: null,
+		onFragmentReady: null,
 		getParseParams: null,
 		closeUi: null
 	};
@@ -58,6 +59,7 @@
 		UI.prependH1 = adapter.prependH1 || null;
 		UI.applyContentTypeClass = adapter.applyContentTypeClass || null;
 		UI.setActivityHeading = adapter.setActivityHeading || null;
+		UI.onFragmentReady = adapter.onFragmentReady || null;
 		UI.getParseParams = adapter.getParseParams || null;
 		UI.closeUi = adapter.closeUi || null;
 	}
@@ -785,7 +787,7 @@
 		var meta = data && data.reading;
 		if ( meta && meta.source === 'deferred-no-html' ) return 'cache-miss';
 		if ( !meta ) return 'cache-api-unavailable';
-		if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser' ].indexOf( meta.source ) === -1 ||
+		if ( [ 'fragment-cache', 'vector-file', 'minerva-file', 'parser-cache', 'parser' ].indexOf( meta.source ) === -1 ||
 			typeof meta.html !== 'string' || !meta.html.trim() || meta.html.length > 4194304 ||
 			typeof meta.title !== 'string' || !meta.title.trim() ||
 			!Number.isSafeInteger( meta.pageid ) || meta.pageid < 1 ||
@@ -1207,12 +1209,17 @@
 		}
 	}
 
-	function wkReadingSetActivityHeading( title, side, focus ) {
+	function wkReadingSetActivityHeading( title, side, focus, titleEl ) {
 		if ( !wkReadingActivity || typeof title !== 'string' || !title.trim() ) return false;
 		var ui = wkReadingActivity.ui;
 		if ( !ui.root.isConnected ) return false;
 		// Close a mobile contents sheet before moving focus to the new heading.
 		if ( ui._wkLeftClose ) ui._wkLeftClose();
+		var link = titleEl && wkReadingGetLinkFromTitleEl( titleEl );
+		ui.activityHeadingLinks = link ? {
+			editHref: wkReadingGetEditDisplayedTitleHrefFromTitleEl( titleEl ),
+			detailHref: link.href
+		} : null;
 		var heading = ( UI.setActivityHeading || WK.readingActions.setActivityHeading )( ui, title, side );
 		if ( !heading ) return false;
 		if ( wkReadingActivity.debateTitle && ui.stack && ui.stack.isConnected ) {
@@ -1223,6 +1230,9 @@
 				{ title: title, page: '', type: side === 'con' ? 'contre' : 'pour' }
 			] : [];
 			wkReadingRenderBreadcrumbs( ui, chain );
+			// Vector initially hides the empty activity stack. Reveal it only
+			// for a real breadcrumb, and clear it again on the summary.
+			if ( ui.stack.hidden !== !chain.length ) ui.stack.hidden = !chain.length;
 		}
 		ui.content.scrollTop = 0;
 		if ( focus ) WK.readingActions.focus( heading );
@@ -1305,6 +1315,9 @@
 				requestAnimationFrame( function () {
 					if ( WK_READING.state._wkOpenSeq !== openSeq ) return;
 					if ( ui.panel ) ui.panel.classList.remove( 'is-loading' );
+					// Only a successfully displayed, still-current argument may
+					// schedule speculative work; adapters must not delay the read.
+					if ( UI.onFragmentReady ) UI.onFragmentReady( ui, openSeq );
 				} );
 			} )
 			.catch( function ( err ) {

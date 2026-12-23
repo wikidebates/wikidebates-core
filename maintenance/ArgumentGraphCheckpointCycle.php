@@ -38,11 +38,13 @@ final class ArgumentGraphCheckpointCycle {
 	}
 
 	/** Revoke only our checkpoint; preserve every dirty entry and graph row. */
-	public static function revoke( IDatabase $db, string $contract ): string {
-		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $db->trxLevel() ) {
+	public static function revoke( IDatabase $db, string $contract, ?string $previousContract = null ): string {
+		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $db->trxLevel() ||
+			( $previousContract !== null && ( $previousContract === $contract ||
+				!preg_match( '/^[0-9a-f]{64}$/D', $previousContract ) ) ) ) {
 			throw new InvalidArgumentException( 'Expected fresh primary and exact experimental contract' );
 		}
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract ): string {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, $previousContract ): string {
 			$epoch = GraphChangeJournal::epoch( $db, true );
 			$control = $db->newSelectQueryBuilder()
 				->select( [ 'wagc_checkpoint', 'wagc_contract', 'wagc_valid_until' ] )
@@ -53,7 +55,8 @@ final class ArgumentGraphCheckpointCycle {
 				(int)$control->wagc_valid_until === 0 ) {
 				return 'absent';
 			}
-			if ( !$control || (int)$control->wagc_checkpoint !== $epoch || $control->wagc_contract !== $contract ||
+			if ( !$control || (int)$control->wagc_checkpoint !== $epoch || $control->wagc_contract === null ||
+				!in_array( $control->wagc_contract, [ $contract, $previousContract ], true ) ||
 				(int)$control->wagc_valid_until <= 0 ) {
 				throw new RuntimeException( 'Refusing to revoke foreign or inconsistent checkpoint' );
 			}
@@ -69,7 +72,7 @@ final class ArgumentGraphCheckpointCycle {
 	 * The caller must revoke its owned checkpoint after any failed guard.
 	 */
 	public static function finish( IDatabase $db, string $language, string $contract, int $seconds,
-		array $maintenance, callable $commit, callable $guard ): array {
+		array $maintenance, callable $commit, callable $guard, ?string $previousContract = null ): array {
 		if ( $seconds < 1 || $seconds > 3600 ) {
 			throw new InvalidArgumentException( 'Invalid experimental checkpoint lifetime' );
 		}
@@ -77,14 +80,15 @@ final class ArgumentGraphCheckpointCycle {
 		$commit();
 		if ( !in_array( $maintenance['status'], [ 'idle', 'processed' ], true ) ||
 			$maintenance['journal_pending_observed'] ) {
-			$revoked = self::revoke( $db, $contract );
+			$revoked = self::revoke( $db, $contract, $previousContract );
 			$commit();
 			return [ 'status' => 'blocked', 'reason' => 'maintenance-not-clean',
 				'checkpoint_written' => false, 'revocation' => $revoked ];
 		}
 		$epoch = GraphChangeJournal::epoch( $db );
 		$commit();
-		$result = ArgumentGraphCheckpointAssessment::publishReviewed( $db, $language, $contract, $epoch, $seconds );
+		$result = ArgumentGraphCheckpointAssessment::publishReviewed(
+			$db, $language, $contract, $epoch, $seconds, $previousContract );
 		$commit();
 		$guard();
 		$commit();
@@ -94,7 +98,7 @@ final class ArgumentGraphCheckpointCycle {
 		}
 		$commit();
 		if ( $result['status'] === 'blocked' ) {
-			$result['revocation'] = self::revoke( $db, $contract );
+			$result['revocation'] = self::revoke( $db, $contract, $previousContract );
 			$commit();
 		}
 		return $result;
