@@ -161,3 +161,29 @@ same($new, trim(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'U
 same(null, $lookup->getRevisionById($ids['hidden'])->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC),
 	'Restricted source remains restricted after move');
 echo "OK: native archive move preserves page identity, old revisions, current Lua model and visibility\n";
+
+check(!$handler->canBeUsedOn(Title::newFromText('Discussion archive:Module:WD archive')), 'Archive talk rejects Lua model');
+$html = $services->getParserFactory()->create()->parse(
+	'{{:Archive:Module:WD archive}}', $title, ParserOptions::newFromAnon()
+)->getText();
+check(!str_contains($html, 'WD_LUA_NEW'), 'Archived Lua is not transcluded');
+$back = $services->getMovePageFactory()->newMovePage(
+	Title::newFromText('Archive:Module:WD archive'), Title::newFromText('Module:WD archive')
+)->move($fsUser, 'Restore retired Lua source', false);
+check($back->isOK(), 'Archived module can be moved back');
+fsFlush();
+$row = $db->newSelectQueryBuilder()->select(['page_namespace', 'page_title', 'page_latest'])
+	->from('page')->where(['page_id' => $originalId])->caller(__METHOD__)->fetchRow();
+check($row !== false, 'Restored page retains its original ID');
+same(828, (int)$row->page_namespace, 'Restored module namespace');
+same('WD_archive', $row->page_title, 'Restored module title');
+$restored = $lookup->getRevisionById((int)$row->page_latest)->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC);
+same('Scribunto', $restored->getModel(), 'Restored model remains inert');
+same($new, $restored->serialize(), 'Restored current source is unchanged');
+foreach (['old' => $old, 'current' => $new] as $key => $expected) {
+	$revision = $lookup->getRevisionById($ids[$key]);
+	same($originalId, $revision->getPageId(), 'Original revision still belongs to restored page');
+	same($expected, $revision->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC)->serialize(), 'Original source preserved: ' . $key);
+}
+same(null, $lookup->getRevisionById($ids['hidden'])->getContent(SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC), 'Restricted source remains restricted after restore');
+echo "OK: reversible archive move preserves original revisions and inert model\n";
