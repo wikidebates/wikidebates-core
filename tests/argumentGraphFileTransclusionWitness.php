@@ -134,4 +134,112 @@ foreach ([
 	check($pair($unsupported) === null, 'No other source veto is relaxed');
 }
 echo "FILE_DIRECT_INTERLANGUAGE_LOCAL_SOURCES=PASS\n";
+// The new ordinary policy remains closed without its explicit native review.
+$additions = new ReflectionMethod(Witness::class, 'editorialLinkAdditions');
+check($additions->invoke(null, ['en:Original'], ['en:Original', 'de:Übersetzung']),
+	'Reviewed ordinary navigation may append a language link');
+check($additions->invoke(null, [], ['fr:Titre']), 'Reviewed navigation may start from an empty native list');
+foreach ([
+	[['en:Original'], ['en:Replacement']],
+	[['en:Original'], []],
+	[['en:Original'], ['de:Third', 'en:Original']],
+	[[], ['not-a-language-link']],
+	[[], ["fr:Malformed\nTitle"]],
+] as [$beforeLinks, $afterLinks]) {
+	check(!$additions->invoke(null, $beforeLinks, $afterLinks), 'Malformed or replaced native links refuse');
+}
+check(Witness::capture($pairOutput) === null, 'Without review ordinary foreign module veto is unchanged');
+echo "FILE_EDITORIAL_LANGUAGE_LINK_POLICY=PASS\n";
+
+// A durable source observation may overlap an ordinary graph repair.
+// Exercise the same predicate used between the two PRIMARY reads and
+// the actual multi-batch SQL observation, without simulating a publication.
+$epochCompatible = new ReflectionMethod(Witness::class, 'epochCompatible');
+foreach ([
+	[7, 7, false, true], [7, 8, false, false],
+	[7, 7, true, true], [7, 8, true, true], [8, 7, true, false],
+	[null, null, true, true], [7, null, true, false], [null, 7, true, false],
+] as [$before, $after, $durable, $expected]) {
+	check($epochCompatible->invoke(null, $before, $after, $durable) === $expected,
+		'Only durable observation may cross forward editorial repair');
+}
+final class WitnessTestJournal {
+	public const TABLE = 'fixture_journal';
+	public static function fencePredicate(...$args): string { return 'strict-fence'; }
+}
+class_alias(WitnessTestJournal::class, 'MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphChangeJournal');
+final class WitnessTestQuery {
+	public function __construct(private array $rows, private WitnessTestDb $db) {}
+	public function __call(string $name, array $args): self {
+		if ($name === 'andWhere') { $this->db->predicates[] = $args[0]; }
+		return $this;
+	}
+	public function fetchResultSet(): array { return $this->rows; }
+}
+final class WitnessTestDb {
+	public array $predicates = [];
+	public function __construct(private array $batches) {}
+	public function newSelectQueryBuilder(): WitnessTestQuery {
+		return new WitnessTestQuery(array_shift($this->batches), $this);
+	}
+	public function tableName(string $name): string { return $name; }
+}
+class_alias(WitnessTestDb::class, 'Wikimedia\\Rdbms\\IDatabase');
+$sources = [];
+$first = $second = [];
+for ($i = 1; $i <= 251; $i++) {
+	$sources[$i] = ['pageid' => $i, 'revision' => $i, 'namespace' => 0, 'title' => 'Fixture_' . $i];
+	$row = (object)['rev_id' => $i, 'page_id' => $i, 'page_namespace' => 0,
+		'page_title' => 'Fixture_' . $i, 'page_latest' => $i, 'page_touched' => '20261220000000',
+		'page_is_redirect' => 0, 'page_content_model' => 'wikitext',
+		'wagc_generation' => $i <= 250 ? 7 : 8, 'wagc_valid_until' => time() + 60];
+	if ($i <= 250) { $first[] = $row; } else { $second[] = $row; }
+}
+$observe = new ReflectionMethod(Witness::class, 'observe');
+$run = static fn(WitnessTestDb $db, bool $durable) => $observe->invoke(
+	null, $db, $sources, null, [], str_repeat('a', 64), 7, $durable);
+$db = new WitnessTestDb([$first, $second]);
+$result = $run($db, true);
+check($result !== null && $result['epoch'] === 8 && count($result['rows']) === 251,
+	'Durable historical source batches survive a forward repair');
+check(count($db->predicates) === 2 &&
+	count(array_filter($db->predicates, static fn($p) => str_contains($p, 'file_quarantine'))) === 2,
+	'Every durable batch still checks the quarantine veto');
+check($run(new WitnessTestDb([$first, $second]), false) === null,
+	'Strict source observation still requires an identical epoch');
+$old = clone $second[0];
+$old->wagc_generation = 6;
+check($run(new WitnessTestDb([$first, [$old]]), true) === null,
+	'Older than the authenticated witness is refused');
+check($run(new WitnessTestDb([$first, []]), true) === null,
+	'Missing or quarantined source rows cannot be admitted');
+echo "FILE_DURABLE_EDITORIAL_EPOCH=PASS\n";
+
+
+// A parent converted into a redirect, moved to a different namespace,
+// or changed content model still has an authenticated historical revision.
+// Strict readers retain their original current-node-shape restriction.
+if (!defined('NS_MAIN')) { define('NS_MAIN', 0); }
+$node = ['id' => 1, 'title' => 'Fixture_1', 'revision' => 1];
+$subject = $sources[2] + ['touched' => '20261220000000'];
+$nodeRows = static fn(WitnessTestDb $db, bool $durable) => $observe->invoke(
+	null, $db, array_slice($sources, 0, 2, true), $subject, [1 => $node],
+	str_repeat('a', 64), 7, $durable);
+foreach ([
+	['page_is_redirect' => 1], ['page_namespace' => 10], ['page_content_model' => 'json'],
+] as $change) {
+	$changed = (object)array_replace((array)$first[0], $change);
+	check($nodeRows(new WitnessTestDb([[$changed, $first[1]]]), true) !== null,
+		'A durable file admits an unchanged public historical parent across indirect editorial shape change');
+	check($nodeRows(new WitnessTestDb([[$changed, $first[1]]]), false) === null,
+		'Strict graph reader still refuses changed current node shape');
+}
+$redirectedSubject = clone $first[1];
+$redirectedSubject->page_is_redirect = 1;
+check($nodeRows(new WitnessTestDb([[$first[0], $redirectedSubject]]), true) === null,
+	'The same durable policy still refuses a redirect of the subject itself');
+check($nodeRows(new WitnessTestDb([[$first[1]]]), true) === null,
+	'An absent historical parent revision remains a refusal');
+echo "FILE_DURABLE_HISTORICAL_NODE_SHAPE=PASS\n";
+
 echo "FILE_TRANSCLUSION_WITNESS_SCHEMA=PASS\n";

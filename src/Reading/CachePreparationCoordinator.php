@@ -17,7 +17,50 @@ final class CachePreparationCoordinator {
 	 * a callable checks that the same clean generation remains current.
 	 * Legacy consumers without a factory retain their existing behavior.
 	 */
-	public function __construct(private CachePreparationQueue $queue, private ?\Closure $openWindow = null) {
+	public function __construct(
+		private CachePreparationQueue $queue, private ?\Closure $openWindow = null,
+		private ?\Closure $excludedPage = null
+	) {
+	}
+
+	/** Maintenance scope only: never an anonymous replay or publication authorization. */
+	public static function isExcludedNamespace(int $namespace): bool {
+		// Wikidebates reserves 3200 for Archive (including inert Lua source).
+		return in_array($namespace, [NS_FILE, NS_MEDIAWIKI, 3200], true);
+	}
+
+	/** Check the exact current revision on PRIMARY, not a title or a replica row. */
+	public static function isExcludedPage($primary, int $id, int $revision): bool {
+		$row = $primary->selectRow('page', ['page_namespace', 'page_content_model'],
+			['page_id' => $id, 'page_latest' => $revision], __METHOD__);
+		// Flow boards and user CSS/JS are not reviewed article HTML.
+		// Use the PRIMARY content model, never a filename or a generic BYPASS.
+		return $row && (self::isExcludedNamespace((int)$row->page_namespace) ||
+			$row->page_content_model === 'flow-board' ||
+			((int)$row->page_namespace === NS_USER &&
+				in_array($row->page_content_model, ['css', 'javascript'], true)));
+	}
+
+	/**
+	 * A standalone Reading sweep may advance past a missing source only
+	 * after the ordinary reviewed renderers confirm explicit no-cache policy.
+	 * The caller supplies a fresh graph/public revision guard at each boundary.
+	 * Never interpret a missing source, a generic BYPASS or a failed child as policy.
+	 */
+	public static function confirmReadingNoCache(callable $current, callable $prepare): bool {
+		if (!$current()) { return false; }
+		$vector = $prepare('vector');
+		if (!$current() || ($vector['ok'] ?? null) !== true ||
+			($vector['status'] ?? null) !== 'SKIPPED_CACHE_POLICY') {
+			return false;
+		}
+		$mobile = $prepare('minerva');
+		return $current() && ($mobile['ok'] ?? null) === true &&
+			self::hasExplicitNoCachePolicy(['vector' => $vector['status'], 'minerva' => $mobile['status'] ?? null]);
+	}
+
+	private function excluded(int $id, int $revision): bool {
+		return $this->excludedPage !== null && ($this->excludedPage)($id, $revision) === true;
 	}
 
 	private function openWindow(): ?\Closure {
@@ -140,6 +183,15 @@ final class CachePreparationCoordinator {
 				);
 				return $report;
 			}
+			if ($this->excluded($pageId, $revision)) {
+				// Recheck the namespace/revision inside the generation lock. A
+				// move into scope or a newer request must retain pending work.
+				$report['state'] = $this->queue->acknowledge(
+					$pageId, $revision, $record['generation'] ?? null,
+					fn(): bool => $this->excluded($pageId, $revision)
+				) ? 'discarded-out-of-scope' : 'superseded';
+				return $report;
+			}
 			$baselineIdentity = $publicIdentity !== null ? $publicIdentity($pageId) : null;
 			if ($publicIdentity !== null && (!is_string($baselineIdentity) ||
 				$baselineIdentity === '')) {
@@ -197,9 +249,10 @@ final class CachePreparationCoordinator {
 				}
 				if (!$outcome['ok']) {
 					$report['state'] = 'retry';
-					if ($phase === 'minerva') {
-						$this->queue->deferRetry($record, $outcome['status']);
-					}
+					// Only explicitly allowlisted page-local refusal codes are
+					// delayed by the queue, for every phase. This never acknowledges
+					// the request or bypasses the page's admission checks.
+					$this->queue->deferRetry($record, $outcome['status']);
 					return $report;
 				}
 				if (!$this->revisionMatches($pageId, $revision, $latestRevision)) {
@@ -274,6 +327,11 @@ final class CachePreparationCoordinator {
 		$report = ['pageId' => $pageId, 'revisionId' => $revision,
 			'state' => 'pending', 'phases' => []];
 		try {
+			if ($this->excluded($pageId, $revision)) {
+				$report['state'] = $this->excluded($pageId, $revision)
+					? 'skipped-out-of-scope' : 'retry-page-changed';
+				return $report;
+			}
 			$baselineIdentity = $publicIdentity($pageId);
 			if ($baselineIdentity === null) {
 				// Permanently ineligible pages must not trap a resumable cursor.
@@ -332,6 +390,13 @@ final class CachePreparationCoordinator {
 				}
 				if (!$outcome['ok']) {
 					$report['state'] = 'retry';
+					// A due request sampled before the scan is still eligible for
+					// the same bounded delay as a direct queue attempt. Never mark
+					// a newly enqueued or restored generation on its behalf.
+					if ($queued !== null && $queued['schema'] === 2 &&
+						$queued['revisionId'] === $revision && $matches()) {
+						$this->queue->deferRetry($queued, $outcome['status']);
+					}
 					return $report;
 				}
 				if (!$matches()) {

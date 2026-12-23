@@ -18,6 +18,7 @@ use MediaWiki\MediaWikiServices;
 final class GraphHtmlCache {
 	public const CONFIG = 'WikidebatesNativeGraphHtmlCacheReuse';
 	public const FORMAT = 'WikidebatesReviewedGraphHTML-1';
+	public const REPLACEMENT_CONFIG = 'WikidebatesNativeGraphReviewedReplacement';
 	private static ?object $checking = null;
 	private static ?\WeakMap $candidates = null;
 
@@ -92,15 +93,32 @@ final class GraphHtmlCache {
 			$state->pairObserved = true;
 		}
 		$proof = $output->getExtensionData(GraphRenderCache::DATA_KEY);
+		$zeroLifetime = !$output->isCacheable();
+		$parserRevision = $output->getCacheRevisionId();
+		// MW 1.43 does not save a zero-lifetime ParserOutput into ParserCache,
+		// so its cache revision may be null. Article::view establishes the
+		// fetched revision on OutputPage before adding that fresh output.
+		// This fallback is diagnostic only; never use it for publication.
+		$matchesRevision = $parserRevision === $state->identity['revision'] ||
+			($zeroLifetime && $parserRevision === null && method_exists($out, 'getRevisionId') &&
+				$out->getRevisionId() === $state->identity['revision']);
 		$reason = match (true) {
-			!$output->isCacheable() => 'parser-expiry',
-			$output->getCacheRevisionId() !== $state->identity['revision'] => 'parser-revision',
+			// GraphRenderCache::block() explicitly zeroes the parser lifetime.
+			// A failed graph proof must not masquerade as an ordinary no-cache policy.
+			$proof === ['status' => 'blocked'] => 'parser-proof-blocked',
+			!$matchesRevision => 'parser-revision',
+			$zeroLifetime => 'parser-expiry',
 			!is_array($proof) => 'parser-proof-missing',
 			$state->seen && $state->stamp !== $proof => 'parser-proof-mixed',
 			default => null,
 		};
 		if ($reason !== null) {
-			$state->blocked = $reason;
+			// A subsequent zero-lifetime output must not conceal a previous
+			// revision/proof refusal. Conversely a later refusal overrides expiry.
+			if ($state->blocked !== 'parser-proof-blocked' &&
+				($reason !== 'parser-expiry' || $state->blocked === null)) {
+				$state->blocked = $reason;
+			}
 			return;
 		}
 		if ($firstForeign) {
@@ -173,11 +191,32 @@ final class GraphHtmlCache {
 
 	/** Only actual replay callers, never a strict derivation/publication source. */
 	private static function existingReplayCandidate(Store $store, string $page, string $variant, array $identity, ?array $entry,
-		bool $retain = true): ?array {
-		if ($entry !== null || !$retain || !method_exists($store, 'readSealedCandidate')) { return $entry; }
+		bool $retain = true, bool $replacement = false): ?array {
+		$method = $replacement ? 'readReplacementSealedCandidate' : 'readSealedCandidate';
+		if ($entry !== null || !$retain || !method_exists($store, $method)) { return $entry; }
 		$config = MediaWikiServices::getInstance()->getMainConfig();
 		return GraphFileRetention::mayReplayCandidate($config, $page, $identity)
-			? $store->readSealedCandidate($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
+			? $store->$method($page, $variant, FileReplayPolicy::indirectEnabled()) : null;
+	}
+
+	/** The second slot is opt-in and deliberately excludes the distinct pair writer. */
+	public static function replacementEnabled($config, \MediaWiki\Title\Title $title): bool {
+		return $config->get(self::REPLACEMENT_CONFIG) === true &&
+			$config->get(GraphFileRetention::CONFIG) === true && FileReplayPolicy::indirectEnabled() &&
+			defined(Store::class . '::REVIEWED_REPLACEMENT_VERSION') &&
+			Store::REVIEWED_REPLACEMENT_VERSION === 1 &&
+			method_exists(Store::class, 'readReplacementIfPresent') &&
+			method_exists(Store::class, 'readReplacementSealedCandidate') &&
+			method_exists(Store::class, 'publishReplacementCandidate') &&
+			($title->getNamespace() !== NS_MAIN ||
+				$config->get(InterlanguageHtmlReplay::CONFIG) === false ||
+				$config->get(InterlanguageHtmlPublication::CONFIG) !== true);
+	}
+
+	private static function replacementEntry(Store $store, string $page, string $variant,
+		array $identity, bool $retain = true): ?array {
+		return self::existingReplayCandidate($store, $page, $variant, $identity,
+			$store->readReplacementIfPresent($page, $variant, $identity)['entry'], $retain, true);
 	}
 
 	/**
@@ -376,8 +415,8 @@ final class GraphHtmlCache {
 					$store->readIfPresent($title->getPrefixedDBkey(), $lookup, $identity)['entry'], !$allowExactSource);
 				if (!$allowExactSource && $profile !== null && $entry === null) {
 					$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
-					if ($entry !== null) {
-						return self::admits($entry, $title, $identity) ? $entry : null;
+					if ($entry !== null && self::admits($entry, $title, $identity)) {
+						return $entry;
 					}
 				}
 				// A retained file may satisfy its own prewarm, but a new
@@ -385,6 +424,14 @@ final class GraphHtmlCache {
 				if (($entry['variant'] ?? null) === $lookup &&
 					self::admits($entry, $title, $identity, !$allowExactSource)) {
 					return $entry;
+				}
+				if (self::replacementEnabled($config, $title)) {
+					$entry = self::replacementEntry($store, $title->getPrefixedDBkey(), $lookup,
+						$identity, !$allowExactSource);
+					if (($entry['variant'] ?? null) === $lookup &&
+						self::admits($entry, $title, $identity, !$allowExactSource)) {
+						return $entry;
+					}
 				}
 			}
 			return null;
@@ -399,7 +446,8 @@ final class GraphHtmlCache {
 	 * Interactive callers must explicitly opt in; no personalized variant.
 	 */
 	public static function readingSource(\MediaWiki\Context\IContextSource $context,
-		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched, bool $interactive = false): ?array {
+		\MediaWiki\Title\Title $title, int $id, int $revision, string $touched, bool $interactive = false,
+		bool $allowRetained = true): ?array {
 		try {
 			$config = $context->getConfig();
 			$request = $context->getRequest();
@@ -430,7 +478,10 @@ final class GraphHtmlCache {
 				// Use the very same canonical/approved-predecessor selection
 				// as ordinary durable HTML replay. This grants no new profile
 				// approval and does not change the original source deadline.
-				if ($config->get(FragmentService::SHARED_CONFIG) === true && RetainedHtmlReadingSource::enabled()) {
+				// A replacement fragment requires fresh strict evidence, even if a
+				// durable HTML replay is also admissible in the same variant.
+				if ($allowRetained && $config->get(FragmentService::SHARED_CONFIG) === true &&
+					RetainedHtmlReadingSource::enabled()) {
 					$candidate = self::prewarmEntry($title, $id, $revision, $touched, $skin, $url, $ua);
 					$contract = GraphReadReview::configuredContract($config->get('LanguageCode'));
 					if ($candidate !== null && $contract !== null) {
@@ -537,6 +588,45 @@ final class GraphHtmlCache {
 		// header values, exception messages or other visitor information.
 		self::diagnostic($context, 'BYPASS; reason=' . $reason);
 		return false;
+	}
+
+	/** Both snapshots must use the same exact admission before retention. */
+	private static function ordinaryCandidateOutcome(?array $entry, string $lookup, bool $pairIsolation,
+		callable $replay, callable $preserve): string {
+		// Strict-only files cannot shadow an opted-in positive pair writer.
+		if ($pairIsolation && ($entry['retention']['version'] ?? null) !== 3) { return 'miss'; }
+		if (($entry['variant'] ?? null) === $lookup && $replay($entry)) { return 'hit'; }
+		return $preserve($entry, $lookup) ? 'retained' : 'miss';
+	}
+
+	/**
+	 * Never repurpose a protected original. Only a canonical protected
+	 * original can lead to the bounded second slot; a profile predecessor
+	 * is not a storage key for new publication. An already admitted second
+	 * candidate can be replayed independently of the original.
+	 */
+	private static function replacementOutcome(Store $store, string $page, string $variant, array $identity,
+		string $primary, bool $canonicalOriginal, bool $enabled, callable $replay, callable $preserve): string {
+		if ($primary === 'hit' || !$enabled) { return $primary; }
+		$entry = self::replacementEntry($store, $page, $variant, $identity);
+		$second = self::ordinaryCandidateOutcome($entry, $variant, false, $replay, $preserve);
+		return self::afterReplacementLookup($primary, $canonicalOriginal, $second, $entry);
+	}
+
+	private static function afterReplacementLookup(string $primary, bool $canonicalOriginal,
+		string $second, ?array $entry): string {
+		if ($second === 'hit') { return 'hit'; }
+		// Match Store's conservative protection of a live sealed second
+		// slot even when current policy cannot authenticate/admit it.
+		if ($primary === 'retained' && $second === 'miss' &&
+			!array_key_exists('retention', $entry ?? [])) {
+			// A refused profile predecessor has a different physical key.
+			// Keep it untouched, but allow a fresh ordinary canonical fill.
+			// tryView rereads the canonical key under its fill lock before
+			// choosing either writer; it never writes to the predecessor.
+			return $canonicalOriginal ? 'replacement' : 'miss';
+		}
+		return $primary;
 	}
 
 	/**
@@ -665,11 +755,9 @@ final class GraphHtmlCache {
 				$entry = self::transitionEntry($store, $title, $skin, $contract, $profile, $identity);
 				$lookup = $entry['variant'] ?? $variant;
 			}
-			// Old strict-only ordinary files lack an authenticated foreign
-			// manifest. Do not let them shadow an opted-in positive writer.
-			$ordinaryEligible = !$pairIsolation || ($entry['retention']['version'] ?? null) === 3;
-			if ($ordinaryEligible && ($entry['variant'] ?? null) === $lookup &&
-				self::admits($entry, $title, $identity, true, static function () use (
+			// The same live admission and handoff must run on either snapshot.
+			$replay = static function (array $entry) use ($title, $identity, $out, $context, &$emissionStarted): bool {
+				return self::admits($entry, $title, $identity, true, static function () use (
 					$entry, $out, $context, &$emissionStarted
 				): void {
 					// Keep the same live security lease until the ordinary
@@ -686,25 +774,30 @@ final class GraphHtmlCache {
 					self::diagnostic($context, 'HIT');
 					$out->disable();
 					echo $entry['body'];
-				})) {
-				return true;
-			}
-			if ($ordinaryEligible && GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup)) {
-				// A temporary refusal is a fresh ordinary view, not a fill.
-				return self::bypass($context, 'retained-file');
-			}
+				});
+			};
+			$preserve = static fn(?array $entry, string $lookup): bool =>
+				GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $lookup);
+			$replacementEnabled = self::replacementEnabled($config, $title);
+			$outcome = self::ordinaryCandidateOutcome($entry, $lookup, $pairIsolation, $replay, $preserve);
+			$outcome = self::replacementOutcome($store, $key, $variant, $identity, $outcome,
+				$lookup === $variant, $replacementEnabled, $replay, $preserve);
+			if ($outcome === 'hit') { return true; }
+			if ($outcome === 'retained') { return self::bypass($context, 'retained-file'); }
 			if (!$snapshot['fresh']) {
 				$fill = $store->startFill($key);
 				if (!$fill) { return self::bypass($context, 'busy'); }
-				// Do not consume a later generation with an earlier render.
-				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
 				// Another filler may have published while we acquired its lock.
+				// Re-evaluate the exact new snapshot; don't serve stale bytes.
+				$snapshot = $store->read($key, $variant, $identity) + ['fresh' => false];
 				$entry = self::existingReplayCandidate($store, $key, $variant, $identity, $snapshot['entry']);
-				if ((!$pairIsolation || ($entry['retention']['version'] ?? null) === 3) &&
-					GraphFileRetention::preservesOriginal($entry, $title, $identity, 'html', $variant)) {
-					return self::bypass($context, 'retained-file');
-				}
+				$outcome = self::ordinaryCandidateOutcome($entry, $variant, $pairIsolation, $replay, $preserve);
+				$outcome = self::replacementOutcome($store, $key, $variant, $identity, $outcome,
+					true, $replacementEnabled, $replay, $preserve);
+				if ($outcome === 'hit') { return true; }
+				if ($outcome === 'retained') { return self::bypass($context, 'retained-file'); }
 			}
+			$replacement = $outcome === 'replacement';
 			$state = (object)['page' => $key, 'identity' => $identity, 'seen' => false, 'stamp' => null,
 				'expires' => PHP_INT_MAX, 'complete' => false, 'blocked' => null, 'partial' => false,
 				'transclusions' => null, 'languageLinks' => null,
@@ -717,7 +810,7 @@ final class GraphHtmlCache {
 			$capturedFill = $fill;
 			$started = ob_start(static function ($html, $phase) use (
 				$out, $context, $title, $identity, $state, $skin, $store, $key, $variant, $snapshot, $capturedFill,
-				$profile, $exact, $contract, $pairVariant
+				$profile, $exact, $contract, $pairVariant, $replacement
 			) {
 				try {
 					if (!($phase & PHP_OUTPUT_HANDLER_FINAL)) {
@@ -727,6 +820,7 @@ final class GraphHtmlCache {
 					$reason = match (true) {
 						(bool)($phase & PHP_OUTPUT_HANDLER_CLEAN) => 'buffer-cleaned',
 						$state->partial => 'buffer-partial',
+						$state->blocked === 'parser-expiry' && !$state->complete => 'output-incomplete',
 						$state->blocked !== null => $state->blocked,
 						!$state->complete => 'output-incomplete',
 						!$state->seen => 'parser-output-missing',
@@ -810,7 +904,18 @@ final class GraphHtmlCache {
 						return $html;
 					}
 					try {
-						if ($store->publish(...$args)) {
+						// No second-slot publication on revocation of the explicit
+						// review or without the same strict proof and security fence.
+						if ($replacement && !self::replacementEnabled($context->getConfig(), $title)) {
+							self::bypass($context, 'retained-file');
+							return $html;
+						}
+						if ($replacement) {
+							// The separate writer cannot initialize a generation.
+							array_splice($args, 7, 1);
+						}
+						$stored = $replacement ? $store->publishReplacementCandidate(...$args) : $store->publish(...$args);
+						if ($stored) {
 							self::diagnostic($context, 'MISS');
 						} else {
 							self::bypass($context, 'not-stored');

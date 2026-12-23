@@ -161,6 +161,11 @@ final class GraphNavigationPilot {
 			// This first reviewed local reader is deliberately private
 			// and uncacheable. Never turn its transient publication into
 			// a global epoch/reverse cache proof, nor a neutral render.
+			// The editorial gate can use this exact request-local render, but
+			// only after independently rechecking its navigation and witnesses.
+			if ( !$api ) {
+				GraphMoveViewGate::recordScopedRender( $context->getOutput(), $output, $result );
+			}
 			$output->setExtensionData( GraphNavigationCache::DATA_KEY, [ 'status' => 'scoped-uncacheable' ] );
 			GraphRenderCache::block( $parser );
 			$frame->setVolatile();

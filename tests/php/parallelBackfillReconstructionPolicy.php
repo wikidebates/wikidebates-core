@@ -4,6 +4,9 @@ require_once __DIR__ . '/../../src/Reading/ParallelBackfillRegimePolicy.php';
 require_once __DIR__ . '/../../src/Reading/ParallelBackfillJournal.php';
 require_once __DIR__ . '/../../src/Reading/ParallelBackfillReconstructionPolicy.php';
 
+require_once __DIR__ . '/../../src/Reading/ParallelBackfillDeploymentYield.php';
+
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillDeploymentYield as DeploymentYield;
 use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillReconstructionPolicy as Scheduler;
 
 $passed = 0;
@@ -11,6 +14,30 @@ $check = static function (bool $ok, string $message) use (&$passed): void {
 	if (!$ok) { throw new RuntimeException($message); }
 	$passed++;
 };
+$farm = '/home/users/webmaster/www/farm.wikidebates.org/w';
+$check(DeploymentYield::applies($farm, 'shared'), 'Installed shared sweep is eligible');
+$check(!DeploymentYield::applies($farm, 'exclusive') && !DeploymentYield::applies($farm, false) &&
+	!DeploymentYield::applies('/tmp/other-farm', 'shared'), 'No other lock or checkout is targeted');
+$directory = sys_get_temp_dir() . '/wd-deployment-yield-' . bin2hex(random_bytes(12));
+if (!mkdir($directory, 0700)) { throw new RuntimeException('Cannot create private fixture'); }
+try {
+	$check(!DeploymentYield::pendingAt($directory), 'Idle updater permits cache reconstruction');
+	$pending = $directory . '/pending.json';
+	file_put_contents($pending, '{}');
+	$check(DeploymentYield::pendingAt($directory), 'Durable pending record stops optional work, even if malformed');
+	$check(file_get_contents($pending) === '{}', 'Observation never alters or deletes pending record');
+	unlink($pending);
+	$check(!DeploymentYield::pendingAt($directory), 'Release completion permits later reconstruction');
+	symlink($directory . '/missing', $pending);
+	$check(DeploymentYield::pendingAt($directory), 'Dangling pending entry conservatively defers');
+	unlink($pending);
+	$check(DeploymentYield::pendingAt($directory . '/missing'), 'Unavailable journal directory defers');
+} finally {
+	if (is_link($directory . '/pending.json') || file_exists($directory . '/pending.json')) {
+		unlink($directory . '/pending.json');
+	}
+	rmdir($directory);
+}
 $now = 20000;
 $signature = str_repeat('a', 64);
 $context = ['wiki' => 'frwikidebates', 'signature' => str_repeat('b', 64), 'graph_epoch' => 19];

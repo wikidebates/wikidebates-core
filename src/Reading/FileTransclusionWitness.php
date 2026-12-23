@@ -53,10 +53,64 @@ final class FileTransclusionWitness {
 		return array_values($byRevision);
 	}
 
+	/**
+	 * Publication-only review of ordinary public navigation in the restored
+	 * Interlanguage package. No source revision, pair, SQL, or network
+	 * observation on replay. The existing all-source security review still
+	 * owns confidentiality and must precede activation.
+	 */
+	private static function editorialLanguageLinksEnabled(): bool {
+		static $reviewed = null;
+		if ($reviewed !== null) { return $reviewed; }
+		$reviewed = false;
+		try {
+			$services = MediaWikiServices::getInstance();
+			$config = $services->getMainConfig();
+			$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
+			if ($epoch === null || $config->get('WikidebatesNativeGraphEditorialLanguageLinks') !== $epoch ||
+				!FileReplayPolicy::indirectEnabled()) {
+				return false;
+			}
+			$hooks = $services->getHookContainer()->getHandlerDescriptions('LanguageLinks');
+			$dependent = is_string($GLOBALS['wgInterlanguageExtensionDB'] ?? null) &&
+				$GLOBALS['wgInterlanguageExtensionDB'] !== '' &&
+				is_string($GLOBALS['wgInterlanguageExtensionInterwiki'] ?? null) &&
+				$GLOBALS['wgInterlanguageExtensionInterwiki'] !== '';
+			if ($dependent) {
+				if ($hooks !== [] || !empty($GLOBALS['wgInterlanguageExtensionApiUrl'])) { return false; }
+				$producer = \InterlanguageExtension::class;
+				$expected = '467050bb4b1d35940d25f074e8f6f2e73eb35868';
+			} else {
+				if ($hooks !== ['InterlanguageCentralExtension::onLanguageLinks']) { return false; }
+				$producer = \InterlanguageCentralExtension::class;
+				$expected = '41d7288d9f942a385ed4c7a03cb5271a13254b6c';
+			}
+			if (!class_exists($producer)) { return false; }
+			$path = (new \ReflectionClass($producer))->getFileName();
+			$bytes = is_string($path) ? @file_get_contents($path) : false;
+			$reviewed = is_string($bytes) && hash('sha1', 'blob ' . strlen($bytes) . "\0" . $bytes) === $expected;
+		} catch (\Throwable $error) { return false; }
+		return $reviewed;
+	}
+
+	/** Native links must remain an exact ordered prefix of reviewed additions. */
+	private static function editorialLinkAdditions(array $original, array $effective): bool {
+		if (!array_is_list($original) || !array_is_list($effective) ||
+			array_slice($effective, 0, count($original)) !== $original) {
+			return false;
+		}
+		foreach ($effective as $link) {
+			if (!is_string($link) || !preg_match('/\A[a-z0-9-]+:[^\x00-\x1f\x7f]+\z/uD', $link)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/** Refuse a known untracked producer, including at the final output boundary. */
 	private static function supportedModules(object $output, bool $directPair = false): bool {
 		return !in_array('ext.categoryTree', $output->getModules(), true) &&
-			($directPair || !in_array('ext.Interlanguage', $output->getModules(), true)) &&
+			($directPair || !in_array('ext.Interlanguage', $output->getModules(), true) || self::editorialLanguageLinksEnabled()) &&
 			!in_array('ext.categoryTree.styles', $output->getModuleStyles(), true);
 	}
 
@@ -64,7 +118,8 @@ final class FileTransclusionWitness {
 	 * Native language-link metadata belongs to the original ParserOutput.
 	 * LanguageLinks and skin/extension hooks may add foreign DB/API data
 	 * later. No local historical revision list can attest such additions.
-	 * Keep the exact native list; never recover it from a later page parse.
+	 * Keep the exact native list; only reviewed editorial navigation may append to it.
+	 * Never recover it from a later page parse.
 	 */
 	public static function languageLinks(object $output): ?array {
 		try {
@@ -80,8 +135,10 @@ final class FileTransclusionWitness {
 	/** Source-boundary veto, not an exhaustive renderer source inventory. */
 	public static function matchesOutputBoundary(object $out, ?array $originalLinks): bool {
 		try {
-			return $originalLinks !== null && self::languageLinks($out) === $originalLinks &&
-				self::supportedModules($out);
+			$effective = self::languageLinks($out);
+			return $originalLinks !== null && $effective !== null && self::supportedModules($out) &&
+				($effective === $originalLinks || (self::editorialLanguageLinksEnabled() &&
+					self::editorialLinkAdditions($originalLinks, $effective)));
 		} catch (\Throwable $error) { return false; }
 	}
 
@@ -93,7 +150,7 @@ final class FileTransclusionWitness {
 	/**
 	 * LOCAL historical sources of an exact original positive direct-pair
 	 * projection only. The supplied observation is data, not authorization.
-	 * The ordinary capture and output-boundary veto remain unchanged.
+	 * The direct-pair path is distinct from ordinary editorial navigation.
 	 * Neither the foreign revision nor the final HTML/SEO, permissions,
 	 * graph proof or publication fence is established here.
 	 * No render, DB observation, output mutation or cache write.
@@ -114,7 +171,7 @@ final class FileTransclusionWitness {
 		}
 	}
 
-	/** The exception is private and accessible only after the pair projection check. */
+	/** Keep the separate pair projection exception distinct from ordinary reviewed sources. */
 	private static function captureSources(ParserOutput $output, bool $directPair): ?array {
 		try {
 			// CategoryTree can embed SQL-derived titles/categories outside
@@ -233,6 +290,17 @@ final class FileTransclusionWitness {
 		return self::verify($byRevision, $subject + ['touched' => $touched], $nodes, $contract, $minimumEpoch, $durable);
 	}
 
+	/**
+	 * A source-bearing durable file depends on the historical sources and
+	 * the current quarantine veto, not on equality of editorial repair
+	 * epochs. Strict readers still require exact equality. Never accept a
+	 * missing epoch, a regression or a generation older than the witness.
+	 */
+	private static function epochCompatible(?int $before, ?int $after, bool $durable): bool {
+		if ($before === null || $after === null) { return $before === $after; }
+		return $durable ? $after >= $before : $after === $before;
+	}
+
 	/** One before/after permission boundary; no permission cache across calls. */
 	private static function verify(array $sources, ?array $subject = null, array $nodes = [],
 		?string $contract = null, ?int $minimumEpoch = null, bool $durable = false): bool {
@@ -264,7 +332,7 @@ final class FileTransclusionWitness {
 			}
 			$after = self::observe($db, $sources, $subject, $nodes, $contract, $minimumEpoch, $durable);
 			return $after !== null && $after['rows'] === $before['rows'] &&
-				$after['epoch'] === $before['epoch'] && $after['until'] > time() &&
+				self::epochCompatible($before['epoch'], $after['epoch'], $durable) && $after['until'] > time() &&
 				!$db->trxLevel() && !$db->getFlag(IDatabase::DBO_TRX);
 		} catch (\Throwable $error) {
 			return false;
@@ -310,8 +378,13 @@ final class FileTransclusionWitness {
 					'title' => (string)$row->page_title, 'latest' => (int)$row->page_latest,
 					'touched' => (string)$row->page_touched, 'redirect' => (int)$row->page_is_redirect,
 					'model' => (string)$row->page_content_model];
+				// Strict graph readers need the current graph-node shape. A durable
+				// historical file instead authenticates the original node revision;
+				// ordinary redirect/model/namespace changes to another public source
+				// must not veto that revision. The subject and historical/current
+				// visibility checks remain mandatory, including the second read.
 				if ((isset($pages[$id]) && $pages[$id] !== $current) ||
-					(isset($nodes[$id]) && ($current['namespace'] !== NS_MAIN ||
+					(!$durable && isset($nodes[$id]) && ($current['namespace'] !== NS_MAIN ||
 						$current['redirect'] !== 0 || $current['model'] !== 'wikitext')) ||
 					($subject !== null && $id === $subject['pageid'] &&
 						($current['namespace'] !== $subject['namespace'] ||
@@ -322,7 +395,7 @@ final class FileTransclusionWitness {
 				if ($minimumEpoch !== null) {
 					$generation = (int)$row->wagc_generation;
 					$deadline = $durable ? PHP_INT_MAX : (int)$row->wagc_valid_until;
-					if ($generation < $minimumEpoch || ($epoch !== null && $epoch !== $generation) ||
+					if ($generation < $minimumEpoch || ($epoch !== null && !self::epochCompatible($epoch, $generation, $durable)) ||
 						$deadline <= time()) {
 						return null;
 					}

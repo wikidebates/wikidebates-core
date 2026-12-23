@@ -165,6 +165,12 @@ function wikidebatesTestConfig($settings): void {
 		'SecretKey' => getenv('WD_TEST_PARENT_FILE_RETENTION') === '1' ?
 			'disposable-parent-file-retention-main-fixture-key-only' : 'isolated-wikidebates-tests',
 		'CacheDirectory' => $temporary,
+		...(defined('WD_TEST_MIGRATION_RC_DIAGNOSTICS') ? [
+			'DebugLogGroups' => [
+				'exception' => $temporary . '/migration-exception.log',
+				'DeferredUpdates' => $temporary . '/migration-DeferredUpdates.log',
+			],
+		] : []),
 		'MainCacheType' => CACHE_NONE,
 		'MessageCacheType' => CACHE_NONE,
 		'ParserCacheType' => (defined('WD_TEST_SEO_PUBLICATION_CACHE') || defined('WD_TEST_CREATION_CACHE') || $semanticCacheLab) ? CACHE_DB : CACHE_NONE,

@@ -81,12 +81,28 @@ $databaseController->sample(2.0, 12000, 200, 100, null, false, null, true);
 if ($databaseController->permitted() !== 0) {
 	throw new RuntimeException('Unavailable primary SQL latency must fail closed');
 }
+// Reproduce EN: hard load pause, then sustained soft pressure while HTTP
+// and PRIMARY remain healthy. A genuine outage must not become resumable.
+$pressure = new ParallelBackfillGovernor(6, 6.0, 2048, 2500, 500);
+$pressure->sample(7.3, 47748, 200, 288, null, false, 1, true);
+$pressure->sample(6.26, 47740, 200, 242, null, false, 0, true);
+if (!$pressure->recoverableLoadPressure(6.26, 47740, 200, 242, null, false, 0, true) ||
+	$pressure->recoverableLoadPressure(6.26, 47740, 429, 242, null, false, 0, true) ||
+	$pressure->recoverableLoadPressure(6.26, 47740, 500, 242, null, false, 0, true) ||
+	$pressure->recoverableLoadPressure(6.26, 47740, 200, 242, null, false, null, true) ||
+	$pressure->recoverableLoadPressure(6.26, 1024, 200, 242, null, false, 0, true) ||
+	$pressure->recoverableLoadPressure(6.26, 47740, 200, 242, null, true, 0, true) ||
+	$pressure->recoverableLoadPressure(6.26, 47740, 200, 242, null, false, 0, false) ||
+	$pressure->recoverableLoadPressure(5.9, 47740, 200, 242, null, false, 0, true)) {
+	throw new RuntimeException('Measured load pause must not mask failed health evidence');
+}
+
 // Fixed historical ranges can outlive a change of active worker ceiling.
 $validate = static function (string $regime, bool $trial, int $lanes, int $active, float $load,
-	?int $cpus = null, int $ram = 2048, int $http = 2500, int $sql = 500): bool {
+	?int $cpus = null, int $ram = 2048, int $http = 2500, int $sql = 500, bool $reconstruction = false): bool {
 	try {
 		ParallelBackfillGovernor::validateReviewedLimits($regime, $trial, $lanes, $active,
-			$load, $ram, $http, $sql, $cpus);
+			$load, $ram, $http, $sql, $cpus, $reconstruction);
 		return true;
 	} catch (InvalidArgumentException $error) {
 		return false;
@@ -100,6 +116,12 @@ if (!$validate('maintenance', false, 12, 2, 4) ||
 	$validate('massive', true, 12, 10, 9, 12) ||
 	!$validate('massive', true, 12, 6, 6, 12) ||
 	$validate('massive', false, 12, 9, 9, 12) ||
+	!$validate('massive', false, 8, 6, 6, 12, 2048, 2500, 500, true) ||
+	!$validate('massive', false, 12, 9, 9, 12, 2048, 2500, 500, true) ||
+	$validate('massive', false, 12, 9, 9, null, 2048, 2500, 500, true) ||
+	$validate('massive', false, 12, 10, 9, 12, 2048, 2500, 500, true) ||
+	$validate('massive', false, 12, 9, 9, 11, 2048, 2500, 500, true) ||
+	$validate('massive', true, 12, 9, 9, 12, 2048, 2500, 500, true) ||
 	$validate('massive', true, 12, 11, 10, 12) ||
 	$validate('massive', true, 8, 10, 8, 12) ||
 	$validate('massive', true, 12, 9, 9, null) ||

@@ -26,6 +26,7 @@
 		}
 	},
 	"Hooks": {
+		"LocalisationCacheRecacheFallback": "MediaWiki\\Extension\\Wikidebates\\SiteMessageOverrides::onLocalisationCacheRecacheFallback",
 		"SpecialSearchProfiles": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchProfiles",
 		"SpecialSearchResults": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypeHooks::onSpecialSearchResults",
 		"ShowSearchHit": "MediaWiki\\Extension\\Wikidebates\\Search\\NativeSearchTypePresentation::onShowSearchHit",
@@ -1174,7 +1175,8 @@
 	"MessagesDirs": {
 		"Wikidebates": [
 			"i18n",
-			"i18n/compat"
+			"i18n/compat",
+			"i18n/site-overrides"
 		]
 	},
 	"config": {
@@ -1319,9 +1321,17 @@
 			"value": false,
 			"description": "Use proof-bound local HTML snapshots for Vector and Minerva only with the reviewed graph renderer and compatible farm boundaries. Disabled by default."
 		},
+		"WikidebatesNativeGraphReviewedReplacement": {
+			"value": false,
+			"description": "Opt-in independent second ordinary reviewed HTML and Reading slots after an authenticated original is retained but currently inadmissible. Requires global indirect retention and a compatible Farm store; no pair publication or permission bypass."
+		},
 		"WikidebatesNativeGraphParentFileRetention": {
 			"value": false,
 			"description": "Optional reviewed retention of existing anonymous files across ordinary parent edits with exact original public-source witness; never applies to ParserCache or new publication. Disabled by default."
+		},
+		"WikidebatesNativeGraphEditorialLanguageLinks": {
+			"value": false,
+			"description": "Publication-only review, equal to the current local security epoch, of ordinary public editorial language links from the restored Interlanguage producer. Existing local V3 seals and invalidation policy apply; no foreign-pair proof or freshness requirement. No promotion of old files."
 		},
 		"WikidebatesNativeGraphIndependentFileDeadline": {
 			"value": false,

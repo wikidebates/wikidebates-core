@@ -80,8 +80,8 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
         }else progress.textContent=text;
     }
     const heading=(label,focus,tag='h3')=>{const h=el(tag,label);h.tabIndex=-1;body.append(h);if(focus)h.focus();return h;};
-    function setHostedHeading(label,side,focus){
-        if(!options.setHeading||!options.setHeading(label,side,focus))throw new Error('Inactive reading heading');
+    function setHostedHeading(label,side,focus,argument){
+        if(!options.setHeading||!options.setHeading(label,side,focus,argument))throw new Error('Inactive reading heading');
     }
     function goTo(target){
         if(target===index)return;
@@ -122,7 +122,7 @@ function mount(host, definition, m, reader, personal, displayPrompt, options={})
                 });
         }
         if(hosted){
-            setHostedHeading(a.label,a.side,focus);
+            setHostedHeading(a.label,a.side,focus,a);
             refreshSiblings();
         }else body.append(el('h4',a.label));
         let loaded=!a.page;

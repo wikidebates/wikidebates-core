@@ -619,6 +619,17 @@ try {
 					same([], Journal::pending($db), 'Real dirty journal drained');
 					$commit();
 					return $publish();
+				},
+				static function () use ($alpha, $debate, $commit, $db): void {
+					// Start the second edit with no read transaction carried over
+					// from the first graph repair or the historical fixture.
+					$commit();
+					fsSave($alpha, $debate());
+					fsFlush();
+					$commit();
+					check(Journal::pending($db) !== [], 'Second real relation edit closes graph');
+					same(null, GraphPreparationWindow::capture(), 'Second dirty generation refuses preparation');
+					$commit();
 				});
 			return;
 		}
@@ -1281,7 +1292,7 @@ try {
 					'Native save and undo have actual distinct committed revisions' );
 				check( Journal::pending( $db, 1 ) !== [], 'Native operation closes the journal before repair' );
 				$commit();
-			}, $repairForRename, [ $parentViewA, $parentViewB, $parentViewRoot ] );
+			}, $repairForRename, [ $parentViewA, $parentViewB, $parentViewRoot ], sourceForm: true );
 		$commit();
 
 		// Existing public argument, ordinary form (no VisualEditor or
@@ -1416,7 +1427,7 @@ try {
 } catch ( \Throwable $failure ) {
 	// Preserve the original disposable failure if cleanup subsequently
 	// detects an aborted transaction.
-	if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ) {
+	if ( getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' || getenv( 'WD_TEST_REVIEWED_PARALLEL' ) === '1' ) {
 		fwrite( STDERR, 'WD_PARENT_FIXTURE_FAILURE ' . get_class( $failure ) . ': ' . $failure->getMessage() . "\n" );
 		fwrite( STDERR, $failure->getTraceAsString() . "\n" );
 	}

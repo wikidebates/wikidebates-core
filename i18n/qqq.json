@@ -487,7 +487,7 @@
 	"wikidebates-rename-title-heading": "Heading for the optional rename of displayed titles on parent pages.",
 	"wikidebates-rename-title-intro": "Introduction to the optional rename of displayed titles. $1 is the number of eligible parent pages.",
 	"wikidebates-rename-title-occurrences": "Argument rename follow-up: occurrences. $1 is a count.",
-	"wikidebates-rename-title-skip": "Argument rename follow-up: skip.",
+	"wikidebates-rename-title-skip": "Button to keep all displayed titles unchanged, regardless of checkbox selection. $1 is the total number of eligible parent pages.",
 	"wikidebates-rename-title-invalid": "Argument rename follow-up: invalid.",
 	"wikidebates-rename-title-conflict": "Argument rename follow-up: conflict.",
 	"wikidebates-rename-title-summary": "Argument rename follow-up: summary. $1 is the new argument title.",

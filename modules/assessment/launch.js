@@ -73,7 +73,8 @@ function attach(root,env,m,mw){
 					target.append(host);
 					if(controller)controller.resume();
 					else controller=runtime.mount(host,data,runtime.player,runtime.reader,null,null,{
-						hosted:true,setHeading:(label,side,focus)=>WK.wkReadingSetActivityHeading(label,side,focus),
+						hosted:true,setHeading:(label,side,focus,argument)=>WK.wkReadingSetActivityHeading(label,side,focus,
+							argument?content.querySelector('#'+(side==='pro'?'Pro_argument_':'Con_argument_')+argument.id.split('-')[1]+' > .argument-title'):null),
 						setSiblings:(...args)=>WK.wkReadingSetActivitySiblings(...args),
 						adviceIconUrl:module.endsWith('.vector')?runtime.adviceIconUrl:undefined
 					});

@@ -1,6 +1,14 @@
 <?php
 
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
+use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCommands;
+use MediaWiki\Extension\Wikidebates\Reading\CachePreparationCoordinator;
+use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
+use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlProfile;
+use MediaWiki\Extension\Wikidebates\Reading\GraphPreparationWindow;
+use MediaWiki\Extension\Wikidebates\Reading\ParallelBackfillFarmGate;
 use MediaWiki\Extension\Wikidebates\Reading\WarmFragmentsJob;
 use MediaWiki\MediaWikiServices;
 
@@ -15,6 +23,7 @@ class PrepareReadingCache extends Maintenance {
 		$this->addOption('sleep-ms', 'Pause between pages (default 100ms)', false, true);
 		$this->addOption('after', 'Start after this page ID', false, true);
 		$this->addOption('page-id', 'Prepare exactly this argument page_id (no database scan or resume).', false, true);
+		$this->addOption('repair-replacement', 'Targeted only: permit one fresh parser render for a refused retained Reading original when no strict source exists.');
 		$this->addOption('limit', 'Maximum number of pages to inspect', false, true);
 		$this->addOption('json', 'Print one machine-readable final report', false, false);
 		$this->addOption('progress-every', 'Report every N inspected pages (default 100, 0 disables)', false, true);
@@ -49,6 +58,10 @@ class PrepareReadingCache extends Maintenance {
 				$this->fatalError('--page-id cannot be combined with --after, --resume-file or multi-page --limit.');
 			}
 			$limit = 1;
+		}
+		$repairReplacement = $this->hasOption('repair-replacement');
+		if ($repairReplacement && $pageId === null) {
+			$this->fatalError('--repair-replacement requires one explicit --page-id.');
 		}
 		if ($size < 1 || $size > 1000 || $pause < 0 || $pause > 60000 || $after < 0 || $limit < 1 ||
 			$progressEvery < 0 || $progressEvery > 100000 || $maxSeconds < 0 || $maxSeconds > 86400) {
@@ -87,9 +100,10 @@ class PrepareReadingCache extends Maintenance {
 		$db = $pageId !== null ? $services->getConnectionProvider()->getPrimaryDatabase() :
 			$services->getDBLoadBalancer()->getConnection(DB_REPLICA);
 		$count = 0;
-		$statuses = array_fill_keys(['already-valid', 'created', 'not-cacheable', 'not-stored', 'busy', 'skipped', 'deferred-no-html', 'deferred-reviewed-html', 'failed'], 0);
+		$statuses = array_fill_keys(['already-valid', 'created', 'not-cacheable', 'not-stored', 'busy', 'skipped', 'deferred-no-html', 'deferred-reviewed-html', 'failed', 'skipped-cache-policy'], 0);
 		$sources = array_fill_keys(['fragment-cache', 'vector-file', 'minerva-file', 'parser', 'page-output', 'other'], 0);
 		$stopReason = 'complete';
+		$deferredPageId = null;
 		try {
 			do {
 				$conditions = ['cl_to' => $categoryKey,
@@ -106,10 +120,18 @@ class PrepareReadingCache extends Maintenance {
 				$found = 0;
 				foreach ($rows as $row) {
 					$title = \MediaWiki\Title\Title::newFromRow($row);
-					$job = new WarmFragmentsJob($title);
+					$job = new WarmFragmentsJob($title, [], $repairReplacement);
 					$ok = $job->run();
 					$result = $job->getPreparation();
 					$status = $result['status'] ?? 'failed';
+					// Targeted CLI calls are used by the coordinated workers themselves;
+					// never recursively invoke their probes or take their locks.
+					if ($pageId === null && $ok && $status === 'deferred-reviewed-html' &&
+						GraphReadReview::enabled() &&
+						($maxSeconds === 0 || microtime(true) - $started < $maxSeconds) &&
+						$this->confirmNoCache($title, (int)$row->page_id, $wiki, $config)) {
+						$status = 'skipped-cache-policy';
+					}
 					$statuses[isset($statuses[$status]) ? $status : 'failed']++;
 					$source = $result['source'] ?? null;
 					if ($source !== null) {
@@ -122,11 +144,12 @@ class PrepareReadingCache extends Maintenance {
 							($pageId !== null ? '--page-id=' . $pageId : '--after=' . $after));
 					}
 					if ($pageId === null &&
-						\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::enabled() &&
+						GraphReadReview::enabled() &&
 						in_array($status, ['deferred-reviewed-html', 'not-stored', 'busy', 'failed'], true)) {
 						// A standalone reviewed scan must not move past a retry.
 						$count++;
 						$stopReason = 'reading-deferred';
+						$deferredPageId = (int)$row->page_id;
 						break 2;
 					}
 					$after = (int)$row->page_id;
@@ -183,10 +206,52 @@ class PrepareReadingCache extends Maintenance {
 		if ($pageId !== null) {
 			$report['target_page_id'] = $pageId;
 		}
+		if ($deferredPageId !== null) {
+			$report['deferred_page_id'] = $deferredPageId;
+		}
 		if ($json) {
 			$this->output(json_encode($report, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
 		} else {
 			$this->output('Preparation report: ' . json_encode($report, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+		}
+	}
+
+	/** Only the bulk operator path can perform the bounded real HTTP policy probes. */
+	private function confirmNoCache($title, int $id, string $wiki, $config): bool {
+		if (getenv('WD_FARM_DEPLOY_LOCK_MODE') !== 'shared' ||
+			!ctype_digit((string)getenv('WD_FARM_DEPLOY_LOCK_FD'))) {
+			return false;
+		}
+		$farmGuard = null;
+		$worker = null;
+		try {
+			$directory = $config->get('WikidebatesCachePreparationDirectory');
+			$gate = ParallelBackfillFarmGate::fromConfig($config->get(ParallelBackfillFarmGate::CONFIG), $wiki);
+			if (!is_string($directory) || $directory === '' || $gate === null) { return false; }
+			$farmGuard = $gate->tryDaily();
+			if (!$farmGuard) { return false; }
+			$worker = (new CachePreparationQueue($directory, $wiki))->tryLockWorker();
+			if (!$worker) { return false; }
+			$identity = AnonymousCacheSafety::forTitle($title);
+			$window = GraphPreparationWindow::open();
+			if ($identity === null || $identity['pageId'] !== $id || $window === null) { return false; }
+			$current = static fn(): bool => $window() &&
+				AnonymousCacheSafety::matchesFingerprint($id, $identity['revisionId'], $identity['fingerprint']);
+			$root = defined('MW_INSTALL_PATH') ? MW_INSTALL_PATH : dirname(__DIR__, 3);
+			$commands = new CachePreparationCommands($root, $wiki, 1500, 100,
+				GraphHtmlProfile::mobileDevices($config, ['android', 'iphone']));
+			return CachePreparationCoordinator::confirmReadingNoCache($current,
+				static function (string $phase) use ($commands, $id, $current): array {
+					// Do not introduce a burst when a succession of pages is non-cacheable.
+					usleep(1500000);
+					return $current() ? $commands->prepare($phase, $id) : ['ok' => false];
+				});
+		} catch (\Throwable $error) {
+			// Unavailable or inconclusive evidence is still a retry, not a skip.
+			return false;
+		} finally {
+			if (is_resource($worker)) { fclose($worker); }
+			if (is_resource($farmGuard)) { fclose($farmGuard); }
 		}
 	}
 

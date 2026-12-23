@@ -51,8 +51,8 @@ for(const skin of ['vector-2022','minerva']){
 			'<div class="boite-info navigation-not-searchable noprint"><p>Original message</p>'+
 			(skin==='minerva'?'<div class="wk-assessment-start-placeholder" title="Start the self-assessment"><span class="wk-btn__label">Start</span></div>':'<div class="wk-btn wk-auto-id" title="Start the self-assessment"><a href="/wiki/Legacy"><span class="wk-btn__label">Start</span></a></div>')+'</div>'+
 			'<div id="Argument_map" class="wk-arg-map--top"></div>'+
-			'<ul class="argument-list is-pro"><li id="Pro_argument_1" class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_A">Fixture A</a></div></li></ul>'+
-			'<ul class="argument-list is-con"><li id="Con_argument_1" class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_B">Fixture B</a></div></li></ul></div></main></div>';
+			'<h2><span class="bouton-modifier"><a href="/w/index.php?section=1">Edit pro</a></span></h2><ul class="argument-list is-pro"><li id="Pro_argument_1" class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_A">Fixture A</a></div></li></ul>'+
+			'<h2><span class="bouton-modifier"><a href="/w/index.php?section=2">Edit con</a></span></h2><ul class="argument-list is-con"><li id="Con_argument_1" class="argument level-1"><div class="argument-title"><a href="/wiki/Fictitious_B">Fixture B</a></div></li></ul></div></main></div>';
 		const env=await environment(markup,{skin,wgWikidebatesReadingFragments:true});
 		t.after(env.close);
 		const {window,$,run}=env,D=window.document;
@@ -132,6 +132,8 @@ for(const skin of ['vector-2022','minerva']){
 		assert.ok(panel().querySelector('.wk-assessment-banner.wk-icon-selfeval:not(.bandeau-en-tete)'));
 		assert.ok(panel().querySelector('.wk-assessment-banner + progress.wk-assessment-progress'));
 		assert.ok(heading().matches('.wk-icon-argument.is-pro'));
+		assert.equal(panel().querySelector('.wk-h1-menu__detail').getAttribute('href'),'/wiki/Fictitious_A');
+		assert.equal(panel().querySelector(skin==='minerva'?'.wk-h1-menu__edit':'.wk-reading-h1__actions .bouton-modifier a').getAttribute('href'),'/w/index.php?section=1');
 		assert.equal(D.querySelector('.wk-reading-siblings__label').textContent,player.sideHeading(player.pro.toLowerCase()));
 		assert.equal(D.querySelector('.wk-reading-siblings__current[aria-current="location"]').textContent,'Fixture A');
 		assert.ok(D.querySelector('.wk-reading-siblings__list.is-pro'));
@@ -294,6 +296,7 @@ for(const skin of ['vector-2022','minerva']){
 		assert.equal(btn(player.undo),undefined);
 		const summaryTitle=heading();
 		assert.equal(summaryTitle.textContent,player.summary);
+		assert.equal(panel().querySelector('.wk-reading-h1__actions'),null);
 		assert.equal(D.getElementById('wk-reading-left').hidden,true);
 		assert.equal(D.getElementById('wk-reading-stack').hidden,true);
 		assert.equal(D.querySelector('#wk-reading-stack').children.length,0);
@@ -788,4 +791,14 @@ test('assessment appearance keeps native list spacing and requested icon sizes',
 	assert.match(launchCss,/\.wk-debate-assessment-section\s*\{\s*margin-block-start: 0;/);
 	const fr=JSON.parse(fs.readFileSync(path.resolve(dir,'../../i18n/fr.json'),'utf8'));
 	assert.equal(fr['wk-assessment-confirm'],'Confirmez-vous la suppression de toutes vos réponses ?');
+});
+
+test('assessment accepts native titles containing colons', () => {
+	const {pageName,articleTitle}=require('../../modules/assessment/argument-titles.js');
+	const title="Le Rassemblement national s'appuie sur des forces dangereuses : la police et l'armée";
+	const env={origin:'https://wiki.test',indexPath:'/w/index.php',articlePath:'/wiki/$1'};
+	assert.equal(pageName(title),title);
+	assert.equal(articleTitle('/wiki/'+encodeURIComponent(title.replace(/ /g,'_')),env),title);
+	assert.throws(()=>pageName('Invalid#title'));
+	assert.equal(articleTitle('https://other.test/wiki/Title',env),null);
 });

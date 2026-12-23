@@ -290,7 +290,7 @@ final class InterlanguageReadingReplay {
 	}
 
 	/** Called by the actual CLI WarmFragmentsJob, never a renderer or API request. */
-	public static function prepare(IContextSource $context, Title $title): ?array {
+	public static function prepare(IContextSource $context, Title $title, bool $existingOnly = false): ?array {
 		try {
 			if (PHP_SAPI !== 'cli' || !ReadingHooks::$warming ||
 				!self::enabled($context->getConfig()) || InterlanguageHtmlReplay::pair($context->getConfig()) === null) {
@@ -304,7 +304,7 @@ final class InterlanguageReadingReplay {
 			$store = FragmentService::existingInterlanguageStore();
 			if ($store !== null && self::consume($store, $context, $title, $identity, $variant,
 				$identityNow, null, null, 'fragment-cache', $preparation)) { return $preparation; }
-			if (!self::derive($context, $title, $identity, $variant, $identityNow)) { return null; }
+			if ($existingOnly || !self::derive($context, $title, $identity, $variant, $identityNow)) { return null; }
 			$store = FragmentService::existingInterlanguageStore();
 			return $store !== null && self::consume($store, $context, $title, $identity, $variant,
 				$identityNow, null, null, 'created', $preparation) ? $preparation : null;

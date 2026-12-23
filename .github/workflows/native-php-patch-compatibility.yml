@@ -1,0 +1,54 @@
+{
+	"name": "Real PHP patch compatibility on CLI and FPM",
+	"on": {
+		"pull_request": {
+			"paths": [
+				"src/ArgumentGraph/GraphValidationContext.php",
+				"tests/argumentGraphPhpPatchProbe.php",
+				"tests/argumentGraphPhpPatchBinaries.py",
+				".github/workflows/native-php-patch-compatibility.yml"
+			]
+		},
+		"workflow_dispatch": {
+			"inputs": {
+				"baseline": {
+					"description": "Exact older PHP 8.4 patch",
+					"required": true,
+					"default": "8.4.28",
+					"type": "string"
+				},
+				"candidate": {
+					"description": "Exact newer PHP 8.4 patch (at or above 8.4.29)",
+					"required": true,
+					"default": "8.4.29",
+					"type": "string"
+				}
+			}
+		}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"php-patch-binaries": {
+			"runs-on": "ubuntu-24.04",
+			"timeout-minutes": 12,
+			"steps": [
+				{
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"name": "Test actual PHP CLI and PHP-FPM releases in private containers",
+					"env": {
+						"BASELINE": "${{ inputs.baseline || '8.4.28' }}",
+						"CANDIDATE": "${{ inputs.candidate || '8.4.29' }}"
+					},
+					"run": "python3 tests/argumentGraphPhpPatchBinaries.py \"$BASELINE\" \"$CANDIDATE\""
+				}
+			]
+		}
+	}
+}

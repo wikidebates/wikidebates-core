@@ -259,7 +259,7 @@ final class WDGraphHttpLab {
 	 */
 	public function probeReviewedParallel(string $argument, string $healthTitle,
 		string $remainingParent, string $removedParent, callable $renew, callable $mutate,
-		callable $repair): void {
+		callable $repair, callable $mutateAgain): void {
 		$cfg = json_decode(file_get_contents($this->state . '/config.json'), true, 32, JSON_THROW_ON_ERROR);
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		same($cfg['database'], $wiki, 'Isolated CLI wiki matches the MariaDB fixture');
@@ -615,8 +615,39 @@ final class WDGraphHttpLab {
 					($peerReport['scan_processed'] ?? null) === 0,
 					'Peer coordinator actually ran against its own empty disposable database');
 
-				$journal->stop();
+				// A second real relation edit lands during a full reconstruction.
+				// Unlike the strict historical trial, the same supervisor must
+				// wait for certification and resume without resetting lanes.
+				$mutateAgain();
 				touch($release);
+				$deadline = hrtime(true) + 20000000000;
+				do {
+					$waiting = $journal->snapshot();
+					if ($waiting['desired_workers'] === 0 || !proc_get_status($children['rebuild'][0])['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $deadline);
+				check($waiting['state'] === 'running' && !$waiting['stop_requested'] &&
+					$waiting['run_id'] === $active['run_id'] && $waiting['desired_workers'] === 0,
+					'Same real reconstruction waits while the graph is dirty');
+				same($active['metrics']['deferred'], $waiting['metrics']['deferred'],
+					'Graph interruption does not consume page deferral budget');
+				$nextEpoch = $repair();
+				check($nextEpoch > $newEpoch, 'Second committed edit has a new sealed generation');
+				$newEpoch = $nextEpoch;
+				$deadline = hrtime(true) + 60000000000;
+				do {
+					$recovered = $journal->snapshot();
+					if ($recovered['metrics']['completed'] + $recovered['metrics']['skipped'] >
+						$waiting['metrics']['completed'] + $waiting['metrics']['skipped'] ||
+						!proc_get_status($children['rebuild'][0])['running']) { break; }
+					usleep(20000);
+				} while (hrtime(true) < $deadline);
+				check($recovered['state'] === 'running' && $recovered['run_id'] === $active['run_id'] &&
+					!$recovered['stop_requested'] &&
+					$recovered['metrics']['completed'] + $recovered['metrics']['skipped'] >
+						$waiting['metrics']['completed'] + $waiting['metrics']['skipped'],
+					'Actual same supervisor progresses after the new certified epoch');
+				$journal->stop();
 				[$rebuildExit, $rebuildLog] = $collect($children['rebuild'], 100);
 				$rebuildPaused = $journal->snapshot();
 				check($rebuildExit === 0 && $rebuildPaused['state'] === 'paused' &&
@@ -681,6 +712,15 @@ final class WDGraphHttpLab {
 				// corpus. Test actual admission refusals rather than inventing
 				// a positive coverage sample or weakening the CPU gate.
 				check(mkdir($deploymentDirectory, 0700), 'Private deployment lock directory for scheduler');
+				$massiveRebuild = array_map(static fn(string $arg): string => match ($arg) {
+					'--regime=maintenance' => '--regime=massive',
+					default => $arg
+				}, $rebuild);
+				$children['massive-unlocked'] = $spawn('massive-unlocked', $massiveRebuild);
+				[$exit, $log] = $collect($children['massive-unlocked'], 15);
+				check($exit !== 0 && str_contains($log, 'Massive full reconstruction requires the shared deployment helper'),
+					'Massive reconstruction refuses execution without the helper: ' . substr($log, -3000));
+				same($rebuildDone, $journal->snapshot(), 'Refused massive admission preserves checkpoint');
 				$scheduled = [...$rebuild, '--scheduled-reconstruction', '--json'];
 				same($newEpoch, $renew(), 'Clean generation before actual scheduler admission checks');
 				$children['schedule-unlocked'] = $spawn('schedule-unlocked', $scheduled);
@@ -1691,11 +1731,22 @@ final class WDGraphHttpLab {
 			$again = $this->profileMaintenance( [ 'Wikidebates:prepareVectorViewCache', $target, '--json' ] );
 			check( preg_match( '/"state"\s*:\s*"LOCAL_HIT"/', $again ), 'Vector CLI reuses its own publication locally: ' . $again );
 			$this->clearReading( $argument );
+			$localCold = json_decode($this->profileMaintenance(['local-preparation-probe', $target]),
+				true, 32, JSON_THROW_ON_ERROR);
+			same('LOCAL_HIT', $localCold['vector'], 'Reviewed worker detects desktop native file locally');
+			check(in_array($localCold['minerva'], ['LOCAL_HIT', 'android=LOCAL_HIT;iphone=LOCAL_HIT'], true),
+				'Reviewed worker detects every required mobile variant locally');
+			same(null, $localCold['reading'], 'Missing Reading is not admitted or created by the local probe');
 			$reading = $this->profileMaintenance( [ 'Wikidebates:prepareReadingCache', $target, '--json' ] );
 			$readingReport = json_decode( trim( $reading ), true, 32, JSON_THROW_ON_ERROR );
 			same( 1, $readingReport['inspected'] ?? null, 'Reading CLI selects exactly the requested argument' );
 			same( 1, $readingReport['statuses']['created'] ?? null, 'Reading CLI creates the new fragment' );
 			same( 1, $readingReport['sources']['vector-file'] ?? null, 'Reading CLI uses reviewed HTML' );
+			$localWarm = json_decode($this->profileMaintenance(['local-preparation-probe', $target]),
+				true, 32, JSON_THROW_ON_ERROR);
+			same('already-valid', $localWarm['reading'], 'Reviewed worker detects admitted Reading without child or source render');
+			same($localCold['vector'], $localWarm['vector'], 'Desktop admission is unchanged after Reading fill');
+			same($localCold['minerva'], $localWarm['minerva'], 'Mobile admission is unchanged after Reading fill');
 			foreach ( $cases as [ $skin, $first, $second ] ) {
 				same( 'HIT', $this->request( $argument, $skin, [], [], $second, $regional )['cache'],
 					'Approved visitor reuses the CLI-created shared file' );
@@ -3713,10 +3764,13 @@ final class WDGraphHttpLab {
 		};
 		$payloads = static fn(array $files): array => array_filter($files,
 			static fn(string $path): bool => str_ends_with($path, '.cache'), ARRAY_FILTER_USE_KEY);
-		$snapshot = function () use ($title, $payloads): array {
-			$html = $this->parentRetentionSnapshot($title);
-			$html['files'] = $payloads($html['files']);
-			return ['html' => $html, 'reading' => $payloads($this->targetedFragmentFiles($title))];
+		$replacementPaths = [];
+		$readingReplacementPaths = [];
+		$snapshot = function () use ($title, $payloads, &$replacementPaths, &$readingReplacementPaths): array {
+			$html = $this->parentRetentionSnapshot($title, false, 3 + count($replacementPaths));
+			$html['files'] = array_diff_key($payloads($html['files']), array_flip($replacementPaths));
+			return ['html' => $html, 'reading' => array_diff_key($payloads($this->targetedFragmentFiles($title)),
+				array_flip($readingReplacementPaths))];
 		};
 		$before = $snapshot();
 		$fragment = $this->readApi($title, 'minerva', 'fragment-cache', 'before-native-purge');
@@ -3779,6 +3833,98 @@ final class WDGraphHttpLab {
 			$event('purge');
 			same(4, $this->parentRetentionSecurityRefusal($title, 'WD updated public template bytes',
 				'historical-template-hidden', 3, false), 'Three HTML and Reading refuse hidden original template without fixture fill locks');
+			if (getenv('WD_TEST_REVIEWED_REPLACEMENT') === '1') {
+				// The parent maintenance process can have loaded the predecessor
+				// Store during the real checkout fixture. Inspect the exact on-disk
+				// package; fresh HTTP/CLI children exercise its actual APIs below.
+				$storePath = dirname(__DIR__, 3) . '/extensions/MinervaFileCache/src/Store.php';
+				$storeBytes = file_get_contents($storePath);
+				check(is_string($storeBytes) &&
+					sha1('blob ' . strlen($storeBytes) . "\0" . $storeBytes) === '487eda3b7dc5b02c931d14405540fba3505d1e03',
+					'Exact paired Farm has the reviewed second slot');
+				$marker = $this->state . '/reviewed-replacement-enabled';
+				check(touch($marker), 'Enable only the disposable replacement fixture');
+				try {
+					if (getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') !== '1') {
+						// No native successor exists yet. The explicit CLI repair
+						// must publish only a fresh parser-proven Reading replacement.
+						$target = '--page-id=' . (int)\MediaWiki\Title\Title::newFromText($title)->getArticleID();
+						$ordinary = json_decode($this->profileMaintenance([
+							'Wikidebates:prepareReadingCache', $target, '--json']), true, 32, JSON_THROW_ON_ERROR);
+						same(1, $ordinary['statuses']['deferred-reviewed-html'], 'Ordinary cron does not parse for a replacement');
+						$repaired = json_decode($this->profileMaintenance([
+							'Wikidebates:prepareReadingCache', $target, '--repair-replacement', '--json']), true, 32, JSON_THROW_ON_ERROR);
+						same(1, $repaired['statuses']['created'], 'Explicit CLI repair publishes a fresh replacement');
+						same(1, $repaired['sources']['parser'], 'Explicit repair uses fresh parser evidence');
+						echo "WD_TARGETED_READING_REPAIR=PASS\n";
+					}
+					$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 Version/17.6 Mobile/15E148 Safari/604.1';
+					foreach ([
+						['vector', VectorCacheEligibility::REVIEWED_DESKTOP_UA],
+						['minerva', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'],
+						['minerva', $iphone]
+					] as [$skin, $ua]) {
+						$first = $this->request($title, $skin, [], [], $ua);
+						same('MISS', $first['cache'], 'Fresh successor published in its own slot');
+						$this->content($first, ['WD successor public template bytes'], ['WD updated public template bytes']);
+						$hit = $this->request($title, $skin, [], [], $ua);
+						same('HIT', $hit['cache'], 'Fresh replacement replays independently');
+						same($first['body'], $hit['body'], 'Replacement exposes exactly its freshly published bytes');
+					}
+					$replacementSnapshot = $this->parentRetentionSnapshot($title, false, 6);
+					foreach ($directBefore['html']['files'] as $path => $facts) {
+						same($facts, $replacementSnapshot['files'][$path], 'Original remains byte/inode/mtime identical');
+					}
+					$replacementPaths = array_values(array_filter(array_keys($replacementSnapshot['files']),
+						static fn(string $path): bool => str_ends_with($path, '.replacement.reviewed.cache')));
+					same(3, count($replacementPaths), 'Exactly one second physical slot per original variant');
+					if (getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1') {
+						// Exercise the real maintenance path with both durable HTML
+						// derivation and replacement enabled. Previously it selected
+						// a retained proof that the replacement writer refuses.
+						$configPath = $this->state . '/config.json';
+						$originalConfig = file_get_contents($configPath);
+						$replacementConfig = json_decode($originalConfig, true, 32, JSON_THROW_ON_ERROR);
+						$replacementConfig['fixture_independent_file_deadline'] =
+							$replacementConfig['fixture_file_replay']['security_epoch'];
+						$sharedFlag = $this->state . '/shared-reading';
+						check(!is_file($sharedFlag), 'Isolated replacement shared Reading fixture');
+						try {
+							check(file_put_contents($configPath, json_encode($replacementConfig, JSON_THROW_ON_ERROR)) !== false &&
+								file_put_contents($sharedFlag, \MediaWiki\Title\Title::newFromText($title)->getPrefixedDBkey()) !== false,
+								'Enable existing reviewed durable derivation in disposable wiki');
+							$freshReading = $this->assertReading($title, 'created', 'vector-file');
+							echo "WD_STRICT_REPLACEMENT_READING_SOURCE=PASS\n";
+						} finally {
+							file_put_contents($configPath, $originalConfig);
+							if (is_file($sharedFlag)) { unlink($sharedFlag); }
+						}
+					} else {
+						$freshReading = $this->readApi($title, 'vector', 'fragment-cache', 'fresh-reading-replacement');
+					}
+					check($this->has($freshReading['html'], 'WD successor public template bytes') &&
+						!$this->has($freshReading['html'], 'WD updated public template bytes'),
+						'Fresh Reading does not include hidden historical template');
+					$hitReading = $this->readApi($title, 'minerva', 'fragment-cache', 'reading-replacement-hit');
+					same($freshReading['html'], $hitReading['html'], 'Reading replacement independently replays');
+					$readingFiles = $payloads($this->targetedFragmentFiles($title));
+					$readingReplacementPaths = array_keys(array_diff_key($readingFiles, $directBefore['reading']));
+					same(1, count($readingReplacementPaths), 'Exactly one additional Reading slot');
+					check(str_ends_with($readingReplacementPaths[0], '.replacement.cache'), 'Separate ordinary Reading slot');
+					same($directBefore['reading'], array_diff_key($readingFiles, array_flip($readingReplacementPaths)),
+						'Original Reading hash, inode and mtime unchanged');
+					$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
+					check($coverage['complete'] === true, 'Passive coverage observes both slots without preparing');
+					same($readingFiles, $payloads($this->targetedFragmentFiles($title)), 'Coverage preserves both Reading files');
+					echo "WD_REVIEWED_READING_REPLACEMENT=PASS\n";
+					foreach ($replacementPaths as $path) {
+						check(is_file($path), 'Coverage does not replace or remove the new slot');
+					}
+					echo "WD_REVIEWED_REPLACEMENT_HTTP=PASS\n";
+				} finally {
+					if (is_file($marker)) { unlink($marker); }
+				}
+			}
 		} finally {
 			$event('template-restore', $templateId);
 		}
@@ -3790,7 +3936,7 @@ final class WDGraphHttpLab {
 		echo "WD_RETAINED_TEMPLATE_HTTP=PASS\n";
 		// Security events on the subject remain hard invalidations even when
 		// the latest revision is unchanged and indirect retention is enabled.
-		$originalPaths = array_keys($directBefore['html']['files'] + $directBefore['reading']);
+		$originalPaths = [...array_keys($directBefore['html']['files'] + $directBefore['reading']), ...$replacementPaths, ...$readingReplacementPaths];
 		$subjectHidden = $event('subject-hide');
 		try {
 			same($subjectHidden['before']['revision'], $subjectHidden['after']['revision'],
@@ -3804,6 +3950,10 @@ final class WDGraphHttpLab {
 		} finally {
 			$subjectRestored = $event('subject-restore');
 		}
+		if ($replacementPaths !== []) { echo "WD_REVIEWED_REPLACEMENT_HARD_INVALIDATION=PASS\n"; }
+		if ($readingReplacementPaths !== []) { echo "WD_REVIEWED_READING_REPLACEMENT_HARD_INVALIDATION=PASS\n"; }
+		$replacementPaths = [];
+		$readingReplacementPaths = [];
 		same($subjectHidden['historical'], $subjectRestored['historical'], 'Restored exact historical subject revision');
 		same($subjectHidden['after']['revision'], $subjectRestored['after']['revision'], 'Restore leaves subject revision unchanged');
 		$this->warm($title, ['WD graph readable summary after own save', 'WD successor public template bytes']);
@@ -4294,27 +4444,16 @@ PHP;
 				$this->origin . '/index.php?' . http_build_query( [ 'title' => $blank ], '', '&', PHP_QUERY_RFC3986 ) ],
 				[ STDIN, STDOUT, STDERR ], $pipes );
 			check( is_resource( $process ), 'Independent HTTP move request launched' );
-			$deadline = hrtime( true ) + 10000000000;
-			$started = false;
-			while ( hrtime( true ) < $deadline ) {
-				clearstatcache( true, $log );
-				$started = is_file( $log ) &&
-					str_contains( file_get_contents( $log ), 'Move readiness wait started' );
-				if ( $started || !proc_get_status( $process )['running'] ) { break; }
-				usleep( 10000 );
-			}
+			$exit = proc_close( $process );
+			$process = null;
+			same( 0, $exit, 'Real HTTP move completes before any worker repair' );
 			clearstatcache( true, $fixtureLog );
 			check( is_file( $fixtureLog ) &&
 				str_contains( file_get_contents( $fixtureLog ), 'move-returned-success' ),
 				'The real HTTP fixture received the POST and performed a successful MovePage operation' );
-			check( $started && proc_get_status( $process )['running'],
-				'The committed native move response entered the readiness barrier' );
+			check( !is_file( $log ) || !str_contains( file_get_contents( $log ), 'Move readiness wait started' ),
+				'The committed native move does not wait for readiness' );
 			$repair();
-			$exit = proc_close( $process );
-			$process = null;
-			same( 0, $exit, 'Real HTTP move completes successfully' );
-			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
-				'The move response verified current parents before completion' );
 			// This is the first article request after the successful move
 			// response. No retry, manual refresh or maintenance here.
 			foreach ( [ 'vector', 'minerva' ] as $skin ) {
@@ -4331,6 +4470,23 @@ PHP;
 		}
 	}
 
+
+	/** The first response may wait, but it must never be an incomplete article. */
+	private function pendingEditorView( array $response ): void {
+		same( 503, $response['status'], 'Pending editorial view is not an article response' );
+		check( str_contains( $response['cache_control'], 'no-store' ), 'Pending view is private and not cacheable' );
+		same( '1', $response['retry_after'], 'Automatic retry has a one-second interval' );
+		$this->content( $response, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+			[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		$dom = new DOMDocument();
+		check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $response['body'], LIBXML_NONET ),
+			'Parse actual editorial continuation' );
+		$xpath = new DOMXPath( $dom );
+		same( 1, $xpath->query( '//meta[@http-equiv="refresh" and @content="1"]' )->length,
+			'Browser automatically retries the same GET, never the saving POST' );
+		same( 0, $xpath->query( '//div[contains(@class,"bandeau-en-tete")]' )->length,
+			'No incomplete or stale parent banners in the waiting response' );
+	}
 
 	/** Only the disposable loopback wiki; preserve its actual authenticated session. */
 	private function editorialRequest( string $path, array &$cookies, ?array $post = null ): array {
@@ -4394,6 +4550,57 @@ PHP;
 			'Actual scoped HTTP reader authenticated' );
 		check( $cookies !== [], 'Authenticated reader has real session cookies' );
 		return $cookies;
+	}
+
+	/** Genuine native move with its redirect; first saved-page GET before repair. */
+	public function directionalEditorialMove( string $from, string $to, string $parent, array $cookies,
+		callable $publish ): void {
+		$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => 'Special:MovePage', 'target' => $from, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		if ( in_array( $form['status'], [ 302, 303 ], true ) ) {
+			$form = $this->editorialRequest( $form['location'], $cookies );
+		}
+		same( 200, $form['status'], 'Actual native move form' );
+		[ $action, $fields ] = self::editorialForm( $form['body'], 'movepage' );
+		$fields['wpNewTitleMain'] = $to;
+		$fields['wpNewTitleNs'] = '0';
+		$fields['wpLeaveRedirect'] = '1';
+		$fields['wpReason'] = 'Disposable directional move';
+		unset( $fields['wpMovetalk'], $fields['wpMovesubpages'], $fields['wpFixRedirects'] );
+		$moved = $this->editorialRequest( $action, $cookies, $fields );
+		same( 200, $moved['status'], 'Actual native move response' );
+		$publish();
+		$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $to, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		same( 200, $view['status'], 'First renamed article before graph repair' );
+		$this->content( $view, [ $parent ], [
+			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
+		] );
+	}
+
+	/** The first saved-page GET can use the directional proof before repair. */
+	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
+		callable $publish ): void {
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		$saved = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $source,
+			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+			'summary' => 'Directional graph fixture',
+		] );
+		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
+		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
+		$publish();
+		$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+			'title' => $title, 'useskin' => 'vector-2022',
+		] ), $cookies );
+		same( 200, $view['status'], 'First editorial GET succeeds before outgoing-edge repair' );
+		$this->content( $view, [ $parent ], [
+			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
+		] );
 	}
 
 	/**
@@ -4537,7 +4744,7 @@ PHP;
 		[ $action, $fields ] = self::editorialForm( $moved['body'], 'wk-rename-form' );
 		same( [ $parentId ], array_map( 'intval', $fields['parents'] ?? [] ), 'One exact parent is offered' );
 		// The observer is absent and no worker has repaired this committed
-		// move yet. Both actual editor visits must withhold article content.
+		// move yet. Both actual editor visits render the article but withhold navigation.
 		$hint = $this->moveHintStamp();
 		$anonCookies = [];
 		$anonymous = $this->editorialRequest( '/index.php?' . http_build_query( [
@@ -4549,11 +4756,8 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => $skin,
 			] ), $cookies );
-			same( 503, $pending['status'], 'Post-move continuation waits for the real graph' );
+			$this->pendingEditorView( $pending );
 			check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
-			same( '2', $pending['retry_after'], 'Bounded automatic retry interval' );
-			$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 			$next = $this->moveHintStamp();
 			if ( $skin === 'vector-2022' ) {
 				check( $next !== $hint, 'First matching pending GET re-notifies the private observer' );
@@ -4581,11 +4785,8 @@ PHP;
 				$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $to, 'useskin' => $skin,
 				] ), $cookies );
-				same( 503, $pending['status'], 'Parent confirmation has a new continuation' );
+				$this->pendingEditorView( $pending );
 				check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
-				same( '2', $pending['retry_after'], 'Bounded automatic retry interval' );
-				$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-					[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 				$next = $this->moveHintStamp();
 				if ( $skin === 'vector-2022' ) {
 					check( $next !== $hint, 'Parent rewrite has its own new notification budget' );
@@ -4601,14 +4802,13 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'minerva',
 			] ), $cookies );
-			same( 503, $pending['status'], 'A later dirty token after real repair still withholds the article' );
-			$this->content( $pending, [ 'wk-graph-post-move-wait' ], [ 'wk-graph-navigation-unavailable' ] );
+			$this->pendingEditorView( $pending );
 			$next = $this->moveHintStamp();
 			check( $hint !== $next, 'Previously unannounced late SQL mutation is re-notified' );
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'vector-2022',
 			] ), $cookies );
-			same( 503, $pending['status'], 'Late mutation is not bypassed by a repeated GET' );
+			$this->pendingEditorView( $pending );
 			same( $next, $this->moveHintStamp(), 'Second distinct token is also de-duplicated' );
 			$repairAfterMove();
 			foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
@@ -4658,22 +4858,12 @@ PHP;
 				self::cookieHeader( $cookies ), http_build_query( $fields ), $to ],
 				[ STDIN, STDOUT, STDERR ], $pipes );
 			check( is_resource( $process ), 'Independent real confirmation POST launched' );
-			$deadline = hrtime( true ) + 10000000000;
-			$started = false;
-			while ( hrtime( true ) < $deadline ) {
-				clearstatcache( true, $log );
-				$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
-				if ( $started || !proc_get_status( $process )['running'] ) { break; }
-				usleep( 10000 );
-			}
-			check( $started && proc_get_status( $process )['running'],
-				'Actual parent confirmation entered the post-commit readiness barrier' );
-			$repairAfterConfirm();
 			$exit = proc_close( $process );
 			$process = null;
-			same( 0, $exit, 'Real parent confirmation redirects to the current argument' );
-			check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
-				'Confirmed parent edit has current graph before the redirect' );
+			same( 0, $exit, 'Real confirmation redirects before independent graph repair' );
+			check( !is_file( $log ) || !str_contains( file_get_contents( $log ), 'Move readiness wait started' ),
+				'Confirmed parent edit does not wait for the worker' );
+			$repairAfterConfirm();
 			$first = $this->editorialRequest( '/index.php?' . http_build_query( [ 'title' => $to, 'useskin' => 'vector-2022' ] ), $cookies );
 			same( 200, $first['status'], 'First editor return after confirmation' );
 			$this->content( $first, $required, [ 'wk-graph-navigation-unavailable' ] );
@@ -4731,10 +4921,8 @@ PHP;
 		};
 		$pending = function ( string $title, string $skin ) use ( $view ): void {
 			$result = $view( $title, $skin );
-			same( 503, $result['status'], 'Related first article waits for actual repair: ' . $title );
+			$this->pendingEditorView( $result );
 			check( str_contains( $result['cache_control'], 'no-store' ), 'Parent wait is private and not cacheable' );
-			$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 		};
 		$ready = function ( string $title, string $skin, array $required ) use ( $view ): void {
 			$result = $view( $title, $skin );
@@ -4788,10 +4976,10 @@ PHP;
 		echo "WD_POST_RENAME_PARENT_VIEWS_HTTP=PASS\n";
 	}
 
-	/** Actual API save followed by native undo or API/Web rollback, without an active observer. */
+	/** Actual API or source-form save followed by native undo or API/Web rollback, without an active observer. */
 	public function nativeSaveUndoViews( string $title, string $editor, string $password,
 		string $modifiedSource, callable $inspectSaved, callable $repair, array $required,
-		array $related = [], string $reversion = 'undo' ): void {
+		array $related = [], string $reversion = 'undo', bool $sourceForm = false ): void {
 		check( in_array( $reversion, [ 'undo', 'api', 'web' ], true ), 'Known native reversion route' );
 		$cookies = [];
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&type=login&format=json', $cookies );
@@ -4803,17 +4991,21 @@ PHP;
 			'Actual disposable undo editor authenticated' );
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
 		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
-		$view = function ( string $skin ) use ( $title, &$cookies ): array {
+		$redirectPath = null;
+		$view = function ( string $skin ) use ( $title, &$cookies, &$redirectPath ): array {
+			if ( $redirectPath !== null ) {
+				parse_str( (string)parse_url( $redirectPath, PHP_URL_QUERY ), $query );
+				return $this->editorialRequest( $redirectPath .
+					( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) ), $cookies );
+			}
 			return $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $title, 'useskin' => $skin,
 			] ), $cookies );
 		};
 		$pending = function ( string $skin ) use ( $view ): void {
 			$result = $view( $skin );
-			same( 503, $result['status'], 'Ordinary native mutation first view waits for verified recovery' );
+			$this->pendingEditorView( $result );
 			check( str_contains( $result['cache_control'], 'no-store' ), 'Editorial continuation is private' );
-			$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 		};
 		$ready = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
@@ -4827,14 +5019,11 @@ PHP;
 				$result = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $name, 'useskin' => $skin,
 				] ), $cookies );
-				same( $waiting ? 503 : 200, $result['status'],
-					'Direct old/new child continuation: ' . $name );
 				if ( $waiting ) {
-					check( str_contains( $result['cache_control'], 'no-store' ), 'Child continuation is private' );
-					$this->content( $result, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-						[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+					$this->pendingEditorView( $result );
 					continue;
 				}
+				same( 200, $result['status'], 'Direct old/new child continuation: ' . $name );
 				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
 				$dom = new DOMDocument();
 				check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $result['body'], LIBXML_NONET ),
@@ -4852,13 +5041,38 @@ PHP;
 		};
 
 		$hint = $this->moveHintStamp();
-		$saved = $this->editorialRequest( '/api.php', $cookies, [
-			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
-			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
-			'summary' => 'Disposable native save before actual undo',
-		] );
-		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
-		same( 'Success', $edit['result'] ?? null, 'Actual native API edit commits' );
+		if ( $sourceForm ) {
+			$currentRevision = function () use ( $title, &$cookies ): int {
+				$path = '/api.php?' . http_build_query( [
+					'action' => 'query', 'prop' => 'revisions', 'rvprop' => 'ids',
+					'titles' => $title, 'format' => 'json', 'formatversion' => 2,
+				] );
+				$reply = $this->editorialRequest( $path, $cookies );
+				return (int)json_decode( $reply['body'], true, 512, JSON_THROW_ON_ERROR )
+					['query']['pages'][0]['revisions'][0]['revid'];
+			};
+			$before = $currentRevision();
+			$form = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'action' => 'edit', 'useskin' => 'vector-2022',
+			] ), $cookies );
+			same( 200, $form['status'], 'Actual native source edit form opens' );
+			[ $action, $fields ] = self::editorialForm( $form['body'], 'editform' );
+			check( isset( $fields['wpTextbox1'], $fields['wpEditToken'] ), 'Actual native textarea and token exist' );
+			$fields['wpTextbox1'] = $modifiedSource;
+			$fields['wpSave'] = '1';
+			$saved = $this->editorialRequest( $action, $cookies, $fields );
+			check( in_array( $saved['status'], [ 302, 303 ], true ), 'Native source save redirects' );
+			$redirectPath = $saved['location'];
+			$edit = [ 'oldrevid' => $before, 'newrevid' => $currentRevision() ];
+		} else {
+			$saved = $this->editorialRequest( '/api.php', $cookies, [
+				'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $modifiedSource,
+				'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+				'summary' => 'Disposable native save before actual undo',
+			] );
+			$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+			same( 'Success', $edit['result'] ?? null, 'Actual native API edit commits' );
+		}
 		check( (int)$edit['oldrevid'] > 0 && (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Exact new saved revision' );
 		$inspectSaved( false, (int)$edit['newrevid'] );
 		check( $hint !== $this->moveHintStamp(), 'Native edit signals observer after commit' );
@@ -4924,6 +5138,7 @@ PHP;
 			$hint = $this->moveHintStamp();
 			$undone = $this->editorialRequest( $action, $cookies, $fields );
 			check( in_array( $undone['status'], [ 302, 303 ], true ), 'Native undo saves once and redirects' );
+			$redirectPath = $undone['location'];
 		}
 		$inspectSaved( true, (int)$edit['newrevid'] );
 		check( $hint !== $this->moveHintStamp(), 'Actual native reversion signals observer after commit' );
@@ -4997,14 +5212,12 @@ PHP;
 			same( $title, str_replace( '_', ' ', $query['title'] ?? '' ), 'Real form redirect targets the saved argument' );
 			$inspectSaved( $summary );
 			check( $hint !== $this->moveHintStamp(), 'Ordinary form save signals the observer after commit' );
-			$viewPath = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => $skin ] );
+			$viewPath = $saved['location'] . ( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) );
 			// No worker is active here. A real PageForms POST must still
 			// retain the same private continuation as a native source edit.
 			$pending = $this->editorialRequest( $viewPath, $cookies );
-			same( 503, $pending['status'], 'Ordinary form first view waits for verified recovery' );
+			$this->pendingEditorView( $pending );
 			check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
-			$this->content( $pending, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
-				[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 			$repair();
 			$ready = $this->editorialRequest( $viewPath, $cookies );
 			same( 200, $ready['status'], 'Ordinary form first complete article is available' );
@@ -5146,23 +5359,30 @@ PHP;
 			if ( $observerMode !== 'active' ) {
 				// No worker is allowed to repair until after this real successful
 				// POST and the first view. A stalled observer keeps its liveness
-				// lock but does no maintenance, exercising the bounded timeout.
+				// lock but does no maintenance, exercising nonblocking writes.
 				$saved = $this->editorialRequest( $path, $cookies, $fields );
 				check( in_array( $saved['status'], [ 302, 303 ], true ), 'Successful link survives unavailable observer' );
 				parse_str( (string)parse_url( $saved['location'], PHP_URL_QUERY ), $query );
 				same( $destination, str_replace( '_', ' ', $query['title'] ?? '' ), 'Fallback preserves the real redirect' );
 				$trace = is_file( $log ) ? file_get_contents( $log ) : '';
-				if ( $observerMode === 'absent' ) {
-					check( !str_contains( $trace, 'Move readiness wait started' ), 'Absent observer does not wait' );
-				} else {
-					check( str_contains( $trace, 'Move readiness deferred after' ) &&
-						!str_contains( $trace, 'Move readiness ready after' ), 'Stalled observer times out without false readiness' );
+				check( !str_contains( $trace, 'Move readiness wait started' ),
+					'Absent or stalled observer never delays the committed response' );
+				// Follow the real redirect before allowing repair. Reuse lands
+				// on the parent, which needs its own continuation if it is an
+				// argument. Debates have no argument-navigation stamp.
+				$pendingPaths = [];
+				if ( $selection === null || $config['types'][$role]['parentTemplate'] === $config['argumentTemplate'] ) {
+					$pendingPaths[] = $saved['location'] . '&useskin=' . urlencode( $postSkin );
 				}
-				$closed = $this->editorialRequest( '/index.php?' . http_build_query( [
-					'title' => $child, 'useskin' => $postSkin,
-				] ), $cookies );
-				same( 200, $closed['status'], 'Saved argument remains readable while graph is closed' );
-				$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [] );
+				if ( $selection !== null ) {
+					$pendingPaths[] = '/index.php?' . http_build_query( [ 'title' => $child, 'useskin' => $postSkin ] );
+				}
+				foreach ( $pendingPaths as $pendingPath ) {
+					$closed = $this->editorialRequest( $pendingPath, $cookies );
+					$this->pendingEditorView( $closed );
+					check( str_contains( $closed['cache_control'], 'no-store' ),
+						'Pending argument link continuation is private' );
+				}
 				$repair();
 			} else {
 				$parsed = parse_url( $path );
@@ -5191,22 +5411,12 @@ PHP;
 					self::cookieHeader( $cookies ), http_build_query( $fields ), $destination ],
 					[ STDIN, STDOUT, STDERR ], $pipes );
 				check( is_resource( $process ), 'Independent real argument-link POST launched' );
-				$deadline = hrtime( true ) + 10000000000;
-				$started = false;
-				while ( hrtime( true ) < $deadline ) {
-					clearstatcache( true, $log );
-					$started = is_file( $log ) && str_contains( file_get_contents( $log ), 'Move readiness wait started' );
-					if ( $started || !proc_get_status( $process )['running'] ) { break; }
-					usleep( 10000 );
-				}
-				check( $started && proc_get_status( $process )['running'],
-					'Successful source link entered the post-commit readiness barrier' );
-				$repair();
 				$exit = proc_close( $process );
 				$process = null;
-				same( 0, $exit, 'Real argument link redirects to its intended article' );
-				check( str_contains( file_get_contents( $log ), 'Move readiness ready after' ),
-					'Current parents verified before the link response completes' );
+				same( 0, $exit, 'Real argument link redirects before independent graph repair' );
+				check( !is_file( $log ) || !str_contains( file_get_contents( $log ), 'Move readiness wait started' ),
+					'Active observer does not delay source link response' );
+				$repair();
 			}
 			// A contributor must see current navigation on the first article
 			// visit, not an anonymous file that is allowed to be older.

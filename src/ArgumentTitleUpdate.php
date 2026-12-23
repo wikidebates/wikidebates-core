@@ -17,17 +17,19 @@ final class ArgumentTitleUpdate {
 	 * an explicit label equal to the old title. Never infer a missing target.
 	 * Ambiguous duplicate parameters remain untouched. An absent/empty label
 	 * stays absent/empty (the renderer naturally falls back to the page name).
+	 * Interactive proposals opt in to counting those effective label changes.
 	 *
 	 * @return array{text:string,changed:int,customized:int,roles:list<string>,labelsChanged:int,targetsChanged:int}
 	 */
 	public static function plan(
-		string $text, string $old, string $new, array $config, callable $isTarget, bool $rewriteTarget = false, bool $rewriteLabel = true
+		string $text, string $old, string $new, array $config, callable $isTarget,
+		bool $rewriteTarget = false, bool $rewriteLabel = true, bool $includeAutomatic = false
 	): array {
 		if ( $old === $new || !self::safeLabel( $old ) || !self::safeLabel( $new ) ) {
 			return self::emptyPlan( $text );
 		}
 		return self::rewrite( $text, $config, static function ( string $page, string $label ) use (
-			$old, $new, $isTarget, $rewriteTarget, $rewriteLabel
+			$old, $new, $isTarget, $rewriteTarget, $rewriteLabel, $includeAutomatic
 		): ?array {
 			if ( !$isTarget( $page ) ) {
 				return null;
@@ -36,13 +38,17 @@ final class ArgumentTitleUpdate {
 				'page' => $rewriteTarget ? $new : $page,
 				'label' => $rewriteLabel && $label === $old ? $new : $label,
 				'customized' => $label !== '' && $label !== $old,
+				// An automatic title changes through page=, not an explicit label.
+				'effectiveLabelChanged' => $includeAutomatic && $rewriteTarget && $rewriteLabel &&
+					$label === '' && $page !== $new,
 			];
 		} );
 	}
 
 	/**
 	 * Maintenance only: replace any explicitly resolved redirect target,
-	 * without ever supplying a replacement label. One parse per parent,
+	 * preserving the actual local display (pin the old literal page when no
+	 * explicit label exists). One parse per parent,
 	 * even when several different arguments have been renamed.
 	 * The resolver returns a verified canonical title or null.
 	 */
@@ -50,7 +56,7 @@ final class ArgumentTitleUpdate {
 		return self::rewrite( $text, $config, static function ( string $page, string $label ) use ( $resolve ): ?array {
 			$target = $resolve( $page );
 			return is_string( $target ) && self::safeLabel( $target ) && $target !== $page ?
-				[ 'page' => $target, 'label' => $label, 'customized' => false ] : null;
+				[ 'page' => $target, 'label' => $label === '' ? $page : $label, 'customized' => false ] : null;
 		} );
 	}
 
@@ -170,7 +176,7 @@ final class ArgumentTitleUpdate {
 					continue;
 				}
 				$result['customized'] += (int)$replacement['customized'];
-				$changeLabel = $labelIndex !== null && ( $omitDisplayedTitle || $replacement['label'] !== $label );
+				$changeLabel = $omitDisplayedTitle ? $labelIndex !== null : $replacement['label'] !== $label;
 				$changeTarget = $replacement['page'] !== $page;
 				if ( !$changeLabel && !$changeTarget ) {
 					continue;
@@ -178,14 +184,22 @@ final class ArgumentTitleUpdate {
 				if ( $changeLabel ) {
 					if ( $omitDisplayedTitle ) {
 						unset( $childParts[$labelIndex] );
-					} else {
+					} elseif ( $labelIndex !== null ) {
 						$childParts[$labelIndex] = self::replaceValue( $childParts[$labelIndex], $labels[$labelIndex], $replacement['label'] );
 					}
+				}
+				if ( $changeLabel || !empty( $replacement['effectiveLabelChanged'] ) ) {
 					$result['labelsChanged']++;
 				}
 				if ( $changeTarget ) {
 					$childParts[$pageIndex] = self::replaceValue( $childParts[$pageIndex], $pages[$pageIndex], $replacement['page'] );
 					$result['targetsChanged']++;
+				}
+				if ( $changeLabel && !$omitDisplayedTitle && $labelIndex === null ) {
+					$spacing = substr( $rawPage, strlen( rtrim( $rawPage ) ) );
+					array_splice( $childParts, $pageIndex + 1, 0, [
+						$config['childDisplayTitleParam'] . '=' . $replacement['label'] . $spacing,
+					] );
 				}
 				$pieces[] = substr( $value, $cursor, $child['start'] - $cursor );
 				$pieces[] = implode( '|', $childParts ) . '}}';
@@ -206,6 +220,9 @@ final class ArgumentTitleUpdate {
 
 	private static function replaceValue( string $part, int $eq, string $new ): string {
 		$raw = substr( $part, $eq + 1 );
+		if ( trim( $raw ) === '' ) {
+			return substr( $part, 0, $eq + 1 ) . $new . $raw;
+		}
 		$leading = strlen( $raw ) - strlen( ltrim( $raw ) );
 		$trailing = strlen( $raw ) - strlen( rtrim( $raw ) );
 		return substr( $part, 0, $eq + 1 + $leading ) . $new . ( $trailing ? substr( $raw, -$trailing ) : '' );

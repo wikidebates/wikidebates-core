@@ -305,9 +305,9 @@
 		var h1 = ensureH1Dom( ui );
 		if ( !h1 ) return;
 
-		var links = ( WK.WK_READING && WK.WK_READING.state && WK.WK_READING.state.h1Links )
+		var links = ui.activityHeadingLinks || ( ( WK.WK_READING && WK.WK_READING.state && WK.WK_READING.state.h1Links )
 			? WK.WK_READING.state.h1Links
-			: { editHref: '#', detailHref: '' };
+			: { editHref: '#', detailHref: '' } );
 
 		var editTxt = wkMsgD( 'wk-edit-display-title' );
 		var detailTxt = wkMsgD( 'wk-view-detailed-page' );
@@ -361,6 +361,19 @@
 		updateH1Actions( ui );
 	}
 
+	function setActivityHeading( ui, text, side ) {
+		var heading = WK.readingActions.setActivityHeading( ui, text, side );
+		if ( !heading ) return null;
+		var h1 = ui.panel.querySelector( '.wk-reading-h1' );
+		WK.readingActions.closeMenu( h1, false );
+		if ( ui.activityHeadingLinks ) updateH1Actions( ui );
+		else {
+			var actions = h1.querySelector( '.wk-reading-h1__actions' );
+			if ( actions ) actions.remove();
+		}
+		return heading;
+	}
+
 	function getParseParams() {
 		return { useskin: 'vector' };
 	}
@@ -392,6 +405,7 @@
 		isClickInsideReading: isClickInsideReading,
 		updateH1Actions: updateH1Actions,
 		prependH1: prependH1,
+		setActivityHeading: setActivityHeading,
 		applyContentTypeClass: function ( ui, chain ) { WK.readingActions.applyContentTypeClass( ui, chain ); },
 		getParseParams: getParseParams,
 		closeUi: closeUi

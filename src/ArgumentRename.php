@@ -23,13 +23,19 @@ use Wikimedia\Rdbms\IDBAccessObject;
 /** Explicit editorial follow-up to a successful interactive page move. */
 final class ArgumentRename {
 	private const SESSION_KEY = 'wikidebates-argument-rename';
-	private const PROPOSAL_VERSION = 3;
+	private const PROPOSAL_VERSION = 4;
 	private const MAX_ALIASES = 100;
 	private const MAX_PARENTS = 200;
 	private const TTL = 1800;
 
 	/** Native move hook: also covers moves with no eligible displayed titles. */
 	public static function onPageMoveCompleting( $old, $new, $user, $pageid, $redirid, $reason, $revision ): void {
+		// A move out of an excluded namespace can preserve the revision ID.
+		// Restore ordinary queue admission independently of argument rename rules.
+		if ( Reading\CachePreparationCoordinator::isExcludedNamespace( $old->getNamespace() ) &&
+			!Reading\CachePreparationCoordinator::isExcludedNamespace( $new->getNamespace() ) ) {
+			Hooks::queueMovedPageAfterCommit( (int)$pageid );
+		}
 		if ( $old->getNamespace() !== NS_MAIN ||
 			$new->getNamespace() !== NS_MAIN ) {
 			return;
@@ -234,11 +240,6 @@ final class ArgumentRename {
 			return null;
 		}
 		$text = $content->getText();
-		// A literal exact-match label necessarily contains the old title bytes.
-		$hasOld = str_contains( $text, $old );
-		if ( !$hasOld && $onRelated === null ) {
-			return null;
-		}
 		$related = false;
 		$matches = $onRelated === null ? $resolve :
 			static function ( string $name ) use ( $resolve, &$related ): bool {
@@ -246,7 +247,7 @@ final class ArgumentRename {
 				$related = $related || $match;
 				return $match;
 			};
-		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true );
+		$plan = ArgumentTitleUpdate::plan( $text, $old, $new, $config, $matches, true, true, true );
 		if ( $related && $onRelated !== null && $revision->getVisibility() === 0 ) {
 			$root = TemplateSyntax::parse( $text );
 			// Only root arguments emit the parent-navigation banner and
@@ -262,7 +263,7 @@ final class ArgumentRename {
 		}
 		// Do not expand the set of writable proposals. Read-only related
 		// arguments are targets for navigation, never for a save.
-		return $canEdit && $hasOld && $plan['labelsChanged'] ?
+		return $canEdit && $plan['labelsChanged'] ?
 			$plan + [ 'title' => $title, 'revision' => $revision->getId() ] : null;
 	}
 
@@ -359,7 +360,8 @@ final class ArgumentRename {
 				] ),
 				new \OOUI\ButtonWidget( [
 					'href' => $new->getLocalURL(),
-					'label' => $msg( 'skip' ),
+					'id' => 'wk-rename-skip',
+					'label' => $msg( 'skip', $count ),
 					'framed' => false,
 				] ),
 			],
