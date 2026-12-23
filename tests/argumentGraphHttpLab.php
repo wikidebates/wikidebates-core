@@ -4471,6 +4471,23 @@ PHP;
 	}
 
 
+	/** The first response may wait, but it must never be an incomplete article. */
+	private function pendingEditorView( array $response ): void {
+		same( 503, $response['status'], 'Pending editorial view is not an article response' );
+		check( str_contains( $response['cache_control'], 'no-store' ), 'Pending view is private and not cacheable' );
+		same( '1', $response['retry_after'], 'Automatic retry has a one-second interval' );
+		$this->content( $response, [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ],
+			[ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+		$dom = new DOMDocument();
+		check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $response['body'], LIBXML_NONET ),
+			'Parse actual editorial continuation' );
+		$xpath = new DOMXPath( $dom );
+		same( 1, $xpath->query( '//meta[@http-equiv="refresh" and @content="1"]' )->length,
+			'Browser automatically retries the same GET, never the saving POST' );
+		same( 0, $xpath->query( '//div[contains(@class,"bandeau-en-tete")]' )->length,
+			'No incomplete or stale parent banners in the waiting response' );
+	}
+
 	/** Only the disposable loopback wiki; preserve its actual authenticated session. */
 	private function editorialRequest( string $path, array &$cookies, ?array $post = null ): array {
 		$parsed = parse_url( $path );
@@ -4688,10 +4705,8 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => $skin,
 			] ), $cookies );
-			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+			$this->pendingEditorView( $pending );
 			check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
-			$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 			$next = $this->moveHintStamp();
 			if ( $skin === 'vector-2022' ) {
 				check( $next !== $hint, 'First matching pending GET re-notifies the private observer' );
@@ -4719,10 +4734,8 @@ PHP;
 				$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $to, 'useskin' => $skin,
 				] ), $cookies );
-				same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+				$this->pendingEditorView( $pending );
 				check( str_contains( $pending['cache_control'], 'no-store' ), 'Wait response is not cacheable' );
-				$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 				$next = $this->moveHintStamp();
 				if ( $skin === 'vector-2022' ) {
 					check( $next !== $hint, 'Parent rewrite has its own new notification budget' );
@@ -4738,14 +4751,13 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'minerva',
 			] ), $cookies );
-			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
-			$this->content( $pending, [ 'wk-graph-navigation-unavailable' ], [ 'wk-graph-post-move-wait' ] );
+			$this->pendingEditorView( $pending );
 			$next = $this->moveHintStamp();
 			check( $hint !== $next, 'Previously unannounced late SQL mutation is re-notified' );
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'vector-2022',
 			] ), $cookies );
-			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+			$this->pendingEditorView( $pending );
 			same( $next, $this->moveHintStamp(), 'Second distinct token is also de-duplicated' );
 			$repairAfterMove();
 			foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
@@ -4858,10 +4870,8 @@ PHP;
 		};
 		$pending = function ( string $title, string $skin ) use ( $view ): void {
 			$result = $view( $title, $skin );
-			same( 200, $result['status'], 'Committed source article opens while graph is pending: ' . $title );
+			$this->pendingEditorView( $result );
 			check( str_contains( $result['cache_control'], 'no-store' ), 'Parent wait is private and not cacheable' );
-			$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		};
 		$ready = function ( string $title, string $skin, array $required ) use ( $view ): void {
 			$result = $view( $title, $skin );
@@ -4936,10 +4946,8 @@ PHP;
 		};
 		$pending = function ( string $skin ) use ( $view ): void {
 			$result = $view( $skin );
-			same( 200, $result['status'], 'Committed source article opens while graph is pending' );
+			$this->pendingEditorView( $result );
 			check( str_contains( $result['cache_control'], 'no-store' ), 'Editorial continuation is private' );
-			$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		};
 		$ready = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
@@ -4953,14 +4961,11 @@ PHP;
 				$result = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $name, 'useskin' => $skin,
 				] ), $cookies );
-				same( 200, $result['status'],
-					'Direct old/new child continuation: ' . $name );
 				if ( $waiting ) {
-					check( str_contains( $result['cache_control'], 'no-store' ), 'Child continuation is private' );
-					$this->content( $result, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
+					$this->pendingEditorView( $result );
 					continue;
 				}
+				same( 200, $result['status'], 'Direct old/new child continuation: ' . $name );
 				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
 				$dom = new DOMDocument();
 				check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $result['body'], LIBXML_NONET ),
@@ -5071,14 +5076,12 @@ PHP;
 			same( $title, str_replace( '_', ' ', $query['title'] ?? '' ), 'Real form redirect targets the saved argument' );
 			$inspectSaved( $summary );
 			check( $hint !== $this->moveHintStamp(), 'Ordinary form save signals the observer after commit' );
-			$viewPath = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => $skin ] );
+			$viewPath = $saved['location'] . ( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) );
 			// No worker is active here. A real PageForms POST must still
 			// retain the same private continuation as a native source edit.
 			$pending = $this->editorialRequest( $viewPath, $cookies );
-			same( 200, $pending['status'], 'Committed source article opens while graph is pending' );
+			$this->pendingEditorView( $pending );
 			check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
-			$this->content( $pending, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 			$repair();
 			$ready = $this->editorialRequest( $viewPath, $cookies );
 			same( 200, $ready['status'], 'Ordinary form first complete article is available' );
@@ -5240,11 +5243,9 @@ PHP;
 				}
 				foreach ( $pendingPaths as $pendingPath ) {
 					$closed = $this->editorialRequest( $pendingPath, $cookies );
-					same( 200, $closed['status'], 'Committed source article opens while graph is pending' );
+					$this->pendingEditorView( $closed );
 					check( str_contains( $closed['cache_control'], 'no-store' ),
 						'Pending argument link continuation is private' );
-					$this->content( $closed, [ 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ],
-				[ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 				}
 				$repair();
 			} else {
