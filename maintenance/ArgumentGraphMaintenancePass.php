@@ -154,6 +154,7 @@ final class ArgumentGraphMaintenancePass {
 				'scope_published' => 0, 'scope_refused' => 0, 'scope_guard_refusals' => 0,
 				'scope_last_reason' => null, 'scope_preparation_ms' => 0,
 				'equivalent_checkpoints' => 0,
+				'scope_initial_activation_reason' => 'schema-not-ready',
 			];
 			if ( $initial['ready'] ) {
 				if ( ( $initial['seal']['ready'] ?? false ) === true ) {
@@ -161,7 +162,7 @@ final class ArgumentGraphMaintenancePass {
 					$scopeEnabled = $reviewedRenewal !== null && $initial['scope_storage'] === 'owned' &&
 						Publication::enabledForContract( $reviewedRenewal['contract'] );
 				}
-				$observationReport['scope_activation_reason'] = $scopeEnabled ? 'enabled' :
+				$observationReport['scope_initial_activation_reason'] = $scopeEnabled ? 'enabled' :
 					( !( $initial['seal']['ready'] ?? false ) ? 'seal-not-ready' :
 						( $reviewedRenewal === null ? 'reviewed-renewal-unavailable' :
 							( $initial['scope_storage'] !== 'owned' ? 'storage-not-owned' : 'contract-not-enabled' ) ) );
@@ -458,6 +459,7 @@ final class ArgumentGraphMaintenancePass {
 			$observationReport['generation_matches_observed'] = $observed['generation_matches_observed'] ?? false;
 			$observationReport['build'] = $observed['build'] ?? null;
 			$observationReport['seal'] = $observed['seal'] ?? null;
+			$observationReport['scope_enabled_at_end_of_pass'] = $scopeEnabled;
 			$progress( 'maintenance-dependency-observation', $observationReport );
 		}
 		$pending = GraphChangeJournal::pending( $db, 1 );
