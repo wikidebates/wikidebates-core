@@ -161,6 +161,10 @@ final class ArgumentGraphMaintenancePass {
 					$scopeEnabled = $reviewedRenewal !== null && $initial['scope_storage'] === 'owned' &&
 						Publication::enabledForContract( $reviewedRenewal['contract'] );
 				}
+				$observationReport['scope_activation_reason'] = $scopeEnabled ? 'enabled' :
+					( !( $initial['seal']['ready'] ?? false ) ? 'seal-not-ready' :
+						( $reviewedRenewal === null ? 'reviewed-renewal-unavailable' :
+							( $initial['scope_storage'] !== 'owned' ? 'storage-not-owned' : 'contract-not-enabled' ) ) );
 				$observePlan = static function ( IDatabase $connection, int $epoch, array $changes,
 					array $reference, int $scanUs ) use ( &$observationReport, &$scopeRefusal ): void {
 					$result = ArgumentGraphDependencyIndex::comparePlanForObservation(
