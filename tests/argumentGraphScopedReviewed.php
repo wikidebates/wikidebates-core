@@ -1463,9 +1463,11 @@ try {
 	$proof = $output->getExtensionData( GraphRenderCache::DATA_KEY );
 	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $proof['version'] ?? null, 'Actual parser records v4 proof' );
 	if ( $httpEnabled ) {
-		$semanticDirectory = $temporary . '/semantic-cache';
-		check( mkdir( $semanticDirectory, 0700 ), 'Fresh private semantic cache directory' );
-		$httpLab = new WDGraphHttpLab( $semanticDirectory, MW_INSTALL_PATH, $testSocket, $testDatabase,
+		// Keep the existing router's exact /tmp/wikidebates-<nonce>/graph-http
+		// private path guard. Preserve baseline files under a sibling name.
+		check( rename( $temporary . '/graph-http', $temporary . '/graph-http-before-semantic' ),
+			'Preserve closed baseline and create a fresh guarded HTTP state' );
+		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase,
 			$language, $review, $independentParentTitle->getDBkey(), $contract );
 		$httpLab->setFlag( 'semantic-cache', true );
 		$registered = $httpLab->scopedLogin( $readerName, $password );
