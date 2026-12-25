@@ -2,7 +2,8 @@
 
 Status: draft; no deployment/activation authorized. Follow wikidebates-core #552 and
 wikidebates-mediawiki-farm #945. No production schema, cache policy, feature flag or job changes
-in this initial shadow experiment. Existing graph/index remain the source of truth.
+in this draft. Existing graph/index remain the source of truth. The discontinued
+shadow table experiment is retained in history (ab68b9e3), not in the active diff.
 
 ## Problem and evidence
 
@@ -28,18 +29,25 @@ only after replacement is independently validated.
 
 ## Simplification decision: local incoming adjacency, not descendant generations
 
-Second design review (after the first shadow experiment). Keep one graph, one
+Second and final reuse review (after the first shadow experiment). Keep one graph, one
 existing reverse SQL index (`wage_child_parent`) and the existing dependency
 index (names/redirects/templates). Do **not** make the shadow's propagated
 per-subject generations a second production index. A leaf modification can
 otherwise produce writes proportional to the number of descendants. Use stable
 versions of *individual nodes' incoming typed adjacency and navigation identity*
-instead; preferably one preserved field on the existing graph page state if
-ownership and deletion semantics permit it, not a second closure store.
+instead **only if benchmarks show the existing exact reverse witness is too
+expensive**. First reuse #407's batch indexed reverse digest, with semantic
+content separated from exact current public identity and integrity checks.
+That first candidate needs no extra version column or table. If local versions
+are justified by measurement, use one preserved field on existing graph page
+state if ownership/deletion semantics permit it, never a second closure store.
 
 * Extract the old/new semantic projection of the changed source only, then
   compute the symmetric difference of (parent ID, child ID, relation type).
-  For an equivalent text edit, no incoming version changes. Updating source
+  For an equivalent text edit, incoming navigation semantics do not change.
+  This is specifically the parent-navigation equivalence; do not throw away
+  order, multiplicity, raw labels or exact dependency evidence needed by other
+  consumers (ArgumentMap, edit/recovery, audits). Updating source
   observation metadata is still necessary when the revision changes.
   The existing storage hash is not this semantic hash: GraphStore::edgeFromRow
   includes raw titles, target revision, resolution trace, etc. Preserve
@@ -48,17 +56,19 @@ ownership and deletion semantics permit it, not a second closure store.
   status is proved unchanged, avoid reparsing dependent parent sources just
   because the target revision changed. Genuine transclusion changes still
   use the existing dependency index.
-* For each actually added/removed/retyped direct relation, update its old/new
-  child adjacency version once in the same journal/edge transaction. Update
-  a node's own navigation identity version when its title, kind or inclusion
-  changes. No descendant fan-out, stored transitive closure, or periodic
+* Update only actually added/removed/retyped direct relation records in the
+  journal/edge transaction. If a local version optimization is justified, update
+  each old/new child's adjacency version once and a node's navigation identity
+  version when title, kind or inclusion changes. No descendant fan-out, stored transitive closure, or periodic
   relation rewrite; preserve versions across metadata refreshes and avoid
   ABA on delete/restore (monotonic sequence or unique durable token).
 * A rendered parent's navigation cache already knows **all** reached nodes
-  (GraphParentNavigation's walk nodes, not just displayed paths). Record each
-  reached node's local version including the subject, even for an empty
-  result. A normal cache hit compares this set via a bounded indexed lookup
-  and current visibility checks. If equal, adjacency reachable from the
+  (GraphParentNavigation's walk nodes, not just displayed paths). Use the existing complete reverse witness, including the subject even for
+  an empty result, for a bounded indexed adjacency check only when its proof
+  requires revalidation. Reuse an already validated clean snapshot fast path
+  when safe. If measured costs justify local versions, record and compare the
+  reached node versions instead. Current visibility and exact pending impact
+  still gate all reuse. If equal, adjacency reachable from the
   subject is unchanged: the first differing edge on any old or new upward
   path must start at a child already reached in the old graph. For a cache
   miss, use the existing indexed upward traversal; only recompute the
@@ -95,6 +105,31 @@ not an implementation, a concurrency proof or a performance measurement.
 The prior FR/EN shadow generation CI passed, but it does not demonstrate
 that descendant propagation is the best production design.
 
+## Reuse audit (main 491907f8)
+
+Verified historical PR status and actual files on main, not just titles.
+No cherry-pick or reopening of closed experiments. Reuse one production path.
+
+| Work | Existing implementation/test to reuse |
+| --- | --- |
+| #308/#334/#345 native graph and parent renderer | `GraphStore`, `RelationRows`, `GraphTraversal` (indexed recursive upward CTE), `GraphParentNavigation`, existing renderer. No new graph, no new renderer. |
+| #407/#346/#399 cross-generation cache proof and lease renewal | `GraphReverseCacheWitness::digest`, `GraphRenderCache::record/admits`, `tests/argumentGraphTargetedReplay.php`, `FragmentStore`. #407 already tests new first parent, previously empty results, independent edits and permission veto, with no schema changes. Start here. Existing v3 digest includes revision, touched and fingerprint and depends on a clean live global fence; do NOT substitute semantic equality for current access/integrity or silently reinterpret old bytes. New proof format only where needed. |
+| #459/#460/#461/#467 dependency planner, independent oracle and mutation seal | `ArgumentGraphDependencyIndex`, `ArgumentGraphDependencySeal`, `GraphRepairBatch`, `ArgumentGraphNavigationImpact`, `ArgumentGraphScopedEvidence`, existing exhaustive PHP `tests/argumentGraphNavigationImpact.php` and actual `argumentGraphImpactReference.php`. #449 closed without merge; its reference/index/publication work was extracted and integrated. Do not recover obsolete experimental classes or create another oracle. The small distinct model test in this draft checks lazy reverse witness equivalence, not the conservative impact planner. |
+| #545/#468/#484 exact incoming change scope, first view, repair chunks | `ArgumentGraphNavigationImpact::directionalImpact/equivalentTopology`, `GraphScopedNavigationProof`, `GraphLiteralEvidence::project/agrees`, `GraphScopedEvidence`, `GraphEditorialMutation`, `GraphMoveViewGate`, existing bilingual `argumentGraphScopedReviewed.php` and HTTP tests. Directional comparison already uses typed (role, child) difference; extract/reuse it, do not write another parser/planner. Literal evidence is independently restricted, not an unrestricted parser replacement. Current proof is short-lived and scoped HTML uncacheable; adapt lifetime/read admission, not a parallel scope. |
+| #343/#402 native targeted invalidation | `ArgumentRelationRefresh::invalidateParentNavigation/afterRename`; reuse existing no-touch path to avoid dirty/repair loops; do not restore SMW descendant jobs (#250). |
+| #469/#497/#505 and Farm #945/#577/#597 | existing retained-index integrity/recovery and reviewed compatibility, coordinated release gates; no new daemon or reauthorization by a graph stamp. |
+| #394/#396 browser and real HTTP API benchmark | `maintenance/probePagePerformance.cjs`, `docs/browser-performance-baseline.md`, `tests/argumentGraphHttpLab.php::benchmarkReadingApi/readApi` and invocation in `argumentGraphRecentDebates.php` already on main even though #396 itself closed without merge. Includes alternating FR/EN skins, cold/warm, wall/CPU/peak/bytes, byte equality. Extend existing lab for parent navigation and page GETs; no new harness. Farm #1044 is archived exact test-only integration, not deployable. |
+| #81/#56 historical SMW cache policy | `docs/anonymous-page-snapshot-policy.md`: historical anonymous snapshots intentionally did not refresh after remote SMW changes. Important benchmark confounder: compare equally current correct parent data and complete page loads; show both historical policy and matched freshness, do not revive stale navigation to match speed. |
+
+Only missing pieces: semantic equality separate from evidence hash, exact old/new
+pending classification on commit/worker, reuse of the existing reverse cache
+proof across valid local changes, and measurement/validation. Optional local
+versions are an optimization to prove necessary, not a requirement. Keep
+same-generation fast path; on a validated changed snapshot, evaluate safe
+proof renewal in the existing cache store rather than repeatedly running
+digest on every GET. Never refresh a stamp without independent current
+identity/visibility, complete adjacency and exact pending checks.
+
 ## Target invariants
 
 * Separate semantic graph validity from deployment/runtime authorization,
@@ -102,15 +137,15 @@ that descendant propagation is the best production design.
   semantic contract must not rewrite the graph or invalidate every page.
   A genuinely different extraction/resolution/visibility semantic contract
   requires explicit compatibility review and bounded migration, or quarantine.
-* A persistent local incoming adjacency/navigation identity version changes
-  only for a changed direct relation or node navigation identity; cache
-  dependencies capture ancestors. Not because a timer or unrelated page
-  revision changed. Empty certified results differ from unavailable data.
+* The stored semantic relations change only for changed direct relation or
+  node navigation identity; cache dependencies capture ancestors. A timer or
+  unrelated page revision does not change relation data. Optional local versions
+  follow the same rule if the schema-free candidate is too slow. Empty certified results differ from unavailable data.
 * A source mutation and dirty-token capture are atomic. Before any cache or
   reader accepts a prior generation it must exclude all unresolved impacts,
   including newly added incoming links absent from the old reverse index.
   Old and new projections must be checked, not just old reverse dependencies.
-* Writer updates edges, dependency state, changed local versions and exact
+* Writer updates edges, dependency state, optional local versions and exact
   token acknowledgement in one durable boundary; a crashed/chunked campaign
   retains pending scope until the last commit. An unrecognized writer,
   capture gap, ownership mismatch or corruption cannot bless a generation.
@@ -118,8 +153,7 @@ that descendant propagation is the best production design.
   Never let a certificate or cached text expose hidden parents; reject stale
   304s and legacy files. Positive _and_ empty results need equivalent admission.
 * No full audit, whole-graph hash, synchronous repair, repeated polling,
-  or graph-sized operation on a normal page GET. Stable local versions
-  should permit stable cache entries. If proof is unavailable, the page body
+  or graph-sized operation on a normal page GET. Unchanged semantic witnesses should permit stable cache entries. If proof is unavailable, the page body
   still loads; navigation explicitly unavailable for affected subjects only
   except genuine global integrity ambiguity. Never display obsolete edges.
 * A bounded C fallback may compute a current subject proof from exact dirty
@@ -149,43 +183,46 @@ that descendant propagation is the best production design.
    (or an explicitly approved quantified budget), and no native regression.
    CI timing alone is not a production benchmark.
 
-1. Shadow generations (this draft). A disposable table with a baseline anchor
-   and sparse overrides measures genuine impact without copying edges.
-   Reuse the guarded single-chunk writer and exact publication; advance only
-   changed subject rows, never write every subject on ordinary edits. Verify
-   body-only stability, relation removal locality, refusal when dirty, wrong
-   contract and untracked writer. This table is diagnostic only; not authority.
-   The HTTP lab emits per-request samples without adding HTTP requests.
-   Run the actual owned FR/EN MariaDB/HTTP tests in CI; failures block progress.
-   Next add rollback, insertion, cycles, aliases and independent full oracle
-   parity; then compare this reference against the simpler local-version witness.
-   Do not promote the shadow table; use it as an independent comparison for
-   impacted closure, and measure direct-only write amplification.
+1. Reuse-first baseline. Initial disposable propagated-generation shadow
+   (ab68b9e3, CI 51839999604/51839999606) proved locality with the guarded
+   single-chunk writer; removed from active diff because the production
+   design no longer writes descendants. Keep prior commit/proofs, not a
+   second test table. Existing #459 conservative oracle, #407 replay test,
+   #545 scope fixture and the distinct small abstract reverse model suffice
+   as starting references. The only initial instrumentation extension is
+   per-request timing in the existing HTTP lab. Run benchmarkReadingApi,
+   targeted replay and actual FR/EN scoped and browser suites before changing
+   schema; collect digest cost versus current exact-epoch fast path.
 
-2. Persistent writer and semantic contract. Introduce owned schema and mutation
-   seal with independent installation/rollback checks, atomic capture and
-   local adjacency/identity versions; default off. No descendant generation
-   propagation. Separate semantic compatibility manifest from
-   deployment fingerprint (still an authorization gate). Capture exact old/new local pending impact with exact token coverage where
-   feasible in the save transaction; unknown local impact needs
-   bounded C or explicit pending, unknown global integrity quarantines. Handle
-   multi-chunk campaigns, retries, restarts, retokening and race windows without
-   exposing partial coverage. Include new targets and old/new alias/ACL scope.
-   Establish initial anchor only by independent audit; no TTL renewal as data
-   mutation. Verify every writer, including exceptional recovery, import,
-   rollback, deletion and rename. Independent oracle and fault injection
-   required before any read use.
+2. Writer and pending semantic contract, initially no added graph schema.
+   Extend existing verified writer/planner: exact semantic difference versus
+   full evidence, avoid rewriting unchanged adjacency, bind exact tokens
+   and old/new scope in the existing transaction/publication mechanism.
+   Distinguish derived data validity from runtime approval. Prefer exact
+   normal-save projection when it can be bound atomically to the committed
+   revision and current dependencies; unknown scope retains journal gates.
+   Handle multi-chunk campaigns, retries, restarts, retokening and race windows
+   without partial coverage. Include new targets and old/new alias/ACL scope.
+   Never assume a scope descriptor proves absent new incoming edges. If the
+   existing publication cannot represent needed durable pending facts,
+   justify the minimum storage change separately, preserve the mutation seal
+   and verify all writer paths. No periodic data rebuild because of TTL.
+   Reuse existing independent oracle and fault injection.
 
-3. Reader & cache: build opt-in shadow comparison at current primary identity,
-   then batched local-version witness admission with pending exclusion and current
-   authorization. ParserCache + HTML file cache + HTTP validators + API must
-   obey the same contract; avoid epoch-wide invalidation, no stale empty or
-   positive results. Keep parent navigation separate from unnecessary article
-   reparsing where possible; use current native parser/render semantics.
-   Bounded C only for unresolved localized proofs, with explicit latency
-   budgets and fairness. Compare decisions against existing reader and
-   independent audit; do not make B authority until all safety tests pass.
-   Measure query counts and p50/p95 against phase 0, including first view.
+3. Existing reader/cache path: adapt #407 complete reverse witness to compare
+   semantic adjacency with independently checked current public identity
+   and exact pending coverage. Reuse indexed SQL, existing cache stores and
+   all transport/permission boundaries. Do not generate full navigation or
+   run maintenance on cache hit. Measure against existing implementation.
+   Only if matched results show unacceptable adjacency-check costs, consider
+   one durable local adjacency/identity version reused by the same reader,
+   no descendant propagation. New schema only with proved benefit, migration,
+   ownership/security and exact transactional tests. ParserCache + HTML +
+   validators + API obey same contract; no stale empty or positive results.
+   Keep article body rendering separate where it is already possible without
+   a new transport. Bounded C only for unresolved localized proofs, with
+   explicit latency budgets. Do not make B authority until all safety tests
+   pass. Compare query counts and p50/p95 versus phase 0, including first view.
 
 4. Migration/validation, no deploy. Dry run on a representative isolated
    copy; no capture gap, no broad purges, no prod SMW installation. Test
@@ -210,5 +247,6 @@ that descendant propagation is the best production design.
 | Warm/cold anonymous and registered desktop/mobile, first post-save GET and API | Complete correct parent set; stable cache reuse where authorized; no manual refresh |
 | Historical SMW vs current native vs B/C, representative cardinalities and contention | Comparable complete content and measured latency, resource costs and availability; owner approves before deploy |
 
-This initial draft is only stage 1 instrumentation/experiment, not a finished
-production solution or a validation result.
+This draft is the reuse-first design, independent abstract model and HTTP
+instrumentation. The previous shadow experiment is historical, not a finished
+production solution or a validation result. No production code is activated.
