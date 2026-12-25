@@ -318,3 +318,31 @@ Unresolved: immediate independent pending evidence on ordinary save, data
 lifetime versus the short observation lease, production-contract continuity,
 and representative real-content/concurrency/full browser comparison. Until
 these are resolved, the candidate cannot be activated or merged.
+
+### Compact direct impact (26 December 2026)
+
+The previously reviewed directional publication was still preparing both the
+conservative descendant closure and the narrower directional closure. This can
+exhaust a graph-sized budget even for an equivalent body edit. For the opt-in v4
+reader, a complete reviewed positive batch that fits the existing atomic
+10-source writer chunk now publishes direct changed children plus exact changed
+source identities; no descendant scan. Every existing upward traversal and
+complete reverse cache witness checks ALL reached nodes. The first changed edge
+on any old/new upward path must start at a child reached by the old walk.
+
+A distinct `directional.local=true` payload is accepted only with v4 enabled;
+the old format and its conservative continuation remain unchanged. The compact
+publication cannot be consumed by the single-subject diagnostic or converted
+into a partial continuation; any attempt to repair it in smaller chunks
+refuses before write. Larger/unsupported, unsealed, or disabled batches use
+the existing conservative path. This adds no schema, renderer or new cache.
+
+FR/EN native and historical full HTTP campaign at 6c3f55d3:
+[51847598793](https://github.com/wikidebates/wikidebates-core/actions/runs/51847598793).
+Nine actual full responses per skin with full HTML cache disabled:
+FR Vector 51.42 ms vs SMW 78.10, Minerva 53.19 vs 61.70;
+EN Vector 41.53 vs 64.69, Minerva 42.42 vs 48.29.
+Same synthetic navigation and server, not a representative production corpus,
+cold/warm parity or browser LCP guarantee. All 20 workflow runs succeeded
+after rerunning the one PageForms registry-rate-limit failure. The new compact
+producer tests and complete validation remain required. No deployment.

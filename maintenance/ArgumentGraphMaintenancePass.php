@@ -287,7 +287,7 @@ final class ArgumentGraphMaintenancePass {
 			if ( $scopeEnabled ) {
 				require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
 				$scopeStart = hrtime( true );
-				$prepared = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
+				$prepared = ArgumentGraphNavigationImpact::prepareReviewed( $observation, 10 );
 				$observationReport['scope_preparation_ms'] += round( ( hrtime( true ) - $scopeStart ) / 1e6, 3 );
 				$publication = $prepared;
 				if ( $prepared['status'] === 'prepared' ) {

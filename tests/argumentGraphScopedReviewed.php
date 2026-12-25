@@ -1459,6 +1459,14 @@ try {
 	// scope and then a newer clean epoch. Existing real publication/writer,
 	// no extra index, cache or synthetic checkpoint authority.
 	check( GraphRenderCache::semanticEnabled(), 'Explicit disposable semantic proof enabled' );
+	$prepareLocal = static function () use ( $observation ): ArgumentGraphNavigationImpact {
+		$result = ArgumentGraphNavigationImpact::prepareReviewed( $observation, 10 );
+		same( 'prepared', $result['status'], 'Reviewed compact producer prepares exact scope' );
+		same( true, $result['local_adjacency'], 'Uses direct incoming delta, no descendant expansion' );
+		$reference = $result['reference'];
+		same( 'published', $reference->publishReviewed()['status'], 'Actual local proof atomically published' );
+		return $reference;
+	};
 	$output = $render( $independentTitle, $independent->getId() );
 	$proof = $output->getExtensionData( GraphRenderCache::DATA_KEY );
 	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $proof['version'] ?? null, 'Actual parser records v4 proof' );
@@ -1512,18 +1520,22 @@ try {
 	$cold( $subjectId );
 	check( !$admit( $proof ), 'Unknown pending modification cannot bless old reverse proof' );
 	$commit();
-	$reference = $prepare();
+	$reference = $prepareLocal();
 	$witness = Publication::load( $db, $contract, time() );
 	$commit();
 	same( [], Publication::incomingImpact( $witness ), 'Actual parent body-only edit has no incoming impact' );
+	same( true, $witness['directional']['local'], 'Distinct compact scope payload' );
+	check( !in_array( $subjectId, $witness['impact'], true ), 'Unchanged child not materialized in scope' );
+	same( 'local-adjacency-requires-reverse-witness', $reference->checkSubject( $subjectId )['reason'],
+		'No standalone subject shortcut may interpret direct seeds as complete closure' );
 	check( $admit( $proof ), 'Body-only parent revision admits unchanged cached navigation in exact pending scope' );
 	check( !GraphRenderCache::admits( $proof, $independentTitle, $subjectId, $subjectRevision,
 		'20000101000000', 'page-view' ), 'Final scoped digest binds exact subject touched identity' );
 	$timings['pending_scope'] = $measure( static fn () => $admit( $proof ) );
 	if ( $httpLab !== null ) {
 		$httpLab->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
-			true, $prepare );
-		$reference = $prepare();
+			true, $prepareLocal );
+		$reference = $prepareLocal();
 	}
 	$bad = $proof;
 	$bad['reverse_sha256'] = str_repeat( '0', 64 );
@@ -1565,12 +1577,12 @@ try {
 	$seed = $save( $independentParentTitle, '{{Argument|text=Actual relation removal}}' );
 	$cold( $seed->getPageId() );
 	$cold( $subjectId );
-	$reference = $prepare();
+	$reference = $prepareLocal();
 	check( !$admit( $proof ), 'Removed relation rejects old proof even during exact scope' );
 	if ( $httpLab !== null ) {
 		$httpLab->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
-			false, $prepare );
-		$reference = $prepare();
+			false, $prepareLocal );
+		$reference = $prepareLocal();
 	}
 	$commit();
 	$repairScoped( $reference );
@@ -1589,7 +1601,7 @@ try {
 	$seed = $save( $independentParentTitle, $body );
 	$cold( $seed->getPageId() );
 	$cold( $subjectId );
-	$reference = $prepare();
+	$reference = $prepareLocal();
 	check( !$admit( $empty ), 'Previously unobserved incoming parent rejects empty proof during exact scope' );
 	$commit();
 	$repairScoped( $reference );
@@ -1597,6 +1609,58 @@ try {
 	check( !$admit( $empty ), 'New incoming parent rejects empty proof across clean epoch' );
 	check( $showsParent( $render( $independentTitle, $subjectRevision )->getText() ), 'Actual current new parent displayed' );
 	$commit();
+	// Actual multi-level graph: remove only the debate -> argument edge.
+	// The descendant is not listed, but its complete reverse witness reaches
+	// the changed child. Both old cache and fresh scoped traversal must refuse.
+	$leafStamp = $render( $lifecycleLeafTitle, $lifecycleLeaf->getId() )->getExtensionData( GraphRenderCache::DATA_KEY );
+	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $leafStamp['version'] ?? null, 'Actual transitive v4 witness' );
+	$leafId = $lifecycleLeaf->getPageId();
+	$leafTouched = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+		->where( [ 'page_id' => $leafId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	$admitLeaf = static fn () => GraphRenderCache::admits( $leafStamp, $lifecycleLeafTitle,
+		$leafId, $lifecycleLeaf->getId(), $leafTouched, 'page-view' );
+	check( $admitLeaf(), 'Transitive clean proof is admissible' );
+	$commit();
+	$changedRoot = $save( $lifecycleRootTitle, '{{' . $config['debateTemplate'] . '}}' );
+	$cold( $changedRoot->getPageId() );
+	$reference = $prepareLocal();
+	$local = Publication::load( $db, $contract, time() );
+	$commit();
+	same( [ $restoredRevision->getPageId() ], Publication::incomingImpact( $local ),
+		'Only the direct changed child is included, not its descendants' );
+	check( !in_array( $leafId, $local['impact'], true ), 'No materialized descendant' );
+	check( !$admitLeaf(), 'Complete reverse cache refuses transitive change absent from direct list' );
+	same( 'unavailable', $lifecycleRead( $lifecycleLeafTitle, $lifecycleLeaf )['status'],
+		'Actual upward traversal refuses transitive change absent from direct list' );
+	same( 'candidate', $read()['status'], 'Unrelated navigation remains available during compact scope' );
+	$commit();
+	$repairScoped( $reference );
+	$checkpoint();
+	$leafReading = $lifecycleRead( $lifecycleLeafTitle, $lifecycleLeaf );
+	same( 'candidate', $leafReading['status'], 'Current transitive navigation recovered' );
+	same( [], $leafReading['navigation']->breadcrumbDebates, 'Removed debate not retained' );
+	$commit();
+	// A compact scope can never degrade into a continuation that assumes
+	// its direct list is a conservative descendant closure.
+	$save( $independentParentTitle, str_replace( 'Semantic cache body edit', 'Second compact body edit', $body ) );
+	$save( $lifecycleLeafTitle, '{{Argument|text=Independent compact edit}}' );
+	$commit();
+	$tokens = Journal::pending( $db, 101 );
+	$oldEpoch = Journal::epoch( $db );
+	$commit();
+	$reference = $prepareLocal();
+	$refusal = $reference->runPublishedReviewed( 1, static function (): void {
+		throw new RuntimeException( 'Compact scope must not write a partial chunk' );
+	} );
+	same( 'scope-publication-unavailable', $refusal['status'], 'Compact proof refuses partial chunk' );
+	same( $oldEpoch, Journal::epoch( $db ), 'Refused partial compact proof cannot advance graph' );
+	same( $tokens, Journal::pending( $db, 101 ), 'Refusal preserves exact dirty tokens' );
+	same( null, Publication::load( $db, $contract, time() ), 'Refused compact proof retired' );
+	$commit();
+	$repairScoped( $prepareLocal() );
+	$checkpoint();
+	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";
 	echo "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $language mysql\n";
 
 
