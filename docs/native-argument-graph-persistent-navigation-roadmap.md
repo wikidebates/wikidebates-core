@@ -1,7 +1,7 @@
 # Persistent parent navigation (B, with bounded C if needed)
 
 Status: draft; no deployment/activation authorized. Follow wikidebates-core #552 and
-wikidebates-farm #945. No production schema, cache policy, feature flag or job changes
+wikidebates-mediawiki-farm #945. No production schema, cache policy, feature flag or job changes
 in this initial shadow experiment. Existing graph/index remain the source of truth.
 
 ## Problem and evidence
@@ -26,6 +26,75 @@ and migration provenance, including the already-committed redundant-title
 migration; no replay. Review/retire Farm #945's temporary continuity mechanism
 only after replacement is independently validated.
 
+## Simplification decision: local incoming adjacency, not descendant generations
+
+Second design review (after the first shadow experiment). Keep one graph, one
+existing reverse SQL index (`wage_child_parent`) and the existing dependency
+index (names/redirects/templates). Do **not** make the shadow's propagated
+per-subject generations a second production index. A leaf modification can
+otherwise produce writes proportional to the number of descendants. Use stable
+versions of *individual nodes' incoming typed adjacency and navigation identity*
+instead; preferably one preserved field on the existing graph page state if
+ownership and deletion semantics permit it, not a second closure store.
+
+* Extract the old/new semantic projection of the changed source only, then
+  compute the symmetric difference of (parent ID, child ID, relation type).
+  For an equivalent text edit, no incoming version changes. Updating source
+  observation metadata is still necessary when the revision changes.
+  The existing storage hash is not this semantic hash: GraphStore::edgeFromRow
+  includes raw titles, target revision, resolution trace, etc. Preserve
+  independent exact-storage evidence; a changed evidence hash must not itself
+  be treated as a changed relation. Where target identity/kind/redirect/public
+  status is proved unchanged, avoid reparsing dependent parent sources just
+  because the target revision changed. Genuine transclusion changes still
+  use the existing dependency index.
+* For each actually added/removed/retyped direct relation, update its old/new
+  child adjacency version once in the same journal/edge transaction. Update
+  a node's own navigation identity version when its title, kind or inclusion
+  changes. No descendant fan-out, stored transitive closure, or periodic
+  relation rewrite; preserve versions across metadata refreshes and avoid
+  ABA on delete/restore (monotonic sequence or unique durable token).
+* A rendered parent's navigation cache already knows **all** reached nodes
+  (GraphParentNavigation's walk nodes, not just displayed paths). Record each
+  reached node's local version including the subject, even for an empty
+  result. A normal cache hit compares this set via a bounded indexed lookup
+  and current visibility checks. If equal, adjacency reachable from the
+  subject is unchanged: the first differing edge on any old or new upward
+  path must start at a child already reached in the old graph. For a cache
+  miss, use the existing indexed upward traversal; only recompute the
+  requested panel/result. Caches whose possible dependency changed are
+  refreshed lazily; if a redundant alternate path leaves visible output
+  identical, no further downstream writes. Keep article body validity separate
+  from graph-panel validity, and RecentDebatePortal eligibility separate.
+* Exact pending coverage is the hard precondition, not a reason to add complex
+  proof work to every GET. Prefer the normal save path's already available
+  projection: prepare outside long database locks, bind actual committed
+  revision, dependencies and old/new sets, commit exact impact capture with
+  the page mutation where supported. No parser under SQL trigger/lock. Use
+  existing journal for paths where exact semantic projection isn't available
+  at the commit boundary (imports, moves, exceptions). Unknown new incoming
+  edges cannot be excluded from a clean-looking reverse cache merely using
+  the old index. The unresolved token must block reuse unless exact independent
+  pending impact excludes that cache's reached nodes; bounded C only then
+  if necessary, never on every GET. If unknown scope cannot be bounded,
+  explicitly withhold potentially affected navigation; never promise universal
+  continuity at the expense of correctness. This is a separate transaction
+  and concurrency validation gate, not implemented by the local version model.
+* Keep review/health and current permissions separate from data versions.
+  A valid cache version cannot bypass visibility, SQL integrity or deployment
+  authorization. No graph TTL alone should cause relation recomputation.
+  Reuse security checks and benchmark their actual cost before changing them.
+
+The abstract graph check in `tests/argumentGraphLocalVersions.py` enumerates
+all 4-node loop-free and 3-node arbitrary directed graphs under a single edge
+addition/removal and all pairs of 3-node arbitrary directed graphs with
+simultaneous differences. Local runs: 210,432 single-edge comparisons and
+786,432 simultaneous-difference comparisons, zero disagreements. It verifies
+exact reachable adjacency equivalence, not the actual SQL or renderer. It is
+not an implementation, a concurrency proof or a performance measurement.
+The prior FR/EN shadow generation CI passed, but it does not demonstrate
+that descendant propagation is the best production design.
+
 ## Target invariants
 
 * Separate semantic graph validity from deployment/runtime authorization,
@@ -33,15 +102,15 @@ only after replacement is independently validated.
   semantic contract must not rewrite the graph or invalidate every page.
   A genuinely different extraction/resolution/visibility semantic contract
   requires explicit compatibility review and bounded migration, or quarantine.
-* A persistent per-subject incoming-navigation generation changes only if
-  the correctly visible projection could change (including ancestors, title
-  identities, redirects and permissions), not because a timer or unrelated
-  page revision changed. Empty certified results differ from unavailable data.
+* A persistent local incoming adjacency/navigation identity version changes
+  only for a changed direct relation or node navigation identity; cache
+  dependencies capture ancestors. Not because a timer or unrelated page
+  revision changed. Empty certified results differ from unavailable data.
 * A source mutation and dirty-token capture are atomic. Before any cache or
   reader accepts a prior generation it must exclude all unresolved impacts,
   including newly added incoming links absent from the old reverse index.
   Old and new projections must be checked, not just old reverse dependencies.
-* Writer updates edges, dependency state, affected generations and exact
+* Writer updates edges, dependency state, changed local versions and exact
   token acknowledgement in one durable boundary; a crashed/chunked campaign
   retains pending scope until the last commit. An unrecognized writer,
   capture gap, ownership mismatch or corruption cannot bless a generation.
@@ -49,7 +118,7 @@ only after replacement is independently validated.
   Never let a certificate or cached text expose hidden parents; reject stale
   304s and legacy files. Positive _and_ empty results need equivalent admission.
 * No full audit, whole-graph hash, synchronous repair, repeated polling,
-  or graph-sized operation on a normal page GET. Stable subject generations
+  or graph-sized operation on a normal page GET. Stable local versions
   should permit stable cache entries. If proof is unavailable, the page body
   still loads; navigation explicitly unavailable for affected subjects only
   except genuine global integrity ambiguity. Never display obsolete edges.
@@ -89,13 +158,16 @@ only after replacement is independently validated.
    The HTTP lab emits per-request samples without adding HTTP requests.
    Run the actual owned FR/EN MariaDB/HTTP tests in CI; failures block progress.
    Next add rollback, insertion, cycles, aliases and independent full oracle
-   parity; then measure write amplification and generation ledger storage.
+   parity; then compare this reference against the simpler local-version witness.
+   Do not promote the shadow table; use it as an independent comparison for
+   impacted closure, and measure direct-only write amplification.
 
 2. Persistent writer and semantic contract. Introduce owned schema and mutation
    seal with independent installation/rollback checks, atomic capture and
-   generations; default off. Separate semantic compatibility manifest from
-   deployment fingerprint (still an authorization gate). Persist journal-to-
-   subject pending impact with exact token coverage; unknown local impact needs
+   local adjacency/identity versions; default off. No descendant generation
+   propagation. Separate semantic compatibility manifest from
+   deployment fingerprint (still an authorization gate). Capture exact old/new local pending impact with exact token coverage where
+   feasible in the save transaction; unknown local impact needs
    bounded C or explicit pending, unknown global integrity quarantines. Handle
    multi-chunk campaigns, retries, restarts, retokening and race windows without
    exposing partial coverage. Include new targets and old/new alias/ACL scope.
@@ -105,7 +177,7 @@ only after replacement is independently validated.
    required before any read use.
 
 3. Reader & cache: build opt-in shadow comparison at current primary identity,
-   then generation-based admission with pending exclusion and current
+   then batched local-version witness admission with pending exclusion and current
    authorization. ParserCache + HTML file cache + HTTP validators + API must
    obey the same contract; avoid epoch-wide invalidation, no stale empty or
    positive results. Keep parent navigation separate from unnecessary article
@@ -128,8 +200,8 @@ only after replacement is independently validated.
 
 | Scenario | Expected behavior |
 | --- | --- |
-| Body edit, equivalent displayed-title removal, non-argument edit, touched-only | No incoming topology change; unrelated and equivalent child generations stable; no duplicate revisions |
-| Add/remove/retarget typed edge; formerly empty child; transitive ancestors/cycles | Old and new incoming closure updated; first complete view correct, unrelated stays available |
+| Body edit, equivalent displayed-title removal, non-argument edit, touched-only | No incoming topology change; unrelated and equivalent local versions stable; no duplicate revisions |
+| Add/remove/retarget typed edge; formerly empty child; transitive ancestors/cycles | Old/new direct adjacency updated; affected closure lazily refreshed only on demand; first complete view correct, unrelated stays available |
 | Redirect, rename, namespace change, delete/restore, merge/import | Current titles/identities and closure; no stale parent or false empty |
 | Private/restricted viewer, revision deleted/suppressed, policy change | No exposure through parser, file, conditional, API or fallback; separately validated security |
 | Concurrent edit, retokening, multi-chunk crash/restart, worker unavailable | No partial or obsolete authority; local pending only if exact other scope proved |
