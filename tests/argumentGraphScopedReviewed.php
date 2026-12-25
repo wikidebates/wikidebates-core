@@ -1549,7 +1549,10 @@ try {
 		'20000101000000', 'page-view' ), 'Final clean digest binds exact subject touched identity' );
 	$timings['new_epoch'] = $measure( static fn () => $admit( $proof ) );
 	$httpLab?->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), true );
-	$timings['parser_render'] = $measure( static fn () => $render( $independentTitle, $subjectRevision )->isCacheable() );
+	$timings['parser_render'] = $measure( static function () use ( $render, $independentTitle, $subjectRevision, $showsParent ): bool {
+		$output = $render( $independentTitle, $subjectRevision );
+		return $output->isCacheable() && $showsParent( $output->getText() );
+	} );
 	echo 'WD_GRAPH_SEMANTIC_CACHE_TIMINGS=' . json_encode( [ 'language' => $language, 'cli_fixture' => $timings ], JSON_THROW_ON_ERROR ) . "\n";
 	check( !$admit( $bad ), 'Wrong semantic digest refused across epoch' );
 	$commit();
