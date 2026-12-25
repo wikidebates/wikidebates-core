@@ -78,7 +78,12 @@ jobs:
             if [[ "$LAB" == /tmp/wikidebates-lab-* ]]; then rmdir -- "$LAB" 2>/dev/null || sudo rm -rf -- "$LAB"; fi
           }
           trap cleanup EXIT
-          container="$(docker run -d --rm --name "wd-parent-proof-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${WD_GRAPH_HTTP_LANGUAGE}" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v "$LAB:/run/mysqld" public.ecr.aws/docker/library/mariadb:11.8 --skip-networking --socket=/run/mysqld/mariadb.sock)"
+          image=mariadb:11.8
+          if ! docker pull "$image"; then
+            image=public.ecr.aws/docker/library/mariadb:11.8
+            docker pull "$image"
+          fi
+          container="$(docker run -d --rm --name "wd-parent-proof-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${WD_GRAPH_HTTP_LANGUAGE}" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v "$LAB:/run/mysqld" "$image" --skip-networking --socket=/run/mysqld/mariadb.sock)"
           ready=0
           for i in $(seq 1 120); do
             if docker logs "$container" 2>&1 | grep -q 'MariaDB init process done' && [ -S "$LAB/mariadb.sock" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli("localhost", "root", "", "", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' "$LAB/mariadb.sock"; then
