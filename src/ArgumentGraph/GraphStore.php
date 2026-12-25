@@ -73,10 +73,23 @@ final class GraphStore {
 			// Even a zero-edge projection has a state row. Missing state is not empty.
 			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
 			$db->insert( self::PAGES, $state, __METHOD__ );
-			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( self::storedEdges( $db, $id, true ) ) !== $hash );
+			$stored = ( $oldHash !== $hash || $repair ) ? self::storedEdges( $db, $id, true ) : null;
+			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( $stored ) !== $hash );
 			if ( $rewrite ) {
-				$db->delete( self::EDGES, [ 'wage_parent' => $id ], __METHOD__ );
-				foreach ( array_chunk( $candidate->edges, 200 ) as $chunk ) {
+				$delta = self::edgeDelta( $stored, $candidate->edges );
+				foreach ( $delta['delete'] as $type => $positions ) {
+					foreach ( array_chunk( $positions, 200 ) as $chunk ) {
+						$db->delete( self::EDGES, [ 'wage_parent' => $id,
+							'wage_type' => $type, 'wage_position' => $chunk ], __METHOD__ );
+					}
+				}
+				foreach ( $delta['update'] as $row ) {
+					$key = [ 'wage_parent' => $id, 'wage_type' => $row['wage_type'],
+						'wage_position' => $row['wage_position'] ];
+					unset( $row['wage_type'], $row['wage_position'] );
+					$db->update( self::EDGES, $row, $key, __METHOD__ );
+				}
+				foreach ( array_chunk( $delta['insert'], 200 ) as $chunk ) {
 					$db->insert( self::EDGES, array_map( static fn ( array $row ): array =>
 						[ 'wage_parent' => $id ] + $row, $chunk ), __METHOD__ );
 				}
@@ -84,6 +97,49 @@ final class GraphStore {
 			self::noteWrite( $db, $epoch );
 			return $rewrite ? 'staged' : 'unchanged-edges';
 		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/** Exact row delta keyed by the existing edge primary key. Do not drop
+	 * raw target, order or observation evidence just because navigation is
+	 * semantically equivalent. Only changed columns of existing rows are
+	 * written; unchanged relations never get a DELETE/INSERT pair.
+	 */
+	public static function edgeDelta( array $old, array $new ): array {
+		$index = static function ( array $rows ): array {
+			$indexed = [];
+			foreach ( $rows as $row ) {
+				$key = $row['wage_type'] . ':' . $row['wage_position'];
+				if ( isset( $indexed[$key] ) ) {
+					throw new \InvalidArgumentException( 'Duplicate graph edge primary key' );
+				}
+				$indexed[$key] = $row;
+			}
+			return $indexed;
+		};
+		$before = $index( $old );
+		$after = $index( $new );
+		$delta = [ 'delete' => [], 'update' => [], 'insert' => [] ];
+		foreach ( array_diff_key( $before, $after ) as $row ) {
+			$delta['delete'][$row['wage_type']][] = $row['wage_position'];
+		}
+		foreach ( $after as $key => $row ) {
+			if ( !isset( $before[$key] ) ) {
+				$delta['insert'][] = $row;
+				continue;
+			}
+			$changed = [];
+			foreach ( $row as $field => $value ) {
+				if ( $before[$key][$field] !== $value ) {
+					$changed[$field] = $value;
+				}
+			}
+			if ( $changed ) {
+				$delta['update'][] = [
+					'wage_type' => $row['wage_type'], 'wage_position' => $row['wage_position'],
+				] + $changed;
+			}
+		}
+		return $delta;
 	}
 
 	/**

@@ -10,6 +10,7 @@ putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
 define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
+define( 'WD_TEST_GRAPH_SEMANTIC_CACHE', true );
 define( 'WD_TEST_GRAPH_RESTRICTED_IDENTITY', true );
 define( 'WD_TEST_MIGRATION_RC_DIAGNOSTICS', true );
 $httpEnabled = getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
@@ -1453,6 +1454,95 @@ try {
 		'No duplicate revision after recovery' );
 	$commit();
 	echo "WD_REDUNDANT_TITLE_NATIVE_GRAPH_GATE=PASS $language mysql\n";
+
+	// Real clean-produced semantic cache proof, first unaffected dirty
+	// scope and then a newer clean epoch. Existing real publication/writer,
+	// no extra index, cache or synthetic checkpoint authority.
+	check( GraphRenderCache::semanticEnabled(), 'Explicit disposable semantic proof enabled' );
+	$output = $render( $independentTitle, $independent->getId() );
+	$proof = $output->getExtensionData( GraphRenderCache::DATA_KEY );
+	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $proof['version'] ?? null, 'Actual parser records v4 proof' );
+	$subjectId = $independent->getPageId();
+	$subjectRevision = $independent->getId();
+	$touched = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+		->where( [ 'page_id' => $subjectId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	$admit = static fn ( array $stamp ): bool =>
+		GraphRenderCache::admits( $stamp, $independentTitle, $subjectId, $subjectRevision, $touched, 'page-view' );
+	$measure = static function ( callable $operation ): array {
+		$samples = [];
+		for ( $i = 0; $i < 9; $i++ ) {
+			$start = hrtime( true );
+			check( $operation(), 'Measured operation remains correct' );
+			$samples[] = ( hrtime( true ) - $start ) / 1e6;
+		}
+		sort( $samples, SORT_NUMERIC );
+		return [ 'median_ms' => $samples[4], 'max_ms' => $samples[8], 'n' => count( $samples ) ];
+	};
+	$timings = [ 'same_epoch' => $measure( static fn () => $admit( $proof ) ) ];
+	check( $admit( $proof ), 'Original clean semantic cache is admissible' );
+	$commit();
+	$repairScoped = static function ( ArgumentGraphNavigationImpact $reference ) use ( $observation, $commit ): void {
+		$planner = $observation->plannerSeal();
+		$result = $reference->runPublishedReviewed( 10, static function (
+			IDatabase $connection, int $before, int $after, array $ids
+		) use ( $planner ): void {
+			same( 'synchronized', ArgumentGraphDependencyIndex::synchronizeForObservation( $connection, $before, $after, $ids ),
+				'Actual reviewed writer updates dependency rows' );
+			$planner->finish( $connection, $before, $after, true );
+		} );
+		same( 'reconciled-candidates', $result['status'], 'Actual scoped semantic repair' );
+		$commit();
+	};
+	$body = substr( $newText, 0, -2 ) . '|text=Semantic cache body edit}}';
+	$seed = $save( $independentParentTitle, $body );
+	$cold( $seed->getPageId() );
+	$cold( $subjectId );
+	check( !$admit( $proof ), 'Unknown pending modification cannot bless old reverse proof' );
+	$commit();
+	$reference = $prepare();
+	$witness = Publication::load( $db, $contract, time() );
+	$commit();
+	same( [], Publication::incomingImpact( $witness ), 'Actual parent body-only edit has no incoming impact' );
+	check( $admit( $proof ), 'Body-only parent revision admits unchanged cached navigation in exact pending scope' );
+	$timings['pending_scope'] = $measure( static fn () => $admit( $proof ) );
+	$bad = $proof;
+	$bad['reverse_sha256'] = str_repeat( '0', 64 );
+	check( !$admit( $bad ), 'Wrong semantic digest refused during scope' );
+	$commit();
+	$denyTitle = $independentParentTitle->getDBkey();
+	$denial = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
+		static function ( $title, $user, $action, &$result ) use ( $denyTitle ): bool {
+			if ( $action === 'read' && !$user->isRegistered() && $title->getDBkey() === $denyTitle ) {
+				$result = 'badaccess-group0';
+				return false;
+			}
+			return true;
+		} );
+	try {
+		check( !$admit( $proof ), 'Current permission veto overrides semantic equality during scope' );
+	} finally { $denial = null; }
+	$commit();
+	$repairScoped( $reference );
+	$checkpoint();
+	check( $admit( $proof ), 'Same original proof admitted after new parent revision and clean repair epoch' );
+	$timings['new_epoch'] = $measure( static fn () => $admit( $proof ) );
+	$timings['parser_render'] = $measure( static fn () => $render( $independentTitle, $subjectRevision )->isCacheable() );
+	echo 'WD_GRAPH_SEMANTIC_CACHE_TIMINGS=' . json_encode( [ 'language' => $language, 'cli_fixture' => $timings ], JSON_THROW_ON_ERROR ) . "\n";
+	check( !$admit( $bad ), 'Wrong semantic digest refused across epoch' );
+	$commit();
+	$seed = $save( $independentParentTitle, '{{Argument|text=Actual relation removal}}' );
+	$cold( $seed->getPageId() );
+	$cold( $subjectId );
+	$reference = $prepare();
+	check( !$admit( $proof ), 'Removed relation rejects old proof even during exact scope' );
+	$commit();
+	$repairScoped( $reference );
+	$checkpoint();
+	check( !$admit( $proof ), 'Removed relation rejects old proof in newer clean epoch' );
+	$commit();
+	echo "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $language mysql\n";
+
 
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );
