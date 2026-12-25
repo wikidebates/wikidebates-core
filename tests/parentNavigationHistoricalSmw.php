@@ -113,3 +113,12 @@ echo 'WD_GRAPH_SMW_MATCHED_PARSER_TIMINGS=' . json_encode( [
 	'parser_render' => [ 'median_ms' => $samples[4], 'max_ms' => $samples[8], 'n' => count( $samples ) ],
 	'cacheable' => $cacheable,
 ], JSON_THROW_ON_ERROR ) . "\n";
+
+if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+	require __DIR__ . '/argumentGraphHttpLab.php';
+	$lab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase,
+		$language, [], $title->getDBkey(), null, $historical );
+	try {
+		$lab->benchmarkCompletePage( $childName, $parentName, 'historical-smw' );
+	} finally { $lab->close(); }
+}

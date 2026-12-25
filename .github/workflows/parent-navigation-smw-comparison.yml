@@ -1,4 +1,4 @@
-name: Persistent parent navigation (historical SMW parser comparison)
+name: Persistent parent navigation (historical SMW matched HTTP and parser comparison)
 on:
   pull_request:
     paths:
@@ -84,6 +84,9 @@ jobs:
         env:
           WD_GRAPH_HTTP_LANGUAGE: ${{ matrix.language }}
           WD_TEST_DISPOSABLE_MARIADB: '1'
+          WD_TEST_SCOPED_HTTP: '1'
+          WD_TEST_GRAPH_HTTP: '1'
+          WD_TEST_HISTORICAL_SMW_HTTP: '1'
         run: |
           set -euo pipefail
           [[ "${GITHUB_ACTIONS:-}" == true && "${CI:-}" == true ]]
@@ -118,6 +121,7 @@ jobs:
           export WD_HISTORICAL_CORE="$GITHUB_WORKSPACE/.historical-parent-core"
           php extensions/Wikidebates/tests/parentNavigationHistoricalSmw.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee -a "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q '^WD_GRAPH_SMW_MATCHED_PARSER_TIMINGS=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          test "$(grep -c '^WD_GRAPH_MATCHED_HTTP=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log")" = 2
       - name: Keep actual request measurements and diagnostics
         if: always()
         uses: actions/upload-artifact@v7.0.2

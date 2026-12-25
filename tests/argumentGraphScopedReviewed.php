@@ -1549,6 +1549,12 @@ try {
 		'20000101000000', 'page-view' ), 'Final clean digest binds exact subject touched identity' );
 	$timings['new_epoch'] = $measure( static fn () => $admit( $proof ) );
 	$httpLab?->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), true );
+	if ( $httpLab !== null && getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+		$httpLab->setFlag( 'disable-html', true );
+		try {
+			$httpLab->benchmarkCompletePage( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), 'native-v4' );
+		} finally { $httpLab->setFlag( 'disable-html', false ); }
+	}
 	$timings['parser_render'] = $measure( static function () use ( $render, $independentTitle, $subjectRevision, $showsParent ): bool {
 		$output = $render( $independentTitle, $subjectRevision );
 		return $output->isCacheable() && $showsParent( $output->getText() );

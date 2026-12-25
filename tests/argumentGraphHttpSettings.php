@@ -3,6 +3,36 @@
 /** Shared settings for the guarded, disposable HTTP and CLI fixtures. */
 function wdGraphHttpSettings( $settings ): void {
 	global $state, $cfg;
+	if ( isset( $cfg['fixture_historical_core'] ) ) {
+		$core = $cfg['fixture_historical_core'];
+		if ( PHP_SAPI !== 'cli-server' || getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' ||
+			getenv( 'CI' ) !== 'true' || getenv( 'GITHUB_ACTIONS' ) !== 'true' ||
+			$core !== realpath( getenv( 'GITHUB_WORKSPACE' ) . '/.historical-parent-core' ) ||
+			!is_file( $core . '/extension.json' ) || !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ) {
+			throw new RuntimeException( 'Historical SMW HTTP comparison is CI-only' );
+		}
+		$settings->overrideConfigValues( [
+			'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
+			'Sitename' => $cfg['sitename'], 'LanguageCode' => $cfg['language'],
+			'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
+			'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'], 'DBuser' => 'root',
+			'DBpassword' => '', 'DBname' => $cfg['database'], 'SecretKey' => 'isolated-historical-comparison',
+			'CacheDirectory' => $state . '/cache', 'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB,
+			'ParserCacheType' => CACHE_DB, 'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'],
+			'UseFileCache' => false, 'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
+			'CacheEpoch' => '20200101000000', 'JobRunRate' => 0, 'UseDatabaseMessages' => true,
+			'ShowExceptionDetails' => true,
+		] );
+		$GLOBALS['smwgConfigFileDir'] = dirname( $state );
+		$GLOBALS['smwgEnabledDeferredUpdate'] = true;
+		$GLOBALS['smwgEnableUpdateJobs'] = true;
+		wfLoadSkin( 'Vector' );
+		wfLoadSkin( 'MinervaNeue' );
+		wfLoadExtension( 'MobileFrontend' );
+		wfLoadExtension( 'SemanticMediaWiki' );
+		wfLoadExtension( 'Wikidebates', $core . '/extension.json' );
+		return;
+	}
 	$sourceGeneration = $cfg['fixture_native_cache_generation'] ?? null;
 	if ($sourceGeneration !== null && (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') !== '1' ||
 		getenv('GITHUB_ACTIONS') !== 'true' || getenv('CI') !== 'true' ||

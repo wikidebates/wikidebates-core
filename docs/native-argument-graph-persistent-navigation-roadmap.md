@@ -289,3 +289,32 @@ cold/warm runs on disposable installations. Record incorrect/missing relation
 results separately and never count them as fast successful requests. The
 current candidate must pass the mandatory matrix above and a matched real-page
 SMW/native/candidate benchmark before any activation or merge recommendation.
+
+### Validated disposable results at f39aa294 / 13437bb2 (25 December 2026)
+
+- Real Farm HTTP FR/EN, Vector and Minerva, run 51847055496: unchanged during
+  exact pending scope 17.5–21.4 ms median; newer clean epoch 9.7–15.3 ms.
+  The actual removed relation rejected old HTML (89–125 ms median). Two
+  expensive scope predicate checks were consolidated into one final
+  primary statement, without removal of live permission or identity guards.
+- Same-runner parser comparator, run 51847336005, archived Core
+  181879a1, real SMW 7.4.1 on pinned public Farm MW 1.43.15, PHP 8.4,
+  disposable MariaDB 11.8. Both paths show the same expected parent.
+  Median of 9: FR native 8.63 ms vs SMW 15.32; EN native 9.92 ms vs SMW 14.79.
+  Pending receipt revalidation FR/EN 4.87/4.84 ms. Not a real-site/page
+  performance sign-off; the dataset is a synthetic relation pair.
+- The expanded matched full-response test reuses the guarded HTTP server,
+  disabling full HTML replay in both modes. Keep these separate from
+  native full HTML replay measurements; no equivalence to historical
+  production full-file/SMW configuration, or browser LCP, is asserted.
+- Explicit diagnostic validator pin review: v4 remains opt-in, exact complete
+  incoming adjacency, all current public identities and old public revision,
+  current viewer and anonymous permissions, and same-statement scope/epoch fence.
+  New digest and existing scope validator exact bytes are pinned alongside
+  GraphRenderCache; no weakening of the immutable-file guard or permission
+  to deploy. The broader regression and release gates remain active.
+
+Unresolved: immediate independent pending evidence on ordinary save, data
+lifetime versus the short observation lease, production-contract continuity,
+and representative real-content/concurrency/full browser comparison. Until
+these are resolved, the candidate cannot be activated or merged.

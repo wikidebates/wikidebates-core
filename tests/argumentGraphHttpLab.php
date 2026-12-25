@@ -13,7 +13,7 @@ final class WDGraphHttpLab {
 	private ?string $fixtureSecurityEpoch = null;
 
 	public function __construct( string $temporary, string $install, string $socket, string $database,
-		string $language, array $review, string $deniedTitle, ?string $scopedContract = null ) {
+		string $language, array $review, string $deniedTitle, ?string $scopedContract = null, ?string $historicalCore = null ) {
 		$dual = defined('WD_TEST_DUAL_WIKI_HTTP') && WD_TEST_DUAL_WIKI_HTTP === true;
 		if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 			(!$dual && !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $database )) ||
@@ -22,6 +22,13 @@ final class WDGraphHttpLab {
 			!is_file( $install . '/skins/MinervaNeue/skin.json' ) ||
 			!is_file( $install . '/extensions/MobileFrontend/extension.json' ) ) {
 			throw new RuntimeException( 'HTTP lab requires exact farm and disposable database' );
+		}
+		if ( $historicalCore !== null && ( $dual || $scopedContract !== null ||
+			getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' || getenv( 'CI' ) !== 'true' ||
+			getenv( 'GITHUB_ACTIONS' ) !== 'true' ||
+			realpath( $historicalCore ) !== realpath( getenv( 'GITHUB_WORKSPACE' ) . '/.historical-parent-core' ) ||
+			!is_file( $historicalCore . '/extension.json' ) ) ) {
+			throw new RuntimeException( 'Only the checked-out historical Core may serve this disposable comparison' );
 		}
 		$this->state = $temporary . '/graph-http';
 		mkdir( $this->state, 0700 );
@@ -45,6 +52,7 @@ final class WDGraphHttpLab {
 			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
 			'language' => $language, 'review' => $review, 'denied' => $deniedTitle,
 			'dual_wiki' => $dual, 'fixture_scoped_contract' => $scopedContract,
+			'fixture_historical_core' => $historicalCore === null ? null : realpath( $historicalCore ),
 			// Project namespace names are derived from these settings. A
 			// different site name silently addresses a nonexistent main page.
 			'sitename' => $config->get( 'Sitename' ),
@@ -184,6 +192,24 @@ final class WDGraphHttpLab {
 
 	public function warm( string $title, array $required, array $absent = [] ): void {
 		$this->warmGroup( [ [ $title, $required, $absent ] ] );
+	}
+
+	/** Comparable full responses with the HTML file cache disabled, not a browser/LCP test. */
+	public function benchmarkCompletePage( string $title, string $parent, string $mode ): void {
+		check( in_array( $mode, [ 'native-v4', 'historical-smw' ], true ), 'Known comparison mode' );
+		$samples = [];
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			for ( $i = 0; $i < 9; $i++ ) {
+				$response = $this->request( $title, $skin );
+				$this->content( $response, [ $parent ], [ 'wk-graph-navigation-unavailable' ] );
+				check( $response['cache'] !== 'HIT', 'Comparison does not use native full HTML replay' );
+				check( !isset( $response['headers']['x-response-substitute'] ) &&
+					!isset( $response['headers']['x-database-lagged'] ), 'Complete normal response' );
+				$samples[] = end( $this->measurements );
+			}
+		}
+		echo 'WD_GRAPH_MATCHED_HTTP=' . json_encode( [ 'language' => $this->language,
+			'mode' => $mode, 'full_html_cache' => false, 'samples' => $samples ], JSON_THROW_ON_ERROR ) . "\n";
 	}
 
 	/** Sample actual previously published HTML, not only a proof helper. */
