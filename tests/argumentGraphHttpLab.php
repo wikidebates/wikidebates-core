@@ -4621,6 +4621,7 @@ PHP;
 		}
 		$started = hrtime( true );
 		$views = $apis = 0;
+		$samples = [];
 		foreach ( [ [], $registered ] as $cookies ) {
 			foreach ( [ 'vector', 'minerva' ] as $skin ) {
 				if ( $refresh !== null ) { $refresh(); }
@@ -4632,6 +4633,9 @@ PHP;
 				$query = $cookies ? [ 'useskin' => $skin ] : [];
 				$response = $this->request( $title, $skin, $headers, $query );
 				$this->content( $response, $required, $absent );
+				$sample = end( $this->measurements );
+				$samples[] = [ 'kind' => 'view', 'audience' => $cookies ? 'registered' : 'anonymous',
+					'skin' => $skin, 'cache' => $sample['cache'], 'elapsed_ms' => $sample['milliseconds'] ];
 				if ( $mode === 'scoped' || $mode === 'closed' ) {
 					check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
 						'Transient local or refused graph cannot replay or publish shared HTML' );
@@ -4643,6 +4647,9 @@ PHP;
 					$conditional = $this->request( $title, $skin,
 						[ ...$headers, 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ], $query );
 					$this->content( $conditional, $required, $absent );
+					$sample = end( $this->measurements );
+					$samples[] = [ 'kind' => 'conditional', 'audience' => $cookies ? 'registered' : 'anonymous',
+						'skin' => $skin, 'cache' => $sample['cache'], 'elapsed_ms' => $sample['milliseconds'] ];
 					check( !in_array( $conditional['cache'], [ 'HIT', 'MISS' ], true ),
 						'Conditional request cannot replay or publish transient HTML' );
 				}
@@ -4662,10 +4669,13 @@ PHP;
 				$views++;
 			}
 			if ( $refresh !== null ) { $refresh(); }
+			$apiStarted = hrtime( true );
 			$api = $this->editorialRequest( '/api.php?' . http_build_query( [
 				'action' => 'parse', 'format' => 'json', 'formatversion' => 2,
 				'prop' => 'text|revid', 'page' => $title,
 			] ), $cookies );
+			$samples[] = [ 'kind' => 'api', 'audience' => $cookies ? 'registered' : 'anonymous',
+				'elapsed_ms' => round( ( hrtime( true ) - $apiStarted ) / 1e6, 2 ) ];
 			same( 200, $api['status'], 'Actual saved-page ApiParse response' );
 			$parsed = json_decode( $api['body'], true, 512, JSON_THROW_ON_ERROR );
 			check( is_string( $parsed['parse']['text'] ?? null ), 'Actual current API HTML' );
@@ -4675,6 +4685,10 @@ PHP;
 				'Reviewed saved-page API is not shared-cacheable' );
 			$apis++;
 		}
+		// Separate request latency from proof preparation, assertions and aggregate lab time.
+		echo 'WD_GRAPH_SCOPED_HTTP_SAMPLES ' . json_encode( [
+			'language' => $this->language, 'case' => $mode, 'samples' => $samples,
+		], JSON_THROW_ON_ERROR ) . "\n";
 		echo 'WD_GRAPH_SCOPED_HTTP ' . json_encode( [
 			'language' => $this->language, 'case' => $mode, 'views' => $views, 'api' => $apis,
 			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 2 ),
