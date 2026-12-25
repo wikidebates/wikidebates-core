@@ -3,6 +3,20 @@
 /** Shared settings for the guarded, disposable HTTP and CLI fixtures. */
 function wdGraphHttpSettings( $settings ): void {
 	global $state, $cfg;
+	// Each matched comparison case/skin uses a new private application
+	// cache namespace and disk directory. It does not purge the SQL
+	// database, production caches or the ordinary lab's cache entries.
+	$matched = $cfg['fixture_matched_http_cache'] ?? null;
+	if ( $matched !== null && ( PHP_SAPI !== 'cli-server' ||
+		getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' || getenv( 'CI' ) !== 'true' ||
+		getenv( 'GITHUB_ACTIONS' ) !== 'true' || !is_string( $matched ) ||
+		!preg_match( '/^(single|transitive)-(vector|minerva)$/D', $matched ) ||
+		!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
+		!is_dir( $state . '/cache-matched-' . $matched ) ) ) {
+		throw new RuntimeException( 'Fresh matched cache settings are isolated CI-only' );
+	}
+	$matchedSuffix = $matched === null ? '' : '-matched-' . $matched;
+	$cacheDir = $state . '/cache' . $matchedSuffix;
 	if ( isset( $cfg['fixture_historical_core'] ) ) {
 		$core = $cfg['fixture_historical_core'];
 		if ( PHP_SAPI !== 'cli-server' || getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' ||
@@ -17,8 +31,8 @@ function wdGraphHttpSettings( $settings ): void {
 			'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
 			'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'], 'DBuser' => 'root',
 			'DBpassword' => '', 'DBname' => $cfg['database'], 'SecretKey' => 'isolated-historical-comparison',
-			'CacheDirectory' => $state . '/cache', 'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB,
-			'ParserCacheType' => CACHE_DB, 'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'],
+			'CacheDirectory' => $cacheDir, 'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB,
+			'ParserCacheType' => CACHE_DB, 'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] . $matchedSuffix,
 			'UseFileCache' => false, 'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
 			'CacheEpoch' => '20200101000000', 'JobRunRate' => 0, 'UseDatabaseMessages' => true,
 			'ShowExceptionDetails' => true,
@@ -63,7 +77,7 @@ function wdGraphHttpSettings( $settings ): void {
 		'DBuser' => $identityUser === false ? 'root' : $identityUser, 'DBpassword' => '', 'DBname' => $cfg['database'],
 		'SecretKey' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ?
 			'disposable-parent-file-retention-http-fixture-key-only' : 'disposable-reviewed-graph-http-only',
-		'CacheDirectory' => $state . '/cache',
+		'CacheDirectory' => $cacheDir,
 		...(getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' && ($cfg['fixture_source_uploads'] ?? false) === true ?
 			['UploadDirectory' => $state . '/source-uploads', 'DeletedDirectory' => $state . '/source-uploads/deleted',
 				'UploadPath' => '/fixture-source-uploads', 'EnableUploads' => true] : []),
@@ -72,7 +86,7 @@ function wdGraphHttpSettings( $settings ): void {
 		'MainCacheType' => $sourceGeneration === null ? CACHE_NONE : CACHE_DB,
 		'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
 		...($sourceGeneration !== null ? ['EnableSidebarCache' => true] : []),
-		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
+		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] . $matchedSuffix .
 			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ) .
 			(isset($cfg['fixture_short_parser_ttl']) ? '-short-source' : '') .
 			($sourceGeneration === null ? '' : '-native-source-' . $sourceGeneration),

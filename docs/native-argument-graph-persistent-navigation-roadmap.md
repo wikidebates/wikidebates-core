@@ -377,3 +377,31 @@ Disposable FR/EN scoped tests exercise actual expired linked source/target,
 independently renewed separately, maintenance without synthetic tokens, final
 checkpoint publication, and a pending cycle preserving its exact proof. Full
 CI and matched SMW checks must pass. No activation or deployment.
+
+
+### Fairer matched HTTP campaign
+
+The previous comparator used the correct same parent fixture but the native
+HTTP process and application caches were already warm. The next measurement
+reuses the existing loopback lab and historical Core, with a fresh PHP
+process and previously unused application cache prefix/directory per mode,
+case and skin. Each series records its first response separately followed
+by nine ordinary responses. The complete HTML file cache stays disabled;
+correct current navigation and normal response headers are mandatory for
+every measured request. The database and OS caches are not reset, so the
+first sample is a fresh application request, not a fully cold database or a
+production browser metric. The second fixture is the existing three-edge
+native lifecycle chain, reconstructed identically in historical SMW: verify
+both direct parent and transitive debate in the response. Still synthetic;
+a representative corpus and concurrency/load/browse comparison remain open.
+
+The next architecture gate remains immediate exact evidence between an
+ordinary committed edit and private publication. Reuse PageSaveComplete's
+existing post-commit wake, SQL capture and sealed scoped producer; do not
+accept web-provided assertions of unchanged relations as authority. A
+save-time proof must bind the actual committed revision, complete journal
+set, indexed dependencies (including previously absent parents), reviewed
+model and live permission/integrity contracts. Arbitrary wikitext can
+invoke additional native/dynamic functions outside the literal relation
+fields; a literal-only comparison is not sufficient. Do not silently drop
+that guard or change private-writer privileges to make a test green.

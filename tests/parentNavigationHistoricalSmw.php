@@ -72,6 +72,20 @@ fsFlush();
 fsSave( $parentName, '{{Argument|justifications={{Justification|page=' . $childName . '}}|text=Semantic cache body edit}}' );
 fsFlush();
 
+// Match the existing real native lifecycle graph before its final
+// removal scenario: debate -> source -> child -> descendant.
+$leafName = 'WD reviewed lifecycle descendant';
+$middleName = 'WD reviewed lifecycle child';
+$sourceName = 'WD reviewed lifecycle source';
+$rootName = 'WD reviewed lifecycle debate';
+fsSave( $leafName, '{{Argument}}' );
+fsSave( $middleName, '{{Argument|justifications={{Justification|page=' . $leafName . '}}}}' );
+fsSave( $sourceName, '{{Argument|justifications={{Justification|page=' . $middleName . '}}}}' );
+$role = $config['types'][$language === 'fr' ? 'Argument pour' : 'Pro argument'];
+fsSave( $rootName, '{{' . $config['debateTemplate'] . '|' . $role['parameter'] . '={{' .
+	$role['template'] . '|page=' . $sourceName . '}}}}' );
+fsFlush();
+
 $title = Title::newFromText( $childName );
 $revision = $services->getRevisionLookup()->getRevisionByTitle( $title );
 check( $revision !== null && $revision->getId() > 0, 'Actual child revision' );
@@ -120,5 +134,6 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 		$language, [], $title->getDBkey(), null, $historical );
 	try {
 		$lab->benchmarkCompletePage( $childName, $parentName, 'historical-smw' );
+		$lab->benchmarkCompletePage( $leafName, [ $middleName, $rootName ], 'historical-smw', 'transitive' );
 	} finally { $lab->close(); }
 }

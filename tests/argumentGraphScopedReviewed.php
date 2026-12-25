@@ -1580,6 +1580,8 @@ try {
 		$httpLab->setFlag( 'disable-html', true );
 		try {
 			$httpLab->benchmarkCompletePage( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), 'native-v4' );
+			$httpLab->benchmarkCompletePage( $lifecycleLeafTitle->getPrefixedText(),
+				[ $lifecycleChildTitle->getPrefixedText(), $lifecycleRootTitle->getPrefixedText() ], 'native-v4', 'transitive' );
 		} finally { $httpLab->setFlag( 'disable-html', false ); }
 	}
 	$timings['parser_render'] = $measure( static function () use ( $render, $independentTitle, $subjectRevision, $showsParent ): bool {
@@ -1682,6 +1684,13 @@ try {
 	// created by this private renewal; the normal final assessment owns it.
 	$expiryParent = $independentParent->getPageId();
 	$expiryChild = $independent->getPageId();
+	$expiryStamp = $render( $independentTitle, $subjectRevision )->getExtensionData( GraphRenderCache::DATA_KEY );
+	$expiryTouched = (string)$db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+		->where( [ 'page_id' => $subjectId ] )->caller( __METHOD__ )->fetchField();
+	$admitExpiry = static fn (): bool => GraphRenderCache::admits( $expiryStamp, $independentTitle,
+		$subjectId, $subjectRevision, $expiryTouched, 'page-view' );
+	check( $admitExpiry(), 'Current semantic proof admitted before expiry' );
+	$commit();
 	$oldEpoch = Journal::epoch( $db );
 	$expired = time() - 1;
 	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => $expired ],
@@ -1690,6 +1699,7 @@ try {
 		[ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ], __METHOD__ );
 	$commit();
 	check( !Journal::matchesFence( $db, $contract, time() ), 'Expired observation does not authorize reads' );
+	check( !$admitExpiry(), 'Old semantic proof cannot be served with expired control' );
 	same( [], Journal::pending( $db ), 'Clock expiry itself is not a dirty edit' );
 	$commit();
 	$source = GraphStore::preparePage( $expiryParent, false, true, true );
@@ -1704,6 +1714,7 @@ try {
 	same( $oldEpoch, Journal::epoch( $db ), 'Expired source renewal does not advance graph' );
 	same( [], Journal::pending( $db ), 'Expired source renewal creates no synthetic dirty token' );
 	check( !Journal::matchesFence( $db, $contract, time() ), 'Renewing source cannot resurrect checkpoint' );
+	check( !$admitExpiry(), 'Partially renewed graph does not admit old proof' );
 	same( $expired, (int)$db->newSelectQueryBuilder()->select( 'wagp_valid_until' )
 		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $expiryChild ] )
 		->caller( __METHOD__ )->fetchField(), 'Renewal did not touch expired terminal' );
@@ -1724,6 +1735,7 @@ try {
 		json_encode( $restoredSeal, JSON_THROW_ON_ERROR ) );
 	same( $oldEpoch, Journal::epoch( $db ), 'Republished exact graph keeps epoch' );
 	same( 'candidate', $read()['status'], 'Current parent navigation restored' );
+	check( $admitExpiry(), 'Exact graph and separately renewed checkpoint admit unchanged proof again' );
 	$commit();
 	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
 	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";

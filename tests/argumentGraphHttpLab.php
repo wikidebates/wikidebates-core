@@ -194,22 +194,55 @@ final class WDGraphHttpLab {
 		$this->warmGroup( [ [ $title, $required, $absent ] ] );
 	}
 
-	/** Comparable full responses with the HTML file cache disabled, not a browser/LCP test. */
-	public function benchmarkCompletePage( string $title, string $parent, string $mode ): void {
-		check( in_array( $mode, [ 'native-v4', 'historical-smw' ], true ), 'Known comparison mode' );
-		$samples = [];
-		foreach ( [ 'vector', 'minerva' ] as $skin ) {
-			for ( $i = 0; $i < 9; $i++ ) {
-				$response = $this->request( $title, $skin );
-				$this->content( $response, [ $parent ], [ 'wk-graph-navigation-unavailable' ] );
-				check( $response['cache'] !== 'HIT', 'Comparison does not use native full HTML replay' );
-				check( !isset( $response['headers']['x-response-substitute'] ) &&
-					!isset( $response['headers']['x-database-lagged'] ), 'Complete normal response' );
-				$samples[] = end( $this->measurements );
+	/**
+	 * Comparable full responses, not a browser/LCP test. Every case/skin
+	 * gets an isolated PHP process and previously unused app cache prefix
+	 * and directory. The first request is measured separately; database
+	 * pages and OS files may still be warm in both modes.
+	 */
+	public function benchmarkCompletePage( string $title, string|array $parents, string $mode,
+		string $case = 'single' ): void {
+		check( in_array( $mode, [ 'native-v4', 'historical-smw' ], true ) &&
+			in_array( $case, [ 'single', 'transitive' ], true ) &&
+			getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1', 'Known isolated comparison mode/case' );
+		$required = (array)$parents;
+		$samples = $cold = [];
+		$configPath = $this->state . '/config.json';
+		$original = file_get_contents( $configPath );
+		check( is_string( $original ), 'Actual disposable configuration' );
+		$config = json_decode( $original, true, 512, JSON_THROW_ON_ERROR );
+		try {
+			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+				$this->stopServer();
+				$key = $case . '-' . $skin;
+				check( mkdir( $this->state . '/cache-matched-' . $key, 0700 ),
+					'Previously unused private application cache directory' );
+				$config['fixture_matched_http_cache'] = $key;
+				check( file_put_contents( $configPath, json_encode( $config, JSON_THROW_ON_ERROR ) ) !== false,
+					'Select exact fresh cache namespace' );
+				$this->startServer();
+				for ( $i = 0; $i <= 9; $i++ ) {
+					$response = $this->request( $title, $skin );
+					$this->content( $response, $required, [ 'wk-graph-navigation-unavailable' ] );
+					check( $response['cache'] !== 'HIT', 'Comparison does not use native full HTML replay' );
+					check( !isset( $response['headers']['x-response-substitute'] ) &&
+						!isset( $response['headers']['x-database-lagged'] ), 'Complete normal response' );
+					if ( $i === 0 ) {
+						$cold[] = end( $this->measurements );
+					} else {
+						$samples[] = end( $this->measurements );
+					}
+				}
 			}
+		} finally {
+			$this->stopServer();
+			check( file_put_contents( $configPath, $original ) !== false, 'Restore ordinary private lab settings' );
+			$this->startServer();
 		}
 		echo 'WD_GRAPH_MATCHED_HTTP=' . json_encode( [ 'language' => $this->language,
-			'mode' => $mode, 'full_html_cache' => false, 'samples' => $samples ], JSON_THROW_ON_ERROR ) . "\n";
+			'mode' => $mode, 'case' => $case, 'full_html_cache' => false,
+			'fresh_process_and_application_cache' => true, 'database_cold' => false,
+			'cold_samples' => $cold, 'samples' => $samples ], JSON_THROW_ON_ERROR ) . "\n";
 	}
 
 	/** Sample actual previously published HTML, not only a proof helper. */
