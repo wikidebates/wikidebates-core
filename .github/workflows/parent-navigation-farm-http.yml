@@ -1,0 +1,102 @@
+name: Persistent parent navigation (disposable Farm HTTP)
+on:
+  pull_request:
+    paths:
+      - 'src/ArgumentGraph/**'
+      - 'tests/argumentGraph*'
+      - 'tests/mediawikiEnvironment.php'
+      - 'extension.json'
+      - '.github/workflows/parent-navigation-farm-http.yml'
+permissions:
+  contents: read
+concurrency:
+  group: parent-navigation-farm-http-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  scoped-http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [fr, en]
+    steps:
+      - name: Pinned public Farm (no deployment)
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: wikidebates/wikidebates-mediawiki-farm
+          ref: 'af8ea3b92f27fbbfe100c054597ec72a0c621af6'
+          path: .parent-navigation-farm
+          persist-credentials: false
+          submodules: false
+      - name: Candidate Core
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .parent-navigation-farm/extensions/Wikidebates
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, xml, dom, pdo_sqlite, sqlite3, mysqli, curl
+          coverage: none
+          tools: composer:v2
+      - name: Exact Farm skin and mobile dependencies
+        working-directory: .parent-navigation-farm
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          checkout_exact() {
+            local path="$1" url="$2" sha
+            sha="$(git ls-tree HEAD "$path" | awk '$1 == "160000" {print $3}')"
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            git init --quiet "$path"
+            git -C "$path" fetch --no-tags --depth=1 "$url" "$sha"
+            git -C "$path" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$path" rev-parse HEAD)" = "$sha"
+          }
+          checkout_exact skins/Vector https://github.com/wikidebates/wikidebates-mediawiki-vector.git
+          checkout_exact skins/MinervaNeue https://github.com/wikidebates/MinervaNeue.git
+          checkout_exact extensions/MobileFrontend https://github.com/wikimedia/mediawiki-extensions-MobileFrontend.git
+          test ! -e LocalSettings.php
+          composer install --no-interaction --prefer-dist --no-progress
+      - name: Disposable MariaDB via private socket and real scoped HTTP
+        working-directory: .parent-navigation-farm
+        env:
+          WD_GRAPH_HTTP_LANGUAGE: ${{ matrix.language }}
+          WD_TEST_SCOPED_HTTP: '1'
+          WD_TEST_GRAPH_HTTP: '1'
+          WD_TEST_DISPOSABLE_MARIADB: '1'
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${CI:-}" == true ]]
+          LAB="$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)"
+          chmod 777 "$LAB"
+          container=''
+          cleanup() {
+            if [ -n "$container" ]; then docker rm -f "$container" >/dev/null || true; fi
+            if [[ "$LAB" == /tmp/wikidebates-lab-* ]]; then rmdir -- "$LAB" 2>/dev/null || sudo rm -rf -- "$LAB"; fi
+          }
+          trap cleanup EXIT
+          container="$(docker run -d --rm --name "wd-parent-proof-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${WD_GRAPH_HTTP_LANGUAGE}" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v "$LAB:/run/mysqld" public.ecr.aws/docker/library/mariadb:11.8 --skip-networking --socket=/run/mysqld/mariadb.sock)"
+          ready=0
+          for i in $(seq 1 120); do
+            if docker logs "$container" 2>&1 | grep -q 'MariaDB init process done' && [ -S "$LAB/mariadb.sock" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli("localhost", "root", "", "", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' "$LAB/mariadb.sock"; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then docker logs "$container"; exit 1; fi
+          export WD_TEST_MARIADB_SOCKET="$LAB/mariadb.sock"
+          export MW_INSTALL_PATH="$PWD"
+          php extensions/Wikidebates/tests/argumentGraphScopedReviewed.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          grep -Fxq "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $WD_GRAPH_HTTP_LANGUAGE mysql" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          grep -q '^WD_GRAPH_SEMANTIC_HTTP=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+      - name: Keep actual request measurements and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: parent-navigation-http-${{ matrix.language }}
+          path: ${{ runner.temp }}/parent-navigation-${{ matrix.language }}.log
+          if-no-files-found: warn
