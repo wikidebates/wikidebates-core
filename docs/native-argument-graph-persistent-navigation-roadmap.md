@@ -250,3 +250,42 @@ identity/visibility, complete adjacency and exact pending checks.
 This draft is the reuse-first design, independent abstract model and HTTP
 instrumentation. The previous shadow experiment is historical, not a finished
 production solution or a validation result. No production code is activated.
+
+
+## Candidate implementation (25 December 2026)
+
+- `GraphStore::replace` now applies an exact primary-key edge delta; the full raw
+  target, redirect trace, order, target revision and resolution evidence remain
+  authoritative. Existing repair transaction and mutation seal still govern writes.
+- Opt-in `WikidebatesNativeGraphSemanticCacheReuse` (default false) extends the
+  existing v3 complete reverse proof with a v4 semantic digest. Same-generation
+  admission retains the existing no-adjacency-query fast path; across epochs it
+  compares the complete incoming graph and verifies each current identity and
+  the original public revisions. During a dirty epoch, only an existing exact,
+  live sealed directional scope outside every witnessed incoming impact can be
+  used. No new proof is minted by an incomplete/dirty parse. Unknown scope,
+  visibility refusal, true adjacency change, or expired/inconsistent authority
+  continue to fail closed. No descendant writes or new tables.
+- Historical retained-file replay is **not** combined with v4 (its different
+  semantics need a separate Farm contract decision). The existing strict HTML
+  and ParserCache admission calls are reused; the fixture flag affects only its
+  disposable process. The change does not yet separate all data lifetimes from
+  observation leases or make pending proof preparation synchronous at save.
+- The MariaDB scoped test measures correct same-epoch, scoped, new-epoch and
+  actual parser-render paths. The optional existing Farm HTTP lab tests cold/warm
+  published HTML and checks that an unchanged parent's edit does not re-render
+  Vector/Minerva; the actual edited relation must reject the old bytes. Samples
+  are emitted only as fixture observations; they are not production benchmarks.
+
+### SMW release gate — still open
+
+Use the historical isolated workflow/source pinned at
+`181879a12887dd8b5993b216d9b28a115d48551a` (see native-ci-after-smw.md),
+not a reinstallation on a wiki. Its SMW 7.3.1 storage audit and the existing 7.4.1
+coexistence fixture are references only: first establish the exact last deployed
+SMW configuration and equivalent relations/page corpus. Reuse
+`maintenance/probePagePerformance.cjs` and the existing HTTP lab for identical
+cold/warm runs on disposable installations. Record incorrect/missing relation
+results separately and never count them as fast successful requests. The
+current candidate must pass the mandatory matrix above and a matched real-page
+SMW/native/candidate benchmark before any activation or merge recommendation.

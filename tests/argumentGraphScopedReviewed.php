@@ -1462,6 +1462,16 @@ try {
 	$output = $render( $independentTitle, $independent->getId() );
 	$proof = $output->getExtensionData( GraphRenderCache::DATA_KEY );
 	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $proof['version'] ?? null, 'Actual parser records v4 proof' );
+	if ( $httpEnabled ) {
+		$semanticDirectory = $temporary . '/semantic-cache';
+		check( mkdir( $semanticDirectory, 0700 ), 'Fresh private semantic cache directory' );
+		$httpLab = new WDGraphHttpLab( $semanticDirectory, MW_INSTALL_PATH, $testSocket, $testDatabase,
+			$language, $review, $independentParentTitle->getDBkey(), $contract );
+		$httpLab->setFlag( 'semantic-cache', true );
+		$registered = $httpLab->scopedLogin( $readerName, $password );
+		$httpLab->warm( $independentTitle->getPrefixedText(), [ $independentParentTitle->getPrefixedText() ],
+			[ 'wk-graph-navigation-unavailable' ] );
+	}
 	$subjectId = $independent->getPageId();
 	$subjectRevision = $independent->getId();
 	$touched = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
@@ -1506,6 +1516,11 @@ try {
 	same( [], Publication::incomingImpact( $witness ), 'Actual parent body-only edit has no incoming impact' );
 	check( $admit( $proof ), 'Body-only parent revision admits unchanged cached navigation in exact pending scope' );
 	$timings['pending_scope'] = $measure( static fn () => $admit( $proof ) );
+	if ( $httpLab !== null ) {
+		$httpLab->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			true, $prepare );
+		$reference = $prepare();
+	}
 	$bad = $proof;
 	$bad['reverse_sha256'] = str_repeat( '0', 64 );
 	check( !$admit( $bad ), 'Wrong semantic digest refused during scope' );
@@ -1527,6 +1542,7 @@ try {
 	$checkpoint();
 	check( $admit( $proof ), 'Same original proof admitted after new parent revision and clean repair epoch' );
 	$timings['new_epoch'] = $measure( static fn () => $admit( $proof ) );
+	$httpLab?->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), true );
 	$timings['parser_render'] = $measure( static fn () => $render( $independentTitle, $subjectRevision )->isCacheable() );
 	echo 'WD_GRAPH_SEMANTIC_CACHE_TIMINGS=' . json_encode( [ 'language' => $language, 'cli_fixture' => $timings ], JSON_THROW_ON_ERROR ) . "\n";
 	check( !$admit( $bad ), 'Wrong semantic digest refused across epoch' );
@@ -1536,10 +1552,17 @@ try {
 	$cold( $subjectId );
 	$reference = $prepare();
 	check( !$admit( $proof ), 'Removed relation rejects old proof even during exact scope' );
+	if ( $httpLab !== null ) {
+		$httpLab->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			false, $prepare );
+		$reference = $prepare();
+	}
 	$commit();
 	$repairScoped( $reference );
 	$checkpoint();
 	check( !$admit( $proof ), 'Removed relation rejects old proof in newer clean epoch' );
+	$httpLab?->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+		'removed', $registered );
 	$commit();
 	echo "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $language mysql\n";
 

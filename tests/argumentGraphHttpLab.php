@@ -88,7 +88,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'elapsed-parser-deadline', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'elapsed-parser-deadline', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention', 'semantic-cache' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -184,6 +184,31 @@ final class WDGraphHttpLab {
 
 	public function warm( string $title, array $required, array $absent = [] ): void {
 		$this->warmGroup( [ [ $title, $required, $absent ] ] );
+	}
+
+	/** Sample actual previously published HTML, not only a proof helper. */
+	public function semanticReplay( string $title, string $parent, bool $expected,
+		?callable $refresh = null ): void {
+		$samples = [];
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			for ( $i = 0; $i < 3; $i++ ) {
+				if ( $refresh !== null ) { $refresh(); }
+				$before = $this->renderCount();
+				$response = $this->request( $title, $skin );
+				$this->content( $response, $expected ? [ $parent ] : [],
+					$expected ? [ 'wk-graph-navigation-unavailable' ] : [ $parent ] );
+				if ( $expected ) {
+					same( 'HIT', $response['cache'], 'Unchanged relation uses actual existing HTML' );
+					same( $before, $this->renderCount(), 'No full skin render for unchanged relation' );
+					$this->transport( $response );
+				} elseif ( $i === 0 ) {
+					check( $response['cache'] !== 'HIT', 'Changed relation cannot hit original HTML' );
+				}
+				$samples[] = end( $this->measurements );
+			}
+		}
+		echo 'WD_GRAPH_SEMANTIC_HTTP=' . json_encode( [ 'language' => $this->language,
+			'expected_replay' => $expected, 'samples' => $samples ], JSON_THROW_ON_ERROR ) . "\n";
 	}
 
 	/**

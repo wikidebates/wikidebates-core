@@ -79,6 +79,7 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphIndependentFileDeadline' => getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' ?
 			($cfg['fixture_independent_file_deadline'] ?? false) : false,
 		'WikidebatesNativeGraphCacheReuse' => true,
+		'WikidebatesNativeGraphSemanticCacheReuse' => is_file( $state . '/semantic-cache' ),
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
 			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
