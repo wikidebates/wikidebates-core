@@ -1517,6 +1517,8 @@ try {
 	$commit();
 	same( [], Publication::incomingImpact( $witness ), 'Actual parent body-only edit has no incoming impact' );
 	check( $admit( $proof ), 'Body-only parent revision admits unchanged cached navigation in exact pending scope' );
+	check( !GraphRenderCache::admits( $proof, $independentTitle, $subjectId, $subjectRevision,
+		'20000101000000', 'page-view' ), 'Final scoped digest binds exact subject touched identity' );
 	$timings['pending_scope'] = $measure( static fn () => $admit( $proof ) );
 	if ( $httpLab !== null ) {
 		$httpLab->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
@@ -1543,6 +1545,8 @@ try {
 	$repairScoped( $reference );
 	$checkpoint();
 	check( $admit( $proof ), 'Same original proof admitted after new parent revision and clean repair epoch' );
+	check( !GraphRenderCache::admits( $proof, $independentTitle, $subjectId, $subjectRevision,
+		'20000101000000', 'page-view' ), 'Final clean digest binds exact subject touched identity' );
 	$timings['new_epoch'] = $measure( static fn () => $admit( $proof ) );
 	$httpLab?->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), true );
 	$timings['parser_render'] = $measure( static fn () => $render( $independentTitle, $subjectRevision )->isCacheable() );
@@ -1565,6 +1569,24 @@ try {
 	check( !$admit( $proof ), 'Removed relation rejects old proof in newer clean epoch' );
 	$httpLab?->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 		'removed', $registered );
+	$commit();
+	// A negative proof must also be closed: a parent entirely absent from
+	// the original witness may become a new incoming edge later.
+	$empty = $render( $independentTitle, $subjectRevision )->getExtensionData( GraphRenderCache::DATA_KEY );
+	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $empty['version'] ?? null, 'Actual clean empty navigation proof' );
+	same( [ $subjectId ], array_column( $empty['nodes'], 'id' ), 'No previous parent in the proof' );
+	check( $admit( $empty ), 'Actual clean empty proof admissible' );
+	$commit();
+	$seed = $save( $independentParentTitle, $body );
+	$cold( $seed->getPageId() );
+	$cold( $subjectId );
+	$reference = $prepare();
+	check( !$admit( $empty ), 'Previously unobserved incoming parent rejects empty proof during exact scope' );
+	$commit();
+	$repairScoped( $reference );
+	$checkpoint();
+	check( !$admit( $empty ), 'New incoming parent rejects empty proof across clean epoch' );
+	check( $showsParent( $render( $independentTitle, $subjectRevision )->getText() ), 'Actual current new parent displayed' );
 	$commit();
 	echo "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $language mysql\n";
 

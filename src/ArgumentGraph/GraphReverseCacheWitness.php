@@ -11,8 +11,9 @@ use Wikimedia\Rdbms\ILoadBalancer;
  * closed reverse witness. Do not query just known parents: a new incoming
  * edge from a previously unobserved page must also invalidate the proof.
  *
- * This digest is NOT read authority. GraphRenderCache still checks current
- * core page identity, anonymous permissions and the same final live fence.
+ * This digest is NOT read authority. For final v4 replay GraphRenderCache
+ * first checks permissions; the final statement binds the outer identity,
+ * all nodes, original revisions and the live fence together.
  */
 final class GraphReverseCacheWitness {
 	private const MAX_NODES = 2000;
@@ -21,7 +22,7 @@ final class GraphReverseCacheWitness {
 	/** @param array $nodes Canonical, complete reverse witness keyed by page ID */
 	public static function digest( IDatabase $db, array $nodes, string $language,
 		string $contract, int $epoch, bool $semantic = false, ?array $scope = null,
-		?int $subject = null ): ?string {
+		?int $subject = null, ?string $subjectTouched = null ): ?string {
 		if ( $nodes === [] || count( $nodes ) > self::MAX_NODES ||
 			!in_array( $language, [ 'fr', 'en' ], true ) || $epoch < 1 ||
 			$db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
@@ -41,6 +42,13 @@ final class GraphReverseCacheWitness {
 		if ( $scope !== null && ( !$semantic || $subject === null || !isset( $nodes[$subject] ) ||
 			!isset( $scope['index_seal'], $scope['publication'] ) || $scope['epoch'] !== $epoch ||
 			array_intersect( array_keys( $nodes ), GraphScopedNavigationProof::incomingImpact( $scope ) ) ) ) {
+			return null;
+		}
+		// A final replay is subject-bound, unlike minting a digest. The caller
+		// already proved the stamp's subject revision equals nodes[subject].
+		$final = $subjectTouched !== null;
+		if ( $final && ( !$semantic || $subject === null || !isset( $nodes[$subject] ) ||
+			!preg_match( '/^[0-9]{14}$/D', $subjectTouched ) ) ) {
 			return null;
 		}
 		$list = implode( ',', array_keys( $nodes ) );
@@ -79,23 +87,30 @@ final class GraphReverseCacheWitness {
 		}
 		$lang = $db->addQuotes( $language );
 		$format = $db->addQuotes( ArgumentMapProjection::DATA_KEY );
+		$subjectPredicate = $final ? " AND (g.wagp_page<>$subject OR (p.page_latest=" .
+			$nodes[$subject]['revision'] . ' AND p.page_touched=' . $db->addQuotes( $subjectTouched ) . '))' : '';
+		$controlJoin = $final ? 'JOIN ' . $db->tableName( GraphChangeJournal::TABLE ) .
+			" AS c ON c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0" : '';
+		$deadlines = $final ? ', g.wagp_valid_until AS node_until, c.wagc_valid_until AS control_until' : '';
 		$sql = "SELECT g.wagp_page, g.wagp_revision, p.page_title AS wagp_title, g.wagp_touched,
-				g.wagp_kind, g.wagp_fingerprint, e.wage_parent, e.wage_type, e.wage_resolution
+				g.wagp_kind, g.wagp_fingerprint, e.wage_parent, e.wage_type, e.wage_resolution$deadlines
 			FROM $pages AS g
 			JOIN $pageTable AS p ON p.page_id=g.wagp_page
 			JOIN $revisionTable AS r ON r.rev_id=p.page_latest AND r.rev_page=p.page_id
 			$originalJoin
+			$controlJoin
 			LEFT JOIN $edges AS e FORCE INDEX (wage_child_parent) ON e.wage_child=g.wagp_page
 			WHERE g.wagp_page IN ($list) AND g.wagp_status='candidate'
 				AND g.wagp_language=$lang AND g.wagp_format=$format
 				AND g.wagp_valid_until>$now AND p.page_namespace=0
 				AND p.page_is_redirect=0 AND p.page_content_model='wikitext' AND r.rev_deleted=0
-				AND $identity AND ($predicate)
+				AND $identity AND ($predicate)$subjectPredicate
 			ORDER BY g.wagp_page, e.wage_parent, e.wage_type, e.wage_position
 			LIMIT " . ( self::MAX_ROWS + 1 );
 		$hash = hash_init( 'sha256' );
 		$seen = [];
 		$count = 0;
+		$deadline = $scope['valid_until'] ?? PHP_INT_MAX;
 		foreach ( $db->query( $sql, __METHOD__ ) as $row ) {
 			$id = (int)$row->wagp_page;
 			$parent = $row->wage_parent === null ? null : (int)$row->wage_parent;
@@ -104,6 +119,12 @@ final class GraphReverseCacheWitness {
 				( !$semantic && $nodes[$id]['revision'] !== (int)$row->wagp_revision ) ||
 				( $parent !== null && !isset( $nodes[$parent] ) ) ) {
 				return null;
+			}
+			if ( $final ) {
+				$deadline = min( $deadline, (int)$row->node_until );
+				if ( $scope === null ) {
+					$deadline = min( $deadline, (int)$row->control_until );
+				}
 			}
 			$seen[$id] = true;
 			// Stable row order, including zero-edge nodes and multiplicity.
@@ -117,7 +138,7 @@ final class GraphReverseCacheWitness {
 					(int)$row->wagp_kind, $row->wagp_fingerprint, ...$relation ] ) );
 		}
 		if ( count( $seen ) !== count( $nodes ) || $db->trxLevel() ||
-			( $scope !== null && $scope['valid_until'] <= time() ) ) {
+			$deadline <= time() ) {
 			return null;
 		}
 		return hash_final( $hash );
