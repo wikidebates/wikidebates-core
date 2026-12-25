@@ -3,6 +3,7 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use Wikimedia\Rdbms\IDatabase;
@@ -221,7 +222,7 @@ final class ArgumentGraphMaintenancePass {
 					$epoch = GraphChangeJournal::epoch( $db );
 					$live = GraphChangeJournal::matchesFence( $db, $reviewedRenewal['contract'], time() );
 					$commit();
-					if ( !$live ) {
+					if ( !$live && !GraphRenderCache::semanticEnabled() ) {
 						$remaining = array_merge( $remaining, $chunk );
 						continue;
 					}

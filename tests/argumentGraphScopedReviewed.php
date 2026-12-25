@@ -1528,6 +1528,21 @@ try {
 	check( !in_array( $subjectId, $witness['impact'], true ), 'Unchanged child not materialized in scope' );
 	same( 'local-adjacency-requires-reverse-witness', $reference->checkSubject( $subjectId )['reason'],
 		'No standalone subject shortcut may interpret direct seeds as complete closure' );
+	// The bounded worker may finish its pass with this exact local batch
+	// still pending, e.g. because an editor superseded a token. The cycle
+	// must not revoke the unchanged baseline solely for that reason.
+	$pendingEpoch = Journal::epoch( $db );
+	$pendingTokens = Journal::pending( $db );
+	$commit();
+	$deferred = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+		[ 'status' => 'pending', 'journal_pending_observed' => true ], $commit, $lifecycleGuard );
+	same( 'blocked', $deferred['status'], 'Pending maintenance is not a clean publication' );
+	same( 'retained-local-pending', $deferred['revocation'], 'Ordinary pending batch retains existing baseline' );
+	same( false, $deferred['checkpoint_written'], 'No checkpoint issued on pending maintenance' );
+	same( $pendingEpoch, Journal::epoch( $db ), 'No unrelated graph generation on local pending' );
+	same( $pendingTokens, Journal::pending( $db ), 'Exact pending tokens not acknowledged' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Global fence remains closed while pending' );
+	$commit();
 	check( $admit( $proof ), 'Body-only parent revision admits unchanged cached navigation in exact pending scope' );
 	check( !GraphRenderCache::admits( $proof, $independentTitle, $subjectId, $subjectRevision,
 		'20000101000000', 'page-view' ), 'Final scoped digest binds exact subject touched identity' );
@@ -1660,6 +1675,57 @@ try {
 	$commit();
 	$repairScoped( $prepareLocal() );
 	$checkpoint();
+
+	// A maintenance lease expiring is not an edit. Expire a real relation
+	// pair with a clean journal and independently renew its source first,
+	// while the terminal target is still expired. No publication may be
+	// created by this private renewal; the normal final assessment owns it.
+	$expiryParent = $independentParent->getPageId();
+	$expiryChild = $independent->getPageId();
+	$oldEpoch = Journal::epoch( $db );
+	$expired = time() - 1;
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => $expired ],
+		[ 'wagp_page' => [ $expiryParent, $expiryChild ] ], __METHOD__ );
+	$db->update( Journal::TABLE, [ 'wagc_valid_until' => $expired ],
+		[ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ], __METHOD__ );
+	$commit();
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Expired observation does not authorize reads' );
+	same( [], Journal::pending( $db ), 'Clock expiry itself is not a dirty edit' );
+	$commit();
+	$source = GraphStore::preparePage( $expiryParent, false, true, true );
+	$commit();
+	$wrong = GraphStore::renewIdentical( [ $source ], $language, str_repeat( 'f', 64 ), $oldEpoch );
+	same( 'refused', $wrong['status'], 'Foreign expired contract cannot renew' );
+	$commit();
+	$renewed = GraphStore::renewIdentical( [ $source ], $language, $contract, $oldEpoch );
+	same( 'renewed-identically', $renewed['status'], 'Exact expired source renews without rewriting adjacency: ' .
+		json_encode( $renewed, JSON_THROW_ON_ERROR ) );
+	$commit();
+	same( $oldEpoch, Journal::epoch( $db ), 'Expired source renewal does not advance graph' );
+	same( [], Journal::pending( $db ), 'Expired source renewal creates no synthetic dirty token' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Renewing source cannot resurrect checkpoint' );
+	same( $expired, (int)$db->newSelectQueryBuilder()->select( 'wagp_valid_until' )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $expiryChild ] )
+		->caller( __METHOD__ )->fetchField(), 'Renewal did not touch expired terminal' );
+	$commit();
+	// The production maintenance entry point must be able to finish the
+	// same expiry recovery without queueing or reparsing unrelated pages.
+	$renewal = ArgumentGraphMaintenancePass::run( $db, 1, 1, 0, $commit, $lifecycleGuard,
+		static function ( string $event, array $data ): void {},
+		[ 'language' => $language, 'contract' => $contract ], $observation );
+	same( 1, $renewal['renewal_identical'], 'Existing maintenance renews remaining expired target' );
+	same( 0, $renewal['renewal_queued'], 'No synthetic repair requested' );
+	same( $oldEpoch, Journal::epoch( $db ), 'Whole expiry recovery keeps graph epoch' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Maintenance pass has no publication authority' );
+	$commit();
+	$restoredSeal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+		$renewal, $commit, $lifecycleGuard );
+	same( 'checkpoint-written', $restoredSeal['status'], 'Only full checkpoint assessment restores live authority: ' .
+		json_encode( $restoredSeal, JSON_THROW_ON_ERROR ) );
+	same( $oldEpoch, Journal::epoch( $db ), 'Republished exact graph keeps epoch' );
+	same( 'candidate', $read()['status'], 'Current parent navigation restored' );
+	$commit();
+	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
 	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";
 	echo "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $language mysql\n";
 

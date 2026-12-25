@@ -346,3 +346,34 @@ Same synthetic navigation and server, not a representative production corpus,
 cold/warm parity or browser LCP guarantee. All 20 workflow runs succeeded
 after rerunning the one PageForms registry-rate-limit failure. The new compact
 producer tests and complete validation remain required. No deployment.
+
+
+### Separate expired observations and pending maintenance (26 December)
+
+The existing clean-epoch identical renewal path refused even an exact fresh
+projection whenever the old checkpoint or row had expired. Maintenance then
+created synthetic dirty entries and used the repair writer, potentially
+invalidating unrelated navigation and caches solely because time passed.
+For the existing opt-in semantic mode, a private, independently reviewed
+renewal may now run with an exact owned expired checkpoint or a canonical
+absent checkpoint. Under the same epoch and empty journal locks it compares
+every stored state field except expiry, every ordered edge and independent
+input/literal/template evidence. Only expiry is updated. With no live
+checkpoint, terminal state checks may be deferred exactly as in the existing
+verified repair batches, and the normal final checkpoint assessment must check
+all terminals and deadlines before allowing reads. No new reader authority,
+checkpoint, graph generation, or synthetic journal entries arise from renewal.
+Foreign/inconsistent control or a pending token still refuses this path.
+
+An ordinary bounded local batch still pending at a routine checkpoint cycle
+no longer destroys a live same-contract baseline if the existing opt-in scoped
+producer/reader is enabled. It cannot extend the deadline, clear any token or
+publish a new checkpoint. The global reader remains closed; only an existing
+independently verified exact publication can admit unaffected navigation.
+Global, oversized, non-main, failed maintenance and handoff cases keep the
+existing revocation behavior. This does not yet create a scoped proof at save.
+
+Disposable FR/EN scoped tests exercise actual expired linked source/target,
+independently renewed separately, maintenance without synthetic tokens, final
+checkpoint publication, and a pending cycle preserving its exact proof. Full
+CI and matched SMW checks must pass. No activation or deployment.
