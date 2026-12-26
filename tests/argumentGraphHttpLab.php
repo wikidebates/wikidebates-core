@@ -4667,7 +4667,7 @@ PHP;
 	/** The first saved-page GET can use the directional proof or completed maintenance. */
 	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
 		callable $publish, ?array $cacheReader = null, ?callable $intervening = null,
-		?string $scopeMeasurement = null ): void {
+		?string $scopeMeasurement = null, ?array $affected = null ): void {
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
 		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
 		$observeNative = $cacheReader !== null && getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
@@ -4711,7 +4711,11 @@ PHP;
 			], JSON_THROW_ON_ERROR ) . "\n";
 		}
 		$beforePublishViewMs = null;
-		$workerMeasurement = $scopeMeasurement === 'worker-body-only';
+		$workerMeasurement = in_array( $scopeMeasurement, [
+			'worker-body-only', 'worker-edge-addition', 'worker-edge-removal',
+		], true );
+		check( ( $affected !== null ) === in_array( $scopeMeasurement,
+			[ 'worker-edge-addition', 'worker-edge-removal' ], true ), 'Affected child only for topology measurements' );
 		if ( $scopeMeasurement !== null && !$workerMeasurement ) {
 			check( in_array( $scopeMeasurement, [ 'body-only', 'edge-removal' ], true ) &&
 				$cacheReader === null, 'Measure only the actual private scope publication cases' );
@@ -4752,6 +4756,29 @@ PHP;
 			same( 4, $oldProof['version'] ?? null, 'Real warm current-revision semantic proof' );
 			$intervening();
 		}
+		$affectedTiming = [];
+		if ( $affected !== null ) {
+			// First request for the changed child in the same actual editor
+			// session, before warming the edited parent's saved article.
+			$affectedPath = '/index.php?' . http_build_query( [
+				'title' => $affected['title'], 'useskin' => 'vector-2022',
+			] );
+			$affectedStarted = hrtime( true );
+			$affectedView = $this->editorialRequest( $affectedPath, $cookies );
+			$affectedReturned = hrtime( true );
+			same( 200, $affectedView['status'], 'Affected child returns complete article after actual repair' );
+			$absent = [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable',
+				'data-wk-graph-navigation="unavailable"' ];
+			if ( !$affected['present'] ) {
+				$absent[] = $affected['parent'];
+			}
+			$this->content( $affectedView, $affected['present'] ? [ $affected['parent'] ] : [], $absent );
+			$affectedTiming = [
+				'affected_child_parent_present' => $affected['present'],
+				'first_complete_affected_get_ms' => round( ( $affectedReturned - $affectedStarted ) / 1e6, 3 ),
+				'save_response_to_affected_get_ms' => round( ( $affectedReturned - $saveReturned ) / 1e6, 3 ),
+			];
+		}
 		$before = $offset();
 		$viewStarted = hrtime( true );
 		$view = $this->editorialRequest( $path, $cookies );
@@ -4763,13 +4790,13 @@ PHP;
 		if ( $workerMeasurement ) {
 			check( $cacheReader === null && is_array( $maintenanceReport ), 'Actual maintenance timing report' );
 			echo 'WD_GRAPH_SAVE_WORKER_TIMING=' . json_encode( [
-				'language' => $this->language, 'case' => 'body-only',
+				'language' => $this->language, 'case' => substr( $scopeMeasurement, 7 ),
 				'save_response_to_callback_ms' => round( ( $publicationStarted - $saveReturned ) / 1e6, 3 ),
 				'worker_callback_ms' => round( ( $published - $publicationStarted ) / 1e6, 3 ),
 				'first_complete_editorial_get_ms' => $firstViewMs,
 				'save_response_to_complete_get_ms' => round( ( hrtime( true ) - $saveReturned ) / 1e6, 3 ),
 				'scheduler_included' => false, 'preflight_included' => false,
-			] + $maintenanceReport, JSON_THROW_ON_ERROR ) . "\n";
+			] + $maintenanceReport + $affectedTiming, JSON_THROW_ON_ERROR ) . "\n";
 		} elseif ( $scopeMeasurement !== null ) {
 			echo 'WD_GRAPH_SAVE_SCOPE_TIMING=' . json_encode( [
 				'language' => $this->language, 'case' => $scopeMeasurement,

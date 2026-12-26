@@ -1155,47 +1155,53 @@ try {
 		// The earlier measurement deliberately publishes independently. Now
 		// exercise the actual pass from a fresh API edit, with no prior private
 		// preparation/publication and no artificial prepublication HTTP probe.
+		$measureWorker = static function ( bool $equivalent, array $pages ) use (
+			$commit, $cold, $db, $contract, $language, $lifecycleGuard, $observation
+		): array {
+			$commit();
+			foreach ( $pages as $page ) {
+				$cold( $page->getPageId() );
+			}
+			$pending = Journal::pending( $db );
+			$previousScope = Publication::load( $db, $contract, time() );
+			check( $pending !== [] && !Journal::matchesFence( $db, $contract, time() ) &&
+				( $previousScope === null || $previousScope['entries'] !== $pending ),
+				'Worker must start from actual pending edit without a published scope' );
+			$commit();
+			$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit, $lifecycleGuard,
+				static function ( string $event, array $data ): void {},
+				[ 'language' => $language, 'contract' => $contract ], $observation );
+			same( 'processed', $pass['status'], 'Actual worker consumes native API save' );
+			$report = $pass['dependency_observation'];
+			same( 1, $report['scope_published'], 'Worker itself publishes exactly one scope' );
+			same( (int)$equivalent, $report['equivalent_checkpoints'], 'Only equivalent graph carries baseline' );
+			if ( !$equivalent ) {
+				check( !Journal::matchesFence( $db, $contract, time() ), 'Changed graph needs new reviewed checkpoint' );
+			}
+			check( is_float( $report['scope_first_published_ms'] ) &&
+				$report['scope_first_published_ms'] >= $report['scope_preparation_ms'] &&
+				$report['scope_first_published_ms'] <= $pass['elapsed_ms'] &&
+				$report['scope_publication_ms'] >= 0, 'Monotonic actual pass measurement' );
+			same( [], Journal::pending( $db ), 'Actual worker drains native API edit' );
+			$commit();
+			$checkpointStart = hrtime( true );
+			$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+				$pass, $commit, $lifecycleGuard );
+			$checkpointMs = round( ( hrtime( true ) - $checkpointStart ) / 1e6, 3 );
+			same( 'checkpoint-written', $seal['status'], 'Actual reviewed checkpoint cycle after API edit' );
+			check( Journal::matchesFence( $db, $contract, time() ), 'Actual reviewed checkpoint restored' );
+			$commit();
+			return [
+				'scope_preparation_ms' => $report['scope_preparation_ms'],
+				'scope_publication_ms' => $report['scope_publication_ms'],
+				'pass_start_to_first_publication_ms' => $report['scope_first_published_ms'],
+				'pass_elapsed_ms' => $pass['elapsed_ms'], 'checkpoint_cycle_ms' => $checkpointMs,
+			];
+		};
 		$httpLab->directionalEditorialSave( $childTitle->getPrefixedText(),
 			'{{Argument|text=Measured actual worker body-only edit}}', $parentTitle->getPrefixedText(),
 			$httpLab->scopedLogin( $readerName, $password ),
-			static function () use ( $commit, $cold, $child, $parent, $db, $contract, $language,
-				$lifecycleGuard, $observation ): array {
-				$commit();
-				$cold( $child->getPageId() );
-				$cold( $parent->getPageId() );
-				$pending = Journal::pending( $db );
-				$previousScope = Publication::load( $db, $contract, time() );
-				check( $pending !== [] && !Journal::matchesFence( $db, $contract, time() ) &&
-					( $previousScope === null || $previousScope['entries'] !== $pending ),
-					'Worker must start from actual pending edit without a published scope' );
-				$commit();
-				$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit, $lifecycleGuard,
-					static function ( string $event, array $data ): void {},
-					[ 'language' => $language, 'contract' => $contract ], $observation );
-				same( 'processed', $pass['status'], 'Actual worker consumes native API save' );
-				$report = $pass['dependency_observation'];
-				same( 1, $report['scope_published'], 'Worker itself publishes exactly one scope' );
-				same( 1, $report['equivalent_checkpoints'], 'Worker preserves equivalent graph' );
-				check( is_float( $report['scope_first_published_ms'] ) &&
-					$report['scope_first_published_ms'] >= $report['scope_preparation_ms'] &&
-					$report['scope_first_published_ms'] <= $pass['elapsed_ms'] &&
-					$report['scope_publication_ms'] >= 0, 'Monotonic actual pass measurement' );
-				same( [], Journal::pending( $db ), 'Actual worker drains native API edit' );
-				$commit();
-				$checkpointStart = hrtime( true );
-				$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
-					$pass, $commit, $lifecycleGuard );
-				$checkpointMs = round( ( hrtime( true ) - $checkpointStart ) / 1e6, 3 );
-				same( 'checkpoint-written', $seal['status'], 'Actual reviewed checkpoint cycle after API edit' );
-				check( Journal::matchesFence( $db, $contract, time() ), 'Actual reviewed checkpoint restored' );
-				$commit();
-				return [
-					'scope_preparation_ms' => $report['scope_preparation_ms'],
-					'scope_publication_ms' => $report['scope_publication_ms'],
-					'pass_start_to_first_publication_ms' => $report['scope_first_published_ms'],
-					'pass_elapsed_ms' => $pass['elapsed_ms'], 'checkpoint_cycle_ms' => $checkpointMs,
-				];
-			}, null, null, 'worker-body-only' );
+			static fn (): array => $measureWorker( true, [ $child, $parent ] ), null, null, 'worker-body-only' );
 		// Actual edge removal must change the first complete view; do not
 		// accept a formerly cached parent or an unavailable placeholder.
 		$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}',
@@ -1237,6 +1243,20 @@ try {
 			'language' => $language, 'repair_and_views_ms' => round( ( hrtime( true ) - $began ) / 1e6, 2 ),
 			'first_complete_views' => true,
 		], JSON_THROW_ON_ERROR ) . "\n";
+		// Measure the same ordinary pass on genuine API edge addition and
+		// removal. End in the original removed state for subsequent fixtures.
+		foreach ( [
+			[ 'edge-addition', $parentSource, true ],
+			[ 'edge-removal', '{{Argument}}', false ],
+		] as [ $case, $source, $present ] ) {
+			$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), $source,
+				$rootTitle->getPrefixedText(), $httpLab->scopedLogin( $readerName, $password ),
+				static fn (): array => $measureWorker( false, [ $parent, $child, $root ] ),
+				null, null, 'worker-' . $case, [
+					'title' => $childTitle->getPrefixedText(), 'parent' => $parentTitle->getPrefixedText(),
+					'present' => $present,
+				] );
+		}
 		// Genuine MovePage: preserve logical identities and use the new
 		// title for the moved argument and its child's parent banner.
 		$services->getUserGroupManager()->addUserToGroup( $reader, 'sysop' );
