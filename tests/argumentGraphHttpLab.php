@@ -8,12 +8,14 @@ final class WDGraphHttpLab {
 	private string $origin;
 	private string $language;
 	private $process;
+	private array $matchedProcesses = [];
+	private array $matchedOrigins = [];
 	private array $measurements = [];
 	private array $readingMeasurements = [];
 	private ?string $fixtureSecurityEpoch = null;
 
 	public function __construct( string $temporary, string $install, string $socket, string $database,
-		string $language, array $review, string $deniedTitle, ?string $scopedContract = null ) {
+		string $language, array $review, string $deniedTitle, ?string $scopedContract = null, ?string $historicalCore = null ) {
 		$dual = defined('WD_TEST_DUAL_WIKI_HTTP') && WD_TEST_DUAL_WIKI_HTTP === true;
 		if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' ||
 			(!$dual && !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $database )) ||
@@ -22,6 +24,13 @@ final class WDGraphHttpLab {
 			!is_file( $install . '/skins/MinervaNeue/skin.json' ) ||
 			!is_file( $install . '/extensions/MobileFrontend/extension.json' ) ) {
 			throw new RuntimeException( 'HTTP lab requires exact farm and disposable database' );
+		}
+		if ( $historicalCore !== null && ( $dual || $scopedContract !== null ||
+			getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' || getenv( 'CI' ) !== 'true' ||
+			getenv( 'GITHUB_ACTIONS' ) !== 'true' ||
+			realpath( $historicalCore ) !== realpath( getenv( 'GITHUB_WORKSPACE' ) . '/.historical-parent-core' ) ||
+			!is_file( $historicalCore . '/extension.json' ) ) ) {
+			throw new RuntimeException( 'Only the checked-out historical Core may serve this disposable comparison' );
 		}
 		$this->state = $temporary . '/graph-http';
 		mkdir( $this->state, 0700 );
@@ -45,6 +54,7 @@ final class WDGraphHttpLab {
 			'install' => realpath( $install ), 'socket' => $socket, 'database' => $database,
 			'language' => $language, 'review' => $review, 'denied' => $deniedTitle,
 			'dual_wiki' => $dual, 'fixture_scoped_contract' => $scopedContract,
+			'fixture_historical_core' => $historicalCore === null ? null : realpath( $historicalCore ),
 			// Project namespace names are derived from these settings. A
 			// different site name silently addresses a nonexistent main page.
 			'sitename' => $config->get( 'Sitename' ),
@@ -65,30 +75,72 @@ final class WDGraphHttpLab {
 	}
 
 	/** Reopen the same origin and caches, as with a real PHP worker reload. */
-	private function startServer(): void {
-		$address = substr($this->origin, strlen('http://'));
-		$this->process = proc_open( [ PHP_BINARY, '-d', 'opcache.enable_cli=0',
+	private function startServer( bool $matchedParallel = false ): void {
+		if ( getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' && isset( json_decode(
+			file_get_contents( $this->state . '/config.json' ), true, 512, JSON_THROW_ON_ERROR
+		)['fixture_matched_http_cache'] ) ) {
+			require_once __DIR__ . '/argumentGraphMatchedFpm.php';
+			$this->matchedProcesses = wdGraphStartMatchedFpm( $this->state, $this->origin, $matchedParallel );
+			if ( $matchedParallel ) {
+				// One real socket and four FPM workers; nginx/FPM schedule the queue.
+				$this->matchedOrigins = array_fill( 0, 4, $this->origin );
+			}
+			return;
+		}
+		$this->process = $this->spawnHttpServer( $this->origin, $matchedParallel );
+		if ( !$matchedParallel ) { return; }
+		$this->matchedOrigins = [ $this->origin ];
+		// PHP's shared CLI listening socket can assign every connection to
+		// one process. Use four independent loopback listeners and the same
+		// canonical Host, database, cache namespace and fixture settings.
+		// Round-robin dispatch models a pool without timing a synthetic gate.
+		try {
+			for ( $i = 1; $i < 4; $i++ ) {
+				$probe = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $error );
+				check( is_resource( $probe ), 'Reserve private matched listener' );
+				$origin = 'http://' . stream_socket_get_name( $probe, false );
+				fclose( $probe );
+				$this->matchedOrigins[] = $origin;
+				$this->matchedProcesses[] = $this->spawnHttpServer( $origin, true );
+			}
+		} catch ( \Throwable $e ) {
+			$this->stopServer();
+			throw $e;
+		}
+	}
+
+	private function spawnHttpServer( string $origin, bool $matchedParallel ) {
+		$address = substr( $origin, strlen( 'http://' ) );
+		$command = [ PHP_BINARY, '-d', 'opcache.enable_cli=0',
 			'-d', 'output_buffering=0', '-d', 'zlib.output_compression=0',
-			'-S', $address, '-t', $this->state . '/docroot', __DIR__ . '/argumentGraphHttpRouter.php' ],
+			'-S', $address, '-t', $this->state . '/docroot', __DIR__ . '/argumentGraphHttpRouter.php' ];
+		$environment = array_merge( getenv(), [ 'WD_GRAPH_HTTP_STATE' => $this->state ] );
+		unset( $environment['PHP_CLI_SERVER_WORKERS'], $environment['WD_GRAPH_MATCHED_HTTP_PARALLEL'] );
+		if ( $matchedParallel ) {
+			check( getenv( 'CI' ) === 'true' && getenv( 'GITHUB_ACTIONS' ) === 'true' &&
+				getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1', 'Guarded disposable multiprocess HTTP server' );
+			$environment['WD_GRAPH_MATCHED_HTTP_PARALLEL'] = '1';
+		}
+		$process = proc_open( $command,
 			[ [ 'pipe', 'r' ], [ 'file', $this->state . '/server.log', 'a' ],
-				[ 'file', $this->state . '/server.log', 'a' ] ], $pipes, null,
-			array_merge( getenv(), [ 'WD_GRAPH_HTTP_STATE' => $this->state ] ) );
-		if ( !is_resource( $this->process ) ) { throw new RuntimeException( 'Cannot start HTTP lab' ); }
+				[ 'file', $this->state . '/server.log', 'a' ] ], $pipes, null, $environment );
+		if ( !is_resource( $process ) ) { throw new RuntimeException( 'Cannot start HTTP lab' ); }
 		fclose( $pipes[0] );
 		for ( $i = 0; $i < 100; $i++ ) {
-			if ( !proc_get_status( $this->process )['running'] ) { break; }
-			$ready = @file_get_contents( $this->origin . '/ready', false, stream_context_create( [
+			if ( !proc_get_status( $process )['running'] ) { break; }
+			$ready = @file_get_contents( $origin . '/ready', false, stream_context_create( [
 				'http' => [ 'timeout' => 0.3, 'follow_location' => 0, 'ignore_errors' => true ],
 			] ) );
-			if ( $ready === 'WD_GRAPH_HTTP_READY' ) { return; }
+			if ( $ready === 'WD_GRAPH_HTTP_READY' ) { return $process; }
 			usleep( 50000 );
 		}
-		$this->close();
+		proc_terminate( $process );
+		proc_close( $process );
 		throw new RuntimeException( 'Loopback fixture did not start' );
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'elapsed-parser-deadline', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'elapsed-parser-deadline', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention', 'semantic-cache' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -184,6 +236,262 @@ final class WDGraphHttpLab {
 
 	public function warm( string $title, array $required, array $absent = [] ): void {
 		$this->warmGroup( [ [ $title, $required, $absent ] ] );
+	}
+
+	/**
+	 * Comparable full responses, not a browser/LCP test. Every case/skin
+	 * gets an isolated PHP process and previously unused app cache prefix
+	 * and directory. The first request is measured separately; database
+	 * pages and OS files may still be warm in both modes.
+	 */
+	public function benchmarkCompletePage( string $title, string|array $parents, string $mode,
+		string $case = 'single', array $excluded = [] ): void {
+		check( in_array( $mode, [ 'native-v4', 'historical-smw' ], true ) &&
+			in_array( $case, [ 'single', 'transitive', 'stress', 'public' ], true ) &&
+			getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1', 'Known isolated comparison mode/case' );
+		$required = (array)$parents;
+		$absent = [ 'wk-graph-navigation-unavailable', ...$excluded ];
+		$configPath = $this->state . '/config.json';
+		$original = file_get_contents( $configPath );
+		check( is_string( $original ), 'Actual disposable configuration' );
+		$config = json_decode( $original, true, 512, JSON_THROW_ON_ERROR );
+		$backends = getenv( 'WD_PARENT_NAV_REDIS_SOCKET' ) === false ? [ 'none/sql' ] : [ 'none/sql', 'redis' ];
+		// Counterbalance order across FR/EN, direct/transitive and the two
+		// engines, on the same runner, using the very same fixture database.
+		if ( ( (int)( $this->language === 'en' ) + (int)( $case === 'transitive' ) +
+			(int)( $mode === 'historical-smw' ) ) % 2 ) {
+			$backends = array_reverse( $backends );
+		}
+		try {
+			foreach ( $backends as $backend ) {
+				$samples = $cold = $redisLookups = [];
+				foreach ( [ 'vector', 'minerva' ] as $skin ) {
+					$this->stopServer();
+					$key = $case . '-' . $skin . '-' . str_replace( '/', '-', $backend );
+					check( mkdir( $this->state . '/cache-matched-' . $key, 0700 ),
+						'Previously unused private application cache directory' );
+					$config['fixture_matched_http_cache'] = $key;
+					check( file_put_contents( $configPath, json_encode( $config, JSON_THROW_ON_ERROR ) ) !== false,
+						'Select exact fresh cache namespace' );
+					$this->startServer();
+					$beforeLookups = $this->matchedRedisLookups();
+					for ( $i = 0; $i <= 9; $i++ ) {
+						$response = $this->request( $title, $skin );
+						$this->content( $response, $required, $absent );
+						check( $response['cache'] !== 'HIT', 'Comparison does not use native full HTML replay' );
+						check( !isset( $response['headers']['x-response-substitute'] ) &&
+							!isset( $response['headers']['x-database-lagged'] ), 'Complete normal response' );
+						if ( $i === 0 ) {
+							$cold[] = end( $this->measurements );
+						} else {
+							$samples[] = end( $this->measurements );
+						}
+					}
+					$this->stopServer();
+					$this->startServer( true );
+					$this->benchmarkParallelPage( $title, $skin, $required, $mode, $case, $backend, $absent );
+					if ( $beforeLookups !== null ) {
+						$redisLookups[$skin] = $this->matchedRedisLookups() - $beforeLookups;
+						check( $backend === 'redis' ? $redisLookups[$skin] > 0 : $redisLookups[$skin] === 0,
+							'Redis key lookup counters match the selected backend' );
+					}
+				}
+				echo 'WD_GRAPH_MATCHED_HTTP=' . json_encode( [ 'language' => $this->language,
+					'mode' => $mode, 'case' => $case, 'full_html_cache' => false,
+					'fresh_process_and_application_cache' => true, 'database_cold' => false,
+					'cache_backend' => $backend, 'backend_order' => $backends,
+					'server' => getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' ? 'nginx-php-fpm-opcache' : 'php-cli',
+					'redis_key_lookups' => $redisLookups, 'cold_samples' => $cold, 'samples' => $samples ],
+					JSON_THROW_ON_ERROR ) . "\n";
+			}
+		} finally {
+			$this->stopServer();
+			check( file_put_contents( $configPath, $original ) !== false, 'Restore ordinary private lab settings' );
+			$this->startServer();
+		}
+	}
+
+	/** Observe only counters of the private matched Redis container, not keys. */
+	private function matchedRedisLookups(): ?int {
+		$socket = getenv( 'WD_PARENT_NAV_REDIS_SOCKET' );
+		if ( $socket === false ) { return null; }
+		check( preg_match( '~^/tmp/wd-parent-redis-[a-zA-Z0-9]{8}/redis\\.sock$~D', $socket ) === 1 &&
+			!is_link( $socket ) && filetype( $socket ) === 'socket', 'Private Redis counter socket' );
+		$redis = new \Redis();
+		check( $redis->connect( $socket ), 'Private Redis reachable' );
+		try {
+			$stats = $redis->info( 'stats' );
+			check( isset( $stats['keyspace_hits'], $stats['keyspace_misses'] ), 'Private key lookup counters' );
+			return (int)$stats['keyspace_hits'] + (int)$stats['keyspace_misses'];
+		} finally { $redis->close(); }
+	}
+
+	/**
+	 * Same completed, warm-cache views as the serial comparison, but issue
+	 * real simultaneous loopback connections to distinct PHP workers.
+	 * Measured bursts are not representative production traffic or FPM.
+	 */
+	private function benchmarkParallelPage( string $title, string $skin, array $required,
+		string $mode, string $case, string $backend, array $absent ): void {
+		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
+		$pathAndQuery = '/index.php?title=' . wfUrlencode( $canonical );
+		$host = substr( $this->origin, strlen( 'http://' ) );
+		same( 4, count( $this->matchedOrigins ), 'Four client dispatch slots' );
+		$ua = $skin === 'minerva'
+			? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
+			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
+		$path = $this->state . '/matched-parallel.jsonl';
+		if ( is_file( $path ) ) { unlink( $path ); }
+		$results = [];
+		// 10, 20 and 40 measured requests per skin/case/mode.
+		foreach ( [ 4, 2, 4, 8 ] as $level => $clients ) {
+			$samples = $bursts = [];
+			$workers = [];
+			$overlap = 0;
+			for ( $round = 0; $round < ( $level === 0 ? 1 : 5 ); $round++ ) {
+				$multi = curl_multi_init();
+				$handles = $headers = $completed = $ids = [];
+				$start = hrtime( true );
+				try {
+					for ( $i = 0; $i < $clients; $i++ ) {
+						$phase = $level === 0 ? 'warmup' : (string)$clients;
+						$id = "$case-$skin-$phase-$round-$i";
+						$ids[] = $id;
+						$headers[$id] = [];
+						$h = curl_init( $this->matchedOrigins[( $i + $round ) % 4] . $pathAndQuery );
+						check( $h !== false, 'Loopback curl handle' );
+						curl_setopt_array( $h, [
+							CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
+							CURLOPT_TIMEOUT => 30, CURLOPT_CONNECTTIMEOUT => 5,
+							CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+							CURLOPT_PROXY => '', CURLOPT_FRESH_CONNECT => true,
+							CURLOPT_FORBID_REUSE => true,
+							CURLOPT_HTTPHEADER => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity',
+								'Accept-Language: ' . $this->language, 'Host: ' . $host, 'X-WD-Lab-Request: ' . $id ],
+							CURLOPT_HEADERFUNCTION => static function ( $handle, string $line ) use ( &$headers, $id ): int {
+								if ( str_contains( $line, ':' ) ) {
+									[ $name, $value ] = explode( ':', $line, 2 );
+									$headers[$id][strtolower( $name )][] = trim( $value );
+								}
+								return strlen( $line );
+							},
+						] );
+						$handles[$id] = $h;
+						same( CURLM_OK, curl_multi_add_handle( $multi, $h ), 'Queue concurrent client' );
+					}
+					do {
+						$status = curl_multi_exec( $multi, $running );
+						same( CURLM_OK, $status, 'Real concurrent HTTP transport' );
+						while ( $message = curl_multi_info_read( $multi ) ) {
+							$completed[spl_object_id( $message['handle'] )] = $message['result'];
+						}
+						if ( $running && curl_multi_select( $multi, 1.0 ) === -1 ) { usleep( 1000 ); }
+					} while ( $running );
+					$bursts[] = ( hrtime( true ) - $start ) / 1e6;
+					foreach ( $handles as $id => $h ) {
+						same( CURLE_OK, $completed[spl_object_id( $h )] ?? null, 'Completed real concurrent response' );
+						same( 200, curl_getinfo( $h, CURLINFO_RESPONSE_CODE ), 'Concurrent HTTP 200' );
+						$body = curl_multi_getcontent( $h );
+						check( is_string( $body ) && str_contains( $body, 'skin-' . $skin ) &&
+							!str_contains( $body, 'WD_STALE_LEGACY_HTML_SENTINEL' ), 'Actual complete skin HTML' );
+						$this->content( [ 'body' => $body ], $required, $absent );
+						check( ( $headers[$id]['x-wikidebates-graph-html-cache'][0] ?? '' ) !== 'HIT' &&
+							!isset( $headers[$id]['x-minerva-file-cache'] ) &&
+							!isset( $headers[$id]['x-response-substitute'] ) &&
+							!isset( $headers[$id]['x-database-lagged'] ), 'No replay or substituted concurrent response' );
+						$samples[$id] = [
+							'ms' => curl_getinfo( $h, CURLINFO_TOTAL_TIME ) * 1000,
+							'ttfb_ms' => curl_getinfo( $h, CURLINFO_STARTTRANSFER_TIME ) * 1000,
+						];
+					}
+				} finally {
+					foreach ( $handles as $h ) { curl_multi_remove_handle( $multi, $h ); }
+					curl_multi_close( $multi );
+				}
+				$observed = [];
+				// The first server shutdown callback can finish just after the
+				// client receives its last byte. Wait only for this lab receipt.
+				for ( $attempt = 0; $attempt < 100; $attempt++ ) {
+					$observed = [];
+					foreach ( is_file( $path ) ? file( $path, FILE_IGNORE_NEW_LINES ) : [] as $line ) {
+						$row = json_decode( $line, true );
+						if ( is_array( $row ) && in_array( $row['id'], $ids, true ) ) {
+							check( !isset( $observed[$row['id']] ), 'Unique observed request' );
+							$observed[$row['id']] = $row;
+						}
+					}
+					if ( count( $observed ) === $clients ) { break; }
+					usleep( 10000 );
+				}
+				same( $clients, count( $observed ), 'Actual worker receipts for every client' );
+				foreach ( $observed as $id => $row ) {
+					$workers[$row['pid']] = true;
+					$samples[$id]['cpu_ms'] = $row['cpu_us'] / 1000;
+					$samples[$id]['server_ms'] = ( $row['end_ns'] - $row['start_ns'] ) / 1e6;
+					foreach ( $observed as $peer ) {
+						if ( $row['pid'] !== $peer['pid'] && $row['start_ns'] < $peer['end_ns'] &&
+							$peer['start_ns'] < $row['end_ns'] ) {
+							$overlap++;
+							break;
+						}
+					}
+				}
+			}
+			check( count( $workers ) >= 2 && $overlap > 0,
+				'Actual application work overlapped on distinct workers: ' . "$mode/$case/$skin/$clients warmup=" .
+				(int)( $level === 0 ) . ' workers=' . count( $workers ) . ' overlap=' . $overlap );
+			$quantile = static function ( array $values, float $p ): float {
+				sort( $values, SORT_NUMERIC );
+				return round( $values[(int)ceil( count( $values ) * $p ) - 1], 3 );
+			};
+			$metrics = [];
+			foreach ( [ 'ms', 'ttfb_ms', 'cpu_ms', 'server_ms' ] as $key ) {
+				$values = array_column( $samples, $key );
+				$metrics[$key] = [ 'p50' => $quantile( $values, .5 ), 'p95' => $quantile( $values, .95 ),
+					'max' => round( max( $values ), 3 ) ];
+			}
+			$result = [
+				'clients' => $clients, 'requests' => count( $samples ), 'workers_observed' => count( $workers ),
+				'overlapping_requests' => $overlap, 'burst_wall_ms' => $bursts,
+				'throughput_per_second' => round( count( $samples ) * 1000 / array_sum( $bursts ), 3 ),
+				'metrics' => $metrics, 'samples' => array_values( $samples ),
+			];
+			if ( $level === 0 ) { $warmup = $result; } else { $results[] = $result; }
+		}
+		echo 'WD_GRAPH_MATCHED_HTTP_PARALLEL=' . json_encode( [
+			'language' => $this->language, 'mode' => $mode, 'case' => $case, 'skin' => $skin,
+			'full_html_cache' => false, 'warm_application_cache' => true,
+			'cache_backend' => $backend,
+			'server' => getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' ? 'nginx-php-fpm-opcache' : 'php-cli-independent-listeners',
+			'configured_workers' => 4,
+			'configured_cli_workers' => getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' ? null : 4,
+			'cpu_boundary' => 'router-to-first-shutdown-callback', 'warmup' => $warmup, 'levels' => $results,
+		], JSON_THROW_ON_ERROR ) . "\n";
+	}
+
+	/** Sample actual previously published HTML, not only a proof helper. */
+	public function semanticReplay( string $title, string $parent, bool $expected,
+		?callable $refresh = null ): void {
+		$samples = [];
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			for ( $i = 0; $i < 3; $i++ ) {
+				if ( $refresh !== null ) { $refresh(); }
+				$before = $this->renderCount();
+				$response = $this->request( $title, $skin );
+				$this->content( $response, $expected ? [ $parent ] : [],
+					$expected ? [ 'wk-graph-navigation-unavailable' ] : [ $parent ] );
+				if ( $expected ) {
+					same( 'HIT', $response['cache'], 'Unchanged relation uses actual existing HTML' );
+					same( $before, $this->renderCount(), 'No full skin render for unchanged relation' );
+					$this->transport( $response );
+				} elseif ( $i === 0 ) {
+					check( $response['cache'] !== 'HIT', 'Changed relation cannot hit original HTML' );
+				}
+				$samples[] = end( $this->measurements );
+			}
+		}
+		echo 'WD_GRAPH_SEMANTIC_HTTP=' . json_encode( [ 'language' => $this->language,
+			'expected_replay' => $expected, 'samples' => $samples ], JSON_THROW_ON_ERROR ) . "\n";
 	}
 
 	/**
@@ -4580,11 +4888,12 @@ PHP;
 		] );
 	}
 
-	/** The first saved-page GET can use the directional proof before repair. */
-	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
-		callable $publish ): void {
-		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
-		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+	/** Save through the ordinary native API, without invoking private maintenance. */
+	public function commitEditorialSave( string $title, string $source, array &$cookies, ?string $csrf = null ): array {
+		if ( $csrf === null ) {
+			$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+			$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		}
 		$saved = $this->editorialRequest( '/api.php', $cookies, [
 			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $source,
 			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
@@ -4593,14 +4902,168 @@ PHP;
 		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
 		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
 		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
-		$publish();
-		$view = $this->editorialRequest( '/index.php?' . http_build_query( [
-			'title' => $title, 'useskin' => 'vector-2022',
-		] ), $cookies );
-		same( 200, $view['status'], 'First editorial GET succeeds before outgoing-edge repair' );
+		return $edit;
+	}
+
+	/** The first saved-page GET can use the directional proof or completed maintenance. */
+	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
+		callable $publish, ?array $cacheReader = null, ?callable $intervening = null,
+		?string $scopeMeasurement = null, ?array $affected = null ): void {
+		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		$observeNative = $cacheReader !== null && getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
+		$nativeMarker = $this->state . '/observe-committed-projection';
+		$nativeLog = $this->state . '/committed-projection.log';
+		if ( $observeNative ) {
+			$nativeOffset = is_file( $nativeLog ) ? count( file( $nativeLog ) ) : 0;
+			file_put_contents( $nativeMarker, str_replace( ' ', '_', $title ) );
+		}
+		$workerMeasurement = in_array( $scopeMeasurement, [
+			'worker-body-only', 'worker-edge-addition', 'worker-edge-removal',
+		], true );
+		$hintBefore = $workerMeasurement ? $this->moveHintStamp( false ) : null;
+		$edit = $this->commitEditorialSave( $title, $source, $cookies, $csrf );
+		$saveReturned = hrtime( true );
+		$hintObservedMs = null;
+		if ( $workerMeasurement ) {
+			// No article GET or private maintenance has run. The ordinary
+			// committed API edit itself must signal the existing observer.
+			// Permit bounded post-response deferred work, not a resignal by a GET.
+			$deadline = $saveReturned + 1000000000;
+			do {
+				$hint = $this->moveHintStamp( false );
+				if ( $hint !== null && $hint !== $hintBefore ) { break; }
+				usleep( 10000 );
+			} while ( hrtime( true ) < $deadline );
+			check( $hint !== null && $hint !== $hintBefore,
+				'Actual API edit signals the existing observer before the first article GET or worker' );
+			$hintObservedMs = round( ( hrtime( true ) - $saveReturned ) / 1e6, 3 );
+		}
+		if ( $observeNative ) {
+			// The separate request is a loopback server barrier: complete
+			// the edit's deferred updates before any private graph publication.
+			$this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+			unlink( $nativeMarker );
+			check( is_file( $nativeLog ), 'Actual API save emitted native projection observation' );
+			$events = [];
+			foreach ( array_slice( file( $nativeLog, FILE_IGNORE_NEW_LINES ), $nativeOffset ) as $line ) {
+				$event = json_decode( $line, true, 16, JSON_THROW_ON_ERROR );
+				if ( (int)$event['revision'] === (int)$edit['newrevid'] ) {
+					$events[$event['event']] = $event;
+				}
+			}
+			check( isset( $events['save'], $events['native-output'] ), 'Exact API revision observed before publication' );
+			$native = $events['native-output'];
+			same( 'candidate', $native['projection'], 'Actual web saved revision has native projection' );
+			check( $native['same_output'], 'Web native data update reuses its existing ParserOutput' );
+			echo 'WD_GRAPH_WEB_COMMITTED_PROJECTION=' . json_encode( [
+				'language' => $this->language, 'events' => array_keys( $events ),
+				'cacheable' => $native['cacheable'],
+				'cache_revision_matches' => (int)$native['cache_revision'] === (int)$edit['newrevid'],
+				'parser_cache_saved' => isset( $events['parser-cache-save'] ),
+			], JSON_THROW_ON_ERROR ) . "\n";
+		}
+		$beforePublishViewMs = null;
+		check( ( $affected !== null ) === in_array( $scopeMeasurement,
+			[ 'worker-edge-addition', 'worker-edge-removal' ], true ), 'Affected child only for topology measurements' );
+		if ( $scopeMeasurement !== null && !$workerMeasurement ) {
+			check( in_array( $scopeMeasurement, [ 'body-only', 'edge-removal' ], true ) &&
+				$cacheReader === null, 'Measure only the actual private scope publication cases' );
+			// Independent anonymous GET before the private producer runs.
+			// Do not consume the editor's saved-page continuation/session.
+			$requestStarted = hrtime( true );
+			$closed = $this->request( $title, 'vector' );
+			$beforePublishViewMs = round( ( hrtime( true ) - $requestStarted ) / 1e6, 3 );
+			$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [ $parent ] );
+		}
+		$publicationStarted = hrtime( true );
+		$maintenanceReport = $publish();
+		$published = hrtime( true );
+		$path = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => 'vector-2022' ] );
+		$oldProof = null;
+		$revision = (int)$edit['newrevid'];
+		// Read the actual root-revision ParserOutput observed by the
+		// existing HTTP hook, not a fabricated session or saved cache key.
+		$log = $this->state . '/proof-debug.log';
+		$offset = static fn (): int => is_file( $log ) ? count( file( $log ) ) : 0;
+		$proof = static function ( int $before ) use ( $revision, $log ): array {
+			$lines = file( $log, FILE_IGNORE_NEW_LINES );
+			foreach ( array_reverse( array_slice( $lines, $before ) ) as $line ) {
+				$fact = json_decode( $line, true, 32, JSON_THROW_ON_ERROR );
+				if ( (int)$fact['revision'] === $revision ) {
+					return $fact['proof'] ?? [];
+				}
+			}
+			throw new RuntimeException( 'No actual editorial ParserOutput for current revision' );
+		};
+		if ( $cacheReader !== null ) {
+			check( $intervening !== null, 'Existing cache test requires independent intervening mutation' );
+			$before = $offset();
+			$warm = $this->editorialRequest( $path, $cacheReader );
+			same( 200, $warm['status'], 'Independent session warms current saved article' );
+			$this->content( $warm, [ $parent ], [ 'wk-graph-navigation-unavailable', 'wk-graph-post-move-wait' ] );
+			$oldProof = $proof( $before );
+			same( 4, $oldProof['version'] ?? null, 'Real warm current-revision semantic proof' );
+			$intervening();
+		}
+		$affectedTiming = [];
+		if ( $affected !== null ) {
+			// First request for the changed child in the same actual editor
+			// session, before warming the edited parent's saved article.
+			$affectedPath = '/index.php?' . http_build_query( [
+				'title' => $affected['title'], 'useskin' => 'vector-2022',
+			] );
+			$affectedStarted = hrtime( true );
+			$affectedView = $this->editorialRequest( $affectedPath, $cookies );
+			$affectedReturned = hrtime( true );
+			same( 200, $affectedView['status'], 'Affected child returns complete article after actual repair' );
+			$absent = [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable',
+				'data-wk-graph-navigation="unavailable"' ];
+			if ( !$affected['present'] ) {
+				$absent[] = $affected['parent'];
+			}
+			$this->content( $affectedView, $affected['present'] ? [ $affected['parent'] ] : [], $absent );
+			$affectedTiming = [
+				'affected_child_parent_present' => $affected['present'],
+				'first_complete_affected_get_ms' => round( ( $affectedReturned - $affectedStarted ) / 1e6, 3 ),
+				'save_response_to_affected_get_ms' => round( ( $affectedReturned - $saveReturned ) / 1e6, 3 ),
+			];
+		}
+		$before = $offset();
+		$viewStarted = hrtime( true );
+		$view = $this->editorialRequest( $path, $cookies );
+		$firstViewMs = round( ( hrtime( true ) - $viewStarted ) / 1e6, 3 );
+		same( 200, $view['status'], 'First editorial GET succeeds after supplied proof or maintenance' );
 		$this->content( $view, [ $parent ], [
 			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
 		] );
+		if ( $workerMeasurement ) {
+			check( $cacheReader === null && is_array( $maintenanceReport ), 'Actual maintenance timing report' );
+			echo 'WD_GRAPH_SAVE_WORKER_TIMING=' . json_encode( [
+				'language' => $this->language, 'case' => substr( $scopeMeasurement, 7 ),
+				'actual_edit_hint_changed_before_worker' => true,
+				'save_response_to_hint_observed_ms' => $hintObservedMs,
+				'save_response_to_callback_ms' => round( ( $publicationStarted - $saveReturned ) / 1e6, 3 ),
+				'worker_callback_ms' => round( ( $published - $publicationStarted ) / 1e6, 3 ),
+				'first_complete_editorial_get_ms' => $firstViewMs,
+				'save_response_to_complete_get_ms' => round( ( hrtime( true ) - $saveReturned ) / 1e6, 3 ),
+				'scheduler_included' => false, 'preflight_included' => false,
+			] + $maintenanceReport + $affectedTiming, JSON_THROW_ON_ERROR ) . "\n";
+		} elseif ( $scopeMeasurement !== null ) {
+			echo 'WD_GRAPH_SAVE_SCOPE_TIMING=' . json_encode( [
+				'language' => $this->language, 'case' => $scopeMeasurement,
+				'prepublication_unavailable' => true, 'postpublication_complete' => true,
+				'prepublication_probe_ms' => $beforePublishViewMs,
+				'fixture_prepare_publish_ms' => round( ( $published - $publicationStarted ) / 1e6, 3 ),
+				'save_response_to_published_ms' => round( ( $published - $saveReturned ) / 1e6, 3 ),
+				'first_complete_editorial_get_ms' => $firstViewMs,
+				'scheduler_included' => false,
+			], JSON_THROW_ON_ERROR ) . "\n";
+		}
+		if ( $oldProof !== null ) {
+			same( $oldProof, $proof( $before ), 'Editorial continuation consumes existing v4 ParserOutput, not scoped reparse' );
+			echo "WD_GRAPH_EDITORIAL_SEMANTIC_REUSE=PASS {$this->language}\n";
+		}
 	}
 
 	/**
@@ -4621,6 +5084,7 @@ PHP;
 		}
 		$started = hrtime( true );
 		$views = $apis = 0;
+		$samples = [];
 		foreach ( [ [], $registered ] as $cookies ) {
 			foreach ( [ 'vector', 'minerva' ] as $skin ) {
 				if ( $refresh !== null ) { $refresh(); }
@@ -4632,6 +5096,9 @@ PHP;
 				$query = $cookies ? [ 'useskin' => $skin ] : [];
 				$response = $this->request( $title, $skin, $headers, $query );
 				$this->content( $response, $required, $absent );
+				$sample = end( $this->measurements );
+				$samples[] = [ 'kind' => 'view', 'audience' => $cookies ? 'registered' : 'anonymous',
+					'skin' => $skin, 'cache' => $sample['cache'], 'elapsed_ms' => $sample['milliseconds'] ];
 				if ( $mode === 'scoped' || $mode === 'closed' ) {
 					check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
 						'Transient local or refused graph cannot replay or publish shared HTML' );
@@ -4643,6 +5110,9 @@ PHP;
 					$conditional = $this->request( $title, $skin,
 						[ ...$headers, 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ], $query );
 					$this->content( $conditional, $required, $absent );
+					$sample = end( $this->measurements );
+					$samples[] = [ 'kind' => 'conditional', 'audience' => $cookies ? 'registered' : 'anonymous',
+						'skin' => $skin, 'cache' => $sample['cache'], 'elapsed_ms' => $sample['milliseconds'] ];
 					check( !in_array( $conditional['cache'], [ 'HIT', 'MISS' ], true ),
 						'Conditional request cannot replay or publish transient HTML' );
 				}
@@ -4662,10 +5132,13 @@ PHP;
 				$views++;
 			}
 			if ( $refresh !== null ) { $refresh(); }
+			$apiStarted = hrtime( true );
 			$api = $this->editorialRequest( '/api.php?' . http_build_query( [
 				'action' => 'parse', 'format' => 'json', 'formatversion' => 2,
 				'prop' => 'text|revid', 'page' => $title,
 			] ), $cookies );
+			$samples[] = [ 'kind' => 'api', 'audience' => $cookies ? 'registered' : 'anonymous',
+				'elapsed_ms' => round( ( hrtime( true ) - $apiStarted ) / 1e6, 2 ) ];
 			same( 200, $api['status'], 'Actual saved-page ApiParse response' );
 			$parsed = json_decode( $api['body'], true, 512, JSON_THROW_ON_ERROR );
 			check( is_string( $parsed['parse']['text'] ?? null ), 'Actual current API HTML' );
@@ -4675,6 +5148,10 @@ PHP;
 				'Reviewed saved-page API is not shared-cacheable' );
 			$apis++;
 		}
+		// Separate request latency from proof preparation, assertions and aggregate lab time.
+		echo 'WD_GRAPH_SCOPED_HTTP_SAMPLES ' . json_encode( [
+			'language' => $this->language, 'case' => $mode, 'samples' => $samples,
+		], JSON_THROW_ON_ERROR ) . "\n";
 		echo 'WD_GRAPH_SCOPED_HTTP ' . json_encode( [
 			'language' => $this->language, 'case' => $mode, 'views' => $views, 'api' => $apis,
 			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 2 ),
@@ -4704,11 +5181,12 @@ PHP;
 	}
 
 	/** Read only the metadata of the existing disposable mutation hint. */
-	private function moveHintStamp(): array {
+	private function moveHintStamp( bool $required = true ): ?array {
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		$path = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) . '/locks/graph-mutation-hint';
 		clearstatcache( true, $path );
-		$info = lstat( $path );
+		$info = @lstat( $path );
+		if ( $info === false && !$required ) { return null; }
 		check( is_array( $info ) && $info['size'] === 0 && ( $info['mode'] & 0170777 ) === 0100600,
 			'Existing private editorial hint is an empty regular file' );
 		return [ $info['dev'], $info['ino'] ];
@@ -5480,6 +5958,11 @@ PHP;
 	}
 
 	private function stopServer(): void {
+		foreach ( $this->matchedProcesses as $process ) {
+			proc_terminate( $process );
+			proc_close( $process );
+		}
+		$this->matchedProcesses = $this->matchedOrigins = [];
 		if (is_resource($this->process)) {
 			proc_terminate($this->process);
 			proc_close($this->process);
@@ -5496,7 +5979,7 @@ PHP;
 				'samples' => $this->readingMeasurements,
 			], JSON_THROW_ON_ERROR ) . "\n";
 		}
-		foreach ( [ 'server.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log', 'move-readiness.log', 'move-fixture.log' ] as $name ) {
+		foreach ( [ 'server.log', 'matched-fpm.log', 'matched-nginx.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log', 'move-readiness.log', 'move-fixture.log' ] as $name ) {
 			$log = $this->state . '/' . $name;
 			if ( is_file( $log ) ) {
 				$lines = file( $log, FILE_IGNORE_NEW_LINES );

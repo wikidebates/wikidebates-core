@@ -3,6 +3,73 @@
 /** Shared settings for the guarded, disposable HTTP and CLI fixtures. */
 function wdGraphHttpSettings( $settings ): void {
 	global $state, $cfg;
+	// Each matched comparison case/skin uses a new private application
+	// cache namespace and disk directory. It does not purge the SQL
+	// database, production caches or the ordinary lab's cache entries.
+	$matched = $cfg['fixture_matched_http_cache'] ?? null;
+	$matchedFpm = PHP_SAPI === 'fpm-fcgi' && $matched !== null && getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1';
+	$matchedHttp = PHP_SAPI === 'cli-server' || $matchedFpm;
+	if ( $matched !== null && ( !$matchedHttp ||
+		getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' || getenv( 'CI' ) !== 'true' ||
+		getenv( 'GITHUB_ACTIONS' ) !== 'true' || !is_string( $matched ) ||
+		!preg_match( '/^(single|transitive|stress)-(vector|minerva)-(none-sql|redis)$/D', $matched ) ||
+		!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
+		!is_dir( $state . '/cache-matched-' . $matched ) ) ) {
+		throw new RuntimeException( 'Fresh matched cache settings are isolated CI-only' );
+	}
+	$matchedSuffix = $matched === null ? '' : '-matched-' . $matched;
+	$cacheDir = $state . '/cache' . $matchedSuffix;
+	// Reuse the private UNIX Redis pattern already used by the map performance
+	// lab. Only matched HTTP measurements change cache backend; ordinary
+	// correctness/maintenance fixtures retain their previous configuration.
+	$redis = getenv( 'WD_PARENT_NAV_REDIS_SOCKET' );
+	$matchedCaches = [];
+	if ( $matched !== null && str_ends_with( $matched, '-redis' ) ) {
+		if ( $redis === false || !preg_match( '~^/tmp/wd-parent-redis-[a-zA-Z0-9]{8}/redis\.sock$~D', $redis ) ||
+			is_link( $redis ) || filetype( $redis ) !== 'socket' || !class_exists( \Redis::class ) ) {
+			throw new RuntimeException( 'Matched comparison requires isolated Redis Unix socket' );
+		}
+		$matchedCaches = [
+			'MainCacheType' => 'wd-parent-perf', 'MessageCacheType' => 'wd-parent-perf',
+			'ParserCacheType' => 'wd-parent-perf', 'SessionCacheType' => 'wd-parent-perf',
+			'ObjectCaches' => \MediaWiki\MainConfigSchema::ObjectCaches['default'] + [
+				'wd-parent-perf' => [ 'class' => \Wikimedia\ObjectCache\RedisBagOStuff::class,
+					'servers' => [ $redis ], 'persistent' => false, 'automaticFailover' => false ],
+			],
+		];
+	}
+
+	if ( isset( $cfg['fixture_historical_core'] ) ) {
+		$core = $cfg['fixture_historical_core'];
+		if ( !$matchedHttp || getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' ||
+			getenv( 'CI' ) !== 'true' || getenv( 'GITHUB_ACTIONS' ) !== 'true' ||
+			$core !== realpath( getenv( 'GITHUB_WORKSPACE' ) . '/.historical-parent-core' ) ||
+			!is_file( $core . '/extension.json' ) || !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ) {
+			throw new RuntimeException( 'Historical SMW HTTP comparison is CI-only' );
+		}
+		$settings->overrideConfigValues( [
+			'Server' => $cfg['origin'], 'ScriptPath' => '', 'ArticlePath' => '/index.php?title=$1',
+			'Sitename' => $cfg['sitename'], 'LanguageCode' => $cfg['language'],
+			'MetaNamespace' => $cfg['meta_namespace'], 'MetaNamespaceTalk' => $cfg['meta_namespace_talk'],
+			'DBtype' => 'mysql', 'DBserver' => 'localhost:' . $cfg['socket'], 'DBuser' => 'root',
+			'DBpassword' => '', 'DBname' => $cfg['database'], 'SecretKey' => 'isolated-historical-comparison',
+			'CacheDirectory' => $cacheDir, 'MainCacheType' => CACHE_NONE, 'MessageCacheType' => CACHE_DB,
+			'ParserCacheType' => CACHE_DB, 'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] . $matchedSuffix,
+			'UseFileCache' => false, 'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
+			'CacheEpoch' => '20200101000000', 'JobRunRate' => 0, 'UseDatabaseMessages' => true,
+			'ShowExceptionDetails' => true,
+			...$matchedCaches,
+		] );
+		$GLOBALS['smwgConfigFileDir'] = dirname( $state );
+		$GLOBALS['smwgEnabledDeferredUpdate'] = true;
+		$GLOBALS['smwgEnableUpdateJobs'] = true;
+		wfLoadSkin( 'Vector' );
+		wfLoadSkin( 'MinervaNeue' );
+		wfLoadExtension( 'MobileFrontend' );
+		wfLoadExtension( 'SemanticMediaWiki' );
+		wfLoadExtension( 'Wikidebates', $core . '/extension.json' );
+		return;
+	}
 	$sourceGeneration = $cfg['fixture_native_cache_generation'] ?? null;
 	if ($sourceGeneration !== null && (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') !== '1' ||
 		getenv('GITHUB_ACTIONS') !== 'true' || getenv('CI') !== 'true' ||
@@ -33,7 +100,7 @@ function wdGraphHttpSettings( $settings ): void {
 		'DBuser' => $identityUser === false ? 'root' : $identityUser, 'DBpassword' => '', 'DBname' => $cfg['database'],
 		'SecretKey' => getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ?
 			'disposable-parent-file-retention-http-fixture-key-only' : 'disposable-reviewed-graph-http-only',
-		'CacheDirectory' => $state . '/cache',
+		'CacheDirectory' => $cacheDir,
 		...(getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' && ($cfg['fixture_source_uploads'] ?? false) === true ?
 			['UploadDirectory' => $state . '/source-uploads', 'DeletedDirectory' => $state . '/source-uploads/deleted',
 				'UploadPath' => '/fixture-source-uploads', 'EnableUploads' => true] : []),
@@ -42,7 +109,7 @@ function wdGraphHttpSettings( $settings ): void {
 		'MainCacheType' => $sourceGeneration === null ? CACHE_NONE : CACHE_DB,
 		'MessageCacheType' => CACHE_DB, 'ParserCacheType' => CACHE_DB,
 		...($sourceGeneration !== null ? ['EnableSidebarCache' => true] : []),
-		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] .
+		'SessionCacheType' => CACHE_DB, 'CachePrefix' => 'wd-graph-http-' . $cfg['database'] . $matchedSuffix .
 			( is_file( $state . '/chronology-cold' ) ? '-chronology-cold' : '' ) .
 			(isset($cfg['fixture_short_parser_ttl']) ? '-short-source' : '') .
 			($sourceGeneration === null ? '' : '-native-source-' . $sourceGeneration),
@@ -65,6 +132,7 @@ function wdGraphHttpSettings( $settings ): void {
 		// are disabled. The baseline must exercise normal cacheable rendering.
 		'UseDatabaseMessages' => !is_file( $state . '/veto-messages' ),
 		'ShowExceptionDetails' => $cfg['fixture_show_exception_details'] ?? true,
+		...$matchedCaches,
 		'DebugLogGroups' => [
 			'WikidebatesReading' => $state . '/reading-debug.log',
 			'exception' => $state . '/exception-debug.log',
@@ -79,6 +147,7 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphIndependentFileDeadline' => getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' ?
 			($cfg['fixture_independent_file_deadline'] ?? false) : false,
 		'WikidebatesNativeGraphCacheReuse' => true,
+		'WikidebatesNativeGraphSemanticCacheReuse' => is_file( $state . '/semantic-cache' ),
 		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
 			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
@@ -110,6 +179,47 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheTTL' => getenv('WD_TEST_READING_RETAINED_HTML') === '1' ?
 			(int)($cfg['fixture_html_file_ttl'] ?? 0) : 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
+			// Observe one actual editorial API save before the private
+			// fixture publishes its scope. These hooks are disposable only.
+			...( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' ? [
+				'PageSaveComplete' => [ static function ( $page, $user, $summary, $flags, $revision ) use ( $state ): void {
+					$target = $state . '/observe-committed-projection';
+					if ( !is_file( $target ) || $page->getTitle()->getDBkey() !== file_get_contents( $target ) ) {
+						return;
+					}
+					file_put_contents( $state . '/committed-projection.log', json_encode( [
+						'event' => 'save', 'revision' => $revision->getId(),
+					], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND | LOCK_EX );
+				} ],
+				'ParserCacheSaveComplete' => [ static function ( $cache, $output, $title, $options, $revision ) use ( $state ): void {
+					$target = $state . '/observe-committed-projection';
+					if ( !is_file( $target ) || $title->getDBkey() !== file_get_contents( $target ) ) {
+						return;
+					}
+					file_put_contents( $state . '/committed-projection.log', json_encode( [
+						'event' => 'parser-cache-save', 'revision' => $revision,
+					], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND | LOCK_EX );
+				} ],
+				'RevisionDataUpdates' => [ static function ( $title, $rendered, &$updates ) use ( $state ): void {
+					$target = $state . '/observe-committed-projection';
+					if ( !is_file( $target ) || $title->getDBkey() !== file_get_contents( $target ) ) {
+						return;
+					}
+					$links = array_values( array_filter( $updates, static fn ( $update ): bool =>
+						$update instanceof \MediaWiki\Deferred\LinksUpdate\LinksUpdate ) );
+					if ( count( $links ) !== 1 ) {
+						return;
+					}
+					$output = $links[0]->getParserOutput();
+					$projection = \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::inspectOutput( $output );
+					file_put_contents( $state . '/committed-projection.log', json_encode( [
+						'event' => 'native-output', 'revision' => $rendered->getRevision()->getId(),
+						'cache_revision' => $output->getCacheRevisionId(), 'cacheable' => $output->isCacheable(),
+						'projection' => $projection['status'], 'same_output' =>
+							$output === $rendered->getRevisionParserOutput( [ 'generate-html' => false ] ),
+					], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND | LOCK_EX );
+				} ],
+			] : []),
 			...(is_file( $state . '/reading-private-transform' ) ? [
 				'ParserOutputPostCacheTransform' => [ static function ( $po, &$text, &$options ): void {
 					$user = \MediaWiki\Context\RequestContext::getMain()->getUser();

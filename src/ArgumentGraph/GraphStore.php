@@ -73,10 +73,23 @@ final class GraphStore {
 			// Even a zero-edge projection has a state row. Missing state is not empty.
 			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
 			$db->insert( self::PAGES, $state, __METHOD__ );
-			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( self::storedEdges( $db, $id, true ) ) !== $hash );
+			$stored = ( $oldHash !== $hash || $repair ) ? self::storedEdges( $db, $id, true ) : null;
+			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( $stored ) !== $hash );
 			if ( $rewrite ) {
-				$db->delete( self::EDGES, [ 'wage_parent' => $id ], __METHOD__ );
-				foreach ( array_chunk( $candidate->edges, 200 ) as $chunk ) {
+				$delta = self::edgeDelta( $stored, $candidate->edges );
+				foreach ( $delta['delete'] as $type => $positions ) {
+					foreach ( array_chunk( $positions, 200 ) as $chunk ) {
+						$db->delete( self::EDGES, [ 'wage_parent' => $id,
+							'wage_type' => $type, 'wage_position' => $chunk ], __METHOD__ );
+					}
+				}
+				foreach ( $delta['update'] as $row ) {
+					$key = [ 'wage_parent' => $id, 'wage_type' => $row['wage_type'],
+						'wage_position' => $row['wage_position'] ];
+					unset( $row['wage_type'], $row['wage_position'] );
+					$db->update( self::EDGES, $row, $key, __METHOD__ );
+				}
+				foreach ( array_chunk( $delta['insert'], 200 ) as $chunk ) {
 					$db->insert( self::EDGES, array_map( static fn ( array $row ): array =>
 						[ 'wage_parent' => $id ] + $row, $chunk ), __METHOD__ );
 				}
@@ -86,10 +99,54 @@ final class GraphStore {
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
+	/** Exact row delta keyed by the existing edge primary key. Do not drop
+	 * raw target, order or observation evidence just because navigation is
+	 * semantically equivalent. Only changed columns of existing rows are
+	 * written; unchanged relations never get a DELETE/INSERT pair.
+	 */
+	public static function edgeDelta( array $old, array $new ): array {
+		$index = static function ( array $rows ): array {
+			$indexed = [];
+			foreach ( $rows as $row ) {
+				$key = $row['wage_type'] . ':' . $row['wage_position'];
+				if ( isset( $indexed[$key] ) ) {
+					throw new \InvalidArgumentException( 'Duplicate graph edge primary key' );
+				}
+				$indexed[$key] = $row;
+			}
+			return $indexed;
+		};
+		$before = $index( $old );
+		$after = $index( $new );
+		$delta = [ 'delete' => [], 'update' => [], 'insert' => [] ];
+		foreach ( array_diff_key( $before, $after ) as $row ) {
+			$delta['delete'][$row['wage_type']][] = $row['wage_position'];
+		}
+		foreach ( $after as $key => $row ) {
+			if ( !isset( $before[$key] ) ) {
+				$delta['insert'][] = $row;
+				continue;
+			}
+			$changed = [];
+			foreach ( $row as $field => $value ) {
+				if ( $before[$key][$field] !== $value ) {
+					$changed[$field] = $value;
+				}
+			}
+			if ( $changed ) {
+				$delta['update'][] = [
+					'wage_type' => $row['wage_type'], 'wage_position' => $row['wage_position'],
+				] + $changed;
+			}
+		}
+		return $delta;
+	}
+
 	/**
 	 * Maintenance-only fast path for a bounded, freshly reconstructed expiry
 	 * batch. Never acknowledge a dirty token or issue a checkpoint here.
-	 * The old live reviewed seal, exact graph state and both empty dirty
+	 * The owned reviewed seal (live, expired or canonically absent for the
+	 * opt-in recovery path), exact graph state and both empty dirty
 	 * ranges must survive until the transaction commits. Only the expiry
 	 * column may change; a matching edge hash alone is insufficient.
 	 *
@@ -112,8 +169,28 @@ final class GraphStore {
 					throw new GraphIdenticalRenewalAbort( 'not-clean' );
 				}
 				$baseline = GraphChangeJournal::lockedBaseline( $db, $epoch, $contract, time() );
-				if ( $baseline === null ) {
-					throw new GraphIdenticalRenewalAbort( 'no-live-baseline' );
+				$inactive = $baseline === null;
+				if ( $inactive ) {
+					// An expired observation is not a changed graph. Under the
+					// existing clean-epoch locks, permit exact renewal without
+					// writing or resurrecting the reader checkpoint. Foreign or
+					// inconsistent control rows are never adopted.
+					if ( PHP_SAPI !== 'cli' || !GraphRenderCache::semanticEnabled() ||
+						GraphReadReview::configuredContract( $language ) !== $contract ) {
+						throw new GraphIdenticalRenewalAbort( 'no-live-baseline' );
+					}
+					$control = $db->newSelectQueryBuilder()->select( [ 'wagc_generation', 'wagc_checkpoint',
+						'wagc_contract', 'wagc_valid_until' ] )->from( GraphChangeJournal::TABLE )
+						->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+						->forUpdate()->caller( __METHOD__ )->fetchRow();
+					$deadline = (int)( $control->wagc_valid_until ?? -1 );
+					$empty = $control && $control->wagc_checkpoint === null &&
+						$control->wagc_contract === null && $deadline === 0;
+					$expired = $control && (int)$control->wagc_checkpoint === $epoch &&
+						$control->wagc_contract === $contract && $deadline > 0 && $deadline <= time();
+					if ( !$control || (int)$control->wagc_generation !== $epoch || ( !$empty && !$expired ) ) {
+						throw new GraphIdenticalRenewalAbort( 'foreign-or-inconsistent-baseline' );
+					}
 				}
 				$seen = [];
 				foreach ( $sources as $source ) {
@@ -138,7 +215,8 @@ final class GraphStore {
 						->where( [ 'wagp_page' => $id ] )->forUpdate()->caller( __METHOD__ )->fetchRow();
 					$stored = $row ? (array)$row : [];
 					$oldUntil = (int)( $stored['wagp_valid_until'] ?? 0 );
-					if ( count( $stored ) !== count( $expected ) || $oldUntil <= time() ||
+					if ( count( $stored ) !== count( $expected ) || $oldUntil < 1 ||
+						( !$inactive && $oldUntil <= time() ) ||
 						$candidate->validUntil <= $oldUntil ) {
 						throw new GraphIdenticalRenewalAbort( 'not-live-extension' );
 					}
@@ -162,10 +240,13 @@ final class GraphStore {
 						throw new GraphIdenticalRenewalAbort( 'changed-expiry' );
 					}
 				}
-				// The same independent post-write proof required by the
-				// ordinary verified repair, with no deferred terminal checks.
-				GraphStoredAudit::verifyPrepared( $sources, $language );
-				if ( $baseline <= time() ) {
+				// An inactive checkpoint cannot serve reads. As in verified
+				// repair chunks, permit terminal state checks to be deferred
+				// only there, so mutually expired nodes need not be renewed
+				// in the same chunk. The existing final checkpoint assessment
+				// MUST verify all terminals before the graph is readable again.
+				GraphStoredAudit::verifyPrepared( $sources, $language, $inactive );
+				if ( !$inactive && $baseline <= time() ) {
 					throw new GraphIdenticalRenewalAbort( 'baseline-expired' );
 				}
 				return [ 'status' => 'renewed-identically', 'renewed' => count( $seen ) ];
@@ -243,7 +324,7 @@ final class GraphStore {
 	 * explicit maintenance audit and the experimental bounded repair batch.
 	 */
 	public static function preparePage( int $id, bool $parseMissing = false, bool $forcePrivate = false,
-		bool $traceTemplates = false ): array {
+		bool $traceTemplates = false, bool $reuseReviewed = false ): array {
 		if ( $id < 1 ) {
 			throw new \InvalidArgumentException( 'Expected a positive page ID' );
 		}
@@ -262,8 +343,16 @@ final class GraphStore {
 		$candidate = null;
 		$origin = 'none';
 		if ( $status === 'inspect' ) {
-			$inspection = GraphCandidate::inspect(
-				Title::makeTitle( NS_MAIN, $page->page_title ), $parseMissing, $forcePrivate, $traceTemplates );
+			$title = Title::makeTitle( NS_MAIN, $page->page_title );
+			$inspection = null;
+			if ( $reuseReviewed && $forcePrivate && $traceTemplates && PHP_SAPI === 'cli' && $db->trxLevel() ) {
+				$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
+					->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+				if ( $state && (int)$state->wagp_revision === (int)$page->page_latest ) {
+					$inspection = GraphCandidate::reuseReviewed( $title, $state, self::storedEdges( $db, $id ) );
+				}
+			}
+			$inspection ??= GraphCandidate::inspect( $title, $parseMissing, $forcePrivate, $traceTemplates );
 			$origin = $inspection['origin'] ?? 'none';
 			$status = $inspection['status'];
 			$candidate = $inspection['candidate'] ?? null;

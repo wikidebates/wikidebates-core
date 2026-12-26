@@ -73,7 +73,8 @@ final class GraphScopedNavigationProof {
 		}
 		if ( array_key_exists( 'directional', $witness ) ) {
 			$d = $witness['directional'];
-			if ( !is_array( $d ) || array_keys( $d ) !== [ 'affected', 'current', 'aliases' ] ||
+			if ( !is_array( $d ) || ( array_keys( $d ) !== [ 'affected', 'current', 'aliases' ] &&
+				( array_keys( $d ) !== [ 'affected', 'current', 'aliases', 'local' ] || $d['local'] !== true ) ) ||
 				!is_array( $d['affected'] ) || !array_is_list( $d['affected'] ) ||
 				count( $d['affected'] ) > self::MAX_IMPACT ||
 				!is_array( $d['current'] ) || !array_is_list( $d['current'] ) ||
@@ -107,6 +108,13 @@ final class GraphScopedNavigationProof {
 					return null;
 				}
 				$currentIds[$alias] = true;
+			}
+			if ( isset( $d['local'] ) ) {
+				$localIds = array_values( array_unique( array_merge( array_keys( $currentIds ), $d['affected'] ) ) );
+				sort( $localIds, SORT_NUMERIC );
+				if ( $witness['impact'] !== $localIds ) {
+					return null;
+				}
 			}
 		}
 		if ( $continued ) {
@@ -150,7 +158,9 @@ final class GraphScopedNavigationProof {
 		return strlen( $payload ) <= self::MAX_BYTES ? $payload : null;
 	}
 
-	/** Only call with a validated private publication (or its producer witness). */
+	/** Only call with a validated private publication (or its producer witness).
+	 * Local format returns direct changed children, not their closure. Only
+	 * complete reverse traversal/witness readers may use this set. */
 	public static function incomingImpact( array $witness ): array {
 		return $witness['directional']['affected'] ?? $witness['impact'];
 	}
@@ -289,6 +299,7 @@ final class GraphScopedNavigationProof {
 		if ( ( PHP_SAPI !== 'cli' && ( !$requirePublication ||
 				!isset( $witness['index_seal'] ) || !self::enabledForContract( $contract ) ) ) ||
 			$now < 1 || $payload === null ||
+			( isset( $witness['directional']['local'] ) && !GraphRenderCache::semanticEnabled() ) ||
 			$witness['contract'] !== $contract || $witness['valid_until'] <= $now ||
 			$witness['valid_until'] > $now + self::MAX_AGE ||
 			( isset( $witness['continuation'] ) && !$requirePublication ) ||

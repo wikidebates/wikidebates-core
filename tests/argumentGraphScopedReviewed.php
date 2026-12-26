@@ -10,6 +10,7 @@ putenv( 'WD_TEST_LANGUAGE=' . $language );
 putenv( 'WD_TEST_EXTENSIONS=' );
 define( 'WD_TEST_CREATION_CACHE', true );
 define( 'WD_TEST_GRAPH_RENDER_CACHE', true );
+define( 'WD_TEST_GRAPH_SEMANTIC_CACHE', true );
 define( 'WD_TEST_GRAPH_RESTRICTED_IDENTITY', true );
 define( 'WD_TEST_MIGRATION_RC_DIAGNOSTICS', true );
 $httpEnabled = getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
@@ -127,6 +128,11 @@ $cold = static function ( int $id ) use ( $services, $commit ): void {
 	$commit();
 };
 $config = AutoParentLink::supportedConfig( $language );
+$public = null;
+if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+	require_once __DIR__ . '/argumentGraphMatchedCorpus.php';
+	$public = wdMatchedPublicCorpus( $language );
+}
 $wrap = static fn ( string $body ): string => '<noinclude>Fixture documentation</noinclude><includeonly>' .
 	$body . '</includeonly>';
 $save( Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] ),
@@ -140,13 +146,113 @@ $childModel = $wrap( '{{{page|}}}⟬{{{' . $config['childDisplayTitleParam'] . '
 foreach ( $config['types'] as $type ) {
 	$save( Title::makeTitle( NS_TEMPLATE, str_replace( ' ', '_', $type['template'] ) ), $childModel );
 }
+$publicRevisions = [];
+if ( $public !== null ) {
+	// Exact public models supersede the minimal models only in the matched
+	// comparison. Ordinary regression jobs keep their existing fixtures.
+	foreach ( $public['models'] as $name => $source ) {
+		$modelTitle = Title::newFromText( $name );
+		$modelRevision = $save( $modelTitle, $source );
+		same( $source, $modelRevision->getContent( SlotRecord::MAIN )->getText(), 'Exact public model saved' );
+		if ( $modelTitle->inNamespace( NS_MAIN ) ) { $publicRevisions[] = $modelRevision; }
+	}
+}
 $childTitle = Title::newFromText( 'WD reviewed affected child' );
 $parentTitle = Title::newFromText( 'WD reviewed affected parent' );
 $rootTitle = Title::newFromText( 'WD reviewed ancestor' );
 $independentTitle = Title::newFromText( 'WD reviewed independent child' );
 $independentParentTitle = Title::newFromText( 'WD reviewed independent parent' );
 $child = $save( $childTitle, '{{Argument}}' );
-$parent = $save( $parentTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected child}}}}' );
+// Observe the output that MediaWiki already built for LinksUpdate. Unlike
+// MultiContentSave, RevisionDataUpdates is passed the assigned revision ID.
+// This is an experiment only: the web must not gain publication authority.
+$observeCommittedProjection = static function ( Title $title, string $text ) use ( $services, $save ): array {
+	$hooks = $services->getHookContainer();
+	$parses = 0;
+	$observations = [];
+	$parseHook = $hooks->scopedRegister( 'ParserAfterParse', static function () use ( &$parses ): void {
+		$parses++;
+	} );
+	$revisionHook = $hooks->scopedRegister( 'RevisionDataUpdates', static function (
+		$actualTitle, $rendered, &$updates
+	) use ( $title, &$observations, &$parses ): void {
+		if ( !$actualTitle->equals( $title ) ) {
+			return;
+		}
+		$revision = $rendered->getRevision();
+		$links = array_values( array_filter( $updates, static fn ( $update ): bool =>
+			$update instanceof \MediaWiki\Deferred\LinksUpdate\LinksUpdate ) );
+		same( 1, count( $links ), 'Native revision data update has its existing LinksUpdate' );
+		$output = $links[0]->getParserOutput();
+		$before = $parses;
+		// Metadata access is sufficient; do not request HTML or force a parse.
+		check( $output === $rendered->getRevisionParserOutput( [ 'generate-html' => false ] ),
+			'Existing native LinksUpdate and rendered revision share the exact ParserOutput' );
+		same( $before, $parses, 'Reusing existing native output triggers no additional parse' );
+		$observations[] = [
+			'page' => $revision->getPageId(), 'revision' => $revision->getId(),
+			'cache_revision' => $output->getCacheRevisionId(),
+			'projection' => \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::inspectOutput( $output ),
+		];
+	} );
+	try {
+		$saved = $save( $title, $text );
+	} finally {
+		$revisionHook = $parseHook = null;
+	}
+	$matching = array_values( array_filter( $observations, static fn ( array $entry ): bool =>
+		$entry['page'] === $saved->getPageId() && $entry['revision'] === $saved->getId() ) );
+	check( $matching !== [], 'Native data update has the exact assigned page and revision identity' );
+	$projection = $matching[0]['projection'];
+	foreach ( $matching as $entry ) {
+		same( $projection, $entry['projection'], 'Exact saved revision has consistent observed projection' );
+	}
+	// The separate private reconstruction is only a comparator here. It
+	// remains mandatory for publication; ordinary output has no fetch trace.
+	$content = $saved->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+	check( $content instanceof WikitextContent, 'Exact committed source available for private comparison' );
+	$options = ParserOptions::newFromAnon();
+	$private = \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::parse(
+		$content->getText(), $title, $saved->getId(), $options );
+	return [
+		'revision' => $saved, 'native' => $projection,
+		'private' => \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::inspectOutput( $private ),
+		'cache_revision_matches' => $matching[0]['cache_revision'] === $saved->getId(),
+	];
+};
+$parentSource = '{{Argument|justifications={{Justification|page=WD reviewed affected child}}}}';
+$createdProjection = $observeCommittedProjection( $parentTitle, $parentSource );
+same( 'candidate', $createdProjection['native']['status'], 'Ordinary native create projection available' );
+same( $createdProjection['private'], $createdProjection['native'], 'Native create agrees with independent parse' );
+$bodyProjection = $observeCommittedProjection( $parentTitle,
+	str_replace( '{{Argument|', '{{Argument|text=Body only committed projection|', $parentSource ) );
+same( $createdProjection['native'], $bodyProjection['native'], 'A body-only edit preserves native relations' );
+same( $bodyProjection['private'], $bodyProjection['native'], 'Native body edit agrees with private parse' );
+// A relation may depend on the assigned revision ID. Compare actual
+// committed output rather than assuming that a pre-save render is reusable.
+$dynamicProjection = $observeCommittedProjection( $parentTitle,
+	'{{Argument|justifications={{Justification|page=WD reviewed revision {{REVISIONID}}}}}}' );
+same( 'candidate', $dynamicProjection['private']['status'], 'Private dynamic comparison evaluated' );
+// Repeated identical wrappers can be collapsed by ordinary template
+// expansion caching. Never upgrade the ordinary output to a proof of
+// absence of multiple native calls without the independent witness.
+$repeatedProjection = $observeCommittedProjection( $parentTitle, '{{Argument}}{{Argument}}' );
+same( 'multiple-native-calls', $repeatedProjection['private']['status'],
+	'Independent compare detects repeated native invocations' );
+$restoredProjection = $observeCommittedProjection( $parentTitle, $parentSource );
+same( $createdProjection['native'], $restoredProjection['native'], 'Original native relation restored' );
+same( $restoredProjection['private'], $restoredProjection['native'], 'Restored native output agrees' );
+$parent = $restoredProjection['revision'];
+echo 'WD_GRAPH_COMMITTED_PROJECTION=' . json_encode( [
+	'language' => $language, 'create' => $createdProjection['native']['status'],
+	'body_only_same' => true, 'restored_same' => true, 'extra_parse_on_access' => 0,
+	'dynamic_native' => $dynamicProjection['native']['status'],
+	'dynamic_private' => $dynamicProjection['private']['status'],
+	'dynamic_agrees' => $dynamicProjection['native'] === $dynamicProjection['private'],
+	'repeated_native' => $repeatedProjection['native']['status'],
+	'repeated_private' => $repeatedProjection['private']['status'],
+	'cache_revision_matches' => $bodyProjection['cache_revision_matches'],
+], JSON_THROW_ON_ERROR ) . "\n";
 $root = $save( $rootTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected parent}}}}' );
 $independent = $save( $independentTitle, '{{Argument}}' );
 $independentParent = $save( $independentParentTitle,
@@ -204,6 +310,25 @@ $lifecycleRoot = $save( $lifecycleRootTitle,
 	'{{' . $config['debateTemplate'] . '|' . $lifecyclePro['parameter'] . '={{' .
 	$lifecyclePro['template'] . '|page=' . $lifecycleSourceTitle->getPrefixedText() . '}}}}' );
 
+// The matched comparison alone adds an anonymized compound stress profile
+// based on historical topology quantiles, not copied page text or titles.
+$stressRevisions = [];
+$stress = null;
+if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+	require_once __DIR__ . '/argumentGraphMatchedCorpus.php';
+	$stress = wdMatchedCorpusStress( $language, $config );
+	foreach ( $stress['pages'] as $name => $text ) {
+		$stressRevisions[] = $save( Title::newFromText( $name ), $text );
+	}
+}
+
+if ( $public !== null ) {
+	foreach ( $public['articles'] as $name => $source ) {
+		$revision = $save( Title::newFromText( $name ), $source );
+		same( $source, $revision->getContent( SlotRecord::MAIN )->getText(), 'Exact public source saved' );
+		$publicRevisions[] = $revision;
+	}
+}
 $moveChildTitle = Title::newFromText( 'WD reviewed move child' );
 $moveSourceTitle = Title::newFromText( 'WD reviewed move source' );
 $moveParentTitle = Title::newFromText( 'WD reviewed move parent' );
@@ -224,7 +349,7 @@ try {
 		$redirectChild, $redirectSource, $missingChild, $missingSource,
 		$moveChild, $moveSource, $moveParent,
 		$historyOldChild, $historyNewChild, $historyLatest, $historyDestination,
-		$lifecycleLeaf, $lifecycleChild, $lifecycleSource, $lifecycleRoot ] as $revision ) {
+		$lifecycleLeaf, $lifecycleChild, $lifecycleSource, $lifecycleRoot, ...$stressRevisions, ...$publicRevisions ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -265,6 +390,30 @@ try {
 	} catch ( RuntimeException $error ) {
 		check( str_contains( $error->getMessage(), 'Remove scoped publication' ), 'Publication removed before seal' );
 	}
+	$commit();
+
+	// The actual reviewed maintenance report explains a disabled local
+	// publication without granting any new authority or changing the graph.
+	$beforeDiagnostic = Journal::epoch( $db );
+	$commit();
+	$diagnosticProgress = null;
+	$diagnostic = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+		static fn () => $owner->verifyInstalled( $contract ),
+		static function ( string $event, array $data ) use ( &$diagnosticProgress ): void {
+			if ( $event === 'maintenance-dependency-observation' ) {
+				$diagnosticProgress = $data;
+			}
+		}, null, $observation );
+	same( 'idle', $diagnostic['status'], 'Disabled diagnostic leaves clean maintenance idle' );
+	$diagnosticReport = $diagnostic['dependency_observation'];
+	same( 'reviewed-renewal-unavailable', $diagnosticReport['scope_initial_activation_reason'],
+		'Owned sealed storage alone cannot enable scoped publication' );
+	same( false, $diagnosticReport['scope_enabled_at_end_of_pass'], 'Disabled pass reports no scoped publication' );
+	same( null, $diagnosticReport['scope_first_published_ms'], 'No successful publication time for disabled pass' );
+	same( 0, $diagnosticReport['scope_publication_ms'], 'No publication attempt for disabled pass' );
+	same( $diagnosticReport, $diagnosticProgress, 'Reported diagnostics match the real progress event' );
+	same( $beforeDiagnostic, Journal::epoch( $db ), 'Diagnostic does not advance graph epoch' );
+	same( [], Journal::pending( $db ), 'Diagnostic creates no dirty tokens' );
 	$commit();
 
 	$read = static function ( bool $registered = false ) use (
@@ -992,6 +1141,9 @@ try {
 		[ 'language' => $language, 'contract' => $contract ], $observation );
 	same( 'processed', $pass['status'], 'Actual maintenance completes real edit' );
 	$report = $pass['dependency_observation'];
+	same( 'enabled', $report['scope_initial_activation_reason'], 'Actual pass reports enabled scoped publication' );
+	same( true, $report['scope_enabled_at_end_of_pass'], 'Intact scope remains enabled through actual repair' );
+	echo "WD_GRAPH_SCOPE_ACTIVATION_DIAGNOSTIC=PASS $language mysql\n";
 	same( 1, $report['scope_prepared'], 'Actual pass prepares local scope' );
 	same( 1, $report['scope_published'], 'Actual pass publishes local scope' );
 	same( 1, $report['planner_indexed'], 'Actual pass consumes sealed plan' );
@@ -1013,6 +1165,78 @@ try {
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'global', $registered );
+		// Same real API + same sealed producer, first for unchanged topology.
+		$httpLab->directionalEditorialSave( $childTitle->getPrefixedText(),
+			'{{Argument|text=Measured actual body-only edit}}', $parentTitle->getPrefixedText(),
+			$httpLab->scopedLogin( $readerName, $password ),
+			static function () use ( $commit, $cold, $child, $parent, $prepare, $db, $contract ): void {
+				$commit();
+				$cold( $child->getPageId() );
+				$cold( $parent->getPageId() );
+				$prepare();
+				$witness = Publication::load( $db, $contract, time() );
+				check( $witness !== null && Publication::incomingImpact( $witness ) === [] &&
+					Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+					'Actual body-only scope publishes before repair, with no incoming impact' );
+				$commit();
+			}, null, null, 'body-only' );
+		$bodyPass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $bodyPass['status'], 'Actual measured body-only edit repaired' );
+		same( 1, $bodyPass['dependency_observation']['equivalent_checkpoints'], 'Body-only edit retains baseline' );
+		$checkpoint();
+		// The earlier measurement deliberately publishes independently. Now
+		// exercise the actual pass from a fresh API edit, with no prior private
+		// preparation/publication and no artificial prepublication HTTP probe.
+		$measureWorker = static function ( bool $equivalent, array $pages ) use (
+			$commit, $cold, $db, $contract, $language, $lifecycleGuard, $observation
+		): array {
+			$commit();
+			foreach ( $pages as $page ) {
+				$cold( $page->getPageId() );
+			}
+			$pending = Journal::pending( $db );
+			$previousScope = Publication::load( $db, $contract, time() );
+			check( $pending !== [] && !Journal::matchesFence( $db, $contract, time() ) &&
+				( $previousScope === null || $previousScope['entries'] !== $pending ),
+				'Worker must start from actual pending edit without a published scope' );
+			$commit();
+			$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit, $lifecycleGuard,
+				static function ( string $event, array $data ): void {},
+				[ 'language' => $language, 'contract' => $contract ], $observation );
+			same( 'processed', $pass['status'], 'Actual worker consumes native API save' );
+			$report = $pass['dependency_observation'];
+			same( 1, $report['scope_published'], 'Worker itself publishes exactly one scope' );
+			same( (int)$equivalent, $report['equivalent_checkpoints'], 'Only equivalent graph carries baseline' );
+			if ( !$equivalent ) {
+				check( !Journal::matchesFence( $db, $contract, time() ), 'Changed graph needs new reviewed checkpoint' );
+			}
+			check( is_float( $report['scope_first_published_ms'] ) &&
+				$report['scope_first_published_ms'] >= $report['scope_preparation_ms'] &&
+				$report['scope_first_published_ms'] <= $pass['elapsed_ms'] &&
+				$report['scope_publication_ms'] >= 0, 'Monotonic actual pass measurement' );
+			same( [], Journal::pending( $db ), 'Actual worker drains native API edit' );
+			$commit();
+			$checkpointStart = hrtime( true );
+			$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+				$pass, $commit, $lifecycleGuard );
+			$checkpointMs = round( ( hrtime( true ) - $checkpointStart ) / 1e6, 3 );
+			same( 'checkpoint-written', $seal['status'], 'Actual reviewed checkpoint cycle after API edit' );
+			check( Journal::matchesFence( $db, $contract, time() ), 'Actual reviewed checkpoint restored' );
+			$commit();
+			return [
+				'scope_preparation_ms' => $report['scope_preparation_ms'],
+				'scope_publication_ms' => $report['scope_publication_ms'],
+				'pass_start_to_first_publication_ms' => $report['scope_first_published_ms'],
+				'pass_elapsed_ms' => $pass['elapsed_ms'], 'checkpoint_cycle_ms' => $checkpointMs,
+			];
+		};
+		$httpLab->directionalEditorialSave( $childTitle->getPrefixedText(),
+			'{{Argument|text=Measured actual worker body-only edit}}', $parentTitle->getPrefixedText(),
+			$httpLab->scopedLogin( $readerName, $password ),
+			static fn (): array => $measureWorker( true, [ $child, $parent ] ), null, null, 'worker-body-only' );
 		// Actual edge removal must change the first complete view; do not
 		// accept a formerly cached parent or an unavailable placeholder.
 		$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}',
@@ -1026,7 +1250,7 @@ try {
 				check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
 					'Actual first editorial view takes place before graph repair, not after global fence' );
 				$commit();
-			} );
+			}, null, null, 'edge-removal' );
 		$reference = $prepare();
 		$directional = Publication::load( $db, $contract, time() );
 		$commit();
@@ -1054,6 +1278,53 @@ try {
 			'language' => $language, 'repair_and_views_ms' => round( ( hrtime( true ) - $began ) / 1e6, 2 ),
 			'first_complete_views' => true,
 		], JSON_THROW_ON_ERROR ) . "\n";
+		// Measure the same ordinary pass on genuine API edge addition and
+		// removal. End in the original removed state for subsequent fixtures.
+		foreach ( [
+			[ 'edge-addition', $parentSource, true ],
+			[ 'edge-removal', '{{Argument}}', false ],
+		] as [ $case, $source, $present ] ) {
+			$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), $source,
+				$rootTitle->getPrefixedText(), $httpLab->scopedLogin( $readerName, $password ),
+				static fn (): array => $measureWorker( false, [ $parent, $child, $root ] ),
+				null, null, 'worker-' . $case, [
+					'title' => $childTitle->getPrefixedText(), 'parent' => $parentTitle->getPrefixedText(),
+					'present' => $present,
+				] );
+		}
+		// Two independent editor sessions commit three saves before one
+		// private pass. The second parent save supersedes its earlier token;
+		// the child also changes, while the final topology is unchanged.
+		$editorA = $httpLab->scopedLogin( $readerName, $password );
+		$editorB = $httpLab->scopedLogin( $readerName, $password );
+		$first = $httpLab->commitEditorialSave( $parentTitle->getPrefixedText(), $parentSource, $editorA );
+		$commit();
+		$firstTokens = array_column( Journal::pending( $db ), 'token', 'page' );
+		check( isset( $firstTokens[$parent->getPageId()] ), 'First API edit captured' );
+		$commit();
+		$second = $httpLab->commitEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}', $editorB );
+		same( (int)$first['newrevid'], (int)$second['oldrevid'], 'Second session supersedes actual saved revision' );
+		$httpLab->commitEditorialSave( $childTitle->getPrefixedText(),
+			'{{Argument|text=Measured grouped native edits}}', $editorA );
+		$lastSave = hrtime( true );
+		$commit();
+		$tokens = array_column( Journal::pending( $db ), 'token', 'page' );
+		check( isset( $tokens[$parent->getPageId()], $tokens[$child->getPageId()] ) &&
+			$tokens[$parent->getPageId()] !== $firstTokens[$parent->getPageId()],
+			'Latest parent token replaces earlier token and distinct child edit remains pending' );
+		$commit();
+		$batched = $measureWorker( true, [ $parent, $child, $root ] );
+		$batchReady = hrtime( true );
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
+			'removed', $editorA );
+		$httpLab->scopedViews( $parentTitle->getPrefixedText(), $rootTitle->getPrefixedText(),
+			'global', $editorB );
+		echo 'WD_GRAPH_GROUPED_EDITORIAL=PASS ' . json_encode( [
+			'language' => $language, 'api_saves' => 3, 'sessions' => 2,
+			'pending_identities' => count( $tokens ), 'superseded_parent_token' => true,
+			'last_save_to_checkpoint_ms' => round( ( $batchReady - $lastSave ) / 1e6, 3 ),
+			'final_topology_unchanged' => true, 'scheduler_included' => false,
+		] + $batched, JSON_THROW_ON_ERROR ) . "\n";
 		// Genuine MovePage: preserve logical identities and use the new
 		// title for the moved argument and its child's parent banner.
 		$services->getUserGroupManager()->addUserToGroup( $reader, 'sysop' );
@@ -1165,6 +1436,70 @@ try {
 		$identityAdmin->query( "GRANT SELECT ON $identityView TO '$identityUser'@'localhost'" );
 		$identityAdmin->close();
 	}
+	// Reproduce a persistently active wiki: one ordinary verified write
+	// without the optional index writer leaves a retained generation stale.
+	// Subsequent passes always contain editorial work, but after their real
+	// checkpoint the SAME audit can recertify without waiting for idle.
+	$runActivePass = static function ( string $body, bool $observe ) use (
+		$save, $childTitle, $cold, $child, $parent, $db, $language, $contract, $commit,
+		$lifecycleGuard, $observation
+	): array {
+		$save( $childTitle, '{{Argument|text=' . $body . '}}' );
+		$cold( $child->getPageId() );
+		$cold( $parent->getPageId() );
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit, $lifecycleGuard,
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observe ? $observation : null );
+		same( 'processed', $pass['status'], 'Active fixture completes editorial repair' );
+		same( [], Journal::pending( $db ), 'Active fixture acknowledges actual edit' );
+		$commit();
+		$checkpointResult = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+			$pass, $commit, $lifecycleGuard );
+		same( 'checkpoint-written', $checkpointResult['status'], 'Global checkpoint precedes optional audit' );
+		return [ $pass, $checkpointResult ];
+	};
+	$runActivePass( 'Index observer omitted for a verified edit', false );
+	$stale = $observation->runLocked( 'status' );
+	check( !$stale['generation_matches_observed'] && $stale['seal']['retained_candidate'],
+		'Actual ordinary write leaves a stale retained index' );
+	[ $activePass, $activeCheckpoint ] = $runActivePass( 'Active wiki edit before a superseding change', true );
+	same( null, $activePass['dependency_observation']['seal_audit_status'], 'No full audit before checkpoint' );
+	$save( $childTitle, '{{Argument|text=Superseding edit before recertification}}' );
+	$cold( $child->getPageId() );
+	$cold( $parent->getPageId() );
+	$dirtyBeforeAudit = Journal::pending( $db );
+	check( $dirtyBeforeAudit !== [], 'Actual new edit supersedes checkpoint' );
+	$commit();
+	$recert = ArgumentGraphMaintenancePass::recertifyAfterCheckpoint( $db, $contract,
+		$activePass, $activeCheckpoint, $observation, $commit, $lifecycleGuard,
+		static function ( string $event, array $data ): void {
+			throw new LogicException( 'No recertification event with pending edits' );
+		} );
+	same( $activePass, $recert, 'New edit defers optional audit' );
+	same( $dirtyBeforeAudit, Journal::pending( $db ), 'Deferred audit leaves exact tokens untouched' );
+	$commit();
+	[ $activePass, $activeCheckpoint ] = $runActivePass( 'Active wiki next edit with stale retained index', true );
+	same( null, $activePass['dependency_observation']['seal_audit_status'], 'Still no audit before publication' );
+	$epochBeforeAudit = Journal::epoch( $db );
+	$commit();
+	$recertProgress = null;
+	$recert = ArgumentGraphMaintenancePass::recertifyAfterCheckpoint( $db, $contract,
+		$activePass, $activeCheckpoint, $observation, $commit, $lifecycleGuard,
+		static function ( string $event, array $data ) use ( &$recertProgress ): void {
+			same( 'maintenance-dependency-recertification', $event, 'One distinct post-publication event' );
+			$recertProgress = $data;
+		} );
+	$recertReport = $recert['dependency_observation'];
+	same( 'sealed', $recertReport['seal_audit_status'], 'Active pass recertifies retained index: ' .
+		json_encode( $recertReport, JSON_THROW_ON_ERROR ) );
+	check( $recertReport['generation_matches_observed'] && $recertReport['seal']['planner_current'],
+		'Actual generation and planner seal are current' );
+	same( $recertReport, $recertProgress, 'Existing final report includes recertification' );
+	same( $epochBeforeAudit, Journal::epoch( $db ), 'Optional audit never advances graph epoch' );
+	same( [], Journal::pending( $db ), 'Optional audit never acknowledges unrelated edits' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Already published global checkpoint remains live' );
+	$commit();
+	echo "WD_GRAPH_ACTIVE_INDEX_RECERTIFICATION=PASS $language mysql\n";
 	// Actual partial history merge, then an editorial relation change
 	// while the exceptional global marker is still pending. No synthetic
 	// Journal::invalidateAll call is used to establish this quarantine.
@@ -1453,6 +1788,404 @@ try {
 		'No duplicate revision after recovery' );
 	$commit();
 	echo "WD_REDUNDANT_TITLE_NATIVE_GRAPH_GATE=PASS $language mysql\n";
+
+	// Real clean-produced semantic cache proof, first unaffected dirty
+	// scope and then a newer clean epoch. Existing real publication/writer,
+	// no extra index, cache or synthetic checkpoint authority.
+	check( GraphRenderCache::semanticEnabled(), 'Explicit disposable semantic proof enabled' );
+	$prepareLocal = static function () use ( $observation ): ArgumentGraphNavigationImpact {
+		$result = ArgumentGraphNavigationImpact::prepareReviewed( $observation, 10 );
+		same( 'prepared', $result['status'], 'Reviewed compact producer prepares exact scope' );
+		same( true, $result['local_adjacency'], 'Uses direct incoming delta, no descendant expansion' );
+		$reference = $result['reference'];
+		same( 'published', $reference->publishReviewed()['status'], 'Actual local proof atomically published' );
+		return $reference;
+	};
+	$output = $render( $independentTitle, $independent->getId() );
+	$proof = $output->getExtensionData( GraphRenderCache::DATA_KEY );
+	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $proof['version'] ?? null, 'Actual parser records v4 proof' );
+	if ( $httpEnabled ) {
+		// Keep the existing router's exact /tmp/wikidebates-<nonce>/graph-http
+		// private path guard. Preserve baseline files under a sibling name.
+		check( rename( $temporary . '/graph-http', $temporary . '/graph-http-before-semantic' ),
+			'Preserve closed baseline and create a fresh guarded HTTP state' );
+		$httpLab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase,
+			$language, $review, $independentParentTitle->getDBkey(), $contract );
+		$httpLab->setFlag( 'semantic-cache', true );
+		$registered = $httpLab->scopedLogin( $readerName, $password );
+		$httpLab->warm( $independentTitle->getPrefixedText(), [ $independentParentTitle->getPrefixedText() ],
+			[ 'wk-graph-navigation-unavailable' ] );
+	}
+	$subjectId = $independent->getPageId();
+	$subjectRevision = $independent->getId();
+	$touched = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+		->where( [ 'page_id' => $subjectId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	$admit = static fn ( array $stamp ): bool =>
+		GraphRenderCache::admits( $stamp, $independentTitle, $subjectId, $subjectRevision, $touched, 'page-view' );
+	$measure = static function ( callable $operation ): array {
+		$samples = [];
+		for ( $i = 0; $i < 9; $i++ ) {
+			$start = hrtime( true );
+			check( $operation(), 'Measured operation remains correct' );
+			$samples[] = ( hrtime( true ) - $start ) / 1e6;
+		}
+		sort( $samples, SORT_NUMERIC );
+		return [ 'median_ms' => $samples[4], 'max_ms' => $samples[8], 'n' => count( $samples ) ];
+	};
+	$timings = [ 'same_epoch' => $measure( static fn () => $admit( $proof ) ) ];
+	check( $admit( $proof ), 'Original clean semantic cache is admissible' );
+	$commit();
+	$repairScoped = static function ( ArgumentGraphNavigationImpact $reference ) use ( $observation, $commit ): void {
+		$planner = $observation->plannerSeal();
+		$result = $reference->runPublishedReviewed( 10, static function (
+			IDatabase $connection, int $before, int $after, array $ids
+		) use ( $planner ): void {
+			same( 'synchronized', ArgumentGraphDependencyIndex::synchronizeForObservation( $connection, $before, $after, $ids ),
+				'Actual reviewed writer updates dependency rows' );
+			$planner->finish( $connection, $before, $after, true );
+		} );
+		same( 'reconciled-candidates', $result['status'], 'Actual scoped semantic repair' );
+		$commit();
+	};
+	// Exact unchanged revision: the sealed producer reuses the already
+	// reviewed projection, not a new edit/render hint. Verify that the
+	// actual persisted lease is not renewed by this shortcut.
+	$reuseId = $independentParent->getPageId();
+	$oldLease = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $reuseId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	$directReuse = $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphStore::preparePage( $reuseId, true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	same( 'reviewed-reuse', $directReuse['origin'], 'Exact previously reviewed source reused' );
+	same( 0, $directReuse['template_evidence']['calls'], 'No template parser calls on reused source' );
+	same( (int)$oldLease, $directReuse['candidate']->validUntil, 'Reuse preserves old parser lease' );
+	$freshReference = GraphStore::preparePage( $reuseId, true, true, true );
+	$commit();
+	same( $freshReference['candidate']->edges, $directReuse['candidate']->edges,
+		'Reused exact relation rows match separate private reconstruction' );
+	same( null, GraphLiteralEvidence::staticModels( '{{Argument|text={{REVISIONID}}}}', $language ),
+		'Dynamic unrelated field cannot use whole-source shortcut' );
+	$db->doAtomicSection( __METHOD__, static fn () => GraphRepairBatch::requestRefresh( $db, [ $reuseId ] ),
+		IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$reuseScope = ArgumentGraphNavigationImpact::prepareReviewed( $observation, 10 );
+	same( 'prepared', $reuseScope['status'], 'Reviewed existing projection scope prepared' );
+	check( $reuseScope['reused_sources'] >= 1, 'Real sealed planner reused an unchanged source' );
+	same( 'published', $reuseScope['reference']->publishReviewed()['status'], 'Reused scope published' );
+	$repairScoped( $reuseScope['reference'] );
+	$checkpoint();
+	$savedLease = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $reuseId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	same( (int)$oldLease, (int)$savedLease, 'Verified writer did not extend reused lease' );
+	echo "WD_GRAPH_REVIEWED_PROJECTION_REUSE=PASS $language\n";
+	$body = substr( $newText, 0, -2 ) . '|text=Semantic cache body edit}}';
+	$seed = $save( $independentParentTitle, $body );
+	$cold( $seed->getPageId() );
+	$cold( $subjectId );
+	$changedSource = $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphStore::preparePage( $seed->getPageId(), true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	same( 'private-projection', $changedSource['origin'], 'New source revision retains private reconstruction' );
+	check( !$admit( $proof ), 'Unknown pending modification cannot bless old reverse proof' );
+	$commit();
+	$reference = $prepareLocal();
+	$witness = Publication::load( $db, $contract, time() );
+	$commit();
+	same( [], Publication::incomingImpact( $witness ), 'Actual parent body-only edit has no incoming impact' );
+	same( true, $witness['directional']['local'], 'Distinct compact scope payload' );
+	check( !in_array( $subjectId, $witness['impact'], true ), 'Unchanged child not materialized in scope' );
+	same( 'local-adjacency-requires-reverse-witness', $reference->checkSubject( $subjectId )['reason'],
+		'No standalone subject shortcut may interpret direct seeds as complete closure' );
+	// The bounded worker may finish its pass with this exact local batch
+	// still pending, e.g. because an editor superseded a token. The cycle
+	// must not revoke the unchanged baseline solely for that reason.
+	$pendingEpoch = Journal::epoch( $db );
+	$pendingTokens = Journal::pending( $db );
+	$commit();
+	$deferred = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+		[ 'status' => 'pending', 'journal_pending_observed' => true ], $commit, $lifecycleGuard );
+	same( 'blocked', $deferred['status'], 'Pending maintenance is not a clean publication' );
+	same( 'retained-local-pending', $deferred['revocation'], 'Ordinary pending batch retains existing baseline' );
+	same( false, $deferred['checkpoint_written'], 'No checkpoint issued on pending maintenance' );
+	same( $pendingEpoch, Journal::epoch( $db ), 'No unrelated graph generation on local pending' );
+	same( $pendingTokens, Journal::pending( $db ), 'Exact pending tokens not acknowledged' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Global fence remains closed while pending' );
+	$commit();
+	check( $admit( $proof ), 'Body-only parent revision admits unchanged cached navigation in exact pending scope' );
+	check( !GraphRenderCache::admits( $proof, $independentTitle, $subjectId, $subjectRevision,
+		'20000101000000', 'page-view' ), 'Final scoped digest binds exact subject touched identity' );
+	$timings['pending_scope'] = $measure( static fn () => $admit( $proof ) );
+	if ( $httpLab !== null ) {
+		$httpLab->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			true, $prepareLocal );
+		$reference = $prepareLocal();
+	}
+	$bad = $proof;
+	$bad['reverse_sha256'] = str_repeat( '0', 64 );
+	check( !$admit( $bad ), 'Wrong semantic digest refused during scope' );
+	$commit();
+	$denyTitle = $independentParentTitle->getDBkey();
+	$denial = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
+		static function ( $title, $user, $action, &$result ) use ( $denyTitle ): bool {
+			if ( $action === 'read' && !$user->isRegistered() && $title->getDBkey() === $denyTitle ) {
+				$result = 'badaccess-group0';
+				return false;
+			}
+			return true;
+		} );
+	try {
+		check( !$admit( $proof ), 'Current permission veto overrides semantic equality during scope' );
+	} finally { $denial = null; }
+	$commit();
+	$repairScoped( $reference );
+	$checkpoint();
+	check( $admit( $proof ), 'Same original proof admitted after new parent revision and clean repair epoch' );
+	check( !GraphRenderCache::admits( $proof, $independentTitle, $subjectId, $subjectRevision,
+		'20000101000000', 'page-view' ), 'Final clean digest binds exact subject touched identity' );
+	$timings['new_epoch'] = $measure( static fn () => $admit( $proof ) );
+	$httpLab?->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), true );
+	if ( $httpLab !== null && getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+		$httpLab->setFlag( 'disable-html', true );
+		try {
+			$httpLab->benchmarkCompletePage( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), 'native-v4' );
+			$httpLab->benchmarkCompletePage( $lifecycleLeafTitle->getPrefixedText(),
+				[ $lifecycleChildTitle->getPrefixedText(), $lifecycleRootTitle->getPrefixedText() ], 'native-v4', 'transitive' );
+			check( $stress !== null, 'Shared calibrated stress fixture exists' );
+			// Independently assert the complete current graph, including roots
+			// deliberately not displayed by the historical breadcrumb policy.
+			$stressTitle = Title::newFromText( $stress['leaf'] );
+			$stressRevision = $stressRevisions[0];
+			$commit();
+			$observedStress = GraphParentNavigation::observeCurrent(
+				$stressRevision->getPageId(), $stressTitle->getDBkey(), $stressRevision->getId(),
+				$language, $contract );
+			same( 'candidate', $observedStress['status'], 'Current compound stress graph' );
+			$actualNodes = array_column( $observedStress['cache_witness'], 'title' );
+			$expectedNodes = array_map( static fn ( string $name ): string =>
+				Title::newFromText( $name )->getDBkey(), array_keys( $stress['pages'] ) );
+			sort( $actualNodes, SORT_STRING );
+			sort( $expectedNodes, SORT_STRING );
+			same( $expectedNodes, $actualNodes, 'Every branch node independently witnessed' );
+			$nodeTitles = array_column( $observedStress['cache_witness'], 'title', 'id' );
+			$actualRoots = [];
+			foreach ( $observedStress['roots'] as $root => $depth ) {
+				$actualRoots[$nodeTitles[$root]] = $depth;
+			}
+			$expectedRoots = [];
+			foreach ( $stress['roots'] as $root ) {
+				$expectedRoots[Title::newFromText( $root )->getDBkey()] = $stress['depth'];
+			}
+			ksort( $actualRoots, SORT_STRING );
+			ksort( $expectedRoots, SORT_STRING );
+			same( $expectedRoots, $actualRoots, 'All expected debate roots and exact depths' );
+			$actualParents = $observedStress['navigation']->justificationParents;
+			$expectedParents = $stress['direct'];
+			sort( $actualParents, SORT_STRING );
+			sort( $expectedParents, SORT_STRING );
+			same( $expectedParents, $actualParents, 'All expected direct parents' );
+			same( [ $stress['roots'][0] ], $observedStress['navigation']->breadcrumbDebates,
+				'Historical selection: nearest lexicographic debate when all are distant' );
+			echo 'WD_GRAPH_MATCHED_STRESS_TOPOLOGY=PASS ' . $language . "\n";
+			$httpLab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'native-v4', 'stress',
+				$stress['excluded'] );
+			if ( $public !== null ) {
+				$publicTitle = Title::newFromText( $public['leaf'] );
+				$publicRevision = $services->getRevisionLookup()->getRevisionByTitle( $publicTitle );
+				$commit();
+				$navigation = GraphParentNavigation::observeCurrent(
+					$publicRevision->getPageId(), $publicTitle->getDBkey(), $publicRevision->getId(),
+					$language, $contract );
+				same( 'candidate', $navigation['status'], 'Current public source graph' );
+				same( [ $public['root'] ], $navigation['navigation']->breadcrumbDebates,
+					'Public snapshot exact expected debate' );
+				echo 'WD_GRAPH_MATCHED_PUBLIC_TOPOLOGY=PASS ' . $language . "\n";
+				$httpLab->benchmarkCompletePage( $public['leaf'], $public['root'], 'native-v4', 'public' );
+			}
+		} finally { $httpLab->setFlag( 'disable-html', false ); }
+	}
+	$timings['parser_render'] = $measure( static function () use ( $render, $independentTitle, $subjectRevision, $showsParent ): bool {
+		$output = $render( $independentTitle, $subjectRevision );
+		return $output->isCacheable() && $showsParent( $output->getText() );
+	} );
+	echo 'WD_GRAPH_SEMANTIC_CACHE_TIMINGS=' . json_encode( [ 'language' => $language, 'cli_fixture' => $timings ], JSON_THROW_ON_ERROR ) . "\n";
+	check( !$admit( $bad ), 'Wrong semantic digest refused across epoch' );
+	$commit();
+	$seed = $save( $independentParentTitle, '{{Argument|text=Actual relation removal}}' );
+	$cold( $seed->getPageId() );
+	$cold( $subjectId );
+	$reference = $prepareLocal();
+	check( !$admit( $proof ), 'Removed relation rejects old proof even during exact scope' );
+	if ( $httpLab !== null ) {
+		$httpLab->semanticReplay( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+			false, $prepareLocal );
+		$reference = $prepareLocal();
+	}
+	$commit();
+	$repairScoped( $reference );
+	$checkpoint();
+	check( !$admit( $proof ), 'Removed relation rejects old proof in newer clean epoch' );
+	$httpLab?->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
+		'removed', $registered );
+	$commit();
+	// A negative proof must also be closed: a parent entirely absent from
+	// the original witness may become a new incoming edge later.
+	$empty = $render( $independentTitle, $subjectRevision )->getExtensionData( GraphRenderCache::DATA_KEY );
+	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $empty['version'] ?? null, 'Actual clean empty navigation proof' );
+	same( [ $subjectId ], array_column( $empty['nodes'], 'id' ), 'No previous parent in the proof' );
+	check( $admit( $empty ), 'Actual clean empty proof admissible' );
+	$commit();
+	$seed = $save( $independentParentTitle, $body );
+	$cold( $seed->getPageId() );
+	$cold( $subjectId );
+	$reference = $prepareLocal();
+	check( !$admit( $empty ), 'Previously unobserved incoming parent rejects empty proof during exact scope' );
+	$commit();
+	$repairScoped( $reference );
+	$checkpoint();
+	check( !$admit( $empty ), 'New incoming parent rejects empty proof across clean epoch' );
+	check( $showsParent( $render( $independentTitle, $subjectRevision )->getText() ), 'Actual current new parent displayed' );
+	$commit();
+	// Actual multi-level graph: remove only the debate -> argument edge.
+	// The descendant is not listed, but its complete reverse witness reaches
+	// the changed child. Both old cache and fresh scoped traversal must refuse.
+	$leafStamp = $render( $lifecycleLeafTitle, $lifecycleLeaf->getId() )->getExtensionData( GraphRenderCache::DATA_KEY );
+	same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $leafStamp['version'] ?? null, 'Actual transitive v4 witness' );
+	$leafId = $lifecycleLeaf->getPageId();
+	$leafTouched = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+		->where( [ 'page_id' => $leafId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	$admitLeaf = static fn () => GraphRenderCache::admits( $leafStamp, $lifecycleLeafTitle,
+		$leafId, $lifecycleLeaf->getId(), $leafTouched, 'page-view' );
+	check( $admitLeaf(), 'Transitive clean proof is admissible' );
+	$commit();
+	$changedRoot = $save( $lifecycleRootTitle, '{{' . $config['debateTemplate'] . '}}' );
+	$cold( $changedRoot->getPageId() );
+	$reference = $prepareLocal();
+	$local = Publication::load( $db, $contract, time() );
+	$commit();
+	same( [ $restoredRevision->getPageId() ], Publication::incomingImpact( $local ),
+		'Only the direct changed child is included, not its descendants' );
+	check( !in_array( $leafId, $local['impact'], true ), 'No materialized descendant' );
+	check( !$admitLeaf(), 'Complete reverse cache refuses transitive change absent from direct list' );
+	same( 'unavailable', $lifecycleRead( $lifecycleLeafTitle, $lifecycleLeaf )['status'],
+		'Actual upward traversal refuses transitive change absent from direct list' );
+	same( 'candidate', $read()['status'], 'Unrelated navigation remains available during compact scope' );
+	$commit();
+	$repairScoped( $reference );
+	$checkpoint();
+	$leafReading = $lifecycleRead( $lifecycleLeafTitle, $lifecycleLeaf );
+	same( 'candidate', $leafReading['status'], 'Current transitive navigation recovered' );
+	same( [], $leafReading['navigation']->breadcrumbDebates, 'Removed debate not retained' );
+	$commit();
+	// A compact scope can never degrade into a continuation that assumes
+	// its direct list is a conservative descendant closure.
+	$save( $independentParentTitle, str_replace( 'Semantic cache body edit', 'Second compact body edit', $body ) );
+	$save( $lifecycleLeafTitle, '{{Argument|text=Independent compact edit}}' );
+	$commit();
+	$tokens = Journal::pending( $db, 101 );
+	$oldEpoch = Journal::epoch( $db );
+	$commit();
+	$reference = $prepareLocal();
+	$refusal = $reference->runPublishedReviewed( 1, static function (): void {
+		throw new RuntimeException( 'Compact scope must not write a partial chunk' );
+	} );
+	same( 'scope-publication-unavailable', $refusal['status'], 'Compact proof refuses partial chunk' );
+	same( $oldEpoch, Journal::epoch( $db ), 'Refused partial compact proof cannot advance graph' );
+	same( $tokens, Journal::pending( $db, 101 ), 'Refusal preserves exact dirty tokens' );
+	same( null, Publication::load( $db, $contract, time() ), 'Refused compact proof retired' );
+	$commit();
+	$repairScoped( $prepareLocal() );
+	$checkpoint();
+
+	// A maintenance lease expiring is not an edit. Expire a real relation
+	// pair with a clean journal and independently renew its source first,
+	// while the terminal target is still expired. No publication may be
+	// created by this private renewal; the normal final assessment owns it.
+	$expiryParent = $independentParent->getPageId();
+	$expiryChild = $independent->getPageId();
+	$expiryStamp = $render( $independentTitle, $subjectRevision )->getExtensionData( GraphRenderCache::DATA_KEY );
+	$expiryTouched = (string)$db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+		->where( [ 'page_id' => $subjectId ] )->caller( __METHOD__ )->fetchField();
+	$admitExpiry = static fn (): bool => GraphRenderCache::admits( $expiryStamp, $independentTitle,
+		$subjectId, $subjectRevision, $expiryTouched, 'page-view' );
+	check( $admitExpiry(), 'Current semantic proof admitted before expiry' );
+	$commit();
+	$oldEpoch = Journal::epoch( $db );
+	$expired = time() - 1;
+	$db->update( GraphStore::PAGES, [ 'wagp_valid_until' => $expired ],
+		[ 'wagp_page' => [ $expiryParent, $expiryChild ] ], __METHOD__ );
+	$db->update( Journal::TABLE, [ 'wagc_valid_until' => $expired ],
+		[ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ], __METHOD__ );
+	$commit();
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Expired observation does not authorize reads' );
+	check( !$admitExpiry(), 'Old semantic proof cannot be served with expired control' );
+	same( [], Journal::pending( $db ), 'Clock expiry itself is not a dirty edit' );
+	$commit();
+	$source = GraphStore::preparePage( $expiryParent, false, true, true );
+	$commit();
+	$wrong = GraphStore::renewIdentical( [ $source ], $language, str_repeat( 'f', 64 ), $oldEpoch );
+	same( 'refused', $wrong['status'], 'Foreign expired contract cannot renew' );
+	$commit();
+	$renewed = GraphStore::renewIdentical( [ $source ], $language, $contract, $oldEpoch );
+	same( 'renewed-identically', $renewed['status'], 'Exact expired source renews without rewriting adjacency: ' .
+		json_encode( $renewed, JSON_THROW_ON_ERROR ) );
+	$commit();
+	same( $oldEpoch, Journal::epoch( $db ), 'Expired source renewal does not advance graph' );
+	same( [], Journal::pending( $db ), 'Expired source renewal creates no synthetic dirty token' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Renewing source cannot resurrect checkpoint' );
+	check( !$admitExpiry(), 'Partially renewed graph does not admit old proof' );
+	same( $expired, (int)$db->newSelectQueryBuilder()->select( 'wagp_valid_until' )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $expiryChild ] )
+		->caller( __METHOD__ )->fetchField(), 'Renewal did not touch expired terminal' );
+	$commit();
+	// The production maintenance entry point must be able to finish the
+	// same expiry recovery without queueing or reparsing unrelated pages.
+	$renewal = ArgumentGraphMaintenancePass::run( $db, 1, 1, 0, $commit, $lifecycleGuard,
+		static function ( string $event, array $data ): void {},
+		[ 'language' => $language, 'contract' => $contract ], $observation );
+	same( 1, $renewal['renewal_identical'], 'Existing maintenance renews remaining expired target' );
+	same( 0, $renewal['renewal_queued'], 'No synthetic repair requested' );
+	same( $oldEpoch, Journal::epoch( $db ), 'Whole expiry recovery keeps graph epoch' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Maintenance pass has no publication authority' );
+	$commit();
+	$restoredSeal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+		$renewal, $commit, $lifecycleGuard );
+	same( 'checkpoint-written', $restoredSeal['status'], 'Only full checkpoint assessment restores live authority: ' .
+		json_encode( $restoredSeal, JSON_THROW_ON_ERROR ) );
+	same( $oldEpoch, Journal::epoch( $db ), 'Republished exact graph keeps epoch' );
+	same( 'candidate', $read()['status'], 'Current parent navigation restored' );
+	check( $admitExpiry(), 'Exact graph and separately renewed checkpoint admit unchanged proof again' );
+	$commit();
+	// Exercise a real registered first-view continuation after a second,
+	// independent session has already cached that exact saved revision.
+	// Another parent's body then changes; the full v4 proof is still
+	// admissible during its sealed pending scope. No forced reparse or
+	// global-generation wait is justified. Never forge a session target.
+	if ( $httpLab !== null ) {
+		$editor = $httpLab->scopedLogin( $readerName, $password );
+		$cacheReader = $httpLab->scopedLogin( $readerName, $password );
+		$editorialScope = null;
+		$httpLab->directionalEditorialSave( $independentTitle->getPrefixedText(),
+			'{{Argument|text=Editorial semantic cache reuse}}', $independentParentTitle->getPrefixedText(),
+			$editor, $refresh, $cacheReader, static function () use (
+				$save, $independentParentTitle, $body, $prepareLocal, &$editorialScope
+			): void {
+				$save( $independentParentTitle, str_replace( 'Semantic cache body edit', 'Editorial parent body edit', $body ) );
+				$editorialScope = $prepareLocal();
+			} );
+		check( $editorialScope instanceof ArgumentGraphNavigationImpact, 'No editorial read repairs the graph' );
+		check( Journal::pending( $db ) !== [], 'Editorial cache admission did not acknowledge pending tokens' );
+		$commit();
+		$repairScoped( $editorialScope );
+		$checkpoint();
+	}
+	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
+	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";
+	echo "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $language mysql\n";
+
 
 	same( 'removed', $observation->runLocked( 'scope-rollback' )['detail']['status'], 'Owned scope storage removed' );
 	$observation->runLocked( 'seal-rollback' );

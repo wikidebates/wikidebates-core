@@ -22,6 +22,33 @@ PRODUCTION = Path("/home/users/webmaster/www/farm.wikidebates.org/w")
 MAX_OUTPUT = 4096
 
 
+class RunnerUnavailable(RuntimeError):
+	"""A fixed diagnostic code, never the private crontab or error text."""
+
+
+def reviewed_runner(validate, state, read=None):
+	if read is None:
+		read = subprocess.check_output
+	try:
+		raw = read(["crontab", "-l"], stderr=subprocess.PIPE)
+	except BlockingIOError:
+		raise
+	except PermissionError:
+		raise RunnerUnavailable("cron-read-denied") from None
+	except subprocess.CalledProcessError as error:
+		detail = (error.stderr or b"").lower()
+		denied = b"permission denied" in detail or b"operation not permitted" in detail
+		raise RunnerUnavailable("cron-read-denied" if denied else "cron-read-failed") from None
+	except (OSError, subprocess.SubprocessError):
+		raise RunnerUnavailable("cron-read-failed") from None
+	try:
+		return validate(raw, state)
+	except BlockingIOError:
+		raise
+	except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
+		raise RunnerUnavailable("cron-runner-rejected") from None
+
+
 def parse_hint(raw, language):
 	if len(raw) > MAX_OUTPUT:
 		return "unavailable"
@@ -422,7 +449,7 @@ def main():
 		return binding["config"]
 
 	def runner():
-		return I["cron_runner"](subprocess.check_output(["crontab", "-l"]), state)
+		return reviewed_runner(I["cron_runner"], state)
 
 	preferred = None
 
@@ -491,6 +518,8 @@ def main():
 	fd = None
 	active_fds = []
 	wakes = 0
+	reason = None
+	phase = "observer-lock"
 	start = time.monotonic()
 	before = resource.getrusage(resource.RUSAGE_CHILDREN)
 	try:
@@ -504,19 +533,26 @@ def main():
 					if time.monotonic() >= lock_deadline:
 						raise
 					time.sleep(0.1)
+		phase = "runner-discovery"
 		original = runner() if args.wake else None
+		phase = "queue-identity"
 		if args.hint_fr is not None:
 			if args.hint_fr.resolve(strict=True) == args.hint_en.resolve(strict=True):
 				raise ValueError("Expected distinct queue directories")
 			directories = (args.hint_fr, args.hint_en)
 			if args.wake:
+				phase = "queue-lock"
 				active_fds = active_queue_locks(directories, mw)
+			phase = "observation"
 			if args.service:
 				# Separate cursor: the old directory-metadata observation
 				# must never be treated as a confirmed editorial watermark.
 				cursor = state / "journal-observer-edit-cursor.json"
+				phase = "cursor-read"
+				previous = read_queue_cursor(cursor)
+				phase = "observation"
 				status, batches, wakes = serve_queue_hints(args.seconds, args.interval_ms,
-					directories, mw, probe, wake, read_queue_cursor(cursor),
+					directories, mw, probe, wake, previous,
 					lambda stamps: L["save"](cursor, {"schema": 1, "stamps": stamps}), service_eligible,
 					mutation_only=True, settle_seconds=4)
 			else:
@@ -524,11 +560,16 @@ def main():
 					directories, mw, probe, wake if args.wake else None)
 				wakes = int(status.startswith("runner-returned-"))
 		else:
+			phase = "observation"
 			status, batches = observe_window(args.seconds, args.interval_ms, probe)
+	except RunnerUnavailable as error:
+		status, batches = "unavailable", 0
+		reason = str(error)
 	except BlockingIOError:
 		status, batches = "observer-busy", 0
 	except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
 		status, batches = "unavailable", 0
+		reason = phase + "-failed"
 	finally:
 		for active_fd in active_fds:
 			os.close(active_fd)
@@ -539,6 +580,7 @@ def main():
 		"type": "wd-graph-wakeup-observation", "wake_enabled": args.wake,
 		"observation": "queue-hints" if args.hint_fr is not None else "sql-polling",
 		"status": status, "batches": batches, "wakes": wakes, "service": args.service,
+		**({"reason": reason or "observation-unavailable"} if status == "unavailable" else {}),
 		"elapsed_ms": round((time.monotonic() - start) * 1000, 3),
 		"child_cpu_ms": round((after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime) * 1000, 3),
 		"child_max_rss_kib": after.ru_maxrss,

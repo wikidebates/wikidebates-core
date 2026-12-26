@@ -1,6 +1,8 @@
 <?php
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -66,6 +68,40 @@ final class ArgumentGraphCheckpointCycle {
 	}
 
 	/**
+	 * A superseding ordinary edit is not evidence that the previous graph
+	 * baseline is corrupt. Keep it only for the existing opt-in scoped
+	 * producer to independently prove a subsequent exact batch. Pending
+	 * entries still veto every global read, and a scoped read must bind
+	 * the whole live journal. This does not publish or extend any lease.
+	 * Global/non-main/oversized changes and contract handoffs keep the
+	 * original conservative revocation path.
+	 */
+	private static function deferLocalPending( IDatabase $db, string $contract,
+		?string $previousContract ): bool {
+		if ( PHP_SAPI !== 'cli' || $previousContract !== null || !GraphRenderCache::semanticEnabled() ||
+			!GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+			return false;
+		}
+		$epoch = GraphChangeJournal::epoch( $db );
+		$pending = GraphChangeJournal::pending( $db, 101 );
+		if ( !$pending || count( $pending ) > 100 ) {
+			return false;
+		}
+		foreach ( $pending as $entry ) {
+			if ( $entry['namespace'] !== NS_MAIN ) {
+				return false;
+			}
+		}
+		$baseline = $db->newSelectQueryBuilder()->select( 'wagc_valid_until' )
+			->from( GraphChangeJournal::TABLE )->where( [
+				'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0,
+				'wagc_generation' => $epoch, 'wagc_checkpoint' => $epoch,
+				'wagc_contract' => $contract, 'wagc_valid_until>' . $db->addQuotes( time() ),
+			] )->caller( __METHOD__ )->fetchField();
+		return $baseline !== false && (int)$baseline > time();
+	}
+
+	/**
 	 * Finish bounded verified maintenance. The publication primitive
 	 * repeats the compact audit and takes the atomic clean-epoch boundary.
 	 * Guard checks exact installed metadata and initialized runtime.
@@ -80,7 +116,10 @@ final class ArgumentGraphCheckpointCycle {
 		$commit();
 		if ( !in_array( $maintenance['status'], [ 'idle', 'processed' ], true ) ||
 			$maintenance['journal_pending_observed'] ) {
-			$revoked = self::revoke( $db, $contract, $previousContract );
+			$defer = $maintenance['status'] === 'pending' && $maintenance['journal_pending_observed'] &&
+				self::deferLocalPending( $db, $contract, $previousContract );
+			$commit();
+			$revoked = $defer ? 'retained-local-pending' : self::revoke( $db, $contract, $previousContract );
 			$commit();
 			return [ 'status' => 'blocked', 'reason' => 'maintenance-not-clean',
 				'checkpoint_written' => false, 'revocation' => $revoked ];
@@ -98,7 +137,10 @@ final class ArgumentGraphCheckpointCycle {
 		}
 		$commit();
 		if ( $result['status'] === 'blocked' ) {
-			$result['revocation'] = self::revoke( $db, $contract, $previousContract );
+			$defer = in_array( $result['reason'], [ 'pending', 'superseded-after-publication' ], true ) &&
+				self::deferLocalPending( $db, $contract, $previousContract );
+			$commit();
+			$result['revocation'] = $defer ? 'retained-local-pending' : self::revoke( $db, $contract, $previousContract );
 			$commit();
 		}
 		return $result;

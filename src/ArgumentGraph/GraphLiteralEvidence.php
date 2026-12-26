@@ -242,6 +242,36 @@ final class GraphLiteralEvidence {
 		return ArgumentMapProjection::compact( $argument ? 'argument' : 'debate', $language, $lists[0], $lists[1] );
 	}
 
+	/**
+	 * Narrow whole-source witness for reusing a previously reviewed parse of
+	 * the SAME revision. Unlike project(), reject dynamic unrelated fields.
+	 * Return exactly the model names that this literal source can transclude.
+	 */
+	public static function staticModels( string $source, string $language ): ?array {
+		if ( self::project( $source, $language ) === null ) {
+			return null;
+		}
+		$source = str_replace( [ "\r\n", "\r" ], "\n", $source );
+		$root = TemplateSyntax::templates( $source )[0];
+		$name = str_replace( '_', ' ', $root['name'] );
+		$config = AutoParentLink::supportedConfig( $language );
+		$types = array_filter( $config['types'], static fn ( array $type ): bool =>
+			$type['parentTemplate'] === $name );
+		$relations = array_column( $types, 'template', 'parameter' );
+		$models = [ $name => true ];
+		foreach ( self::namedFields( $root ) as $key => $value ) {
+			if ( isset( $relations[$key] ) ) {
+				foreach ( TemplateSyntax::templates( $value ) as $child ) {
+					$models[str_replace( '_', ' ', $child['name'] )] = true;
+				}
+			} elseif ( strpbrk( $value, '{}<>[]' ) !== false || str_contains( $value, '__' ) ||
+				str_contains( $value, '&' ) ) {
+				return null;
+			}
+		}
+		return array_keys( $models );
+	}
+
 	/** Compare only the literal ordered relation witness, not target resolution. */
 	public static function agrees( array $projection, int $kind, array $edges, callable $normalize ): bool {
 		$expectedKind = $projection['kind'] === 'argument' ? RelationRows::ARGUMENT : RelationRows::DEBATE;

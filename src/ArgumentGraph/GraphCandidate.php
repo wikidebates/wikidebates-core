@@ -29,7 +29,8 @@ final class GraphCandidate {
 		public readonly int $validUntil,
 		public readonly string $language,
 		public readonly int $kind,
-		public readonly array $edges
+		public readonly array $edges,
+		public readonly bool $reused = false
 	) {
 	}
 
@@ -85,6 +86,80 @@ final class GraphCandidate {
 			};
 		}
 		return [ 'status' => $state ] + $observed;
+	}
+
+	/**
+	 * Reuse only a still-live, previously reviewed literal projection of
+	 * the exact same public revision. The sealed maintenance caller must
+	 * independently verify source/model bytes and the new target resolution.
+	 * Never renew the existing parser lease or use this as a web cache.
+	 */
+	public static function reuseReviewed( Title $title, object $state, array $oldEdges ): ?array {
+		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+		$config = AutoParentLink::supportedConfig( $language );
+		$identity = AnonymousCacheSafety::forTitle( $title );
+		if ( !$config || !$identity || $state->wagp_status !== 'candidate' ||
+			$state->wagp_format !== ArgumentMapProjection::DATA_KEY || $state->wagp_language !== $language ||
+			(int)$state->wagp_page !== $identity['pageId'] || (int)$state->wagp_revision !== $identity['revisionId'] ||
+			$state->wagp_title !== $title->getDBkey() || $state->wagp_fingerprint !== $identity['fingerprint'] ||
+			(int)$state->wagp_valid_until <= MWTimestamp::time() ||
+			$state->wagp_edges_hash !== GraphStore::edgeHash( $oldEdges ) ) {
+			return null;
+		}
+		$content = self::publicContent( $identity['pageId'], $identity['revisionId'] );
+		if ( !$content || $content->isRedirect() ) {
+			return null;
+		}
+		$source = $content->getText();
+		$models = GraphLiteralEvidence::staticModels( $source, $language );
+		$literal = $models === null ? null : GraphLiteralEvidence::project( $source, $language );
+		if ( !$literal || !GraphLiteralEvidence::agrees( $literal, (int)$state->wagp_kind, $oldEdges,
+			[ self::class, 'normalize' ] ) ) {
+			return null;
+		}
+		$dependencies = json_decode( $state->wagp_dependencies, true );
+		if ( !is_array( $dependencies ) || !array_is_list( $dependencies ) || count( $dependencies ) !== count( $models ) ) {
+			return null;
+		}
+		$remaining = array_fill_keys( $models, true );
+		$hashes = [ NS_MAIN . ':' . $title->getDBkey() => hash( 'sha256', $source ) ];
+		foreach ( $dependencies as $dep ) {
+			if ( !is_array( $dep ) || ( $dep['namespace'] ?? null ) !== NS_TEMPLATE ||
+				!is_string( $dep['title'] ?? null ) || !is_int( $dep['page'] ?? null ) ||
+				!is_int( $dep['revision'] ?? null ) || !is_string( $dep['fingerprint'] ?? null ) ) {
+				return null;
+			}
+			$name = str_replace( '_', ' ', $dep['title'] );
+			if ( !isset( $remaining[$name] ) || $dep['page'] < 1 || $dep['revision'] < 1 ) {
+				return null;
+			}
+			unset( $remaining[$name] );
+			$model = self::publicContent( $dep['page'], $dep['revision'] );
+			if ( !$model || $model->isRedirect() ||
+				!GraphLiteralEvidence::verifyDefinition( $language, $name, $model->getText() ) ) {
+				return null;
+			}
+			$hashes[NS_TEMPLATE . ':' . $dep['title']] = hash( 'sha256', $model->getText() );
+		}
+		$rows = RelationRows::build( $literal, $language, [ self::class, 'normalize' ],
+			static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
+		if ( $rows === null ) {
+			return null;
+		}
+		$candidate = new self( $title, $identity, $dependencies, (int)$state->wagp_valid_until,
+			$language, $rows['kind'], $rows['edges'], true );
+		if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
+			return null;
+		}
+		return [ 'status' => 'candidate', 'origin' => 'reviewed-reuse', 'candidate' => $candidate,
+			'template_evidence' => [ 'status' => 'agrees', 'calls' => 0, 'hashes' => $hashes ] ];
+	}
+
+	/** Reused candidates can only be constructed by the bounded reviewed path. */
+	public static function preparedProjection( array $source ): bool {
+		$candidate = $source['candidate'] ?? null;
+		return $candidate instanceof self &&
+			( $source['origin'] ?? null ) === ( $candidate->reused ? 'reviewed-reuse' : 'private-projection' );
 	}
 
 	/** Compatible convenience wrapper; diagnostics are provided by inspect(). */

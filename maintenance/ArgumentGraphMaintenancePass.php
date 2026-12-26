@@ -3,6 +3,7 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use Wikimedia\Rdbms\IDatabase;
@@ -153,7 +154,9 @@ final class ArgumentGraphMaintenancePass {
 				'scope_storage' => $initial['scope_storage'], 'scope_prepared' => 0,
 				'scope_published' => 0, 'scope_refused' => 0, 'scope_guard_refusals' => 0,
 				'scope_last_reason' => null, 'scope_preparation_ms' => 0,
+				'scope_publication_ms' => 0, 'scope_first_published_ms' => null,
 				'equivalent_checkpoints' => 0,
+				'scope_initial_activation_reason' => 'schema-not-ready',
 			];
 			if ( $initial['ready'] ) {
 				if ( ( $initial['seal']['ready'] ?? false ) === true ) {
@@ -161,6 +164,10 @@ final class ArgumentGraphMaintenancePass {
 					$scopeEnabled = $reviewedRenewal !== null && $initial['scope_storage'] === 'owned' &&
 						Publication::enabledForContract( $reviewedRenewal['contract'] );
 				}
+				$observationReport['scope_initial_activation_reason'] = $scopeEnabled ? 'enabled' :
+					( !( $initial['seal']['ready'] ?? false ) ? 'seal-not-ready' :
+						( $reviewedRenewal === null ? 'reviewed-renewal-unavailable' :
+							( $initial['scope_storage'] !== 'owned' ? 'storage-not-owned' : 'contract-not-enabled' ) ) );
 				$observePlan = static function ( IDatabase $connection, int $epoch, array $changes,
 					array $reference, int $scanUs ) use ( &$observationReport, &$scopeRefusal ): void {
 					$result = ArgumentGraphDependencyIndex::comparePlanForObservation(
@@ -221,7 +228,7 @@ final class ArgumentGraphMaintenancePass {
 					$epoch = GraphChangeJournal::epoch( $db );
 					$live = GraphChangeJournal::matchesFence( $db, $reviewedRenewal['contract'], time() );
 					$commit();
-					if ( !$live ) {
+					if ( !$live && !GraphRenderCache::semanticEnabled() ) {
 						$remaining = array_merge( $remaining, $chunk );
 						continue;
 					}
@@ -287,15 +294,21 @@ final class ArgumentGraphMaintenancePass {
 			if ( $scopeEnabled ) {
 				require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
 				$scopeStart = hrtime( true );
-				$prepared = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
+				$prepared = ArgumentGraphNavigationImpact::prepareReviewed( $observation, 10 );
 				$observationReport['scope_preparation_ms'] += round( ( hrtime( true ) - $scopeStart ) / 1e6, 3 );
 				$publication = $prepared;
 				if ( $prepared['status'] === 'prepared' ) {
 					$observationReport['scope_prepared']++;
 					$reference = $prepared['reference'];
+					$publicationStart = hrtime( true );
 					$publication = $reference->publishReviewed();
+					$publishedAt = hrtime( true );
+					$observationReport['scope_publication_ms'] += round( ( $publishedAt - $publicationStart ) / 1e6, 3 );
 					if ( $publication['status'] === 'published' ) {
 						$observationReport['scope_published']++;
+						// Diagnostic only: first successful publication since entry
+						// to this pass, not since the edit or scheduler wake.
+						$observationReport['scope_first_published_ms'] ??= round( ( $publishedAt - $started ) / 1e6, 3 );
 						// No second parse or plan: the actual verified writer
 						// consumes precisely the independently checked batch.
 						$repair = $reference->runPublishedReviewed( 10, $synchronize );
@@ -410,16 +423,8 @@ final class ArgumentGraphMaintenancePass {
 				$commit();
 			}
 			if ( $canAudit ) {
-				$guard();
-				$commit();
-				$observed = $observation->runLocked( 'seal-audit', 50, false, true, $reviewedRenewal !== null );
-				$observationReport['seal_audit_status'] = $observed['detail']['status'];
-				$observationReport['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
-				$observationReport['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
-				$observationReport['seal_audit_adopted_control'] = $observed['detail']['adopted_control'] ?? null;
-				$observationReport['seal_recovery'] = $observed['detail']['recovery'] ?? null;
-				$guard();
-				$commit();
+				$observed = self::auditRetained( $observation, $observationReport, $commit, $guard,
+					$reviewedRenewal !== null );
 				$build = $observed['build'] ?? null;
 			}
 			// A refused or parked exact audit is not advanced by a
@@ -454,6 +459,7 @@ final class ArgumentGraphMaintenancePass {
 			$observationReport['generation_matches_observed'] = $observed['generation_matches_observed'] ?? false;
 			$observationReport['build'] = $observed['build'] ?? null;
 			$observationReport['seal'] = $observed['seal'] ?? null;
+			$observationReport['scope_enabled_at_end_of_pass'] = $scopeEnabled;
 			$progress( 'maintenance-dependency-observation', $observationReport );
 		}
 		$pending = GraphChangeJournal::pending( $db, 1 );
@@ -474,6 +480,58 @@ final class ArgumentGraphMaintenancePass {
 			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ),
 			'full_validation_performed' => false,
 		] + $counts + ( $observationReport === null ? [] : [ 'dependency_observation' => $observationReport ] );
+	}
+
+	/**
+	 * An active wiki may never have an entirely idle pass. Only after the
+	 * ordinary reviewed checkpoint is published, allow the same exact
+	 * retained-index audit once, without delaying graph repair/publication.
+	 * The audit itself locks the clean epoch and independently verifies
+	 * the entire index; no previous observation is a certificate.
+	 */
+	public static function recertifyAfterCheckpoint( IDatabase $db, string $contract,
+		array $maintenance, array $checkpoint, ArgumentGraphDependencyObservationInstallation $observation,
+		callable $commit, callable $guard, callable $progress ): array {
+		$report = $maintenance['dependency_observation'] ?? null;
+		$seal = $report['seal'] ?? [];
+		if ( $maintenance['status'] !== 'processed' || $maintenance['journal_pending_observed'] ||
+			$checkpoint['status'] !== 'checkpoint-written' || !$checkpoint['checkpoint_written'] ||
+			$observation->reviewedContract() !== $contract || !$report || !$report['schema_ready'] ||
+			$report['seal_audit_status'] !== null || !( $seal['ready'] ?? false ) ||
+			!( $seal['binding_available'] ?? false ) || !( $seal['retained_candidate'] ?? false ) ||
+			$seal['planner_current'] || $seal['audit_parked'] ) {
+			return $maintenance;
+		}
+		// A new edit or expiry after publication defers optional recovery.
+		$live = GraphChangeJournal::matchesFence( $db, $contract, time() + 30 );
+		$commit();
+		if ( !$live ) {
+			return $maintenance;
+		}
+		$observed = self::auditRetained( $observation, $report, $commit, $guard, true );
+		$report['schema_ready'] = $observed['ready'];
+		$report['generation_matches_observed'] = $observed['generation_matches_observed'] ?? false;
+		$report['build'] = $observed['build'] ?? null;
+		$report['seal'] = $observed['seal'] ?? null;
+		$maintenance['dependency_observation'] = $report;
+		// A distinct event avoids counting the original pass twice.
+		$progress( 'maintenance-dependency-recertification', $report );
+		return $maintenance;
+	}
+
+	private static function auditRetained( ArgumentGraphDependencyObservationInstallation $observation,
+		array &$report, callable $commit, callable $guard, bool $recover ): array {
+		$guard();
+		$commit();
+		$observed = $observation->runLocked( 'seal-audit', 50, false, true, $recover );
+		$report['seal_audit_status'] = $observed['detail']['status'];
+		$report['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
+		$report['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
+		$report['seal_audit_adopted_control'] = $observed['detail']['adopted_control'] ?? null;
+		$report['seal_recovery'] = $observed['detail']['recovery'] ?? null;
+		$guard();
+		$commit();
+		return $observed;
 	}
 
 	private static function pendingCount( IDatabase $db ): int {
