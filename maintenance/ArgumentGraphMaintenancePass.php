@@ -416,16 +416,8 @@ final class ArgumentGraphMaintenancePass {
 				$commit();
 			}
 			if ( $canAudit ) {
-				$guard();
-				$commit();
-				$observed = $observation->runLocked( 'seal-audit', 50, false, true, $reviewedRenewal !== null );
-				$observationReport['seal_audit_status'] = $observed['detail']['status'];
-				$observationReport['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
-				$observationReport['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
-				$observationReport['seal_audit_adopted_control'] = $observed['detail']['adopted_control'] ?? null;
-				$observationReport['seal_recovery'] = $observed['detail']['recovery'] ?? null;
-				$guard();
-				$commit();
+				$observed = self::auditRetained( $observation, $observationReport, $commit, $guard,
+					$reviewedRenewal !== null );
 				$build = $observed['build'] ?? null;
 			}
 			// A refused or parked exact audit is not advanced by a
@@ -481,6 +473,58 @@ final class ArgumentGraphMaintenancePass {
 			'elapsed_ms' => round( ( hrtime( true ) - $started ) / 1e6, 3 ),
 			'full_validation_performed' => false,
 		] + $counts + ( $observationReport === null ? [] : [ 'dependency_observation' => $observationReport ] );
+	}
+
+	/**
+	 * An active wiki may never have an entirely idle pass. Only after the
+	 * ordinary reviewed checkpoint is published, allow the same exact
+	 * retained-index audit once, without delaying graph repair/publication.
+	 * The audit itself locks the clean epoch and independently verifies
+	 * the entire index; no previous observation is a certificate.
+	 */
+	public static function recertifyAfterCheckpoint( IDatabase $db, string $contract,
+		array $maintenance, array $checkpoint, ArgumentGraphDependencyObservationInstallation $observation,
+		callable $commit, callable $guard, callable $progress ): array {
+		$report = $maintenance['dependency_observation'] ?? null;
+		$seal = $report['seal'] ?? [];
+		if ( $maintenance['status'] !== 'processed' || $maintenance['journal_pending_observed'] ||
+			$checkpoint['status'] !== 'checkpoint-written' || !$checkpoint['checkpoint_written'] ||
+			$observation->reviewedContract() !== $contract || !$report || !$report['schema_ready'] ||
+			$report['seal_audit_status'] !== null || !( $seal['ready'] ?? false ) ||
+			!( $seal['binding_available'] ?? false ) || !( $seal['retained_candidate'] ?? false ) ||
+			$seal['planner_current'] || $seal['audit_parked'] ) {
+			return $maintenance;
+		}
+		// A new edit or expiry after publication defers optional recovery.
+		$live = GraphChangeJournal::matchesFence( $db, $contract, time() + 30 );
+		$commit();
+		if ( !$live ) {
+			return $maintenance;
+		}
+		$observed = self::auditRetained( $observation, $report, $commit, $guard, true );
+		$report['schema_ready'] = $observed['ready'];
+		$report['generation_matches_observed'] = $observed['generation_matches_observed'] ?? false;
+		$report['build'] = $observed['build'] ?? null;
+		$report['seal'] = $observed['seal'] ?? null;
+		$maintenance['dependency_observation'] = $report;
+		// A distinct event avoids counting the original pass twice.
+		$progress( 'maintenance-dependency-recertification', $report );
+		return $maintenance;
+	}
+
+	private static function auditRetained( ArgumentGraphDependencyObservationInstallation $observation,
+		array &$report, callable $commit, callable $guard, bool $recover ): array {
+		$guard();
+		$commit();
+		$observed = $observation->runLocked( 'seal-audit', 50, false, true, $recover );
+		$report['seal_audit_status'] = $observed['detail']['status'];
+		$report['seal_audit_reason'] = $observed['detail']['reason'] ?? null;
+		$report['seal_audit_elapsed_ms'] = $observed['elapsed_ms'];
+		$report['seal_audit_adopted_control'] = $observed['detail']['adopted_control'] ?? null;
+		$report['seal_recovery'] = $observed['detail']['recovery'] ?? null;
+		$guard();
+		$commit();
+		return $observed;
 	}
 
 	private static function pendingCount( IDatabase $db ): int {

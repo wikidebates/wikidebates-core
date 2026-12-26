@@ -1280,6 +1280,70 @@ try {
 		$identityAdmin->query( "GRANT SELECT ON $identityView TO '$identityUser'@'localhost'" );
 		$identityAdmin->close();
 	}
+	// Reproduce a persistently active wiki: one ordinary verified write
+	// without the optional index writer leaves a retained generation stale.
+	// Subsequent passes always contain editorial work, but after their real
+	// checkpoint the SAME audit can recertify without waiting for idle.
+	$runActivePass = static function ( string $body, bool $observe ) use (
+		$save, $childTitle, $cold, $child, $parent, $db, $language, $contract, $commit,
+		$lifecycleGuard, $observation
+	): array {
+		$save( $childTitle, '{{Argument|text=' . $body . '}}' );
+		$cold( $child->getPageId() );
+		$cold( $parent->getPageId() );
+		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit, $lifecycleGuard,
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observe ? $observation : null );
+		same( 'processed', $pass['status'], 'Active fixture completes editorial repair' );
+		same( [], Journal::pending( $db ), 'Active fixture acknowledges actual edit' );
+		$commit();
+		$checkpointResult = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+			$pass, $commit, $lifecycleGuard );
+		same( 'checkpoint-written', $checkpointResult['status'], 'Global checkpoint precedes optional audit' );
+		return [ $pass, $checkpointResult ];
+	};
+	$runActivePass( 'Index observer omitted for a verified edit', false );
+	$stale = $observation->runLocked( 'status' );
+	check( !$stale['generation_matches_observed'] && $stale['seal']['retained_candidate'],
+		'Actual ordinary write leaves a stale retained index' );
+	[ $activePass, $activeCheckpoint ] = $runActivePass( 'Active wiki edit before a superseding change', true );
+	same( null, $activePass['dependency_observation']['seal_audit_status'], 'No full audit before checkpoint' );
+	$save( $childTitle, '{{Argument|text=Superseding edit before recertification}}' );
+	$cold( $child->getPageId() );
+	$cold( $parent->getPageId() );
+	$dirtyBeforeAudit = Journal::pending( $db );
+	check( $dirtyBeforeAudit !== [], 'Actual new edit supersedes checkpoint' );
+	$commit();
+	$recert = ArgumentGraphMaintenancePass::recertifyAfterCheckpoint( $db, $contract,
+		$activePass, $activeCheckpoint, $observation, $commit, $lifecycleGuard,
+		static function ( string $event, array $data ): void {
+			throw new LogicException( 'No recertification event with pending edits' );
+		} );
+	same( $activePass, $recert, 'New edit defers optional audit' );
+	same( $dirtyBeforeAudit, Journal::pending( $db ), 'Deferred audit leaves exact tokens untouched' );
+	$commit();
+	[ $activePass, $activeCheckpoint ] = $runActivePass( 'Active wiki next edit with stale retained index', true );
+	same( null, $activePass['dependency_observation']['seal_audit_status'], 'Still no audit before publication' );
+	$epochBeforeAudit = Journal::epoch( $db );
+	$commit();
+	$recertProgress = null;
+	$recert = ArgumentGraphMaintenancePass::recertifyAfterCheckpoint( $db, $contract,
+		$activePass, $activeCheckpoint, $observation, $commit, $lifecycleGuard,
+		static function ( string $event, array $data ) use ( &$recertProgress ): void {
+			same( 'maintenance-dependency-recertification', $event, 'One distinct post-publication event' );
+			$recertProgress = $data;
+		} );
+	$recertReport = $recert['dependency_observation'];
+	same( 'sealed', $recertReport['seal_audit_status'], 'Active pass recertifies retained index: ' .
+		json_encode( $recertReport, JSON_THROW_ON_ERROR ) );
+	check( $recertReport['generation_matches_observed'] && $recertReport['seal']['planner_current'],
+		'Actual generation and planner seal are current' );
+	same( $recertReport, $recertProgress, 'Existing final report includes recertification' );
+	same( $epochBeforeAudit, Journal::epoch( $db ), 'Optional audit never advances graph epoch' );
+	same( [], Journal::pending( $db ), 'Optional audit never acknowledges unrelated edits' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Already published global checkpoint remains live' );
+	$commit();
+	echo "WD_GRAPH_ACTIVE_INDEX_RECERTIFICATION=PASS $language mysql\n";
 	// Actual partial history merge, then an editorial relation change
 	// while the exceptional global marker is still pending. No synthetic
 	// Journal::invalidateAll call is used to establish this quarantine.

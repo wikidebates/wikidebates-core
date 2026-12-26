@@ -910,6 +910,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 						$result[$sealKey] = $seal;
 						if ( $seal['status'] === 'blocked' ) {
 							$result['status'] = 'blocked';
+						} elseif ( $review !== null && $previousContract === null && $observation !== null ) {
+							$result = ArgumentGraphMaintenancePass::recertifyAfterCheckpoint( $db, $contract,
+								$result, $seal, $observation, fn () => $this->commit(), $guard,
+								fn ( string $event, array $data ) => $this->emit( $event, $data ) );
 						}
 					}
 				}
