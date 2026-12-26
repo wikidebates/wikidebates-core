@@ -18,6 +18,31 @@ if (!wdGraphHttpDatabaseAllowed($cfg, $state) ||
 }
 $path = parse_url( $_SERVER['REQUEST_URI'], PHP_URL_PATH );
 if ( $path === '/ready' ) { echo 'WD_GRAPH_HTTP_READY'; return; }
+if ( getenv( 'WD_GRAPH_MATCHED_HTTP_PARALLEL' ) === '1' ) {
+	// Accept only tagged loopback requests in the existing isolated matched
+	// comparison. Never record titles, cookies, HTML or production traffic.
+	$id = $_SERVER['HTTP_X_WD_LAB_REQUEST'] ?? '';
+	if ( getenv( 'CI' ) !== 'true' || getenv( 'GITHUB_ACTIONS' ) !== 'true' ||
+		getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' ||
+		!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
+		$path !== '/index.php' || ( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'GET' ||
+		!preg_match( '/^(single|transitive)-(vector|minerva)-(2|4|8)-[0-4]-[0-7]$/D', $id ) ) {
+		throw new RuntimeException( 'Only isolated matched parallel request IDs are accepted' );
+	}
+	$start = hrtime( true );
+	$cpu = static function (): int {
+		$r = getrusage();
+		return 1000000 * ( $r['ru_utime.tv_sec'] + $r['ru_stime.tv_sec'] ) +
+			$r['ru_utime.tv_usec'] + $r['ru_stime.tv_usec'];
+	};
+	$before = $cpu();
+	register_shutdown_function( static function () use ( $state, $id, $start, $cpu, $before ) {
+		file_put_contents( $state . '/matched-parallel.jsonl', json_encode( [
+			'id' => $id, 'pid' => getmypid(), 'start_ns' => $start, 'end_ns' => hrtime( true ),
+			'cpu_us' => $cpu() - $before,
+		], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND | LOCK_EX );
+	} );
+}
 // A browser route interceptor disables the HTTP cache and can add
 // Cache-Control: no-cache to the authenticated negotiation itself. Inject
 // the failure at the disposable origin instead, leaving Chromium's actual
