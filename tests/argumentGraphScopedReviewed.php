@@ -1737,6 +1737,29 @@ try {
 	same( 'candidate', $read()['status'], 'Current parent navigation restored' );
 	check( $admitExpiry(), 'Exact graph and separately renewed checkpoint admit unchanged proof again' );
 	$commit();
+	// Exercise a real registered first-view continuation after a second,
+	// independent session has already cached that exact saved revision.
+	// Another parent's body then changes; the full v4 proof is still
+	// admissible during its sealed pending scope. No forced reparse or
+	// global-generation wait is justified. Never forge a session target.
+	if ( $httpLab !== null ) {
+		$editor = $httpLab->scopedLogin( $readerName, $password );
+		$cacheReader = $httpLab->scopedLogin( $readerName, $password );
+		$editorialScope = null;
+		$httpLab->directionalEditorialSave( $independentTitle->getPrefixedText(),
+			'{{Argument|text=Editorial semantic cache reuse}}', $independentParentTitle->getPrefixedText(),
+			$editor, $refresh, $cacheReader, static function () use (
+				$save, $independentParentTitle, $body, $prepareLocal, &$editorialScope
+			): void {
+				$save( $independentParentTitle, str_replace( 'Semantic cache body edit', 'Editorial parent body edit', $body ) );
+				$editorialScope = $prepareLocal();
+			} );
+		check( $editorialScope instanceof ArgumentGraphNavigationImpact, 'No editorial read repairs the graph' );
+		check( Journal::pending( $db ) !== [], 'Editorial cache admission did not acknowledge pending tokens' );
+		$commit();
+		$repairScoped( $editorialScope );
+		$checkpoint();
+	}
 	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
 	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";
 	echo "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $language mysql\n";

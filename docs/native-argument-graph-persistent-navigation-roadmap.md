@@ -422,3 +422,22 @@ hit anonymous registry rate limits. If its pull fails, try the same
 standard official Docker Hub MariaDB version (11.4/11.8) already used by
 other disposable graph tests. Test commands/runtime are unchanged; no
 registry fallback outside these reviewed image names.
+
+
+### Reuse the semantic proof at the first editorial view
+
+The existing editorial continuation forced a fresh parser render even when
+another request had already warmed the exact saved revision. Its final
+check also required the root stamp's original clean graph epoch. Under the
+explicit v4 opt-in, preserve ordinary ParserCache selection after the
+existing clean or published-scope preflight. Revalidate the actual root
+ParserOutput's v4 proof at response time using the existing semantic
+admission, current public identity, and ordinary parser expiry check. An
+unavailable or changed proof still refuses the continuation; legacy and
+fresh uncacheable scoped rendering keep their previous paths. No new cache,
+publication authority or graph writes. The HTTP fixture uses two actual
+registered sessions, a genuine saved revision, and a subsequently published
+parent body-only edit, requiring the original current-revision proof to be
+consumed instead of a forced scoped render. This reduces redundant work and
+unnecessary first-view blocking after scope publication, not the unresolved
+interval before independent proof is available.

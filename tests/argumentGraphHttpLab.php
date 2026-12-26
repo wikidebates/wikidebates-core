@@ -4666,7 +4666,7 @@ PHP;
 
 	/** The first saved-page GET can use the directional proof before repair. */
 	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
-		callable $publish ): void {
+		callable $publish, ?array $cacheReader = null, ?callable $intervening = null ): void {
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
 		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
 		$saved = $this->editorialRequest( '/api.php', $cookies, [
@@ -4678,13 +4678,43 @@ PHP;
 		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
 		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
 		$publish();
-		$view = $this->editorialRequest( '/index.php?' . http_build_query( [
-			'title' => $title, 'useskin' => 'vector-2022',
-		] ), $cookies );
+		$path = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => 'vector-2022' ] );
+		$oldProof = null;
+		$revision = (int)$edit['newrevid'];
+		// Read the actual root-revision ParserOutput observed by the
+		// existing HTTP hook, not a fabricated session or saved cache key.
+		$log = $this->state . '/proof-debug.log';
+		$offset = static fn (): int => is_file( $log ) ? count( file( $log ) ) : 0;
+		$proof = static function ( int $before ) use ( $revision, $log ): array {
+			$lines = file( $log, FILE_IGNORE_NEW_LINES );
+			foreach ( array_reverse( array_slice( $lines, $before ) ) as $line ) {
+				$fact = json_decode( $line, true, 32, JSON_THROW_ON_ERROR );
+				if ( (int)$fact['revision'] === $revision ) {
+					return $fact['proof'] ?? [];
+				}
+			}
+			throw new RuntimeException( 'No actual editorial ParserOutput for current revision' );
+		};
+		if ( $cacheReader !== null ) {
+			check( $intervening !== null, 'Existing cache test requires independent intervening mutation' );
+			$before = $offset();
+			$warm = $this->editorialRequest( $path, $cacheReader );
+			same( 200, $warm['status'], 'Independent session warms current saved article' );
+			$this->content( $warm, [ $parent ], [ 'wk-graph-navigation-unavailable', 'wk-graph-post-move-wait' ] );
+			$oldProof = $proof( $before );
+			same( 4, $oldProof['version'] ?? null, 'Real warm current-revision semantic proof' );
+			$intervening();
+		}
+		$before = $offset();
+		$view = $this->editorialRequest( $path, $cookies );
 		same( 200, $view['status'], 'First editorial GET succeeds before outgoing-edge repair' );
 		$this->content( $view, [ $parent ], [
 			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
 		] );
+		if ( $oldProof !== null ) {
+			same( $oldProof, $proof( $before ), 'Editorial continuation consumes existing v4 ParserOutput, not scoped reparse' );
+			echo "WD_GRAPH_EDITORIAL_SEMANTIC_REUSE=PASS {$this->language}\n";
+		}
 	}
 
 	/**
