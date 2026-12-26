@@ -121,7 +121,13 @@ jobs:
           export WD_HISTORICAL_CORE="$GITHUB_WORKSPACE/.historical-parent-core"
           php extensions/Wikidebates/tests/parentNavigationHistoricalSmw.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee -a "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q '^WD_GRAPH_SMW_MATCHED_PARSER_TIMINGS=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
-          test "$(grep -c '^WD_GRAPH_MATCHED_HTTP=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log")" = 2
+          log="$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          test "$(grep -c '^WD_GRAPH_MATCHED_HTTP=' "$log")" = 4
+          for mode in native-v4 historical-smw; do
+            for case in single transitive; do
+              test "$(grep -Fc "WD_GRAPH_MATCHED_HTTP={\"language\":\"$WD_GRAPH_HTTP_LANGUAGE\",\"mode\":\"$mode\",\"case\":\"$case\"," "$log")" = 1
+            done
+          done
       - name: Keep actual request measurements and diagnostics
         if: always()
         uses: actions/upload-artifact@v7.0.2
