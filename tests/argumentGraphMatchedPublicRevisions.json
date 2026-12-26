@@ -1,0 +1,580 @@
+{
+  "fr": {
+    "root": "Dieu existe-t-il ?",
+    "leaf": "Il n'existe pas d'esprit en dehors de la matière",
+    "articles": [
+      {
+        "title": "Dieu existe-t-il ?",
+        "rev": 298057,
+        "sha": "c16d9622c965912ea7cfff71a2c0c7bfa4dfa800fd8f5d72057e91fb914bca30",
+        "ns": 0
+      },
+      {
+        "title": "Dieu est la cause première de l'univers",
+        "rev": 298108,
+        "sha": "281429f1ff0b29aaf5517239319c0b9c521668aba1d84840ae19313deee190bb",
+        "ns": 0
+      },
+      {
+        "title": "L'ordre et la complexité du monde supposent un Dieu créateur",
+        "rev": 298544,
+        "sha": "511ddcc500cea0781005942426e456e8fda8f2ee851eed1e1261ddb21ea049e0",
+        "ns": 0
+      },
+      {
+        "title": "Dieu est une invention",
+        "rev": 298659,
+        "sha": "a1f067cef2eba52ea75bbf9d458227b0ebde8e49b49eff2c60aa981b1d776be7",
+        "ns": 0
+      },
+      {
+        "title": "Dieu n'est que le nom de notre ignorance",
+        "rev": 298661,
+        "sha": "935e3554312cde2fbe6c558ff5cf05b7943fd848ffe023636ea5cc765b53d8dc",
+        "ns": 0
+      },
+      {
+        "title": "Il existe des interventions divines",
+        "rev": 298794,
+        "sha": "90db44c00ec2b6727390846c826a9e5136a566c0343b0e0d4276f0d2eb5dfe54",
+        "ns": 0
+      },
+      {
+        "title": "Il existe trop de souffrances et d'injustices pour qu'il existe un dieu",
+        "rev": 298814,
+        "sha": "49d5f643293f88b754ab94b8715bf52259934735c38558ad79d9148680147e7c",
+        "ns": 0
+      },
+      {
+        "title": "Dieu a créé une morale indépendante des hommes",
+        "rev": 298839,
+        "sha": "9bc1852647c383dba0ece7b1aa9705ce1cd0e5e2c78446d0d4b27a75a16f48fd",
+        "ns": 0
+      },
+      {
+        "title": "Seul Dieu est garant de la réalité et de la véracité du monde",
+        "rev": 298845,
+        "sha": "66b452ea20ca351be6ad1b44beefe27d4de9909d42008df77e643d86c57cf359",
+        "ns": 0
+      },
+      {
+        "title": "L'existence de Dieu est contenue dans son concept",
+        "rev": 298858,
+        "sha": "df5858083b293c3c6c65df873fe98ab333d1f0cc25d9c8f29df7f92ed8fe3892",
+        "ns": 0
+      },
+      {
+        "title": "Nous avons en nous des concepts que seul Dieu a pu créer",
+        "rev": 298861,
+        "sha": "98c16984d52fd226e81a90bc29c1910358858e9156680921cd64468d5b924368",
+        "ns": 0
+      },
+      {
+        "title": "L'hypothèse de Dieu est plus simple que l'hypothèse athéiste",
+        "rev": 255146,
+        "sha": "0c545f87049ffe44bd789ac5e01aefe8221b5a196288d25688393c814ce01c46",
+        "ns": 0
+      },
+      {
+        "title": "La liberté humaine contredit l'existence d'un dieu",
+        "rev": 298972,
+        "sha": "8c9dbd0c39f6a5a3742777f7052abc1b91ea6f5a26c25c5c3aa47c9bc0c12182",
+        "ns": 0
+      },
+      {
+        "title": "Il n'existe pas d'esprit en dehors de la matière",
+        "rev": 253485,
+        "sha": "7b706b61a70234cc68fe3a87c34df6cf3fe01a4f280a0d48c407bb7ae7afd34e",
+        "ns": 0
+      },
+      {
+        "title": "L'univers est trop vide, trop ancien et trop vaste pour correspondre au Dieu des religions",
+        "rev": 298985,
+        "sha": "089a0cf240a495ac2baf1eeb6f80a577fb7bfff152a04d304b1793aa406fc93f",
+        "ns": 0
+      },
+      {
+        "title": "L'absence de liberté humaine contredit l'existence d'un dieu",
+        "rev": 298986,
+        "sha": "75ce364d70433f02a59b7e57680b62979e4cb1b81d5e50cffe5c8588a1b6d000",
+        "ns": 0
+      },
+      {
+        "title": "Rien ne montre l'existence d'un dieu",
+        "rev": 298989,
+        "sha": "0f732bf6472950914331ce2708437fb732b5afc2a46f75eb6f5181f6756de4ab",
+        "ns": 0
+      },
+      {
+        "title": "La nature humaine aspire à Dieu",
+        "rev": 299019,
+        "sha": "655f8810c049fd3a4023cd214f69e05a309e298e3ae05324f561b004b5ca6aac",
+        "ns": 0
+      },
+      {
+        "title": "Dieu est un concept contradictoire",
+        "rev": 299137,
+        "sha": "5202cd723a63cb2fd9d59815071525dd15fce24a2f04bc9c0940fbeead50dd95",
+        "ns": 0
+      },
+      {
+        "title": "L'existence humaine n'est pas à la hauteur de Dieu",
+        "rev": 299142,
+        "sha": "69a78996e892abc9eb61f704bd2280f9c6fc34ad9cd4f21e7219a1535f27f3e7",
+        "ns": 0
+      },
+      {
+        "title": "Les arguments défendant l'existence de Dieu sont tous des biais argumentatifs",
+        "rev": 299353,
+        "sha": "ce91160e841c77fad76156fe8cc49c5789e034688c8da581de92025e33d2fe05",
+        "ns": 0
+      },
+      {
+        "title": "L'existence de Dieu peut être éprouvée avec une certitude immédiate",
+        "rev": 299705,
+        "sha": "22d55cd4921b8568b1adc340ce4b95dc9b5af3a205e42ee7740809abb4070a98",
+        "ns": 0
+      },
+      {
+        "title": "La liberté est inexplicable dans le cadre du matérialisme",
+        "rev": 301293,
+        "sha": "251918d02700ac7bc375219bc354b6372be41a9dff945e4a23e7e8d1d4d7f83c",
+        "ns": 0
+      },
+      {
+        "title": "L'agir humain n'a de sens que dans un cadre théiste",
+        "rev": 303758,
+        "sha": "ecef50755c34032162df75a242cebda35d6d1b3d08ed39040d4f4a90afd6722b",
+        "ns": 0
+      },
+      {
+        "title": "Les arguments favorables à l'existence de Dieu sont utilisées par des religions qui n'ont pratiquement rien en commun",
+        "rev": 267638,
+        "sha": "584a55aabb1828135e218f807c3e688764d9ca8e7882a2bfab1693cb94e60d5b",
+        "ns": 0
+      },
+      {
+        "title": "Les religions sont trop contradictoires entre elles pour justifier l'existence d'un même dieu",
+        "rev": 261908,
+        "sha": "2e832203660ca6aa4aa7edb3adfdf934145c9ae4aef43199158f7951f35d73a6",
+        "ns": 0
+      }
+    ],
+    "models": [
+      {
+        "title": "Modèle:Lien Wikipédia",
+        "ns": 10,
+        "rev": 237160,
+        "sha": "392b8c68ec599406fda778d5e49e73b563dfa2b1b76fcf3a345435f4e649f2c4"
+      },
+      {
+        "title": "Modèle:Débat connexe",
+        "ns": 10,
+        "rev": 276576,
+        "sha": "e8e0962af338e7eaacc31b14f4d38b88c503f2756c1750dcdcfc8122aaaaadb2"
+      },
+      {
+        "title": "Modèle:Argument",
+        "ns": 10,
+        "rev": 281257,
+        "sha": "55b84334cbeebc1c3b9e97a79d9cce6857e8116f320db6439d7192fb14d4a1cc"
+      },
+      {
+        "title": "Modèle:Sous-partie",
+        "ns": 10,
+        "rev": 195967,
+        "sha": "02c20901ed99a92800bd5577e1434195ca4e4950187dcf44d530c158df70599e"
+      },
+      {
+        "title": "Modèle:Argument pour",
+        "ns": 10,
+        "rev": 276575,
+        "sha": "12158c4f9df731252a212a2f78d2f16c17cc6a64c5502daea2c41caa60602742"
+      },
+      {
+        "title": "Modèle:Objection",
+        "ns": 10,
+        "rev": 276574,
+        "sha": "6df9bc6de3f561faf6abf1619b693a75c4897cfbdb800245a7935baa0c895e5c"
+      },
+      {
+        "title": "Modèle:Référence sitographique",
+        "ns": 10,
+        "rev": 276578,
+        "sha": "972cfbad65bf53a8d3f7ef368c70de5eec13fc61d006d8110894565422b5e52d"
+      },
+      {
+        "title": "Modèle:Justification",
+        "ns": 10,
+        "rev": 276573,
+        "sha": "835781a5c4c2045e82346837f0700041e1bb73b1317fadb47172bcc0d92ccf0d"
+      },
+      {
+        "title": "Modèle:Citation",
+        "ns": 10,
+        "rev": 230970,
+        "sha": "75e9f05f5ccb46b7cc3aeac4414ecc903faf9593d4a232f7867ef294fbd2cb3d"
+      },
+      {
+        "title": "Modèle:Référence bibliographique",
+        "ns": 10,
+        "rev": 276571,
+        "sha": "2c7e91529a64467f4b9de53d5ea53b18cccd4de7b47f15a7dc89d46416e6955a"
+      },
+      {
+        "title": "Modèle:Référence vidéographique",
+        "ns": 10,
+        "rev": 276577,
+        "sha": "c84ddd71e3f2652391511c0e1727904f595bcf7d5441112d67c9c107b38767d8"
+      },
+      {
+        "title": "Modèle:Argument contre",
+        "ns": 10,
+        "rev": 276572,
+        "sha": "12acf37b0714ee272798fab1c9743fd216c8c88f952b114681c14624952745c3"
+      },
+      {
+        "title": "Modèle:Référence bibliographique pour",
+        "ns": 10,
+        "rev": 195886,
+        "sha": "db562f3257f1f3a8de3552b6b14286869b6066f9b0931cb34565c1d9696fce97"
+      },
+      {
+        "title": "Modèle:Référence bibliographique contre",
+        "ns": 10,
+        "rev": 195885,
+        "sha": "db562f3257f1f3a8de3552b6b14286869b6066f9b0931cb34565c1d9696fce97"
+      },
+      {
+        "title": "Modèle:Référence sitographique pour",
+        "ns": 10,
+        "rev": 195888,
+        "sha": "b69bfe4e1e916f7c68da28c34a7f241414ad39f3a1b739dba04b222fc5e986f8"
+      },
+      {
+        "title": "Modèle:Référence sitographique contre",
+        "ns": 10,
+        "rev": 195887,
+        "sha": "b69bfe4e1e916f7c68da28c34a7f241414ad39f3a1b739dba04b222fc5e986f8"
+      },
+      {
+        "title": "Modèle:Référence vidéographique pour",
+        "ns": 10,
+        "rev": 115964,
+        "sha": "22744f87f9126aeb38495a6b304833929ba777c06825b8a368ebdfdca6edf821"
+      },
+      {
+        "title": "Modèle:Référence vidéographique contre",
+        "ns": 10,
+        "rev": 115980,
+        "sha": "22744f87f9126aeb38495a6b304833929ba777c06825b8a368ebdfdca6edf821"
+      },
+      {
+        "title": "Modèle:Article Wikipédia",
+        "ns": 10,
+        "rev": 276579,
+        "sha": "4cd3b2846c53a4178b6d98f7790b67c7dbf8745db3a6620e67735f95f82d0555"
+      },
+      {
+        "title": "Modèle:Débat",
+        "ns": 10,
+        "rev": 281256,
+        "sha": "89b26b4f5b8462594c2bd473b14ca300f025ca398b5720682ef0d223139765b9"
+      },
+      {
+        "title": "Le matérialisme est-il vrai ?",
+        "ns": 0,
+        "rev": 303651,
+        "sha": "2b16e7d83e607796514b629b5bc7e7fdf68cb3eac052ffefb9d0a36e456eb06e"
+      },
+      {
+        "title": "Modèle:Lien interlangue",
+        "ns": 10,
+        "rev": 195850,
+        "sha": "9e611c11ec81f95223bae62378cc511e7f6b75bcd44cbdafc5351e6071c344bf"
+      }
+    ],
+    "missing_at_snapshot": []
+  },
+  "en": {
+    "root": "Does God exist?",
+    "leaf": "Mind does not exist independently of matter",
+    "articles": [
+      {
+        "title": "Does God exist?",
+        "rev": 37091,
+        "sha": "81a87f38051ba52c22b3841654db847383685e5567c0043a2cef1a1204cedf01",
+        "ns": 0
+      },
+      {
+        "title": "God is the first cause of the universe",
+        "rev": 24653,
+        "sha": "b751fab5367af43c3f7420aa7abf53009b83a43885caa156cdc5945b33acfad2",
+        "ns": 0
+      },
+      {
+        "title": "The order and complexity of the world imply a creator God",
+        "rev": 27482,
+        "sha": "12287040f6c45900efd6136aa5eba2aa6ef906bd33ea838331931424b4aa93c1",
+        "ns": 0
+      },
+      {
+        "title": "Divine interventions occur",
+        "rev": 23781,
+        "sha": "fa77742851a190ee769cc7e58b3358974d3f68ae2e659329f95f68bd789d9549",
+        "ns": 0
+      },
+      {
+        "title": "God created a moral law independent of human beings",
+        "rev": 24835,
+        "sha": "626eb42b2a486ac77e17774015490e2f8249ff612cb4f7f02f7cbf1447ac011d",
+        "ns": 0
+      },
+      {
+        "title": "Only God guarantees the reality of the world and the reliability of our knowledge",
+        "rev": 25728,
+        "sha": "966f5a38d6749d353c86f2ad66837ae5f088e876182e7c190a84dced08a55720",
+        "ns": 0
+      },
+      {
+        "title": "God's existence is contained in the concept of God",
+        "rev": 34690,
+        "sha": "5529adf9dfcd542ea0dedad8727d89775020307e0f8f499de01de8529ba3fc61",
+        "ns": 0
+      },
+      {
+        "title": "We possess concepts that only God could have created",
+        "rev": 27679,
+        "sha": "235e4fcbd9964e2f31b8739de9771eeab6ab986998faf9577ada727414b7cfd9",
+        "ns": 0
+      },
+      {
+        "title": "The God hypothesis is simpler than the atheistic hypothesis",
+        "rev": 27254,
+        "sha": "29b774239dac21437af5aa9baee8c0ce0b6dcf335e0cd3dc140689b1bc34f4ab",
+        "ns": 0
+      },
+      {
+        "title": "Human nature aspires to God",
+        "rev": 29838,
+        "sha": "ad9cf820d5cfc834c4bbbbc131dbbd68b5f35850dce3961f97c1a1d12bb51f19",
+        "ns": 0
+      },
+      {
+        "title": "God's existence can be experienced with immediate certainty",
+        "rev": 24794,
+        "sha": "91bdd3d3fad5c2fd7bab92bb3bef1cf4b7e81e08ae7cea0fc662c50e742722c3",
+        "ns": 0
+      },
+      {
+        "title": "Freedom is inexplicable within materialism",
+        "rev": 25058,
+        "sha": "258a41511e5c644cc3c6793cba7045719fb4a3d506a1b4706c6be4e3dd7e1380",
+        "ns": 0
+      },
+      {
+        "title": "Human action has meaning only within a theistic framework",
+        "rev": 24618,
+        "sha": "d4ceaf530a0b129d7401041f1b5a74fa043c2862be35c3901229eb751eb90b03",
+        "ns": 0
+      },
+      {
+        "title": "There is no evidence that any god exists",
+        "rev": 27586,
+        "sha": "2c9ceb88c2b7da649c58686a2945ab116ca73a8eae7dc7044f39df20deb843b7",
+        "ns": 0
+      },
+      {
+        "title": "Mind does not exist independently of matter",
+        "rev": 25514,
+        "sha": "94f8d11117cee9f7e0dbf7a7d70676728d22c4597ce282f2af6f73e65e93f898",
+        "ns": 0
+      },
+      {
+        "title": "There is too much suffering and injustice for a god to exist",
+        "rev": 33921,
+        "sha": "e3a354efd2046f9e21fe5b173e6271416e8e9a11b2476f5e4e9bcdb2ab5334d1",
+        "ns": 0
+      },
+      {
+        "title": "Human freedom contradicts the existence of a god",
+        "rev": 24440,
+        "sha": "04672fa81772cdae6822c1f05ae9c52eb5799c40f9785e4b7ca0908ccd2876f3",
+        "ns": 0
+      },
+      {
+        "title": "The absence of human freedom contradicts the existence of a god",
+        "rev": 27098,
+        "sha": "efddb9da6a89a4ecab63fe6d61501c45d39b63371f88f31bd46790cbb7af79a0",
+        "ns": 0
+      },
+      {
+        "title": "God is a contradictory concept",
+        "rev": 24436,
+        "sha": "3219b8eeaf68b94eaeeec2b46906a875b6afd3dc48bcccb4ddd28732094a15ec",
+        "ns": 0
+      },
+      {
+        "title": "Human existence falls short of what one would expect from God",
+        "rev": 25243,
+        "sha": "72f3d29f158dd553e02863c3df232b6c7303ab766c8ca5c14b3976a2b131eddf",
+        "ns": 0
+      },
+      {
+        "title": "God is an invention",
+        "rev": 34355,
+        "sha": "75bf99429da74d4c2443b98f75f80a73f18f176c857b12b238bdd955c8a6cb9a",
+        "ns": 0
+      },
+      {
+        "title": "God is merely a name for our ignorance",
+        "rev": 37076,
+        "sha": "5ce56108f1da06d8938e0ced55c66d69c1ce0d221d825b2340bbc959e3933738",
+        "ns": 0
+      },
+      {
+        "title": "All arguments for God's existence rely on fallacious reasoning",
+        "rev": 37074,
+        "sha": "8b4fbbf4d5fa6b64905595e91ba176bd10c239f54cf7aace2b48bb78e9a6d011",
+        "ns": 0
+      },
+      {
+        "title": "The universe is too empty, too old and too vast to fit religious conceptions of God",
+        "rev": 28051,
+        "sha": "5dd5ed581b092a41afe6fecf60eae0d73c2765548f47ea5b32bf2244209511eb",
+        "ns": 0
+      },
+      {
+        "title": "Arguments for God's existence are used by religions that have almost nothing in common",
+        "rev": 37075,
+        "sha": "ed481bc1d3c80b8e21922518ede84ff533d2a4d1a762b6b18351a7c4f3c9592f",
+        "ns": 0
+      },
+      {
+        "title": "Religions contradict one another too much to justify the existence of the same god",
+        "rev": 26316,
+        "sha": "8faf1b4c6f85429690bedf80c9b8c3a89f693c4a65b9ffe4fce94168a5584070",
+        "ns": 0
+      }
+    ],
+    "models": [
+      {
+        "title": "Template:Pro argument",
+        "ns": 10,
+        "rev": 10135,
+        "sha": "2a2c1d60e3b76f44764982aa271fea7a96d7366b536b12977cfef295a554276c"
+      },
+      {
+        "title": "Template:Bibliographical reference",
+        "ns": 10,
+        "rev": 10992,
+        "sha": "c99b28bd37b6bcfc239a3afe5c4c7009ebf82f222987b35375ad78d9d4c7bc04"
+      },
+      {
+        "title": "Template:Web reference",
+        "ns": 10,
+        "rev": 10139,
+        "sha": "6530763a74ce477ec470797e08087463f29fbdba64b434818d4f83de30975bca"
+      },
+      {
+        "title": "Template:Video reference",
+        "ns": 10,
+        "rev": 10140,
+        "sha": "1f0d86c252252d0f8753fa6724ef1c48ae01f9697ff953cf29d715e45524204a"
+      },
+      {
+        "title": "Template:Subsection",
+        "ns": 10,
+        "rev": 10142,
+        "sha": "d0f11c14dd131214d4692b4038e68e6d8a78d124dc089515a29398a4739738b1"
+      },
+      {
+        "title": "Template:Debate",
+        "ns": 10,
+        "rev": 29624,
+        "sha": "a6549c35b3467f7dc69281cb99ebbd3224eeb6f4870d19f54bd0c741f7a1e6c2"
+      },
+      {
+        "title": "Template:Argument",
+        "ns": 10,
+        "rev": 29625,
+        "sha": "a5c51055da22c799dbcf9d6bda4cb131464e70cb9fa8f33d925f3ab683d1d562"
+      },
+      {
+        "title": "Template:Con argument",
+        "ns": 10,
+        "rev": 10134,
+        "sha": "2a2c1d60e3b76f44764982aa271fea7a96d7366b536b12977cfef295a554276c"
+      },
+      {
+        "title": "Template:Quote",
+        "ns": 10,
+        "rev": 12540,
+        "sha": "7eab19f0db963f1fe35b3e461af16d68f1d5d3a8b06c21801ea809c71a1fcad6"
+      },
+      {
+        "title": "Template:Justification",
+        "ns": 10,
+        "rev": 10186,
+        "sha": "a6b7e8b99e760a9e652bd402a61c774525fd221b5a313d15262e78ce744595c4"
+      },
+      {
+        "title": "Template:Objection",
+        "ns": 10,
+        "rev": 10187,
+        "sha": "a6b7e8b99e760a9e652bd402a61c774525fd221b5a313d15262e78ce744595c4"
+      },
+      {
+        "title": "Template:Pro bibliographical reference",
+        "ns": 10,
+        "rev": 4000,
+        "sha": "82fb16b82e35d05de25327e201743326357cc7795bfa58fa01a502448ec11be1"
+      },
+      {
+        "title": "Template:Con bibliographical reference",
+        "ns": 10,
+        "rev": 4001,
+        "sha": "82fb16b82e35d05de25327e201743326357cc7795bfa58fa01a502448ec11be1"
+      },
+      {
+        "title": "Template:Pro web reference",
+        "ns": 10,
+        "rev": 4002,
+        "sha": "8de5721c27eb75d8553f9c9c289bed8469902b277e77c8eb87871c7d89af80ad"
+      },
+      {
+        "title": "Template:Con web reference",
+        "ns": 10,
+        "rev": 4003,
+        "sha": "8de5721c27eb75d8553f9c9c289bed8469902b277e77c8eb87871c7d89af80ad"
+      },
+      {
+        "title": "Template:Pro video reference",
+        "ns": 10,
+        "rev": 4004,
+        "sha": "578006b8e65079250a6c89f3998a5cfc7c34bb3cd210048e819aaf653fd5516c"
+      },
+      {
+        "title": "Template:Con video reference",
+        "ns": 10,
+        "rev": 4005,
+        "sha": "578006b8e65079250a6c89f3998a5cfc7c34bb3cd210048e819aaf653fd5516c"
+      },
+      {
+        "title": "Template:Wikipedia article",
+        "ns": 10,
+        "rev": 10136,
+        "sha": "16870590f6cd98879ffb4bc908bceb98634afe785d7a45b3d07b4e3793c76b26"
+      },
+      {
+        "title": "Template:Wikipedia link",
+        "ns": 10,
+        "rev": 16858,
+        "sha": "37d85cde0ac47726e8891a8718caf6300b8e0398d3ed15a08df142c8c40ea86d"
+      }
+    ],
+    "missing_at_snapshot": [
+      "Is materialism true?"
+    ]
+  }
+}

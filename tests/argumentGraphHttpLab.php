@@ -247,7 +247,7 @@ final class WDGraphHttpLab {
 	public function benchmarkCompletePage( string $title, string|array $parents, string $mode,
 		string $case = 'single', array $excluded = [] ): void {
 		check( in_array( $mode, [ 'native-v4', 'historical-smw' ], true ) &&
-			in_array( $case, [ 'single', 'transitive', 'stress' ], true ) &&
+			in_array( $case, [ 'single', 'transitive', 'stress', 'public' ], true ) &&
 			getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1', 'Known isolated comparison mode/case' );
 		$required = (array)$parents;
 		$absent = [ 'wk-graph-navigation-unavailable', ...$excluded ];

@@ -142,15 +142,51 @@ jobs:
           done
           if [ "$redis_ready" -ne 1 ]; then docker logs "$redis_container"; exit 1; fi
           php -r '$r=new Redis(); $r->connect(getenv("WD_PARENT_NAV_REDIS_SOCKET")); echo "WD_GRAPH_MATCHED_REDIS_VERSION=" . $r->info("server")["redis_version"] . "\n";'
+          # One bounded public API request per language, pinned exact revisions;
+          # the source stays in this temporary lab, not in git or CI artifacts.
+          export WD_MATCHED_PUBLIC_CORPUS="$LAB/public-corpus.json"
+          python3 - "$WD_GRAPH_HTTP_LANGUAGE" "$WD_MATCHED_PUBLIC_CORPUS" <<'PY'
+          import hashlib
+          import json
+          import sys
+          import urllib.parse
+          import urllib.request
+          language, output = sys.argv[1:]
+          assert language in ("fr", "en")
+          with open("extensions/Wikidebates/tests/argumentGraphMatchedPublicRevisions.json") as f:
+              manifest = json.load(f)[language]
+          expected = {p["rev"]: p for p in manifest["models"] + manifest["articles"]}
+          assert 1 <= len(expected) <= 50
+          query = urllib.parse.urlencode(dict(action="query", format="json", formatversion=2,
+              prop="revisions", rvslots="main", rvprop="ids|content",
+              revids="|".join(map(str, expected))))
+          req = urllib.request.Request("https://" + language + ".wikidebates.org/w/api.php?" + query,
+              headers={"User-Agent": "Wikidebates bounded public benchmark (https://github.com/wikidebates/wikidebates-core)"})
+          with urllib.request.urlopen(req, timeout=20) as response:
+              data = json.loads(response.read(2_000_000))
+          rows = {}
+          for page in data["query"]["pages"]:
+              rev = page["revisions"][0]
+              entry = expected[rev["revid"]]
+              source = rev["slots"]["main"]["content"]
+              assert page["title"] == entry["title"] and page["ns"] == entry["ns"]
+              assert hashlib.sha256(source.encode()).hexdigest() == entry["sha"]
+              rows[rev["revid"]] = dict(title=page["title"], ns=page["ns"], source=source)
+          assert set(rows) == set(expected)
+          with open(output, "x") as f:
+              json.dump(rows, f, ensure_ascii=False)
+          PY
           export WD_TEST_MARIADB_SOCKET="$LAB/mariadb.sock"
           export MW_INSTALL_PATH="$PWD"
           php extensions/Wikidebates/tests/argumentGraphScopedReviewed.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -Fxq "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $WD_GRAPH_HTTP_LANGUAGE mysql" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q '^WD_GRAPH_SEMANTIC_CACHE_TIMINGS=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -Fxq "WD_GRAPH_MATCHED_STRESS_TOPOLOGY=PASS $WD_GRAPH_HTTP_LANGUAGE" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          grep -Fxq "WD_GRAPH_MATCHED_PUBLIC_TOPOLOGY=PASS $WD_GRAPH_HTTP_LANGUAGE" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           export WD_HISTORICAL_CORE="$GITHUB_WORKSPACE/.historical-parent-core"
           php extensions/Wikidebates/tests/parentNavigationHistoricalSmw.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee -a "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q '^WD_GRAPH_SMW_MATCHED_PARSER_TIMINGS=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          grep -Fxq "WD_GRAPH_MATCHED_PUBLIC_SMW_TOPOLOGY=PASS $WD_GRAPH_HTTP_LANGUAGE" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           log="$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           python3 - "$log" "$WD_GRAPH_HTTP_LANGUAGE" <<'PY'
           import collections
@@ -167,7 +203,7 @@ jobs:
                   elif line.startswith("WD_GRAPH_MATCHED_HTTP_PARALLEL="):
                       parallel.append(json.loads(line.split("=", 1)[1]))
           modes = ("native-v4", "historical-smw")
-          cases = ("single", "transitive", "stress")
+          cases = ("single", "transitive", "stress", "public")
           skins = ("vector", "minerva")
           backends = ("none/sql", "redis")
           assert collections.Counter((x["language"], x["mode"], x["case"], x["cache_backend"])

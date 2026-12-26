@@ -43,3 +43,44 @@ function wdMatchedCorpusStress( string $language, array $config ): array {
 		'roots' => $roots, 'depth' => $depth, 'required' => [ ...$direct, $roots[0] ],
 		'excluded' => array_slice( $roots, 1 ) ];
 }
+
+/**
+ * Same exact public source revisions and visible template closure in both
+ * engines. The bounded first-level snapshot does not claim whole-wiki closure.
+ * The workflow fetches once into a disposable temporary file, outside timing.
+ */
+function wdMatchedPublicCorpus( string $language ): ?array {
+	$path = getenv( 'WD_MATCHED_PUBLIC_CORPUS' );
+	if ( $path === false ) { return null; }
+	check( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' &&
+		getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) === '1' &&
+		getenv( 'CI' ) === 'true' && getenv( 'GITHUB_ACTIONS' ) === 'true',
+		'Public snapshot is disposable comparison only' );
+	$manifest = json_decode( file_get_contents( __DIR__ . '/argumentGraphMatchedPublicRevisions.json' ),
+		true, 32, JSON_THROW_ON_ERROR )[$language];
+	$rows = json_decode( file_get_contents( $path ), true, 32, JSON_THROW_ON_ERROR );
+	$result = [ 'root' => $manifest['root'], 'leaf' => $manifest['leaf'] ];
+	foreach ( [ 'models', 'articles' ] as $group ) {
+		$result[$group] = [];
+		foreach ( $manifest[$group] as $entry ) {
+			$row = $rows[$entry['rev']] ?? null;
+			check( is_array( $row ) && $row['title'] === $entry['title'] &&
+				$row['ns'] === $entry['ns'] && hash( 'sha256', $row['source'] ) === $entry['sha'],
+				'Exact public revision source and identity' );
+			$result[$group][$entry['title']] = $row['source'];
+		}
+	}
+	same( count( $manifest['models'] ) + count( $manifest['articles'] ), count( $rows ),
+		'No duplicate or extra public revisions' );
+	// Save the leaf and its siblings before the existing debate.
+	$rootSource = $result['articles'][$result['root']];
+	unset( $result['articles'][$result['root']] );
+	$result['articles'][$result['root']] = $rootSource;
+	echo 'WD_GRAPH_MATCHED_PUBLIC_CORPUS=' . json_encode( [
+		'language' => $language, 'articles' => count( $result['articles'] ),
+		'models_and_auxiliary' => count( $result['models'] ),
+		'manifest_sha256' => hash_file( 'sha256', __DIR__ . '/argumentGraphMatchedPublicRevisions.json' ),
+		'full_wiki_closure' => false,
+	], JSON_THROW_ON_ERROR ) . "\n";
+	return $result;
+}

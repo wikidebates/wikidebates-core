@@ -128,6 +128,11 @@ $cold = static function ( int $id ) use ( $services, $commit ): void {
 	$commit();
 };
 $config = AutoParentLink::supportedConfig( $language );
+$public = null;
+if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+	require_once __DIR__ . '/argumentGraphMatchedCorpus.php';
+	$public = wdMatchedPublicCorpus( $language );
+}
 $wrap = static fn ( string $body ): string => '<noinclude>Fixture documentation</noinclude><includeonly>' .
 	$body . '</includeonly>';
 $save( Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] ),
@@ -140,6 +145,17 @@ $childModel = $wrap( '{{{page|}}}⟬{{{' . $config['childDisplayTitleParam'] . '
 	$config['childWarningsParam'] . '|}}}⟭' );
 foreach ( $config['types'] as $type ) {
 	$save( Title::makeTitle( NS_TEMPLATE, str_replace( ' ', '_', $type['template'] ) ), $childModel );
+}
+$publicRevisions = [];
+if ( $public !== null ) {
+	// Exact public models supersede the minimal models only in the matched
+	// comparison. Ordinary regression jobs keep their existing fixtures.
+	foreach ( $public['models'] as $name => $source ) {
+		$modelTitle = Title::newFromText( $name );
+		$modelRevision = $save( $modelTitle, $source );
+		same( $source, $modelRevision->getContent( SlotRecord::MAIN )->getText(), 'Exact public model saved' );
+		if ( $modelTitle->inNamespace( NS_MAIN ) ) { $publicRevisions[] = $modelRevision; }
+	}
 }
 $childTitle = Title::newFromText( 'WD reviewed affected child' );
 $parentTitle = Title::newFromText( 'WD reviewed affected parent' );
@@ -306,6 +322,13 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 	}
 }
 
+if ( $public !== null ) {
+	foreach ( $public['articles'] as $name => $source ) {
+		$revision = $save( Title::newFromText( $name ), $source );
+		same( $source, $revision->getContent( SlotRecord::MAIN )->getText(), 'Exact public source saved' );
+		$publicRevisions[] = $revision;
+	}
+}
 $moveChildTitle = Title::newFromText( 'WD reviewed move child' );
 $moveSourceTitle = Title::newFromText( 'WD reviewed move source' );
 $moveParentTitle = Title::newFromText( 'WD reviewed move parent' );
@@ -326,7 +349,7 @@ try {
 		$redirectChild, $redirectSource, $missingChild, $missingSource,
 		$moveChild, $moveSource, $moveParent,
 		$historyOldChild, $historyNewChild, $historyLatest, $historyDestination,
-		$lifecycleLeaf, $lifecycleChild, $lifecycleSource, $lifecycleRoot, ...$stressRevisions ] as $revision ) {
+		$lifecycleLeaf, $lifecycleChild, $lifecycleSource, $lifecycleRoot, ...$stressRevisions, ...$publicRevisions ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -1968,6 +1991,19 @@ try {
 			echo 'WD_GRAPH_MATCHED_STRESS_TOPOLOGY=PASS ' . $language . "\n";
 			$httpLab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'native-v4', 'stress',
 				$stress['excluded'] );
+			if ( $public !== null ) {
+				$publicTitle = Title::newFromText( $public['leaf'] );
+				$publicRevision = $services->getRevisionLookup()->getRevisionByTitle( $publicTitle );
+				$commit();
+				$navigation = GraphParentNavigation::observeCurrent(
+					$publicRevision->getPageId(), $publicTitle->getDBkey(), $publicRevision->getId(),
+					$language, $contract );
+				same( 'candidate', $navigation['status'], 'Current public source graph' );
+				same( [ $public['root'] ], $navigation['navigation']->breadcrumbDebates,
+					'Public snapshot exact expected debate' );
+				echo 'WD_GRAPH_MATCHED_PUBLIC_TOPOLOGY=PASS ' . $language . "\n";
+				$httpLab->benchmarkCompletePage( $public['leaf'], $public['root'], 'native-v4', 'public' );
+			}
 		} finally { $httpLab->setFlag( 'disable-html', false ); }
 	}
 	$timings['parser_render'] = $measure( static function () use ( $render, $independentTitle, $subjectRevision, $showsParent ): bool {

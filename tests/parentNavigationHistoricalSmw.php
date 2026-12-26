@@ -63,6 +63,19 @@ $childModel = $wrap( '{{{page|}}}⟬{{{' . $config['childDisplayTitleParam'] . '
 foreach ( $config['types'] as $type ) {
 	fsSave( Title::makeTitle( NS_TEMPLATE, $type['template'] )->getPrefixedText(), $childModel );
 }
+$public = null;
+if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+	require_once __DIR__ . '/argumentGraphMatchedCorpus.php';
+	$public = wdMatchedPublicCorpus( $language );
+	if ( $public !== null ) {
+		foreach ( $public['models'] as $name => $text ) {
+			fsSave( $name, $text );
+			$current = $services->getRevisionLookup()->getRevisionByTitle( Title::newFromText( $name ) );
+			same( $text, $current->getContent( \MediaWiki\Revision\SlotRecord::MAIN )->getText(),
+				'Same exact public model saved in historical engine' );
+		}
+	}
+}
 $childName = 'WD reviewed independent child';
 $parentName = 'WD reviewed independent parent';
 $source = '{{Argument}}';
@@ -158,6 +171,22 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 		\MediaWiki\Extension\Wikidebates\ArgumentRelationRefresh::invalidate( $refreshTitle );
 		fsFlush();
 	}
+	if ( $public !== null ) {
+		foreach ( $public['articles'] as $name => $text ) {
+			fsSave( $name, $text );
+			$current = $services->getRevisionLookup()->getRevisionByTitle( Title::newFromText( $name ) );
+			same( $text, $current->getContent( \MediaWiki\Revision\SlotRecord::MAIN )->getText(),
+				'Same exact public source saved in historical engine' );
+		}
+		fsFlush();
+		foreach ( array_reverse( array_keys( $public['articles'] ) ) as $name ) {
+			$refreshTitle = Title::newFromText( $name );
+			\MediaWiki\Extension\Wikidebates\ArgumentSemanticRefresh::update( $refreshTitle );
+			fsFlush();
+			\MediaWiki\Extension\Wikidebates\ArgumentRelationRefresh::invalidate( $refreshTitle );
+			fsFlush();
+		}
+	}
 	require __DIR__ . '/argumentGraphHttpLab.php';
 	$lab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase,
 		$language, [], $title->getDBkey(), null, $historical );
@@ -166,5 +195,21 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 		$lab->benchmarkCompletePage( $leafName, [ $middleName, $rootName ], 'historical-smw', 'transitive' );
 		$lab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'historical-smw', 'stress',
 			$stress['excluded'] );
+		if ( $public !== null ) {
+			$publicTitle = Title::newFromText( $public['leaf'] );
+			$publicRevision = $services->getRevisionLookup()->getRevisionByTitle( $publicTitle );
+			$options = ParserOptions::newFromAnon();
+			$options->setRenderReason( 'page-view' );
+			$output = $services->getParserFactory()->create()->parse( $public['articles'][$public['leaf']],
+				$publicTitle, $options, true, true, $publicRevision->getId() );
+			$data = $output->getExtensionData( \SMW\ParserData::DATA_ID );
+			check( $data instanceof \SMW\SemanticData, 'Real historical public semantic data' );
+			$roots = fsSnapshot( $data )['properties'][str_replace( ' ', '_', $prop( 'parent_debate' ) )] ?? [];
+			same( 1, count( $roots ), 'Exact historical public debate membership' );
+			check( str_contains( str_replace( '_', ' ', $roots[0][1] ), $public['root'] ),
+				'Historical semantic parent is the same public debate' );
+			echo 'WD_GRAPH_MATCHED_PUBLIC_SMW_TOPOLOGY=PASS ' . $language . "\n";
+			$lab->benchmarkCompletePage( $public['leaf'], $public['root'], 'historical-smw', 'public' );
+		}
 	} finally { $lab->close(); }
 }
