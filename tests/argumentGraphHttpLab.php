@@ -239,52 +239,63 @@ final class WDGraphHttpLab {
 			in_array( $case, [ 'single', 'transitive' ], true ) &&
 			getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1', 'Known isolated comparison mode/case' );
 		$required = (array)$parents;
-		$samples = $cold = $redisLookups = [];
 		$configPath = $this->state . '/config.json';
 		$original = file_get_contents( $configPath );
 		check( is_string( $original ), 'Actual disposable configuration' );
 		$config = json_decode( $original, true, 512, JSON_THROW_ON_ERROR );
+		$backends = getenv( 'WD_PARENT_NAV_REDIS_SOCKET' ) === false ? [ 'none/sql' ] : [ 'none/sql', 'redis' ];
+		// Counterbalance order across FR/EN, direct/transitive and the two
+		// engines, on the same runner, using the very same fixture database.
+		if ( ( (int)( $this->language === 'en' ) + (int)( $case === 'transitive' ) +
+			(int)( $mode === 'historical-smw' ) ) % 2 ) {
+			$backends = array_reverse( $backends );
+		}
 		try {
-			foreach ( [ 'vector', 'minerva' ] as $skin ) {
-				$this->stopServer();
-				$key = $case . '-' . $skin;
-				check( mkdir( $this->state . '/cache-matched-' . $key, 0700 ),
-					'Previously unused private application cache directory' );
-				$config['fixture_matched_http_cache'] = $key;
-				check( file_put_contents( $configPath, json_encode( $config, JSON_THROW_ON_ERROR ) ) !== false,
-					'Select exact fresh cache namespace' );
-				$this->startServer();
-				$beforeLookups = $this->matchedRedisLookups();
-				for ( $i = 0; $i <= 9; $i++ ) {
-					$response = $this->request( $title, $skin );
-					$this->content( $response, $required, [ 'wk-graph-navigation-unavailable' ] );
-					check( $response['cache'] !== 'HIT', 'Comparison does not use native full HTML replay' );
-					check( !isset( $response['headers']['x-response-substitute'] ) &&
-						!isset( $response['headers']['x-database-lagged'] ), 'Complete normal response' );
-					if ( $i === 0 ) {
-						$cold[] = end( $this->measurements );
-					} else {
-						$samples[] = end( $this->measurements );
+			foreach ( $backends as $backend ) {
+				$samples = $cold = $redisLookups = [];
+				foreach ( [ 'vector', 'minerva' ] as $skin ) {
+					$this->stopServer();
+					$key = $case . '-' . $skin . '-' . str_replace( '/', '-', $backend );
+					check( mkdir( $this->state . '/cache-matched-' . $key, 0700 ),
+						'Previously unused private application cache directory' );
+					$config['fixture_matched_http_cache'] = $key;
+					check( file_put_contents( $configPath, json_encode( $config, JSON_THROW_ON_ERROR ) ) !== false,
+						'Select exact fresh cache namespace' );
+					$this->startServer();
+					$beforeLookups = $this->matchedRedisLookups();
+					for ( $i = 0; $i <= 9; $i++ ) {
+						$response = $this->request( $title, $skin );
+						$this->content( $response, $required, [ 'wk-graph-navigation-unavailable' ] );
+						check( $response['cache'] !== 'HIT', 'Comparison does not use native full HTML replay' );
+						check( !isset( $response['headers']['x-response-substitute'] ) &&
+							!isset( $response['headers']['x-database-lagged'] ), 'Complete normal response' );
+						if ( $i === 0 ) {
+							$cold[] = end( $this->measurements );
+						} else {
+							$samples[] = end( $this->measurements );
+						}
+					}
+					$this->stopServer();
+					$this->startServer( true );
+					$this->benchmarkParallelPage( $title, $skin, $required, $mode, $case, $backend );
+					if ( $beforeLookups !== null ) {
+						$redisLookups[$skin] = $this->matchedRedisLookups() - $beforeLookups;
+						check( $backend === 'redis' ? $redisLookups[$skin] > 0 : $redisLookups[$skin] === 0,
+							'Redis key lookup counters match the selected backend' );
 					}
 				}
-				$this->stopServer();
-				$this->startServer( true );
-				$this->benchmarkParallelPage( $title, $skin, $required, $mode, $case );
-				if ( $beforeLookups !== null ) {
-					$redisLookups[$skin] = $this->matchedRedisLookups() - $beforeLookups;
-					check( $redisLookups[$skin] > 0, 'Actual matched Redis key lookups' );
-				}
+				echo 'WD_GRAPH_MATCHED_HTTP=' . json_encode( [ 'language' => $this->language,
+					'mode' => $mode, 'case' => $case, 'full_html_cache' => false,
+					'fresh_process_and_application_cache' => true, 'database_cold' => false,
+					'cache_backend' => $backend, 'backend_order' => $backends,
+					'redis_key_lookups' => $redisLookups, 'cold_samples' => $cold, 'samples' => $samples ],
+					JSON_THROW_ON_ERROR ) . "\n";
 			}
 		} finally {
 			$this->stopServer();
 			check( file_put_contents( $configPath, $original ) !== false, 'Restore ordinary private lab settings' );
 			$this->startServer();
 		}
-		echo 'WD_GRAPH_MATCHED_HTTP=' . json_encode( [ 'language' => $this->language,
-			'mode' => $mode, 'case' => $case, 'full_html_cache' => false,
-			'fresh_process_and_application_cache' => true, 'database_cold' => false,
-			'cache_backend' => $redisLookups === [] ? 'none/sql' : 'redis',
-			'redis_key_lookups' => $redisLookups, 'cold_samples' => $cold, 'samples' => $samples ], JSON_THROW_ON_ERROR ) . "\n";
 	}
 
 	/** Observe only counters of the private matched Redis container, not keys. */
@@ -308,7 +319,7 @@ final class WDGraphHttpLab {
 	 * Measured bursts are not representative production traffic or FPM.
 	 */
 	private function benchmarkParallelPage( string $title, string $skin, array $required,
-		string $mode, string $case ): void {
+		string $mode, string $case, string $backend ): void {
 		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
 		$pathAndQuery = '/index.php?title=' . wfUrlencode( $canonical );
 		$host = substr( $this->origin, strlen( 'http://' ) );
@@ -437,7 +448,7 @@ final class WDGraphHttpLab {
 		echo 'WD_GRAPH_MATCHED_HTTP_PARALLEL=' . json_encode( [
 			'language' => $this->language, 'mode' => $mode, 'case' => $case, 'skin' => $skin,
 			'full_html_cache' => false, 'warm_application_cache' => true,
-			'cache_backend' => getenv( 'WD_PARENT_NAV_REDIS_SOCKET' ) === false ? 'none/sql' : 'redis',
+			'cache_backend' => $backend,
 			'server' => 'php-cli-independent-listeners', 'configured_cli_workers' => 4,
 			'cpu_boundary' => 'router-to-first-shutdown-callback', 'warmup' => $warmup, 'levels' => $results,
 		], JSON_THROW_ON_ERROR ) . "\n";

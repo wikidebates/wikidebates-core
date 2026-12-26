@@ -142,16 +142,39 @@ jobs:
           php extensions/Wikidebates/tests/parentNavigationHistoricalSmw.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee -a "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q '^WD_GRAPH_SMW_MATCHED_PARSER_TIMINGS=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           log="$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
-          test "$(grep -c '^WD_GRAPH_MATCHED_HTTP=' "$log")" = 4
-          test "$(grep -c '^WD_GRAPH_MATCHED_HTTP_PARALLEL=' "$log")" = 8
-          for mode in native-v4 historical-smw; do
-            for case in single transitive; do
-              test "$(grep -Fc "WD_GRAPH_MATCHED_HTTP={\"language\":\"$WD_GRAPH_HTTP_LANGUAGE\",\"mode\":\"$mode\",\"case\":\"$case\"," "$log")" = 1
-              for skin in vector minerva; do
-                test "$(grep -Fc "WD_GRAPH_MATCHED_HTTP_PARALLEL={\"language\":\"$WD_GRAPH_HTTP_LANGUAGE\",\"mode\":\"$mode\",\"case\":\"$case\",\"skin\":\"$skin\"," "$log")" = 1
-              done
-            done
-          done
+          python3 - "$log" "$WD_GRAPH_HTTP_LANGUAGE" <<'PY'
+          import collections
+          import itertools
+          import json
+          import sys
+
+          language = sys.argv[2]
+          serial, parallel = [], []
+          with open(sys.argv[1]) as log:
+              for line in log:
+                  if line.startswith("WD_GRAPH_MATCHED_HTTP="):
+                      serial.append(json.loads(line.split("=", 1)[1]))
+                  elif line.startswith("WD_GRAPH_MATCHED_HTTP_PARALLEL="):
+                      parallel.append(json.loads(line.split("=", 1)[1]))
+          modes = ("native-v4", "historical-smw")
+          cases = ("single", "transitive")
+          skins = ("vector", "minerva")
+          backends = ("none/sql", "redis")
+          assert collections.Counter((x["language"], x["mode"], x["case"], x["cache_backend"])
+                                     for x in serial) == collections.Counter(
+              itertools.product((language,), modes, cases, backends))
+          assert collections.Counter((x["language"], x["mode"], x["case"], x["skin"], x["cache_backend"])
+                                     for x in parallel) == collections.Counter(
+              itertools.product((language,), modes, cases, skins, backends))
+          for row in serial:
+              assert set(row["redis_key_lookups"]) == set(skins)
+              assert sorted(row["backend_order"]) == sorted(backends)
+              assert all(n > 0 if row["cache_backend"] == "redis" else n == 0
+                         for n in row["redis_key_lookups"].values())
+          for row in parallel:
+              assert [(v["clients"], v["requests"]) for v in row["levels"]] == [(2, 10), (4, 20), (8, 40)]
+              assert all(v["overlapping_requests"] > 0 for v in row["levels"])
+          PY
       - name: Keep actual request measurements and diagnostics
         if: always()
         uses: actions/upload-artifact@v7.0.2
