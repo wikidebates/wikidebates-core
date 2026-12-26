@@ -4664,6 +4664,23 @@ PHP;
 		] );
 	}
 
+	/** Save through the ordinary native API, without invoking private maintenance. */
+	public function commitEditorialSave( string $title, string $source, array &$cookies, ?string $csrf = null ): array {
+		if ( $csrf === null ) {
+			$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+			$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		}
+		$saved = $this->editorialRequest( '/api.php', $cookies, [
+			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $source,
+			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
+			'summary' => 'Directional graph fixture',
+		] );
+		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
+		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
+		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
+		return $edit;
+	}
+
 	/** The first saved-page GET can use the directional proof or completed maintenance. */
 	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
 		callable $publish, ?array $cacheReader = null, ?callable $intervening = null,
@@ -4677,14 +4694,7 @@ PHP;
 			$nativeOffset = is_file( $nativeLog ) ? count( file( $nativeLog ) ) : 0;
 			file_put_contents( $nativeMarker, str_replace( ' ', '_', $title ) );
 		}
-		$saved = $this->editorialRequest( '/api.php', $cookies, [
-			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $source,
-			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
-			'summary' => 'Directional graph fixture',
-		] );
-		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
-		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
-		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
+		$edit = $this->commitEditorialSave( $title, $source, $cookies, $csrf );
 		$saveReturned = hrtime( true );
 		if ( $observeNative ) {
 			// The separate request is a loopback server barrier: complete

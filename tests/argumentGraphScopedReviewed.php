@@ -1257,6 +1257,39 @@ try {
 					'present' => $present,
 				] );
 		}
+		// Two independent editor sessions commit three saves before one
+		// private pass. The second parent save supersedes its earlier token;
+		// the child also changes, while the final topology is unchanged.
+		$editorA = $httpLab->scopedLogin( $readerName, $password );
+		$editorB = $httpLab->scopedLogin( $readerName, $password );
+		$first = $httpLab->commitEditorialSave( $parentTitle->getPrefixedText(), $parentSource, $editorA );
+		$commit();
+		$firstTokens = array_column( Journal::pending( $db ), 'token', 'page' );
+		check( isset( $firstTokens[$parent->getPageId()] ), 'First API edit captured' );
+		$commit();
+		$second = $httpLab->commitEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}', $editorB );
+		same( (int)$first['newrevid'], (int)$second['oldrevid'], 'Second session supersedes actual saved revision' );
+		$httpLab->commitEditorialSave( $childTitle->getPrefixedText(),
+			'{{Argument|text=Measured grouped native edits}}', $editorA );
+		$lastSave = hrtime( true );
+		$commit();
+		$tokens = array_column( Journal::pending( $db ), 'token', 'page' );
+		check( isset( $tokens[$parent->getPageId()], $tokens[$child->getPageId()] ) &&
+			$tokens[$parent->getPageId()] !== $firstTokens[$parent->getPageId()],
+			'Latest parent token replaces earlier token and distinct child edit remains pending' );
+		$commit();
+		$batched = $measureWorker( true, [ $parent, $child, $root ] );
+		$batchReady = hrtime( true );
+		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
+			'removed', $editorA );
+		$httpLab->scopedViews( $parentTitle->getPrefixedText(), $rootTitle->getPrefixedText(),
+			'global', $editorB );
+		echo 'WD_GRAPH_GROUPED_EDITORIAL=PASS ' . json_encode( [
+			'language' => $language, 'api_saves' => 3, 'sessions' => 2,
+			'pending_identities' => count( $tokens ), 'superseded_parent_token' => true,
+			'last_save_to_checkpoint_ms' => round( ( $batchReady - $lastSave ) / 1e6, 3 ),
+			'final_topology_unchanged' => true, 'scheduler_included' => false,
+		] + $batched, JSON_THROW_ON_ERROR ) . "\n";
 		// Genuine MovePage: preserve logical identities and use the new
 		// title for the moved argument and its child's parent banner.
 		$services->getUserGroupManager()->addUserToGroup( $reader, 'sysop' );
