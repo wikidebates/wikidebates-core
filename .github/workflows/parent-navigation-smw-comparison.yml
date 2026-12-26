@@ -147,6 +147,7 @@ jobs:
           php extensions/Wikidebates/tests/argumentGraphScopedReviewed.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -Fxq "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $WD_GRAPH_HTTP_LANGUAGE mysql" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q '^WD_GRAPH_SEMANTIC_CACHE_TIMINGS=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          grep -Fxq "WD_GRAPH_MATCHED_STRESS_TOPOLOGY=PASS $WD_GRAPH_HTTP_LANGUAGE" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           export WD_HISTORICAL_CORE="$GITHUB_WORKSPACE/.historical-parent-core"
           php extensions/Wikidebates/tests/parentNavigationHistoricalSmw.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee -a "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q '^WD_GRAPH_SMW_MATCHED_PARSER_TIMINGS=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"

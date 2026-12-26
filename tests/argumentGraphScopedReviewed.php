@@ -1931,7 +1931,43 @@ try {
 			$httpLab->benchmarkCompletePage( $lifecycleLeafTitle->getPrefixedText(),
 				[ $lifecycleChildTitle->getPrefixedText(), $lifecycleRootTitle->getPrefixedText() ], 'native-v4', 'transitive' );
 			check( $stress !== null, 'Shared calibrated stress fixture exists' );
-			$httpLab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'native-v4', 'stress' );
+			// Independently assert the complete current graph, including roots
+			// deliberately not displayed by the historical breadcrumb policy.
+			$stressTitle = Title::newFromText( $stress['leaf'] );
+			$stressRevision = $stressRevisions[0];
+			$commit();
+			$observedStress = GraphParentNavigation::observeCurrent(
+				$stressRevision->getPageId(), $stressTitle->getDBkey(), $stressRevision->getId(),
+				$language, $contract );
+			same( 'candidate', $observedStress['status'], 'Current compound stress graph' );
+			$actualNodes = array_column( $observedStress['cache_witness'], 'title' );
+			$expectedNodes = array_map( static fn ( string $name ): string =>
+				Title::newFromText( $name )->getDBkey(), array_keys( $stress['pages'] ) );
+			sort( $actualNodes, SORT_STRING );
+			sort( $expectedNodes, SORT_STRING );
+			same( $expectedNodes, $actualNodes, 'Every branch node independently witnessed' );
+			$nodeTitles = array_column( $observedStress['cache_witness'], 'title', 'id' );
+			$actualRoots = [];
+			foreach ( $observedStress['roots'] as $root => $depth ) {
+				$actualRoots[$nodeTitles[$root]] = $depth;
+			}
+			$expectedRoots = [];
+			foreach ( $stress['roots'] as $root ) {
+				$expectedRoots[Title::newFromText( $root )->getDBkey()] = $stress['depth'];
+			}
+			ksort( $actualRoots, SORT_STRING );
+			ksort( $expectedRoots, SORT_STRING );
+			same( $expectedRoots, $actualRoots, 'All expected debate roots and exact depths' );
+			$actualParents = $observedStress['navigation']->justificationParents;
+			$expectedParents = $stress['direct'];
+			sort( $actualParents, SORT_STRING );
+			sort( $expectedParents, SORT_STRING );
+			same( $expectedParents, $actualParents, 'All expected direct parents' );
+			same( [ $stress['roots'][0] ], $observedStress['navigation']->breadcrumbDebates,
+				'Historical selection: nearest lexicographic debate when all are distant' );
+			echo 'WD_GRAPH_MATCHED_STRESS_TOPOLOGY=PASS ' . $language . "\n";
+			$httpLab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'native-v4', 'stress',
+				$stress['excluded'] );
 		} finally { $httpLab->setFlag( 'disable-html', false ); }
 	}
 	$timings['parser_render'] = $measure( static function () use ( $render, $independentTitle, $subjectRevision, $showsParent ): bool {

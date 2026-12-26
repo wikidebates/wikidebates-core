@@ -245,11 +245,12 @@ final class WDGraphHttpLab {
 	 * pages and OS files may still be warm in both modes.
 	 */
 	public function benchmarkCompletePage( string $title, string|array $parents, string $mode,
-		string $case = 'single' ): void {
+		string $case = 'single', array $excluded = [] ): void {
 		check( in_array( $mode, [ 'native-v4', 'historical-smw' ], true ) &&
 			in_array( $case, [ 'single', 'transitive', 'stress' ], true ) &&
 			getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1', 'Known isolated comparison mode/case' );
 		$required = (array)$parents;
+		$absent = [ 'wk-graph-navigation-unavailable', ...$excluded ];
 		$configPath = $this->state . '/config.json';
 		$original = file_get_contents( $configPath );
 		check( is_string( $original ), 'Actual disposable configuration' );
@@ -276,7 +277,7 @@ final class WDGraphHttpLab {
 					$beforeLookups = $this->matchedRedisLookups();
 					for ( $i = 0; $i <= 9; $i++ ) {
 						$response = $this->request( $title, $skin );
-						$this->content( $response, $required, [ 'wk-graph-navigation-unavailable' ] );
+						$this->content( $response, $required, $absent );
 						check( $response['cache'] !== 'HIT', 'Comparison does not use native full HTML replay' );
 						check( !isset( $response['headers']['x-response-substitute'] ) &&
 							!isset( $response['headers']['x-database-lagged'] ), 'Complete normal response' );
@@ -288,7 +289,7 @@ final class WDGraphHttpLab {
 					}
 					$this->stopServer();
 					$this->startServer( true );
-					$this->benchmarkParallelPage( $title, $skin, $required, $mode, $case, $backend );
+					$this->benchmarkParallelPage( $title, $skin, $required, $mode, $case, $backend, $absent );
 					if ( $beforeLookups !== null ) {
 						$redisLookups[$skin] = $this->matchedRedisLookups() - $beforeLookups;
 						check( $backend === 'redis' ? $redisLookups[$skin] > 0 : $redisLookups[$skin] === 0,
@@ -331,7 +332,7 @@ final class WDGraphHttpLab {
 	 * Measured bursts are not representative production traffic or FPM.
 	 */
 	private function benchmarkParallelPage( string $title, string $skin, array $required,
-		string $mode, string $case, string $backend ): void {
+		string $mode, string $case, string $backend, array $absent ): void {
 		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
 		$pathAndQuery = '/index.php?title=' . wfUrlencode( $canonical );
 		$host = substr( $this->origin, strlen( 'http://' ) );
@@ -393,7 +394,7 @@ final class WDGraphHttpLab {
 						$body = curl_multi_getcontent( $h );
 						check( is_string( $body ) && str_contains( $body, 'skin-' . $skin ) &&
 							!str_contains( $body, 'WD_STALE_LEGACY_HTML_SENTINEL' ), 'Actual complete skin HTML' );
-						$this->content( [ 'body' => $body ], $required, [ 'wk-graph-navigation-unavailable' ] );
+						$this->content( [ 'body' => $body ], $required, $absent );
 						check( ( $headers[$id]['x-wikidebates-graph-html-cache'][0] ?? '' ) !== 'HIT' &&
 							!isset( $headers[$id]['x-minerva-file-cache'] ) &&
 							!isset( $headers[$id]['x-response-substitute'] ) &&

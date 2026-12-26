@@ -164,6 +164,7 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 	try {
 		$lab->benchmarkCompletePage( $childName, $parentName, 'historical-smw' );
 		$lab->benchmarkCompletePage( $leafName, [ $middleName, $rootName ], 'historical-smw', 'transitive' );
-		$lab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'historical-smw', 'stress' );
+		$lab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'historical-smw', 'stress',
+			$stress['excluded'] );
 	} finally { $lab->close(); }
 }

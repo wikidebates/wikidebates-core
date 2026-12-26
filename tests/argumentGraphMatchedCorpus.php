@@ -19,21 +19,27 @@ function wdMatchedCorpusStress( string $language, array $config ): array {
 	$role = $config['types'][$language === 'fr' ? 'Argument pour' : 'Pro argument'];
 	$leaf = 'WD matched stress leaf';
 	$pages = [ $leaf => '{{Argument}}' ];
-	$required = [];
+	$direct = $roots = [];
 	for ( $branch = 1; $branch <= $parents; $branch++ ) {
 		$child = $leaf;
 		for ( $level = 1; $level < $depth; $level++ ) {
 			$title = "WD matched stress branch $branch level $level";
 			$pages[$title] = '{{Argument|justifications={{Justification|page=' . $child . '}}}}';
-			if ( $level === 1 ) { $required[] = $title; }
+			if ( $level === 1 ) { $direct[] = $title; }
 			$child = $title;
 		}
 		$title = "WD matched stress debate $branch";
 		$pages[$title] = '{{' . $config['debateTemplate'] . '|' . $role['parameter'] .
 			'={{' . $role['template'] . '|page=' . $child . '}}}}';
-		$required[] = $title;
+		$roots[] = $title;
 	}
 	same( 1 + $parents * $depth, count( $pages ), 'Exact compound stress page count' );
-	same( 2 * $parents, count( $required ), 'All direct parents and debate roots required' );
-	return [ 'leaf' => $leaf, 'pages' => $pages, 'required' => $required ];
+	same( $parents, count( $direct ), 'All direct parents' );
+	same( $parents, count( $roots ), 'All reachable debate roots' );
+	// The long-standing historical and native renderer policy selects every
+	// root within 3 edges, or a single nearest debate when none is nearby.
+	// All these roots are equally distant: title order selects the first.
+	return [ 'leaf' => $leaf, 'pages' => $pages, 'direct' => $direct,
+		'roots' => $roots, 'depth' => $depth, 'required' => [ ...$direct, $roots[0] ],
+		'excluded' => array_slice( $roots, 1 ) ];
 }
