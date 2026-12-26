@@ -4918,8 +4918,27 @@ PHP;
 			$nativeOffset = is_file( $nativeLog ) ? count( file( $nativeLog ) ) : 0;
 			file_put_contents( $nativeMarker, str_replace( ' ', '_', $title ) );
 		}
+		$workerMeasurement = in_array( $scopeMeasurement, [
+			'worker-body-only', 'worker-edge-addition', 'worker-edge-removal',
+		], true );
+		$hintBefore = $workerMeasurement ? $this->moveHintStamp( false ) : null;
 		$edit = $this->commitEditorialSave( $title, $source, $cookies, $csrf );
 		$saveReturned = hrtime( true );
+		$hintObservedMs = null;
+		if ( $workerMeasurement ) {
+			// No article GET or private maintenance has run. The ordinary
+			// committed API edit itself must signal the existing observer.
+			// Permit bounded post-response deferred work, not a resignal by a GET.
+			$deadline = $saveReturned + 1000000000;
+			do {
+				$hint = $this->moveHintStamp( false );
+				if ( $hint !== null && $hint !== $hintBefore ) { break; }
+				usleep( 10000 );
+			} while ( hrtime( true ) < $deadline );
+			check( $hint !== null && $hint !== $hintBefore,
+				'Actual API edit signals the existing observer before the first article GET or worker' );
+			$hintObservedMs = round( ( hrtime( true ) - $saveReturned ) / 1e6, 3 );
+		}
 		if ( $observeNative ) {
 			// The separate request is a loopback server barrier: complete
 			// the edit's deferred updates before any private graph publication.
@@ -4945,9 +4964,6 @@ PHP;
 			], JSON_THROW_ON_ERROR ) . "\n";
 		}
 		$beforePublishViewMs = null;
-		$workerMeasurement = in_array( $scopeMeasurement, [
-			'worker-body-only', 'worker-edge-addition', 'worker-edge-removal',
-		], true );
 		check( ( $affected !== null ) === in_array( $scopeMeasurement,
 			[ 'worker-edge-addition', 'worker-edge-removal' ], true ), 'Affected child only for topology measurements' );
 		if ( $scopeMeasurement !== null && !$workerMeasurement ) {
@@ -5025,6 +5041,8 @@ PHP;
 			check( $cacheReader === null && is_array( $maintenanceReport ), 'Actual maintenance timing report' );
 			echo 'WD_GRAPH_SAVE_WORKER_TIMING=' . json_encode( [
 				'language' => $this->language, 'case' => substr( $scopeMeasurement, 7 ),
+				'actual_edit_hint_changed_before_worker' => true,
+				'save_response_to_hint_observed_ms' => $hintObservedMs,
 				'save_response_to_callback_ms' => round( ( $publicationStarted - $saveReturned ) / 1e6, 3 ),
 				'worker_callback_ms' => round( ( $published - $publicationStarted ) / 1e6, 3 ),
 				'first_complete_editorial_get_ms' => $firstViewMs,
@@ -5163,11 +5181,12 @@ PHP;
 	}
 
 	/** Read only the metadata of the existing disposable mutation hint. */
-	private function moveHintStamp(): array {
+	private function moveHintStamp( bool $required = true ): ?array {
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		$path = dirname( $this->state ) . '/' . hash( 'sha256', $wiki ) . '/locks/graph-mutation-hint';
 		clearstatcache( true, $path );
-		$info = lstat( $path );
+		$info = @lstat( $path );
+		if ( $info === false && !$required ) { return null; }
 		check( is_array( $info ) && $info['size'] === 0 && ( $info['mode'] & 0170777 ) === 0100600,
 			'Existing private editorial hint is an empty regular file' );
 		return [ $info['dev'], $info['ino'] ];
