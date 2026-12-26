@@ -147,7 +147,96 @@ $rootTitle = Title::newFromText( 'WD reviewed ancestor' );
 $independentTitle = Title::newFromText( 'WD reviewed independent child' );
 $independentParentTitle = Title::newFromText( 'WD reviewed independent parent' );
 $child = $save( $childTitle, '{{Argument}}' );
-$parent = $save( $parentTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected child}}}}' );
+// Observe the output that MediaWiki already built for LinksUpdate. Unlike
+// MultiContentSave, RevisionDataUpdates is passed the assigned revision ID.
+// This is an experiment only: the web must not gain publication authority.
+$observeCommittedProjection = static function ( Title $title, string $text ) use ( $services, $save ): array {
+	$hooks = $services->getHookContainer();
+	$parses = 0;
+	$observations = [];
+	$parseHook = $hooks->scopedRegister( 'ParserAfterParse', static function () use ( &$parses ): void {
+		$parses++;
+	} );
+	$revisionHook = $hooks->scopedRegister( 'RevisionDataUpdates', static function (
+		$actualTitle, $rendered, &$updates
+	) use ( $title, &$observations, &$parses ): void {
+		if ( !$actualTitle->equals( $title ) ) {
+			return;
+		}
+		$revision = $rendered->getRevision();
+		$links = array_values( array_filter( $updates, static fn ( $update ): bool =>
+			$update instanceof \MediaWiki\Deferred\LinksUpdate\LinksUpdate ) );
+		same( 1, count( $links ), 'Native revision data update has its existing LinksUpdate' );
+		$output = $links[0]->getParserOutput();
+		$before = $parses;
+		// Metadata access is sufficient; do not request HTML or force a parse.
+		check( $output === $rendered->getRevisionParserOutput( [ 'generate-html' => false ] ),
+			'Existing native LinksUpdate and rendered revision share the exact ParserOutput' );
+		same( $before, $parses, 'Reusing existing native output triggers no additional parse' );
+		$observations[] = [
+			'page' => $revision->getPageId(), 'revision' => $revision->getId(),
+			'cache_revision' => $output->getCacheRevisionId(),
+			'projection' => \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::inspectOutput( $output ),
+		];
+	} );
+	try {
+		$saved = $save( $title, $text );
+	} finally {
+		$revisionHook = $parseHook = null;
+	}
+	$matching = array_values( array_filter( $observations, static fn ( array $entry ): bool =>
+		$entry['page'] === $saved->getPageId() && $entry['revision'] === $saved->getId() ) );
+	check( $matching !== [], 'Native data update has the exact assigned page and revision identity' );
+	$projection = $matching[0]['projection'];
+	foreach ( $matching as $entry ) {
+		same( $projection, $entry['projection'], 'Exact saved revision has consistent observed projection' );
+	}
+	// The separate private reconstruction is only a comparator here. It
+	// remains mandatory for publication; ordinary output has no fetch trace.
+	$content = $saved->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+	check( $content instanceof WikitextContent, 'Exact committed source available for private comparison' );
+	$options = ParserOptions::newFromAnon();
+	$private = \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::parse(
+		$content->getText(), $title, $saved->getId(), $options );
+	return [
+		'revision' => $saved, 'native' => $projection,
+		'private' => \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::inspectOutput( $private ),
+		'cache_revision_matches' => $matching[0]['cache_revision'] === $saved->getId(),
+	];
+};
+$parentSource = '{{Argument|justifications={{Justification|page=WD reviewed affected child}}}}';
+$createdProjection = $observeCommittedProjection( $parentTitle, $parentSource );
+same( 'candidate', $createdProjection['native']['status'], 'Ordinary native create projection available' );
+same( $createdProjection['private'], $createdProjection['native'], 'Native create agrees with independent parse' );
+$bodyProjection = $observeCommittedProjection( $parentTitle,
+	str_replace( '{{Argument|', '{{Argument|text=Body only committed projection|', $parentSource ) );
+same( $createdProjection['native'], $bodyProjection['native'], 'A body-only edit preserves native relations' );
+same( $bodyProjection['private'], $bodyProjection['native'], 'Native body edit agrees with private parse' );
+// A relation may depend on the assigned revision ID. Compare actual
+// committed output rather than assuming that a pre-save render is reusable.
+$dynamicProjection = $observeCommittedProjection( $parentTitle,
+	'{{Argument|justifications={{Justification|page=WD reviewed revision {{REVISIONID}}}}}}' );
+same( 'candidate', $dynamicProjection['private']['status'], 'Private dynamic comparison evaluated' );
+// Repeated identical wrappers can be collapsed by ordinary template
+// expansion caching. Never upgrade the ordinary output to a proof of
+// absence of multiple native calls without the independent witness.
+$repeatedProjection = $observeCommittedProjection( $parentTitle, '{{Argument}}{{Argument}}' );
+same( 'multiple-native-calls', $repeatedProjection['private']['status'],
+	'Independent compare detects repeated native invocations' );
+$restoredProjection = $observeCommittedProjection( $parentTitle, $parentSource );
+same( $createdProjection['native'], $restoredProjection['native'], 'Original native relation restored' );
+same( $restoredProjection['private'], $restoredProjection['native'], 'Restored native output agrees' );
+$parent = $restoredProjection['revision'];
+echo 'WD_GRAPH_COMMITTED_PROJECTION=' . json_encode( [
+	'language' => $language, 'create' => $createdProjection['native']['status'],
+	'body_only_same' => true, 'restored_same' => true, 'extra_parse_on_access' => 0,
+	'dynamic_native' => $dynamicProjection['native']['status'],
+	'dynamic_private' => $dynamicProjection['private']['status'],
+	'dynamic_agrees' => $dynamicProjection['native'] === $dynamicProjection['private'],
+	'repeated_native' => $repeatedProjection['native']['status'],
+	'repeated_private' => $repeatedProjection['private']['status'],
+	'cache_revision_matches' => $bodyProjection['cache_revision_matches'],
+], JSON_THROW_ON_ERROR ) . "\n";
 $root = $save( $rootTitle, '{{Argument|justifications={{Justification|page=WD reviewed affected parent}}}}' );
 $independent = $save( $independentTitle, '{{Argument}}' );
 $independentParent = $save( $independentParentTitle,
