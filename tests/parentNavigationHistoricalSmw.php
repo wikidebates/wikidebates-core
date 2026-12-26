@@ -143,11 +143,27 @@ echo 'WD_GRAPH_SMW_MATCHED_PARSER_TIMINGS=' . json_encode( [
 ], JSON_THROW_ON_ERROR ) . "\n";
 
 if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+	require_once __DIR__ . '/argumentGraphMatchedCorpus.php';
+	$stress = wdMatchedCorpusStress( $language, $config );
+	foreach ( $stress['pages'] as $name => $text ) {
+		fsSave( $name, $text );
+	}
+	fsFlush();
+	// Refresh each branch root-to-leaf, outside measurement, through the
+	// same real historical write path as the transitive comparison above.
+	foreach ( array_reverse( array_keys( $stress['pages'] ) ) as $name ) {
+		$refreshTitle = Title::newFromText( $name );
+		\MediaWiki\Extension\Wikidebates\ArgumentSemanticRefresh::update( $refreshTitle );
+		fsFlush();
+		\MediaWiki\Extension\Wikidebates\ArgumentRelationRefresh::invalidate( $refreshTitle );
+		fsFlush();
+	}
 	require __DIR__ . '/argumentGraphHttpLab.php';
 	$lab = new WDGraphHttpLab( $temporary, MW_INSTALL_PATH, $testSocket, $testDatabase,
 		$language, [], $title->getDBkey(), null, $historical );
 	try {
 		$lab->benchmarkCompletePage( $childName, $parentName, 'historical-smw' );
 		$lab->benchmarkCompletePage( $leafName, [ $middleName, $rootName ], 'historical-smw', 'transitive' );
+		$lab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'historical-smw', 'stress' );
 	} finally { $lab->close(); }
 }

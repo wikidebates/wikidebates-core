@@ -12,7 +12,7 @@ function wdGraphHttpSettings( $settings ): void {
 	if ( $matched !== null && ( !$matchedHttp ||
 		getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' || getenv( 'CI' ) !== 'true' ||
 		getenv( 'GITHUB_ACTIONS' ) !== 'true' || !is_string( $matched ) ||
-		!preg_match( '/^(single|transitive)-(vector|minerva)-(none-sql|redis)$/D', $matched ) ||
+		!preg_match( '/^(single|transitive|stress)-(vector|minerva)-(none-sql|redis)$/D', $matched ) ||
 		!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
 		!is_dir( $state . '/cache-matched-' . $matched ) ) ) {
 		throw new RuntimeException( 'Fresh matched cache settings are isolated CI-only' );

@@ -166,7 +166,7 @@ jobs:
                   elif line.startswith("WD_GRAPH_MATCHED_HTTP_PARALLEL="):
                       parallel.append(json.loads(line.split("=", 1)[1]))
           modes = ("native-v4", "historical-smw")
-          cases = ("single", "transitive")
+          cases = ("single", "transitive", "stress")
           skins = ("vector", "minerva")
           backends = ("none/sql", "redis")
           assert collections.Counter((x["language"], x["mode"], x["case"], x["cache_backend"])

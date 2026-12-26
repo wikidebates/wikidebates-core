@@ -294,6 +294,18 @@ $lifecycleRoot = $save( $lifecycleRootTitle,
 	'{{' . $config['debateTemplate'] . '|' . $lifecyclePro['parameter'] . '={{' .
 	$lifecyclePro['template'] . '|page=' . $lifecycleSourceTitle->getPrefixedText() . '}}}}' );
 
+// The matched comparison alone adds an anonymized compound stress profile
+// based on historical topology quantiles, not copied page text or titles.
+$stressRevisions = [];
+$stress = null;
+if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
+	require_once __DIR__ . '/argumentGraphMatchedCorpus.php';
+	$stress = wdMatchedCorpusStress( $language, $config );
+	foreach ( $stress['pages'] as $name => $text ) {
+		$stressRevisions[] = $save( Title::newFromText( $name ), $text );
+	}
+}
+
 $moveChildTitle = Title::newFromText( 'WD reviewed move child' );
 $moveSourceTitle = Title::newFromText( 'WD reviewed move source' );
 $moveParentTitle = Title::newFromText( 'WD reviewed move parent' );
@@ -314,7 +326,7 @@ try {
 		$redirectChild, $redirectSource, $missingChild, $missingSource,
 		$moveChild, $moveSource, $moveParent,
 		$historyOldChild, $historyNewChild, $historyLatest, $historyDestination,
-		$lifecycleLeaf, $lifecycleChild, $lifecycleSource, $lifecycleRoot ] as $revision ) {
+		$lifecycleLeaf, $lifecycleChild, $lifecycleSource, $lifecycleRoot, ...$stressRevisions ] as $revision ) {
 		$cold( $revision->getPageId() );
 		same( 'staged', GraphStore::inspectPage( $revision->getPageId(), true, true )['write'],
 			'Seed actual owned graph' );
@@ -1918,6 +1930,8 @@ try {
 			$httpLab->benchmarkCompletePage( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(), 'native-v4' );
 			$httpLab->benchmarkCompletePage( $lifecycleLeafTitle->getPrefixedText(),
 				[ $lifecycleChildTitle->getPrefixedText(), $lifecycleRootTitle->getPrefixedText() ], 'native-v4', 'transitive' );
+			check( $stress !== null, 'Shared calibrated stress fixture exists' );
+			$httpLab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'native-v4', 'stress' );
 		} finally { $httpLab->setFlag( 'disable-html', false ); }
 	}
 	$timings['parser_render'] = $measure( static function () use ( $render, $independentTitle, $subjectRevision, $showsParent ): bool {
