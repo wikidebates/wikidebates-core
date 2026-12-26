@@ -17,6 +17,26 @@ function wdGraphHttpSettings( $settings ): void {
 	}
 	$matchedSuffix = $matched === null ? '' : '-matched-' . $matched;
 	$cacheDir = $state . '/cache' . $matchedSuffix;
+	// Reuse the private UNIX Redis pattern already used by the map performance
+	// lab. Only matched HTTP measurements change cache backend; ordinary
+	// correctness/maintenance fixtures retain their previous configuration.
+	$redis = getenv( 'WD_PARENT_NAV_REDIS_SOCKET' );
+	$matchedCaches = [];
+	if ( $matched !== null && $redis !== false ) {
+		if ( !preg_match( '~^/tmp/wd-parent-redis-[a-zA-Z0-9]{8}/redis\.sock$~D', $redis ) ||
+			is_link( $redis ) || filetype( $redis ) !== 'socket' || !class_exists( \Redis::class ) ) {
+			throw new RuntimeException( 'Matched comparison requires isolated Redis Unix socket' );
+		}
+		$matchedCaches = [
+			'MainCacheType' => 'wd-parent-perf', 'MessageCacheType' => 'wd-parent-perf',
+			'ParserCacheType' => 'wd-parent-perf', 'SessionCacheType' => 'wd-parent-perf',
+			'ObjectCaches' => \MediaWiki\MainConfigSchema::ObjectCaches['default'] + [
+				'wd-parent-perf' => [ 'class' => \Wikimedia\ObjectCache\RedisBagOStuff::class,
+					'servers' => [ $redis ], 'persistent' => false, 'automaticFailover' => false ],
+			],
+		];
+	}
+
 	if ( isset( $cfg['fixture_historical_core'] ) ) {
 		$core = $cfg['fixture_historical_core'];
 		if ( PHP_SAPI !== 'cli-server' || getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' ||
@@ -36,6 +56,7 @@ function wdGraphHttpSettings( $settings ): void {
 			'UseFileCache' => false, 'UseGzip' => false, 'DisableOutputCompression' => true, 'DefaultSkin' => 'vector',
 			'CacheEpoch' => '20200101000000', 'JobRunRate' => 0, 'UseDatabaseMessages' => true,
 			'ShowExceptionDetails' => true,
+			...$matchedCaches,
 		] );
 		$GLOBALS['smwgConfigFileDir'] = dirname( $state );
 		$GLOBALS['smwgEnabledDeferredUpdate'] = true;
@@ -109,6 +130,7 @@ function wdGraphHttpSettings( $settings ): void {
 		// are disabled. The baseline must exercise normal cacheable rendering.
 		'UseDatabaseMessages' => !is_file( $state . '/veto-messages' ),
 		'ShowExceptionDetails' => $cfg['fixture_show_exception_details'] ?? true,
+		...$matchedCaches,
 		'DebugLogGroups' => [
 			'WikidebatesReading' => $state . '/reading-debug.log',
 			'exception' => $state . '/exception-debug.log',

@@ -45,7 +45,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: mbstring, intl, xml, dom, pdo_sqlite, sqlite3, mysqli, curl
+          extensions: mbstring, intl, xml, dom, pdo_sqlite, sqlite3, mysqli, curl, redis
           coverage: none
           tools: composer:v2
       - name: Exact Farm skin and mobile dependencies
@@ -93,8 +93,12 @@ jobs:
           LAB="$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)"
           chmod 777 "$LAB"
           container=''
+          redis_container=''
+          REDIS_LAB="$(mktemp -d /tmp/wd-parent-redis-XXXXXXXX)"
           cleanup() {
             if [ -n "$container" ]; then docker rm -f "$container" >/dev/null || true; fi
+            if [ -n "$redis_container" ]; then docker rm -f "$redis_container" >/dev/null || true; fi
+            if [[ "$REDIS_LAB" == /tmp/wd-parent-redis-* ]]; then rmdir -- "$REDIS_LAB" 2>/dev/null || sudo rm -rf -- "$REDIS_LAB"; fi
             if [[ "$LAB" == /tmp/wikidebates-lab-* ]]; then rmdir -- "$LAB" 2>/dev/null || sudo rm -rf -- "$LAB"; fi
           }
           trap cleanup EXIT
@@ -113,6 +117,22 @@ jobs:
             sleep 1
           done
           if [ "$ready" -ne 1 ]; then docker logs "$container"; exit 1; fi
+          redis_image=redis:7.4
+          if ! docker pull "$redis_image"; then
+            redis_image=public.ecr.aws/docker/library/redis:7.4
+            docker pull "$redis_image"
+          fi
+          redis_container="$(docker run -d --rm --network none --user "$(id -u):$(id -g)" -v "$REDIS_LAB:/run/wd-redis" "$redis_image" redis-server --port 0 --unixsocket /run/wd-redis/redis.sock --unixsocketperm 700 --save "" --appendonly no)"
+          export WD_PARENT_NAV_REDIS_SOCKET="$REDIS_LAB/redis.sock"
+          redis_ready=0
+          for i in $(seq 1 60); do
+            if [ -S "$WD_PARENT_NAV_REDIS_SOCKET" ] && php -r '$r=new Redis(); exit(@$r->connect(getenv("WD_PARENT_NAV_REDIS_SOCKET")) && $r->ping() ? 0 : 1);'; then
+              redis_ready=1; break
+            fi
+            sleep 1
+          done
+          if [ "$redis_ready" -ne 1 ]; then docker logs "$redis_container"; exit 1; fi
+          php -r '$r=new Redis(); $r->connect(getenv("WD_PARENT_NAV_REDIS_SOCKET")); echo "WD_GRAPH_MATCHED_REDIS_VERSION=" . $r->info("server")["redis_version"] . "\n";'
           export WD_TEST_MARIADB_SOCKET="$LAB/mariadb.sock"
           export MW_INSTALL_PATH="$PWD"
           php extensions/Wikidebates/tests/argumentGraphScopedReviewed.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"

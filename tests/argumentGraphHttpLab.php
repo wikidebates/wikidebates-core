@@ -239,7 +239,7 @@ final class WDGraphHttpLab {
 			in_array( $case, [ 'single', 'transitive' ], true ) &&
 			getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1', 'Known isolated comparison mode/case' );
 		$required = (array)$parents;
-		$samples = $cold = [];
+		$samples = $cold = $redisLookups = [];
 		$configPath = $this->state . '/config.json';
 		$original = file_get_contents( $configPath );
 		check( is_string( $original ), 'Actual disposable configuration' );
@@ -254,6 +254,7 @@ final class WDGraphHttpLab {
 				check( file_put_contents( $configPath, json_encode( $config, JSON_THROW_ON_ERROR ) ) !== false,
 					'Select exact fresh cache namespace' );
 				$this->startServer();
+				$beforeLookups = $this->matchedRedisLookups();
 				for ( $i = 0; $i <= 9; $i++ ) {
 					$response = $this->request( $title, $skin );
 					$this->content( $response, $required, [ 'wk-graph-navigation-unavailable' ] );
@@ -269,6 +270,10 @@ final class WDGraphHttpLab {
 				$this->stopServer();
 				$this->startServer( true );
 				$this->benchmarkParallelPage( $title, $skin, $required, $mode, $case );
+				if ( $beforeLookups !== null ) {
+					$redisLookups[$skin] = $this->matchedRedisLookups() - $beforeLookups;
+					check( $redisLookups[$skin] > 0, 'Actual matched Redis key lookups' );
+				}
 			}
 		} finally {
 			$this->stopServer();
@@ -278,7 +283,23 @@ final class WDGraphHttpLab {
 		echo 'WD_GRAPH_MATCHED_HTTP=' . json_encode( [ 'language' => $this->language,
 			'mode' => $mode, 'case' => $case, 'full_html_cache' => false,
 			'fresh_process_and_application_cache' => true, 'database_cold' => false,
-			'cold_samples' => $cold, 'samples' => $samples ], JSON_THROW_ON_ERROR ) . "\n";
+			'cache_backend' => $redisLookups === [] ? 'none/sql' : 'redis',
+			'redis_key_lookups' => $redisLookups, 'cold_samples' => $cold, 'samples' => $samples ], JSON_THROW_ON_ERROR ) . "\n";
+	}
+
+	/** Observe only counters of the private matched Redis container, not keys. */
+	private function matchedRedisLookups(): ?int {
+		$socket = getenv( 'WD_PARENT_NAV_REDIS_SOCKET' );
+		if ( $socket === false ) { return null; }
+		check( preg_match( '~^/tmp/wd-parent-redis-[a-zA-Z0-9]{8}/redis\\.sock$~D', $socket ) === 1 &&
+			!is_link( $socket ) && filetype( $socket ) === 'socket', 'Private Redis counter socket' );
+		$redis = new \Redis();
+		check( $redis->connect( $socket ), 'Private Redis reachable' );
+		try {
+			$stats = $redis->info( 'stats' );
+			check( isset( $stats['keyspace_hits'], $stats['keyspace_misses'] ), 'Private key lookup counters' );
+			return (int)$stats['keyspace_hits'] + (int)$stats['keyspace_misses'];
+		} finally { $redis->close(); }
 	}
 
 	/**
@@ -416,6 +437,7 @@ final class WDGraphHttpLab {
 		echo 'WD_GRAPH_MATCHED_HTTP_PARALLEL=' . json_encode( [
 			'language' => $this->language, 'mode' => $mode, 'case' => $case, 'skin' => $skin,
 			'full_html_cache' => false, 'warm_application_cache' => true,
+			'cache_backend' => getenv( 'WD_PARENT_NAV_REDIS_SOCKET' ) === false ? 'none/sql' : 'redis',
 			'server' => 'php-cli-independent-listeners', 'configured_cli_workers' => 4,
 			'cpu_boundary' => 'router-to-first-shutdown-callback', 'warmup' => $warmup, 'levels' => $results,
 		], JSON_THROW_ON_ERROR ) . "\n";
