@@ -85,6 +85,20 @@ $role = $config['types'][$language === 'fr' ? 'Argument pour' : 'Pro argument'];
 fsSave( $rootName, '{{' . $config['debateTemplate'] . '|' . $role['parameter'] . '={{' .
 	$role['template'] . '|page=' . $sourceName . '}}}}' );
 fsFlush();
+// The archived SMW semantics materialize inherited debate membership on
+// descendants. The normal direct-save job flush alone did not produce the
+// root breadcrumb in the first matched experiment. Reuse its actual
+// targeted write-path refresh in topological order (outside ANY timer),
+// with real commit boundaries, rather than fabricate properties or time
+// an incomplete response. The HTTP comparison still fails if the
+// historical view does not show both the direct parent and debate.
+foreach ( [ $rootName, $sourceName, $middleName, $leafName ] as $name ) {
+	$refreshTitle = Title::newFromText( $name );
+	\MediaWiki\Extension\Wikidebates\ArgumentSemanticRefresh::update( $refreshTitle );
+	fsFlush();
+	\MediaWiki\Extension\Wikidebates\ArgumentRelationRefresh::invalidate( $refreshTitle );
+	fsFlush();
+}
 
 $title = Title::newFromText( $childName );
 $revision = $services->getRevisionLookup()->getRevisionByTitle( $title );

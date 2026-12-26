@@ -405,3 +405,20 @@ model and live permission/integrity contracts. Arbitrary wikitext can
 invoke additional native/dynamic functions outside the literal relation
 fields; a literal-only comparison is not sufficient. Do not silently drop
 that guard or change private-writer privileges to make a test green.
+
+
+First fresh-cache run 8f83d0b7 (51867511686): the simple pair produced
+complete responses in both modes and languages, and native showed the
+transitive debate ancestor in both languages. Historical SMW returned a
+page missing that ancestor after ordinary save/queue drain; the strict
+benchmark refused its timing in both languages. The archived writer has a
+separate targeted SMW/descendant refresh mechanism. The comparator now
+explicitly uses the archived targeted refresh in parent-first order before
+measurement, without fabricated properties or relaxing the correctness
+assertion. The initial incomplete historical result remains recorded.
+
+Reuse existing CI MariaDB image fallback: the PageForms ECR primary may
+hit anonymous registry rate limits. If its pull fails, try the same
+standard official Docker Hub MariaDB version (11.4/11.8) already used by
+other disposable graph tests. Test commands/runtime are unchanged; no
+registry fallback outside these reviewed image names.
