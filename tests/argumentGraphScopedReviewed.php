@@ -1603,10 +1603,47 @@ try {
 		same( 'reconciled-candidates', $result['status'], 'Actual scoped semantic repair' );
 		$commit();
 	};
+	// Exact unchanged revision: the sealed producer reuses the already
+	// reviewed projection, not a new edit/render hint. Verify that the
+	// actual persisted lease is not renewed by this shortcut.
+	$reuseId = $independentParent->getPageId();
+	$oldLease = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $reuseId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	$directReuse = $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphStore::preparePage( $reuseId, true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	same( 'reviewed-reuse', $directReuse['origin'], 'Exact previously reviewed source reused' );
+	same( 0, $directReuse['template_evidence']['calls'], 'No template parser calls on reused source' );
+	same( (int)$oldLease, $directReuse['candidate']->validUntil, 'Reuse preserves old parser lease' );
+	$freshReference = GraphStore::preparePage( $reuseId, true, true, true );
+	$commit();
+	same( $freshReference['candidate']->edges, $directReuse['candidate']->edges,
+		'Reused exact relation rows match separate private reconstruction' );
+	same( null, GraphLiteralEvidence::staticModels( '{{Argument|text={{REVISIONID}}}}', $language ),
+		'Dynamic unrelated field cannot use whole-source shortcut' );
+	$db->doAtomicSection( __METHOD__, static fn () => GraphRepairBatch::requestRefresh( $db, [ $reuseId ] ),
+		IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	$reuseScope = ArgumentGraphNavigationImpact::prepareReviewed( $observation, 10 );
+	same( 'prepared', $reuseScope['status'], 'Reviewed existing projection scope prepared' );
+	check( $reuseScope['reused_sources'] >= 1, 'Real sealed planner reused an unchanged source' );
+	same( 'published', $reuseScope['reference']->publishReviewed()['status'], 'Reused scope published' );
+	$repairScoped( $reuseScope['reference'] );
+	$checkpoint();
+	$savedLease = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => $reuseId ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	same( (int)$oldLease, (int)$savedLease, 'Verified writer did not extend reused lease' );
+	echo "WD_GRAPH_REVIEWED_PROJECTION_REUSE=PASS $language\n";
 	$body = substr( $newText, 0, -2 ) . '|text=Semantic cache body edit}}';
 	$seed = $save( $independentParentTitle, $body );
 	$cold( $seed->getPageId() );
 	$cold( $subjectId );
+	$changedSource = $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphStore::preparePage( $seed->getPageId(), true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	same( 'private-projection', $changedSource['origin'], 'New source revision retains private reconstruction' );
 	check( !$admit( $proof ), 'Unknown pending modification cannot bless old reverse proof' );
 	$commit();
 	$reference = $prepareLocal();

@@ -122,7 +122,7 @@ final class ArgumentGraphScopedEvidence {
 			}
 			if ( !$candidate instanceof GraphCandidate || $candidate->language !== $language ||
 				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ||
-				( $source['origin'] ?? null ) !== 'private-projection' ||
+				!GraphCandidate::preparedProjection( $source ) ||
 				( $source['template_evidence']['status'] ?? null ) !== 'agrees' ||
 				( $source['id'] ?? null ) !== $candidate->identity['pageId'] ||
 				isset( $candidates[$source['id']] ) ) {

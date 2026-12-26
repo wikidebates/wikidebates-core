@@ -219,6 +219,8 @@ final class ArgumentGraphNavigationImpact {
 		return [ 'status' => 'prepared', 'authoritative' => false,
 			'impact_count' => count( $witness['impact'] ),
 			'local_adjacency' => isset( $witness['directional']['local'] ),
+			'reused_sources' => count( array_filter( $shared['prepared'], static fn ( array $source ): bool =>
+				( $source['origin'] ?? null ) === 'reviewed-reuse' ) ),
 			'reference' => new self( $db, $witness, $shared['batch'], array_keys( $shared['source_reasons'] ),
 				$installation, $seal, $planner, ( $shared['equivalent'] ?? false ) === true ) ];
 	}
@@ -696,7 +698,8 @@ final class ArgumentGraphNavigationImpact {
 			return self::unavailable( 'index-unavailable' );
 		}
 		$shared = GraphRepairBatch::prepareCompleteReference( self::MAX_SOURCES,
-			$seal === null ? null : $seal->plan( ... ) );
+			$seal === null ? null : $seal->plan( ... ),
+			$seal !== null && $singleChunk !== null && GraphRenderCache::semanticEnabled() );
 		if ( $shared['status'] !== 'prepared' ) {
 			return self::unavailable( $shared['reason'] ?? $shared['status'] );
 		}
@@ -728,7 +731,7 @@ final class ArgumentGraphNavigationImpact {
 			if ( !$candidate instanceof GraphCandidate ) {
 				return self::unavailable( 'unsupported-source' );
 			}
-			if ( $source['origin'] !== 'private-projection' ||
+			if ( !GraphCandidate::preparedProjection( $source ) ||
 				$candidate->identity['pageId'] !== $id || !$candidate->sourceStillCurrent() ||
 				!$candidate->targetsStillCurrent() ) {
 				return self::unavailable( 'changed-projection' );

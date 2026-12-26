@@ -324,7 +324,7 @@ final class GraphStore {
 	 * explicit maintenance audit and the experimental bounded repair batch.
 	 */
 	public static function preparePage( int $id, bool $parseMissing = false, bool $forcePrivate = false,
-		bool $traceTemplates = false ): array {
+		bool $traceTemplates = false, bool $reuseReviewed = false ): array {
 		if ( $id < 1 ) {
 			throw new \InvalidArgumentException( 'Expected a positive page ID' );
 		}
@@ -343,8 +343,16 @@ final class GraphStore {
 		$candidate = null;
 		$origin = 'none';
 		if ( $status === 'inspect' ) {
-			$inspection = GraphCandidate::inspect(
-				Title::makeTitle( NS_MAIN, $page->page_title ), $parseMissing, $forcePrivate, $traceTemplates );
+			$title = Title::makeTitle( NS_MAIN, $page->page_title );
+			$inspection = null;
+			if ( $reuseReviewed && $forcePrivate && $traceTemplates && PHP_SAPI === 'cli' && $db->trxLevel() ) {
+				$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
+					->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+				if ( $state && (int)$state->wagp_revision === (int)$page->page_latest ) {
+					$inspection = GraphCandidate::reuseReviewed( $title, $state, self::storedEdges( $db, $id ) );
+				}
+			}
+			$inspection ??= GraphCandidate::inspect( $title, $parseMissing, $forcePrivate, $traceTemplates );
 			$origin = $inspection['origin'] ?? 'none';
 			$status = $inspection['status'];
 			$candidate = $inspection['candidate'] ?? null;

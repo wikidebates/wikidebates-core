@@ -353,7 +353,7 @@ final class GraphStoredAudit {
 				$inspection = $prepared === null ?
 					GraphCandidate::inspect( $titles[$key], false, true, $storage ) : $prepared[$id];
 				$candidate = $inspection['candidate'] ?? null;
-				if ( !$candidate instanceof GraphCandidate || ( $inspection['origin'] ?? null ) !== 'private-projection' ) {
+				if ( !GraphCandidate::preparedProjection( $inspection ) ) {
 					$status = 'unavailable';
 					$reason = $inspection['status'];
 					$freshUnavailable[$reason] = ( $freshUnavailable[$reason] ?? 0 ) + 1;
@@ -754,7 +754,7 @@ final class GraphStoredAudit {
 			$id = $source['id'];
 			$candidate = $source['candidate'];
 			if ( $candidate instanceof GraphCandidate ) {
-				if ( $source['origin'] !== 'private-projection' ||
+				if ( !GraphCandidate::preparedProjection( $source ) ||
 					( $source['template_evidence']['status'] ?? null ) !== 'agrees' ||
 					$candidate->language !== $language || $candidate->identity['pageId'] !== $id ) {
 					throw new \RuntimeException( 'Missing traced refresh evidence for source ' . $id );

@@ -127,10 +127,10 @@ final class GraphRepairBatch {
 	}
 
 	private static function prepareSources( array $ids, bool $parseMissing, bool $forcePrivate = false,
-		bool $verify = false ): array {
+		bool $verify = false, bool $reuseReviewed = false ): array {
 		$prepared = [];
 		foreach ( $ids as $id ) {
-			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate, $verify );
+			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate, $verify, $reuseReviewed );
 			if ( !GraphStore::actionable( $source ) ) {
 				return [ 'status' => 'unavailable-source', 'reason' => $source['status'],
 					'source_id' => $id, 'parser_limit_issues' => $source['parser_limit_issues'] ?? [] ];
@@ -174,7 +174,8 @@ final class GraphRepairBatch {
 	 * private traced projections for evidence AND verified writes.
 	 * The caller owns a consistent read snapshot.
 	 */
-	public static function prepareCompleteReference( int $limit = 100, ?callable $verifiedPlanner = null ): array {
+	public static function prepareCompleteReference( int $limit = 100, ?callable $verifiedPlanner = null,
+		bool $reuseReviewed = false ): array {
 		$db = GraphStore::database();
 		if ( PHP_SAPI !== 'cli' || !$db->trxLevel() ) {
 			return [ 'status' => 'fresh-cli-reference-required' ];
@@ -187,7 +188,8 @@ final class GraphRepairBatch {
 		if ( !$plan['sources'] || $plan['sources'] > $limit ) {
 			return [ 'status' => 'source-budget' ];
 		}
-		$source = self::prepareSources( $plan['ids'], true, true, true );
+		$source = self::prepareSources( $plan['ids'], true, true, true,
+			$reuseReviewed && $verifiedPlanner !== null && $plan['local_only'] );
 		if ( $source['status'] !== 'prepared' ) {
 			return $source;
 		}
