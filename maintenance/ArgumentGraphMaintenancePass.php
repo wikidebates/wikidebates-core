@@ -154,6 +154,7 @@ final class ArgumentGraphMaintenancePass {
 				'scope_storage' => $initial['scope_storage'], 'scope_prepared' => 0,
 				'scope_published' => 0, 'scope_refused' => 0, 'scope_guard_refusals' => 0,
 				'scope_last_reason' => null, 'scope_preparation_ms' => 0,
+				'scope_publication_ms' => 0, 'scope_first_published_ms' => null,
 				'equivalent_checkpoints' => 0,
 				'scope_initial_activation_reason' => 'schema-not-ready',
 			];
@@ -299,9 +300,15 @@ final class ArgumentGraphMaintenancePass {
 				if ( $prepared['status'] === 'prepared' ) {
 					$observationReport['scope_prepared']++;
 					$reference = $prepared['reference'];
+					$publicationStart = hrtime( true );
 					$publication = $reference->publishReviewed();
+					$publishedAt = hrtime( true );
+					$observationReport['scope_publication_ms'] += round( ( $publishedAt - $publicationStart ) / 1e6, 3 );
 					if ( $publication['status'] === 'published' ) {
 						$observationReport['scope_published']++;
+						// Diagnostic only: first successful publication since entry
+						// to this pass, not since the edit or scheduler wake.
+						$observationReport['scope_first_published_ms'] ??= round( ( $publishedAt - $started ) / 1e6, 3 );
 						// No second parse or plan: the actual verified writer
 						// consumes precisely the independently checked batch.
 						$repair = $reference->runPublishedReviewed( 10, $synchronize );

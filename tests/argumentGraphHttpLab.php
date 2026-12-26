@@ -4664,7 +4664,7 @@ PHP;
 		] );
 	}
 
-	/** The first saved-page GET can use the directional proof before repair. */
+	/** The first saved-page GET can use the directional proof or completed maintenance. */
 	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
 		callable $publish, ?array $cacheReader = null, ?callable $intervening = null,
 		?string $scopeMeasurement = null ): void {
@@ -4711,7 +4711,8 @@ PHP;
 			], JSON_THROW_ON_ERROR ) . "\n";
 		}
 		$beforePublishViewMs = null;
-		if ( $scopeMeasurement !== null ) {
+		$workerMeasurement = $scopeMeasurement === 'worker-body-only';
+		if ( $scopeMeasurement !== null && !$workerMeasurement ) {
 			check( in_array( $scopeMeasurement, [ 'body-only', 'edge-removal' ], true ) &&
 				$cacheReader === null, 'Measure only the actual private scope publication cases' );
 			// Independent anonymous GET before the private producer runs.
@@ -4722,7 +4723,7 @@ PHP;
 			$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [ $parent ] );
 		}
 		$publicationStarted = hrtime( true );
-		$publish();
+		$maintenanceReport = $publish();
 		$published = hrtime( true );
 		$path = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => 'vector-2022' ] );
 		$oldProof = null;
@@ -4755,11 +4756,21 @@ PHP;
 		$viewStarted = hrtime( true );
 		$view = $this->editorialRequest( $path, $cookies );
 		$firstViewMs = round( ( hrtime( true ) - $viewStarted ) / 1e6, 3 );
-		same( 200, $view['status'], 'First editorial GET succeeds before outgoing-edge repair' );
+		same( 200, $view['status'], 'First editorial GET succeeds after supplied proof or maintenance' );
 		$this->content( $view, [ $parent ], [
 			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
 		] );
-		if ( $scopeMeasurement !== null ) {
+		if ( $workerMeasurement ) {
+			check( $cacheReader === null && is_array( $maintenanceReport ), 'Actual maintenance timing report' );
+			echo 'WD_GRAPH_SAVE_WORKER_TIMING=' . json_encode( [
+				'language' => $this->language, 'case' => 'body-only',
+				'save_response_to_callback_ms' => round( ( $publicationStarted - $saveReturned ) / 1e6, 3 ),
+				'worker_callback_ms' => round( ( $published - $publicationStarted ) / 1e6, 3 ),
+				'first_complete_editorial_get_ms' => $firstViewMs,
+				'save_response_to_complete_get_ms' => round( ( hrtime( true ) - $saveReturned ) / 1e6, 3 ),
+				'scheduler_included' => false, 'preflight_included' => false,
+			] + $maintenanceReport, JSON_THROW_ON_ERROR ) . "\n";
+		} elseif ( $scopeMeasurement !== null ) {
 			echo 'WD_GRAPH_SAVE_SCOPE_TIMING=' . json_encode( [
 				'language' => $this->language, 'case' => $scopeMeasurement,
 				'prepublication_unavailable' => true, 'postpublication_complete' => true,

@@ -374,6 +374,8 @@ try {
 	same( 'reviewed-renewal-unavailable', $diagnosticReport['scope_initial_activation_reason'],
 		'Owned sealed storage alone cannot enable scoped publication' );
 	same( false, $diagnosticReport['scope_enabled_at_end_of_pass'], 'Disabled pass reports no scoped publication' );
+	same( null, $diagnosticReport['scope_first_published_ms'], 'No successful publication time for disabled pass' );
+	same( 0, $diagnosticReport['scope_publication_ms'], 'No publication attempt for disabled pass' );
 	same( $diagnosticReport, $diagnosticProgress, 'Reported diagnostics match the real progress event' );
 	same( $beforeDiagnostic, Journal::epoch( $db ), 'Diagnostic does not advance graph epoch' );
 	same( [], Journal::pending( $db ), 'Diagnostic creates no dirty tokens' );
@@ -1150,6 +1152,50 @@ try {
 		same( 'processed', $bodyPass['status'], 'Actual measured body-only edit repaired' );
 		same( 1, $bodyPass['dependency_observation']['equivalent_checkpoints'], 'Body-only edit retains baseline' );
 		$checkpoint();
+		// The earlier measurement deliberately publishes independently. Now
+		// exercise the actual pass from a fresh API edit, with no prior private
+		// preparation/publication and no artificial prepublication HTTP probe.
+		$httpLab->directionalEditorialSave( $childTitle->getPrefixedText(),
+			'{{Argument|text=Measured actual worker body-only edit}}', $parentTitle->getPrefixedText(),
+			$httpLab->scopedLogin( $readerName, $password ),
+			static function () use ( $commit, $cold, $child, $parent, $db, $contract, $language,
+				$lifecycleGuard, $observation ): array {
+				$commit();
+				$cold( $child->getPageId() );
+				$cold( $parent->getPageId() );
+				$pending = Journal::pending( $db );
+				$previousScope = Publication::load( $db, $contract, time() );
+				check( $pending !== [] && !Journal::matchesFence( $db, $contract, time() ) &&
+					( $previousScope === null || $previousScope['entries'] !== $pending ),
+					'Worker must start from actual pending edit without a published scope' );
+				$commit();
+				$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit, $lifecycleGuard,
+					static function ( string $event, array $data ): void {},
+					[ 'language' => $language, 'contract' => $contract ], $observation );
+				same( 'processed', $pass['status'], 'Actual worker consumes native API save' );
+				$report = $pass['dependency_observation'];
+				same( 1, $report['scope_published'], 'Worker itself publishes exactly one scope' );
+				same( 1, $report['equivalent_checkpoints'], 'Worker preserves equivalent graph' );
+				check( is_float( $report['scope_first_published_ms'] ) &&
+					$report['scope_first_published_ms'] >= $report['scope_preparation_ms'] &&
+					$report['scope_first_published_ms'] <= $pass['elapsed_ms'] &&
+					$report['scope_publication_ms'] >= 0, 'Monotonic actual pass measurement' );
+				same( [], Journal::pending( $db ), 'Actual worker drains native API edit' );
+				$commit();
+				$checkpointStart = hrtime( true );
+				$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
+					$pass, $commit, $lifecycleGuard );
+				$checkpointMs = round( ( hrtime( true ) - $checkpointStart ) / 1e6, 3 );
+				same( 'checkpoint-written', $seal['status'], 'Actual reviewed checkpoint cycle after API edit' );
+				check( Journal::matchesFence( $db, $contract, time() ), 'Actual reviewed checkpoint restored' );
+				$commit();
+				return [
+					'scope_preparation_ms' => $report['scope_preparation_ms'],
+					'scope_publication_ms' => $report['scope_publication_ms'],
+					'pass_start_to_first_publication_ms' => $report['scope_first_published_ms'],
+					'pass_elapsed_ms' => $pass['elapsed_ms'], 'checkpoint_cycle_ms' => $checkpointMs,
+				];
+			}, null, null, 'worker-body-only' );
 		// Actual edge removal must change the first complete view; do not
 		// accept a formerly cached parent or an unavailable placeholder.
 		$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}',
