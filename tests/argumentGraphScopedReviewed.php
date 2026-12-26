@@ -1128,6 +1128,28 @@ try {
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'global', $registered );
+		// Same real API + same sealed producer, first for unchanged topology.
+		$httpLab->directionalEditorialSave( $childTitle->getPrefixedText(),
+			'{{Argument|text=Measured actual body-only edit}}', $parentTitle->getPrefixedText(),
+			$httpLab->scopedLogin( $readerName, $password ),
+			static function () use ( $commit, $cold, $child, $parent, $prepare, $db, $contract ): void {
+				$commit();
+				$cold( $child->getPageId() );
+				$cold( $parent->getPageId() );
+				$prepare();
+				$witness = Publication::load( $db, $contract, time() );
+				check( $witness !== null && Publication::incomingImpact( $witness ) === [] &&
+					Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
+					'Actual body-only scope publishes before repair, with no incoming impact' );
+				$commit();
+			}, null, null, 'body-only' );
+		$bodyPass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'processed', $bodyPass['status'], 'Actual measured body-only edit repaired' );
+		same( 1, $bodyPass['dependency_observation']['equivalent_checkpoints'], 'Body-only edit retains baseline' );
+		$checkpoint();
 		// Actual edge removal must change the first complete view; do not
 		// accept a formerly cached parent or an unavailable placeholder.
 		$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}',
@@ -1141,7 +1163,7 @@ try {
 				check( Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
 					'Actual first editorial view takes place before graph repair, not after global fence' );
 				$commit();
-			} );
+			}, null, null, 'edge-removal' );
 		$reference = $prepare();
 		$directional = Publication::load( $db, $contract, time() );
 		$commit();

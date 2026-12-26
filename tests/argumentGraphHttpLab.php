@@ -4666,7 +4666,8 @@ PHP;
 
 	/** The first saved-page GET can use the directional proof before repair. */
 	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
-		callable $publish, ?array $cacheReader = null, ?callable $intervening = null ): void {
+		callable $publish, ?array $cacheReader = null, ?callable $intervening = null,
+		?string $scopeMeasurement = null ): void {
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
 		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
 		$observeNative = $cacheReader !== null && getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
@@ -4684,6 +4685,7 @@ PHP;
 		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
 		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
 		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
+		$saveReturned = hrtime( true );
 		if ( $observeNative ) {
 			// The separate request is a loopback server barrier: complete
 			// the edit's deferred updates before any private graph publication.
@@ -4708,7 +4710,20 @@ PHP;
 				'parser_cache_saved' => isset( $events['parser-cache-save'] ),
 			], JSON_THROW_ON_ERROR ) . "\n";
 		}
+		$beforePublishViewMs = null;
+		if ( $scopeMeasurement !== null ) {
+			check( in_array( $scopeMeasurement, [ 'body-only', 'edge-removal' ], true ) &&
+				$cacheReader === null, 'Measure only the actual private scope publication cases' );
+			// Independent anonymous GET before the private producer runs.
+			// Do not consume the editor's saved-page continuation/session.
+			$requestStarted = hrtime( true );
+			$closed = $this->request( $title, 'vector' );
+			$beforePublishViewMs = round( ( hrtime( true ) - $requestStarted ) / 1e6, 3 );
+			$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [ $parent ] );
+		}
+		$publicationStarted = hrtime( true );
 		$publish();
+		$published = hrtime( true );
 		$path = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => 'vector-2022' ] );
 		$oldProof = null;
 		$revision = (int)$edit['newrevid'];
@@ -4737,11 +4752,24 @@ PHP;
 			$intervening();
 		}
 		$before = $offset();
+		$viewStarted = hrtime( true );
 		$view = $this->editorialRequest( $path, $cookies );
+		$firstViewMs = round( ( hrtime( true ) - $viewStarted ) / 1e6, 3 );
 		same( 200, $view['status'], 'First editorial GET succeeds before outgoing-edge repair' );
 		$this->content( $view, [ $parent ], [
 			'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"',
 		] );
+		if ( $scopeMeasurement !== null ) {
+			echo 'WD_GRAPH_SAVE_SCOPE_TIMING=' . json_encode( [
+				'language' => $this->language, 'case' => $scopeMeasurement,
+				'prepublication_unavailable' => true, 'postpublication_complete' => true,
+				'prepublication_probe_ms' => $beforePublishViewMs,
+				'fixture_prepare_publish_ms' => round( ( $published - $publicationStarted ) / 1e6, 3 ),
+				'save_response_to_published_ms' => round( ( $published - $saveReturned ) / 1e6, 3 ),
+				'first_complete_editorial_get_ms' => $firstViewMs,
+				'scheduler_included' => false,
+			], JSON_THROW_ON_ERROR ) . "\n";
+		}
 		if ( $oldProof !== null ) {
 			same( $oldProof, $proof( $before ), 'Editorial continuation consumes existing v4 ParserOutput, not scoped reparse' );
 			echo "WD_GRAPH_EDITORIAL_SEMANTIC_REUSE=PASS {$this->language}\n";
