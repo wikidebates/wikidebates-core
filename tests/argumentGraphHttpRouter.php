@@ -26,7 +26,7 @@ if ( getenv( 'WD_GRAPH_MATCHED_HTTP_PARALLEL' ) === '1' ) {
 		getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' ||
 		!preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ||
 		$path !== '/index.php' || ( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'GET' ||
-		!preg_match( '/^(single|transitive)-(vector|minerva)-(2|4|8)-[0-4]-[0-7]$/D', $id ) ) {
+		!preg_match( '/^(single|transitive)-(vector|minerva)-(warmup|2|4|8)-[0-4]-[0-7]$/D', $id ) ) {
 		throw new RuntimeException( 'Only isolated matched parallel request IDs are accepted' );
 	}
 	$start = hrtime( true );

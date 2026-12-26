@@ -8,7 +8,8 @@ final class WDGraphHttpLab {
 	private string $origin;
 	private string $language;
 	private $process;
-	private ?int $matchedProcessGroup = null;
+	private array $matchedProcesses = [];
+	private array $matchedOrigins = [];
 	private array $measurements = [];
 	private array $readingMeasurements = [];
 	private ?string $fixtureSecurityEpoch = null;
@@ -75,7 +76,30 @@ final class WDGraphHttpLab {
 
 	/** Reopen the same origin and caches, as with a real PHP worker reload. */
 	private function startServer( bool $matchedParallel = false ): void {
-		$address = substr($this->origin, strlen('http://'));
+		$this->process = $this->spawnHttpServer( $this->origin, $matchedParallel );
+		if ( !$matchedParallel ) { return; }
+		$this->matchedOrigins = [ $this->origin ];
+		// PHP's shared CLI listening socket can assign every connection to
+		// one process. Use four independent loopback listeners and the same
+		// canonical Host, database, cache namespace and fixture settings.
+		// Round-robin dispatch models a pool without timing a synthetic gate.
+		try {
+			for ( $i = 1; $i < 4; $i++ ) {
+				$probe = stream_socket_server( 'tcp://127.0.0.1:0', $errno, $error );
+				check( is_resource( $probe ), 'Reserve private matched listener' );
+				$origin = 'http://' . stream_socket_get_name( $probe, false );
+				fclose( $probe );
+				$this->matchedOrigins[] = $origin;
+				$this->matchedProcesses[] = $this->spawnHttpServer( $origin, true );
+			}
+		} catch ( \Throwable $e ) {
+			$this->stopServer();
+			throw $e;
+		}
+	}
+
+	private function spawnHttpServer( string $origin, bool $matchedParallel ) {
+		$address = substr( $origin, strlen( 'http://' ) );
 		$command = [ PHP_BINARY, '-d', 'opcache.enable_cli=0',
 			'-d', 'output_buffering=0', '-d', 'zlib.output_compression=0',
 			'-S', $address, '-t', $this->state . '/docroot', __DIR__ . '/argumentGraphHttpRouter.php' ];
@@ -83,40 +107,24 @@ final class WDGraphHttpLab {
 		unset( $environment['PHP_CLI_SERVER_WORKERS'], $environment['WD_GRAPH_MATCHED_HTTP_PARALLEL'] );
 		if ( $matchedParallel ) {
 			check( getenv( 'CI' ) === 'true' && getenv( 'GITHUB_ACTIONS' ) === 'true' &&
-				getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' &&
-				function_exists( 'posix_getpgid' ) && function_exists( 'posix_kill' ) &&
-				is_executable( '/usr/bin/setsid' ), 'Guarded disposable multiprocess HTTP server' );
-			// A separate process group lets cleanup stop ALL forked CLI workers,
-			// never a shared service. Ordinary tests retain their one server.
-			array_unshift( $command, '/usr/bin/setsid' );
-			$environment['PHP_CLI_SERVER_WORKERS'] = '4';
+				getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1', 'Guarded disposable multiprocess HTTP server' );
 			$environment['WD_GRAPH_MATCHED_HTTP_PARALLEL'] = '1';
 		}
-		$this->process = proc_open( $command,
+		$process = proc_open( $command,
 			[ [ 'pipe', 'r' ], [ 'file', $this->state . '/server.log', 'a' ],
 				[ 'file', $this->state . '/server.log', 'a' ] ], $pipes, null, $environment );
-		if ( !is_resource( $this->process ) ) { throw new RuntimeException( 'Cannot start HTTP lab' ); }
+		if ( !is_resource( $process ) ) { throw new RuntimeException( 'Cannot start HTTP lab' ); }
 		fclose( $pipes[0] );
 		for ( $i = 0; $i < 100; $i++ ) {
-			if ( !proc_get_status( $this->process )['running'] ) { break; }
-			$ready = @file_get_contents( $this->origin . '/ready', false, stream_context_create( [
+			if ( !proc_get_status( $process )['running'] ) { break; }
+			$ready = @file_get_contents( $origin . '/ready', false, stream_context_create( [
 				'http' => [ 'timeout' => 0.3, 'follow_location' => 0, 'ignore_errors' => true ],
 			] ) );
-			if ( $ready === 'WD_GRAPH_HTTP_READY' ) {
-				if ( $matchedParallel ) {
-					$pid = proc_get_status( $this->process )['pid'];
-					check( posix_getpgid( $pid ) === $pid, 'Own isolated worker process group' );
-					$this->matchedProcessGroup = $pid;
-				}
-				return;
-			}
-			if ( $matchedParallel ) {
-				$pid = proc_get_status( $this->process )['pid'];
-				if ( posix_getpgid( $pid ) === $pid ) { $this->matchedProcessGroup = $pid; }
-			}
+			if ( $ready === 'WD_GRAPH_HTTP_READY' ) { return $process; }
 			usleep( 50000 );
 		}
-		$this->close();
+		proc_terminate( $process );
+		proc_close( $process );
 		throw new RuntimeException( 'Loopback fixture did not start' );
 	}
 
@@ -281,7 +289,9 @@ final class WDGraphHttpLab {
 	private function benchmarkParallelPage( string $title, string $skin, array $required,
 		string $mode, string $case ): void {
 		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
-		$url = $this->origin . '/index.php?title=' . wfUrlencode( $canonical );
+		$pathAndQuery = '/index.php?title=' . wfUrlencode( $canonical );
+		$host = substr( $this->origin, strlen( 'http://' ) );
+		same( 4, count( $this->matchedOrigins ), 'Four independently listening PHP workers' );
 		$ua = $skin === 'minerva'
 			? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
@@ -289,20 +299,21 @@ final class WDGraphHttpLab {
 		if ( is_file( $path ) ) { unlink( $path ); }
 		$results = [];
 		// 10, 20 and 40 measured requests per skin/case/mode.
-		foreach ( [ 2, 4, 8 ] as $clients ) {
+		foreach ( [ 4, 2, 4, 8 ] as $level => $clients ) {
 			$samples = $bursts = [];
 			$workers = [];
 			$overlap = 0;
-			for ( $round = 0; $round < 5; $round++ ) {
+			for ( $round = 0; $round < ( $level === 0 ? 1 : 5 ); $round++ ) {
 				$multi = curl_multi_init();
 				$handles = $headers = $completed = $ids = [];
 				$start = hrtime( true );
 				try {
 					for ( $i = 0; $i < $clients; $i++ ) {
-						$id = "$case-$skin-$clients-$round-$i";
+						$phase = $level === 0 ? 'warmup' : (string)$clients;
+						$id = "$case-$skin-$phase-$round-$i";
 						$ids[] = $id;
 						$headers[$id] = [];
-						$h = curl_init( $url );
+						$h = curl_init( $this->matchedOrigins[( $i + $round ) % 4] . $pathAndQuery );
 						check( $h !== false, 'Loopback curl handle' );
 						curl_setopt_array( $h, [
 							CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
@@ -311,7 +322,7 @@ final class WDGraphHttpLab {
 							CURLOPT_PROXY => '', CURLOPT_FRESH_CONNECT => true,
 							CURLOPT_FORBID_REUSE => true,
 							CURLOPT_HTTPHEADER => [ 'User-Agent: ' . $ua, 'Accept-Encoding: identity',
-								'Accept-Language: ' . $this->language, 'X-WD-Lab-Request: ' . $id ],
+								'Accept-Language: ' . $this->language, 'Host: ' . $host, 'X-WD-Lab-Request: ' . $id ],
 							CURLOPT_HEADERFUNCTION => static function ( $handle, string $line ) use ( &$headers, $id ): int {
 								if ( str_contains( $line, ':' ) ) {
 									[ $name, $value ] = explode( ':', $line, 2 );
@@ -381,7 +392,9 @@ final class WDGraphHttpLab {
 					}
 				}
 			}
-			check( count( $workers ) >= 2 && $overlap > 0, 'Actual application work overlapped on distinct workers' );
+			check( count( $workers ) >= 2 && $overlap > 0,
+				'Actual application work overlapped on distinct workers: ' . "$mode/$case/$skin/$clients warmup=" .
+				(int)( $level === 0 ) . ' workers=' . count( $workers ) . ' overlap=' . $overlap );
 			$quantile = static function ( array $values, float $p ): float {
 				sort( $values, SORT_NUMERIC );
 				return round( $values[(int)ceil( count( $values ) * $p ) - 1], 3 );
@@ -392,18 +405,19 @@ final class WDGraphHttpLab {
 				$metrics[$key] = [ 'p50' => $quantile( $values, .5 ), 'p95' => $quantile( $values, .95 ),
 					'max' => round( max( $values ), 3 ) ];
 			}
-			$results[] = [
+			$result = [
 				'clients' => $clients, 'requests' => count( $samples ), 'workers_observed' => count( $workers ),
 				'overlapping_requests' => $overlap, 'burst_wall_ms' => $bursts,
 				'throughput_per_second' => round( count( $samples ) * 1000 / array_sum( $bursts ), 3 ),
 				'metrics' => $metrics, 'samples' => array_values( $samples ),
 			];
+			if ( $level === 0 ) { $warmup = $result; } else { $results[] = $result; }
 		}
 		echo 'WD_GRAPH_MATCHED_HTTP_PARALLEL=' . json_encode( [
 			'language' => $this->language, 'mode' => $mode, 'case' => $case, 'skin' => $skin,
 			'full_html_cache' => false, 'warm_application_cache' => true,
-			'server' => 'php-cli-multiprocess', 'configured_cli_workers' => 4,
-			'cpu_boundary' => 'router-to-first-shutdown-callback', 'levels' => $results,
+			'server' => 'php-cli-independent-listeners', 'configured_cli_workers' => 4,
+			'cpu_boundary' => 'router-to-first-shutdown-callback', 'warmup' => $warmup, 'levels' => $results,
 		], JSON_THROW_ON_ERROR ) . "\n";
 	}
 
@@ -5877,12 +5891,12 @@ PHP;
 	}
 
 	private function stopServer(): void {
+		foreach ( $this->matchedProcesses as $process ) {
+			proc_terminate( $process );
+			proc_close( $process );
+		}
+		$this->matchedProcesses = $this->matchedOrigins = [];
 		if (is_resource($this->process)) {
-			if ( $this->matchedProcessGroup !== null ) {
-				// Stop only the fresh isolated process group created above.
-				posix_kill( -$this->matchedProcessGroup, 15 );
-				$this->matchedProcessGroup = null;
-			}
 			proc_terminate($this->process);
 			proc_close($this->process);
 			$this->process = null;
