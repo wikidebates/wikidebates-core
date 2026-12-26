@@ -79,6 +79,14 @@ jobs:
         run: |
           php -r '$p="extensions/SemanticMediaWiki/composer.json"; $data=json_decode(file_get_contents($p), true, 512, JSON_THROW_ON_ERROR); unset($data["require-dev"]); file_put_contents($p, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");'
           composer install --working-dir=extensions/SemanticMediaWiki --no-dev --no-interaction --prefer-dist --no-progress
+      - name: Private PHP-FPM and HTTP frontend for matched measurements
+        run: |
+          set -euo pipefail
+          if ! test -x /usr/sbin/php-fpm8.4 || ! test -x /usr/sbin/nginx; then
+            sudo apt-get install -y --no-install-recommends php8.4-fpm nginx
+          fi
+          /usr/sbin/php-fpm8.4 --version
+          /usr/sbin/nginx -v
       - name: Same runner, PHP and disposable MariaDB for both parsers
         working-directory: .parent-navigation-farm
         env:
@@ -87,6 +95,7 @@ jobs:
           WD_TEST_SCOPED_HTTP: '1'
           WD_TEST_GRAPH_HTTP: '1'
           WD_TEST_HISTORICAL_SMW_HTTP: '1'
+          WD_GRAPH_MATCHED_FPM: '1'
         run: |
           set -euo pipefail
           [[ "${GITHUB_ACTIONS:-}" == true && "${CI:-}" == true ]]
@@ -167,11 +176,13 @@ jobs:
                                      for x in parallel) == collections.Counter(
               itertools.product((language,), modes, cases, skins, backends))
           for row in serial:
+              assert row['server'] == 'nginx-php-fpm-opcache'
               assert set(row["redis_key_lookups"]) == set(skins)
               assert sorted(row["backend_order"]) == sorted(backends)
               assert all(n > 0 if row["cache_backend"] == "redis" else n == 0
                          for n in row["redis_key_lookups"].values())
           for row in parallel:
+              assert row['server'] == 'nginx-php-fpm-opcache' and row['configured_workers'] == 4
               assert [(v["clients"], v["requests"]) for v in row["levels"]] == [(2, 10), (4, 20), (8, 40)]
               assert all(v["overlapping_requests"] > 0 for v in row["levels"])
           PY

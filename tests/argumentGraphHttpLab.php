@@ -76,6 +76,17 @@ final class WDGraphHttpLab {
 
 	/** Reopen the same origin and caches, as with a real PHP worker reload. */
 	private function startServer( bool $matchedParallel = false ): void {
+		if ( getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' && isset( json_decode(
+			file_get_contents( $this->state . '/config.json' ), true, 512, JSON_THROW_ON_ERROR
+		)['fixture_matched_http_cache'] ) ) {
+			require_once __DIR__ . '/argumentGraphMatchedFpm.php';
+			$this->matchedProcesses = wdGraphStartMatchedFpm( $this->state, $this->origin, $matchedParallel );
+			if ( $matchedParallel ) {
+				// One real socket and four FPM workers; nginx/FPM schedule the queue.
+				$this->matchedOrigins = array_fill( 0, 4, $this->origin );
+			}
+			return;
+		}
 		$this->process = $this->spawnHttpServer( $this->origin, $matchedParallel );
 		if ( !$matchedParallel ) { return; }
 		$this->matchedOrigins = [ $this->origin ];
@@ -288,6 +299,7 @@ final class WDGraphHttpLab {
 					'mode' => $mode, 'case' => $case, 'full_html_cache' => false,
 					'fresh_process_and_application_cache' => true, 'database_cold' => false,
 					'cache_backend' => $backend, 'backend_order' => $backends,
+					'server' => getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' ? 'nginx-php-fpm-opcache' : 'php-cli',
 					'redis_key_lookups' => $redisLookups, 'cold_samples' => $cold, 'samples' => $samples ],
 					JSON_THROW_ON_ERROR ) . "\n";
 			}
@@ -323,7 +335,7 @@ final class WDGraphHttpLab {
 		$canonical = \MediaWiki\Title\Title::newFromText( $title )->getPrefixedDBkey();
 		$pathAndQuery = '/index.php?title=' . wfUrlencode( $canonical );
 		$host = substr( $this->origin, strlen( 'http://' ) );
-		same( 4, count( $this->matchedOrigins ), 'Four independently listening PHP workers' );
+		same( 4, count( $this->matchedOrigins ), 'Four client dispatch slots' );
 		$ua = $skin === 'minerva'
 			? 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
 			: VectorCacheEligibility::REVIEWED_DESKTOP_UA;
@@ -449,7 +461,9 @@ final class WDGraphHttpLab {
 			'language' => $this->language, 'mode' => $mode, 'case' => $case, 'skin' => $skin,
 			'full_html_cache' => false, 'warm_application_cache' => true,
 			'cache_backend' => $backend,
-			'server' => 'php-cli-independent-listeners', 'configured_cli_workers' => 4,
+			'server' => getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' ? 'nginx-php-fpm-opcache' : 'php-cli-independent-listeners',
+			'configured_workers' => 4,
+			'configured_cli_workers' => getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' ? null : 4,
 			'cpu_boundary' => 'router-to-first-shutdown-callback', 'warmup' => $warmup, 'levels' => $results,
 		], JSON_THROW_ON_ERROR ) . "\n";
 	}
@@ -5945,7 +5959,7 @@ PHP;
 				'samples' => $this->readingMeasurements,
 			], JSON_THROW_ON_ERROR ) . "\n";
 		}
-		foreach ( [ 'server.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log', 'move-readiness.log', 'move-fixture.log' ] as $name ) {
+		foreach ( [ 'server.log', 'matched-fpm.log', 'matched-nginx.log', 'reading-debug.log', 'exception-debug.log', 'proof-debug.log', 'move-readiness.log', 'move-fixture.log' ] as $name ) {
 			$log = $this->state . '/' . $name;
 			if ( is_file( $log ) ) {
 				$lines = file( $log, FILE_IGNORE_NEW_LINES );

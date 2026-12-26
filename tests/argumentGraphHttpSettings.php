@@ -7,7 +7,9 @@ function wdGraphHttpSettings( $settings ): void {
 	// cache namespace and disk directory. It does not purge the SQL
 	// database, production caches or the ordinary lab's cache entries.
 	$matched = $cfg['fixture_matched_http_cache'] ?? null;
-	if ( $matched !== null && ( PHP_SAPI !== 'cli-server' ||
+	$matchedFpm = PHP_SAPI === 'fpm-fcgi' && $matched !== null && getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1';
+	$matchedHttp = PHP_SAPI === 'cli-server' || $matchedFpm;
+	if ( $matched !== null && ( !$matchedHttp ||
 		getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' || getenv( 'CI' ) !== 'true' ||
 		getenv( 'GITHUB_ACTIONS' ) !== 'true' || !is_string( $matched ) ||
 		!preg_match( '/^(single|transitive)-(vector|minerva)-(none-sql|redis)$/D', $matched ) ||
@@ -39,7 +41,7 @@ function wdGraphHttpSettings( $settings ): void {
 
 	if ( isset( $cfg['fixture_historical_core'] ) ) {
 		$core = $cfg['fixture_historical_core'];
-		if ( PHP_SAPI !== 'cli-server' || getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' ||
+		if ( !$matchedHttp || getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) !== '1' ||
 			getenv( 'CI' ) !== 'true' || getenv( 'GITHUB_ACTIONS' ) !== 'true' ||
 			$core !== realpath( getenv( 'GITHUB_WORKSPACE' ) . '/.historical-parent-core' ) ||
 			!is_file( $core . '/extension.json' ) || !preg_match( '/^wd_isolated_[a-f0-9]{16}$/D', $cfg['database'] ) ) {
