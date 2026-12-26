@@ -357,6 +357,28 @@ try {
 	}
 	$commit();
 
+	// The actual reviewed maintenance report explains a disabled local
+	// publication without granting any new authority or changing the graph.
+	$beforeDiagnostic = Journal::epoch( $db );
+	$commit();
+	$diagnosticProgress = null;
+	$diagnostic = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
+		static fn () => $owner->verifyInstalled( $contract ),
+		static function ( string $event, array $data ) use ( &$diagnosticProgress ): void {
+			if ( $event === 'maintenance-dependency-observation' ) {
+				$diagnosticProgress = $data;
+			}
+		}, null, $observation );
+	same( 'idle', $diagnostic['status'], 'Disabled diagnostic leaves clean maintenance idle' );
+	$diagnosticReport = $diagnostic['dependency_observation'];
+	same( 'reviewed-renewal-unavailable', $diagnosticReport['scope_initial_activation_reason'],
+		'Owned sealed storage alone cannot enable scoped publication' );
+	same( false, $diagnosticReport['scope_enabled_at_end_of_pass'], 'Disabled pass reports no scoped publication' );
+	same( $diagnosticReport, $diagnosticProgress, 'Reported diagnostics match the real progress event' );
+	same( $beforeDiagnostic, Journal::epoch( $db ), 'Diagnostic does not advance graph epoch' );
+	same( [], Journal::pending( $db ), 'Diagnostic creates no dirty tokens' );
+	$commit();
+
 	$read = static function ( bool $registered = false ) use (
 		$context, $services, $user, $independent, $independentTitle, $language, $contract
 	): array {
@@ -1082,6 +1104,9 @@ try {
 		[ 'language' => $language, 'contract' => $contract ], $observation );
 	same( 'processed', $pass['status'], 'Actual maintenance completes real edit' );
 	$report = $pass['dependency_observation'];
+	same( 'enabled', $report['scope_initial_activation_reason'], 'Actual pass reports enabled scoped publication' );
+	same( true, $report['scope_enabled_at_end_of_pass'], 'Intact scope remains enabled through actual repair' );
+	echo "WD_GRAPH_SCOPE_ACTIVATION_DIAGNOSTIC=PASS $language mysql\n";
 	same( 1, $report['scope_prepared'], 'Actual pass prepares local scope' );
 	same( 1, $report['scope_published'], 'Actual pass publishes local scope' );
 	same( 1, $report['planner_indexed'], 'Actual pass consumes sealed plan' );
