@@ -4669,6 +4669,13 @@ PHP;
 		callable $publish, ?array $cacheReader = null, ?callable $intervening = null ): void {
 		$token = $this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
 		$csrf = json_decode( $token['body'], true, 512, JSON_THROW_ON_ERROR )['query']['tokens']['csrftoken'];
+		$observeNative = $cacheReader !== null && getenv( 'WD_TEST_SCOPED_HTTP' ) === '1';
+		$nativeMarker = $this->state . '/observe-committed-projection';
+		$nativeLog = $this->state . '/committed-projection.log';
+		if ( $observeNative ) {
+			$nativeOffset = is_file( $nativeLog ) ? count( file( $nativeLog ) ) : 0;
+			file_put_contents( $nativeMarker, str_replace( ' ', '_', $title ) );
+		}
 		$saved = $this->editorialRequest( '/api.php', $cookies, [
 			'action' => 'edit', 'format' => 'json', 'title' => $title, 'text' => $source,
 			'nocreate' => 1, 'assert' => 'user', 'token' => $csrf,
@@ -4677,6 +4684,30 @@ PHP;
 		$edit = json_decode( $saved['body'], true, 512, JSON_THROW_ON_ERROR )['edit'] ?? [];
 		same( 'Success', $edit['result'] ?? null, 'Actual native API change commits before directional proof' );
 		check( (int)$edit['newrevid'] > (int)$edit['oldrevid'], 'Actual new revision' );
+		if ( $observeNative ) {
+			// The separate request is a loopback server barrier: complete
+			// the edit's deferred updates before any private graph publication.
+			$this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+			unlink( $nativeMarker );
+			check( is_file( $nativeLog ), 'Actual API save emitted native projection observation' );
+			$events = [];
+			foreach ( array_slice( file( $nativeLog, FILE_IGNORE_NEW_LINES ), $nativeOffset ) as $line ) {
+				$event = json_decode( $line, true, 16, JSON_THROW_ON_ERROR );
+				if ( (int)$event['revision'] === (int)$edit['newrevid'] ) {
+					$events[$event['event']] = $event;
+				}
+			}
+			check( isset( $events['save'], $events['native-output'] ), 'Exact API revision observed before publication' );
+			$native = $events['native-output'];
+			same( 'candidate', $native['projection'], 'Actual web saved revision has native projection' );
+			check( $native['same_output'], 'Web native data update reuses its existing ParserOutput' );
+			echo 'WD_GRAPH_WEB_COMMITTED_PROJECTION=' . json_encode( [
+				'language' => $this->language, 'events' => array_keys( $events ),
+				'cacheable' => $native['cacheable'],
+				'cache_revision_matches' => (int)$native['cache_revision'] === (int)$edit['newrevid'],
+				'parser_cache_saved' => isset( $events['parser-cache-save'] ),
+			], JSON_THROW_ON_ERROR ) . "\n";
+		}
 		$publish();
 		$path = '/index.php?' . http_build_query( [ 'title' => $title, 'useskin' => 'vector-2022' ] );
 		$oldProof = null;

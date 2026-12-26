@@ -155,6 +155,47 @@ function wdGraphHttpSettings( $settings ): void {
 		'MinervaFileCacheTTL' => getenv('WD_TEST_READING_RETAINED_HTML') === '1' ?
 			(int)($cfg['fixture_html_file_ttl'] ?? 0) : 0, 'MinervaFileCacheDebugHeaders' => true,
 		'Hooks' => [
+			// Observe one actual editorial API save before the private
+			// fixture publishes its scope. These hooks are disposable only.
+			...( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' ? [
+				'PageSaveComplete' => [ static function ( $page, $user, $summary, $flags, $revision ) use ( $state ): void {
+					$target = $state . '/observe-committed-projection';
+					if ( !is_file( $target ) || $page->getTitle()->getDBkey() !== file_get_contents( $target ) ) {
+						return;
+					}
+					file_put_contents( $state . '/committed-projection.log', json_encode( [
+						'event' => 'save', 'revision' => $revision->getId(),
+					], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND | LOCK_EX );
+				} ],
+				'ParserCacheSaveComplete' => [ static function ( $cache, $output, $title, $options, $revision ) use ( $state ): void {
+					$target = $state . '/observe-committed-projection';
+					if ( !is_file( $target ) || $title->getDBkey() !== file_get_contents( $target ) ) {
+						return;
+					}
+					file_put_contents( $state . '/committed-projection.log', json_encode( [
+						'event' => 'parser-cache-save', 'revision' => $revision,
+					], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND | LOCK_EX );
+				} ],
+				'RevisionDataUpdates' => [ static function ( $title, $rendered, &$updates ) use ( $state ): void {
+					$target = $state . '/observe-committed-projection';
+					if ( !is_file( $target ) || $title->getDBkey() !== file_get_contents( $target ) ) {
+						return;
+					}
+					$links = array_values( array_filter( $updates, static fn ( $update ): bool =>
+						$update instanceof \MediaWiki\Deferred\LinksUpdate\LinksUpdate ) );
+					if ( count( $links ) !== 1 ) {
+						return;
+					}
+					$output = $links[0]->getParserOutput();
+					$projection = \MediaWiki\Extension\DebatePHP\ArgumentMapProjection::inspectOutput( $output );
+					file_put_contents( $state . '/committed-projection.log', json_encode( [
+						'event' => 'native-output', 'revision' => $rendered->getRevision()->getId(),
+						'cache_revision' => $output->getCacheRevisionId(), 'cacheable' => $output->isCacheable(),
+						'projection' => $projection['status'], 'same_output' =>
+							$output === $rendered->getRevisionParserOutput( [ 'generate-html' => false ] ),
+					], JSON_THROW_ON_ERROR ) . "\n", FILE_APPEND | LOCK_EX );
+				} ],
+			] : []),
 			...(is_file( $state . '/reading-private-transform' ) ? [
 				'ParserOutputPostCacheTransform' => [ static function ( $po, &$text, &$options ): void {
 					$user = \MediaWiki\Context\RequestContext::getMain()->getUser();
