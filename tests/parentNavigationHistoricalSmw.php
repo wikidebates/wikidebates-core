@@ -68,11 +68,15 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 	require_once __DIR__ . '/argumentGraphMatchedCorpus.php';
 	$public = wdMatchedPublicCorpus( $language );
 	if ( $public !== null ) {
+		// Real models include redirects. Drain deferred tag/SMW writes and
+		// finish the SQL transaction between imports, outside all timers.
+		fsFlush();
 		foreach ( $public['models'] as $name => $text ) {
 			fsSave( $name, $text );
 			$current = $services->getRevisionLookup()->getRevisionByTitle( Title::newFromText( $name ) );
 			same( $text, $current->getContent( \MediaWiki\Revision\SlotRecord::MAIN )->getText(),
 				'Same exact public model saved in historical engine' );
+			fsFlush();
 		}
 	}
 }
@@ -177,8 +181,8 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 			$current = $services->getRevisionLookup()->getRevisionByTitle( Title::newFromText( $name ) );
 			same( $text, $current->getContent( \MediaWiki\Revision\SlotRecord::MAIN )->getText(),
 				'Same exact public source saved in historical engine' );
+			fsFlush();
 		}
-		fsFlush();
 		foreach ( array_reverse( array_keys( $public['articles'] ) ) as $name ) {
 			$refreshTitle = Title::newFromText( $name );
 			\MediaWiki\Extension\Wikidebates\ArgumentSemanticRefresh::update( $refreshTitle );
