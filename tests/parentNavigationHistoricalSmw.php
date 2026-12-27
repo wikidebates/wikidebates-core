@@ -68,8 +68,13 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 	require_once __DIR__ . '/argumentGraphMatchedCorpus.php';
 	$public = wdMatchedPublicCorpus( $language );
 	if ( $public !== null ) {
-		// Real models include redirects. Drain deferred tag/SMW writes and
-		// finish the SQL transaction between imports, outside all timers.
+		// NameTableStore normally creates missing tag IDs on a separate
+		// autocommit connection. Prime the three native redirect tags before
+		// PageUpdater starts its edit transaction (MariaDB 1020 otherwise).
+		// Keep the normal tag/count logic and exact content in both engines.
+		foreach ( [ 'mw-new-redirect', 'mw-removed-redirect', 'mw-changed-redirect-target' ] as $tag ) {
+			check( $services->getChangeTagDefStore()->acquireId( $tag ) > 0, 'Native redirect tag registered' );
+		}
 		fsFlush();
 		foreach ( $public['models'] as $name => $text ) {
 			fsSave( $name, $text );
