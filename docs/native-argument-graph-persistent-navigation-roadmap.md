@@ -71,10 +71,10 @@ remain; none grants deployment authority. A genuinely unknown input, unusual
 non-native source, direct SQL mutation/import, unmatched dependency, or
 unobserved relation change cannot be classified as neutral by assertion.
 Ordinary source-body continuity does not certify uncertain incoming navigation
-(e.g. a cycle or concurrent relation change). Remaining work must explicitly
-verify the source-only high-fanout test below and address presentation-only
-touch/model mutations independently of ordinary native saves. A complete green workflow
-suite alone does not establish those missing cases. No merge or deployment.
+(e.g. a cycle or concurrent relation change). The source-only high-fanout,
+presentation-only touch/model and ordinary native save cases now have explicit independent FR/EN checks below.
+This does not validate the production capture migration or arbitrary dynamic
+sources. No merge or deployment.
 
 ### Source-only neutral observation
 
@@ -96,9 +96,9 @@ uses the existing relation-only path, without requiring a new configuration
 or CLI flag. Explicit installation, release handoff and quarantine recovery
 retain their verified setup checks. An isolated CLI test checks that an
 unrelated settings change alone preserves the generation and certification,
-then repairs an actual edit using the original review. These changes remain
-pending full validation. An actual ordinary edit of an existing presentation
-model with zero consumers in the already verified dependency index is now
+then repairs an actual edit using the original review. These cases passed
+the exact disposable FR and EN HTTP tests and all 20 pull-request workflows
+on 2dced294. An actual ordinary edit of an existing presentation model with zero consumers in the already verified dependency index is now
 classified using the existing exact capture token and graph generation.
 The ordinary post-save continuation or existing worker consumes that token
 without graph/index writes, and a later genuine relation change cancels the
@@ -120,19 +120,23 @@ definition check; look for a counterexample via the existing two reverse keys,
 not a parent list. Keep the historical model revision/fingerprint in the
 stored parent rows, just like terminal revision metadata, and independently
 verify the current compatible model at audit time. Unknown/dynamic consumers
-and actual relation definition changes remain conservative. The dedicated
-FR/EN HTTP test and complete latest workflow suite must pass before any
-rollout.
-The ordinary presentation-model edit passed real FR and EN HTTP checks.
-The broad root-model change correctly blocked stale certification, but
-restoration in the broad disposable regression fixture was blocked; the
-historical matched fixture also used differently formatted model source.
-The directly
-referenced relation serializer change and repair, along with a pure cache
-touch and the original high-fanout cases, passed the full disposable FR/EN
-HTTP checks on 2dced294. The broad model restoration remains a separate
-regression case to resolve if it reproduces in a supported live input.
-Do not equate any of these results with release approval.
+and actual relation definition changes remain conservative. The dedicated FR and EN HTTP checks passed on dc7b90d4: actual
+model documentation save, live unchanged graph generation, unchanged edge
+rows and parent dependency observations, and independent private parse of
+all twelve affected parents. The earlier failed audit was a stale process-local
+title observation in the long-running test after an external HTTP edit;
+clearing those fixture caches allowed the strict audit to succeed without
+relaxation. All earlier presentation, cache-touch, high-fanout, immediate
+PageForms and genuine serializer-change checks passed again.
+
+The broad root-model change correctly blocked stale certification in an
+earlier test, but its restoration failed in the long-running fixture; the
+historical model source also uses different whitespace. Re-run the actual
+shared root model edit and restoration using the same two independent HTTP
+saves, current process-local title observation and ordinary existing worker.
+No alternate recovery path, configuration edit or new production code.
+The exact final workflow results are reported on #552 and #557. Do not equate
+these results with release approval; no deployment or activation authorized.
 
 ## Problem and evidence
 

@@ -2594,6 +2594,28 @@ try {
 			json_encode( [ 'issues' => $audit['issues'], 'fresh_unavailable' => $audit['fresh_unavailable'] ], JSON_THROW_ON_ERROR ) );
 		$commit();
 		echo "WD_GRAPH_MODEL_DOCUMENTATION_NEUTRAL=PASS $language\n";
+		// A shared root model can alter every parent's relation input. Reuse
+		// the same exact native save and ordinary repair, but discard stale
+		// process-local titles after the external edit and restoration.
+		$rootModelTitle = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
+		$rootModel = $services->getRevisionLookup()->getRevisionByTitle( $rootModelTitle, 0, IDBAccessObject::READ_LATEST );
+		$rootText = $rootModel->getContent( SlotRecord::MAIN )->getText();
+		$rootChanged = preg_replace( '/(\\|\\s*justifications\\s*=\\s*)\\{\\{\\{justifications\\|\\}\\}\\}/',
+			'$1{{{objections|}}}', $rootText, 1, $rootMatches );
+		check( $rootMatches === 1 && $rootChanged !== $rootText, 'Actual shared root model relation forwarding change' );
+		$httpLab->commitEditorialSave( $rootModelTitle->getPrefixedText(), $rootChanged, $editor );
+		$commit();
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Changed shared root model invalidates old relations' );
+		check( Journal::pending( $db ) !== [], 'Changed shared root model is pending' );
+		$commit();
+		Title::clearCaches();
+		$httpLab->commitEditorialSave( $rootModelTitle->getPrefixedText(), $rootText, $editor );
+		$commit();
+		Title::clearCaches();
+		$refresh();
+		check( Journal::matchesFence( $db, $contract, time() ), 'Ordinary worker restores shared root model certification' );
+		$commit();
+		echo "WD_GRAPH_SHARED_ROOT_RESTORE=PASS $language\n";
 	}
 	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
 	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";
