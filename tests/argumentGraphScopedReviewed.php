@@ -2586,9 +2586,12 @@ try {
 		same( $docEdges, $fanoutRows(), 'Model documentation retains incoming edges' );
 		same( $docDeps, array_column( $parentStates(), 'wagp_dependencies', 'wagp_page' ),
 			'Model documentation never rewrites parent dependency observations' );
+		// Reset the fixture's process-local title cache after the separate HTTP
+		// process edited a model; the independent audit must read current bytes.
+		Title::clearCaches();
 		$audit = GraphStoredAudit::inspectBatch( $parentIds, $language, time(), true, true, true );
 		same( 'observations-match', $audit['status'], 'Current compatible model proof accepts historical model revisions: ' .
-			json_encode( $audit['issues'], JSON_THROW_ON_ERROR ) );
+			json_encode( [ 'issues' => $audit['issues'], 'fresh_unavailable' => $audit['fresh_unavailable'] ], JSON_THROW_ON_ERROR ) );
 		$commit();
 		echo "WD_GRAPH_MODEL_DOCUMENTATION_NEUTRAL=PASS $language\n";
 	}
