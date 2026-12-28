@@ -89,9 +89,11 @@ final class GraphCandidate {
 	}
 
 	/**
-	 * Reuse only a still-live, previously reviewed literal projection of
-	 * the exact same public revision. The sealed maintenance caller must
-	 * independently verify source/model bytes and the new target resolution.
+	 * Reuse a still-live, previously reviewed literal projection. For a new
+	 * revision, independently compare both complete static sources and their
+	 * ordered literal relations before reusing the existing model proof.
+	 * The sealed maintenance caller still verifies current identities and
+	 * source/model bytes and recalculates target resolution.
 	 * Never renew the existing parser lease or use this as a web cache.
 	 */
 	public static function reuseReviewed( Title $title, object $state, array $oldEdges ): ?array {
@@ -100,10 +102,14 @@ final class GraphCandidate {
 		$identity = AnonymousCacheSafety::forTitle( $title );
 		if ( !$config || !$identity || $state->wagp_status !== 'candidate' ||
 			$state->wagp_format !== ArgumentMapProjection::DATA_KEY || $state->wagp_language !== $language ||
-			(int)$state->wagp_page !== $identity['pageId'] || (int)$state->wagp_revision !== $identity['revisionId'] ||
-			$state->wagp_title !== $title->getDBkey() || $state->wagp_fingerprint !== $identity['fingerprint'] ||
+			(int)$state->wagp_page !== $identity['pageId'] ||
+			$state->wagp_title !== $title->getDBkey() ||
 			(int)$state->wagp_valid_until <= MWTimestamp::time() ||
 			$state->wagp_edges_hash !== GraphStore::edgeHash( $oldEdges ) ) {
+			return null;
+		}
+		$sameRevision = (int)$state->wagp_revision === $identity['revisionId'];
+		if ( $sameRevision && $state->wagp_fingerprint !== $identity['fingerprint'] ) {
 			return null;
 		}
 		$content = self::publicContent( $identity['pageId'], $identity['revisionId'] );
@@ -116,6 +122,14 @@ final class GraphCandidate {
 		if ( !$literal || !GraphLiteralEvidence::agrees( $literal, (int)$state->wagp_kind, $oldEdges,
 			[ self::class, 'normalize' ] ) ) {
 			return null;
+		}
+		if ( !$sameRevision ) {
+			$previous = self::publicContent( $identity['pageId'], (int)$state->wagp_revision );
+			if ( !$previous || $previous->isRedirect() ||
+				GraphLiteralEvidence::staticModels( $previous->getText(), $language ) !== $models ||
+				GraphLiteralEvidence::project( $previous->getText(), $language ) !== $literal ) {
+				return null;
+			}
 		}
 		$dependencies = json_decode( $state->wagp_dependencies, true );
 		if ( !is_array( $dependencies ) || !array_is_list( $dependencies ) || count( $dependencies ) !== count( $models ) ) {

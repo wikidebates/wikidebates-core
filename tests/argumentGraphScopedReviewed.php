@@ -1888,7 +1888,20 @@ try {
 	$changedSource = $db->doAtomicSection( __METHOD__, static fn () =>
 		GraphStore::preparePage( $seed->getPageId(), true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
 	$commit();
-	same( 'private-projection', $changedSource['origin'], 'New source revision retains private reconstruction' );
+	same( 'reviewed-reuse', $changedSource['origin'], 'Literal body-only revision reuses equivalent projection' );
+	same( 0, $changedSource['template_evidence']['calls'], 'No template parse for equivalent literal body edit' );
+	same( (int)$savedLease, $changedSource['candidate']->validUntil, 'Body-only reuse preserves old lease' );
+	$freshBody = GraphStore::preparePage( $seed->getPageId(), true, true, true );
+	$commit();
+	same( $freshBody['candidate']->identity, $changedSource['candidate']->identity,
+		'Equivalent reuse observes the actual new revision' );
+	same( $freshBody['candidate']->edges, $changedSource['candidate']->edges,
+		'Equivalent body-only revision matches independent private parse' );
+	$freshHashes = $freshBody['template_evidence']['hashes'];
+	$reusedHashes = $changedSource['template_evidence']['hashes'];
+	ksort( $freshHashes, SORT_STRING );
+	ksort( $reusedHashes, SORT_STRING );
+	same( $freshHashes, $reusedHashes, 'Equivalent body-only revision binds current model and source bytes' );
 	check( !$admit( $proof ), 'Unknown pending modification cannot bless old reverse proof' );
 	$commit();
 	$reference = $prepareLocal();
@@ -2016,6 +2029,10 @@ try {
 	$seed = $save( $independentParentTitle, '{{Argument|text=Actual relation removal}}' );
 	$cold( $seed->getPageId() );
 	$cold( $subjectId );
+	$removalSource = $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphStore::preparePage( $seed->getPageId(), true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	same( 'private-projection', $removalSource['origin'], 'A real relation removal cannot reuse the old projection' );
 	$reference = $prepareLocal();
 	check( !$admit( $proof ), 'Removed relation rejects old proof even during exact scope' );
 	if ( $httpLab !== null ) {

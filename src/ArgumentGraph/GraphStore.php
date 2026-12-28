@@ -348,7 +348,7 @@ final class GraphStore {
 			if ( $reuseReviewed && $forcePrivate && $traceTemplates && PHP_SAPI === 'cli' && $db->trxLevel() ) {
 				$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
 					->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
-				if ( $state && (int)$state->wagp_revision === (int)$page->page_latest ) {
+				if ( $state ) {
 					$inspection = GraphCandidate::reuseReviewed( $title, $state, self::storedEdges( $db, $id ) );
 				}
 			}

@@ -243,8 +243,8 @@ final class GraphLiteralEvidence {
 	}
 
 	/**
-	 * Narrow whole-source witness for reusing a previously reviewed parse of
-	 * the SAME revision. Unlike project(), reject dynamic unrelated fields.
+	 * Narrow whole-source witness for reusing a previously reviewed literal
+	 * projection. Unlike project(), reject dynamic unrelated fields.
 	 * Return exactly the model names that this literal source can transclude.
 	 */
 	public static function staticModels( string $source, string $language ): ?array {
