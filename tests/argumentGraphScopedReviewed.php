@@ -1866,6 +1866,14 @@ try {
 		'Reused exact relation rows match separate private reconstruction' );
 	same( null, GraphLiteralEvidence::staticModels( '{{Argument|text={{REVISIONID}}}}', $language ),
 		'Dynamic unrelated field cannot use whole-source shortcut' );
+	same( '{{Argument}}', GraphLiteralEvidence::relationSource( '{{Argument|text={{REVISIONID}}}}', $language ),
+		'Graph projection never evaluates a dynamic editorial field' );
+	same( '{{Argument}}', GraphLiteralEvidence::relationSource(
+		'{{Argument|summary={{WD editorial summary text|text={{Argument}}}}|keywords=[[Ordinary link]]}}', $language ),
+		'Graph input is defined by the canonical relation fields, not by any editorial field list' );
+	same( null, GraphLiteralEvidence::relationSource(
+		'{{Argument|justifications={{Justification|page=WD {{REVISIONID}}}}}}', $language ),
+		'Actually dynamic relation fields keep the native parser path' );
 	same( [ 'Argument' ], GraphLiteralEvidence::staticModels( '{{Argument|summary=Text with [[Ordinary link]]}}', $language ),
 		'Literal link in an unrelated field does not add a relation model' );
 	same( [ 'Argument', 'WD editorial summary text' ], GraphLiteralEvidence::staticModels(
@@ -2241,6 +2249,10 @@ try {
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|summary=Immediate literal summary with [[WD ordinary link]]}}', $independentParentTitle->getPrefixedText(), $editor );
 		$assertImmediate();
+		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
+			'{{Argument|summary=Revision {{REVISIONID}}|citation=[[WD ordinary link]]|keywords=New keyword}}',
+			$independentParentTitle->getPrefixedText(), $editor );
+		$assertImmediate();
 		// A summary can transclude a text-only template. Seed the real
 		// parser observation once, then a word change is still immediate.
 		$summaryModelTitle = Title::makeTitle( NS_TEMPLATE, 'WD editorial summary text' );
@@ -2279,21 +2291,23 @@ try {
 		same( $parsed['candidate']->edges, $reused['candidate']->edges,
 			'Parameterized editorial transclusion matches separate native projection' );
 		echo "WD_GRAPH_IMMEDIATE_EDITORIAL_SERIALIZER=PASS $language\n";
-		// An actual change to a transcluded model can introduce native
-		// calls. The fast path must not attest an unverified definition.
+		// A model used only by the summary is not a relation dependency,
+		// even when it expands nested renderers. Only the canonical root
+		// wrapper contributes this parent's outgoing relations.
 		$save( $summaryModelTitle, '{{Argument|summary=Unexpected nested argument}}' );
 		$unsafe = $db->doAtomicSection( __METHOD__, static fn () =>
 			GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true, true ),
 			IDatabase::ATOMIC_CANCELABLE );
 		$commit();
-		check( $unsafe['origin'] !== 'reviewed-reuse', 'Dynamic template change cannot reuse old graph evidence' );
+		same( 'reviewed-reuse', $unsafe['origin'], 'Editorial model change does not change relation evidence' );
+		check( !in_array( $summaryModelTitle->getDBkey(), array_column( $unsafe['candidate']->dependencies, 'title' ), true ),
+			'Presentation model excluded from graph dependencies' );
 		$save( $summaryModelTitle, 'Editorial transclusion text' );
 		$save( $independentTitle, '{{Argument|summary=Literal summary again}}' );
 		$refresh();
 		echo "WD_GRAPH_IMMEDIATE_TEXT_TRANSCLUSION=PASS $language\n";
-		// A rich but unchanged parent must not force a new parse when only
-		// its child has a neutral edit. Keep the existing observation's
-		// finite validity, rather than granting permanent dynamic evidence.
+		// A rich editorial field must not create dynamic graph evidence
+		// or force a fresh projection of an unchanged parent relation.
 		$dynamicParent = substr( $newText, 0, -2 ) . '|summary=Parent {{REVISIONID}}}}';
 		$parentRevision = $save( $independentParentTitle, $dynamicParent );
 		$refresh();
@@ -2305,8 +2319,8 @@ try {
 			return $value;
 		};
 		$finite = $parentExpiry();
-		check( $finite > time() && $finite < GraphCandidate::LITERAL_VALID_UNTIL,
-			'Unchanged dynamic parent has a current finite observation' );
+		same( GraphCandidate::LITERAL_VALID_UNTIL, $finite,
+			'Literal relations have no parser expiry despite dynamic editorial content' );
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|summary=Child of a rich parent}}', $independentParentTitle->getPrefixedText(), $editor );
 		$assertImmediate();
@@ -2315,7 +2329,7 @@ try {
 		$changedDynamic = $db->doAtomicSection( __METHOD__, static fn () =>
 			GraphStore::preparePage( $parentId, true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
 		$commit();
-		check( $changedDynamic['origin'] !== 'reviewed-reuse', 'Changed dynamic parent requires a fresh observation' );
+		same( 'reviewed-reuse', $changedDynamic['origin'], 'Changing a dynamic editorial field preserves graph relations' );
 		$save( $independentParentTitle, $body );
 		$refresh();
 		echo "WD_GRAPH_IMMEDIATE_UNCHANGED_DYNAMIC_PARENT=PASS $language\n";

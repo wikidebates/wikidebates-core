@@ -92,6 +92,51 @@ final class GraphCandidate {
 	}
 
 	/**
+	 * An independently understood canonical root depends only on the
+	 * actual wrapper and relation serializers. Never inspect a citation,
+	 * summary or other editorial model to establish outgoing relations.
+	 * The full native parser remains the fallback for unknown relations.
+	 */
+	private static function relationInput( string $source, string $language ): ?array {
+		if ( !GraphRenderCache::semanticEnabled() ) {
+			return null;
+		}
+		$relations = GraphLiteralEvidence::relationSource( $source, $language );
+		if ( $relations === null ) {
+			return null;
+		}
+		$models = GraphLiteralEvidence::staticModels( $relations, $language );
+		if ( !$models ) {
+			return null;
+		}
+		$titles = [];
+		foreach ( $models as $model ) {
+			$titles[$model] = Title::makeTitle( NS_TEMPLATE, str_replace( ' ', '_', $model ) );
+		}
+		$observed = AnonymousCacheSafety::forTitles( $titles );
+		$dependencies = $hashes = [];
+		foreach ( $titles as $model => $title ) {
+			$identity = $observed[$model]['identity'] ?? null;
+			$content = $identity === null ? null : self::publicContent( $identity['pageId'], $identity['revisionId'] );
+			if ( !$content || $content->isRedirect() ||
+				!GraphLiteralEvidence::verifyDefinition( $language, $model, $content->getText() ) ) {
+				return null;
+			}
+			$key = $title->getDBkey();
+			$dependencies[$key] = [
+				'namespace' => NS_TEMPLATE, 'title' => $key, 'page' => $identity['pageId'],
+				'revision' => $identity['revisionId'], 'fingerprint' => $identity['fingerprint'],
+			];
+			$hashes[NS_TEMPLATE . ':' . $key] = hash( 'sha256', $content->getText() );
+		}
+		ksort( $dependencies, SORT_STRING );
+		return [
+			'source' => $relations, 'projection' => GraphLiteralEvidence::project( $relations, $language ),
+			'dependencies' => array_values( $dependencies ), 'hashes' => $hashes,
+		];
+	}
+
+	/**
 	 * Revalidate a previously reviewed literal projection from source bytes.
 	 * For a new revision compare both complete static sources and their
 	 * ordered relations. The current model identities, definitions and target
@@ -122,6 +167,29 @@ final class GraphCandidate {
 			return null;
 		}
 		$source = $content->getText();
+		$relation = self::relationInput( $source, $language );
+		if ( $relation !== null ) {
+			$literal = $relation['projection'];
+			$previous = $sameRevision ? $content : self::publicContent( $identity['pageId'], (int)$state->wagp_revision );
+			if ( !$previous || $previous->isRedirect() ||
+				GraphLiteralEvidence::project( $previous->getText(), $language ) !== $literal ||
+				!GraphLiteralEvidence::agrees( $literal, (int)$state->wagp_kind, $oldEdges, [ self::class, 'normalize' ] ) ) {
+				return null;
+			}
+			$rows = RelationRows::build( $literal, $language, [ self::class, 'normalize' ],
+				static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
+			if ( $rows === null ) {
+				return null;
+			}
+			$candidate = new self( $title, $identity, $relation['dependencies'], self::LITERAL_VALID_UNTIL,
+				$language, $rows['kind'], $rows['edges'], true );
+			if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
+				return null;
+			}
+			return [ 'status' => 'candidate', 'origin' => 'reviewed-reuse', 'candidate' => $candidate,
+				'template_evidence' => [ 'status' => 'agrees', 'calls' => 0, 'hashes' =>
+					$relation['hashes'] + [ NS_MAIN . ':' . $title->getDBkey() => hash( 'sha256', $source ) ] ] ];
+		}
 		$models = GraphLiteralEvidence::staticModels( $source, $language );
 		$literal = GraphLiteralEvidence::project( $source, $language );
 		$validUntil = $models === null ? (int)$state->wagp_valid_until : self::LITERAL_VALID_UNTIL;
@@ -275,14 +343,30 @@ final class GraphCandidate {
 		$options->setRenderReason( 'wikidebates-argument-map' );
 		$trace = $traceTemplates ? new GraphTemplateEvidence() : null;
 		$trace?->attach( $options );
+		$relation = self::relationInput( $content->getText(), $language );
 		try {
-			$output = ArgumentMapProjection::parse( $content->getText(), $title, $identity['revisionId'], $options );
+			$output = ArgumentMapProjection::parse( $relation['source'] ?? $content->getText(),
+				$title, $identity['revisionId'], $options );
 		} catch ( \InvalidArgumentException $e ) {
 			// A malformed native function invocation is not an empty list.
 			// Do not return source or exception text in aggregate reports.
 			return [ 'status' => 'projection-error', 'origin' => 'private-projection' ];
 		}
 		$result = self::fromOutput( $title, $identity, $language, $config, $options, $output, 'private-projection', $nativeRoots );
+		if ( $relation !== null && isset( $result['candidate'] ) ) {
+			// The separate native parse of the relation-only input must
+			// agree with the independent literal witness and exact models.
+			$candidate = $result['candidate'];
+			$dependencies = $candidate->dependencies;
+			usort( $dependencies, static fn ( array $a, array $b ): int => strcmp( $a['title'], $b['title'] ) );
+			if ( $dependencies !== $relation['dependencies'] ||
+				!GraphLiteralEvidence::agrees( $relation['projection'], $candidate->kind,
+					$candidate->edges, [ self::class, 'normalize' ] ) ) {
+				return [ 'status' => 'relation-witness-disagrees', 'origin' => 'private-projection' ];
+			}
+			$result['candidate'] = new self( $title, $identity, $dependencies, self::LITERAL_VALID_UNTIL,
+				$language, $candidate->kind, $candidate->edges );
+		}
 		if ( $trace !== null && isset( $result['candidate'] ) ) {
 			$evidence = $trace->finish( $options, $result['candidate']->dependencies );
 			if ( $evidence['status'] !== 'agrees' ) {

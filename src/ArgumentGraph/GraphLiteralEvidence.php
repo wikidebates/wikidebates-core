@@ -198,11 +198,10 @@ final class GraphLiteralEvidence {
 	}
 
 	/**
-	 * Pure witness for literal relation fields under verified models.
-	 * Other parameters may be complex. Do not treat this as proof of the
-	 * absence of additional native calls or of dynamic dependencies.
+	 * Shared structural boundary for the canonical root wrapper. Only
+	 * its relation fields define the source's outgoing graph edges.
 	 */
-	public static function project( string $source, string $language ): ?array {
+	private static function rootRelations( string $source, string $language ): ?array {
 		$config = AutoParentLink::supportedConfig( $language );
 		if ( $config === null ) {
 			return null;
@@ -234,6 +233,36 @@ final class GraphLiteralEvidence {
 		}
 		$types = array_values( array_filter( $config['types'], static fn ( array $type ): bool =>
 			$type['parentTemplate'] === $name ) );
+		return [ 'name' => $name, 'argument' => $argument, 'fields' => $fields, 'types' => $types, 'config' => $config ];
+	}
+
+	/**
+	 * Canonical input for the graph alone: the root wrapper and its two
+	 * relation fields. Editorial values are not evaluated to certify the
+	 * graph. Callers must verify the live relational model definitions
+	 * before using this input. Unknown root shapes retain the native path.
+	 */
+	public static function relationSource( string $source, string $language ): ?string {
+		$root = self::rootRelations( $source, $language );
+		if ( $root === null || self::project( $source, $language ) === null ) {
+			return null;
+		}
+		$result = '{{' . $root['name'];
+		foreach ( $root['types'] as $type ) {
+			$key = $type['parameter'];
+			if ( isset( $root['fields'][$key] ) ) {
+				$result .= '|' . $key . '=' . $root['fields'][$key];
+			}
+		}
+		return $result . '}}';
+	}
+
+	public static function project( string $source, string $language ): ?array {
+		$root = self::rootRelations( $source, $language );
+		if ( $root === null ) {
+			return null;
+		}
+		[ 'argument' => $argument, 'fields' => $fields, 'types' => $types, 'config' => $config ] = $root;
 		$children = [ $config['childPageParam'], $config['childDisplayTitleParam'], $config['childWarningsParam'] ];
 		$lists = [];
 		foreach ( $types as $type ) {
