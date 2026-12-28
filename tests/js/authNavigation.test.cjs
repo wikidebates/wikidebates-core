@@ -13,7 +13,7 @@ function fixture( config = { login: target }, marker = 'login', initialHref = hr
 	const events = {}, windowEvents = {}, timers = [];
 	let current = initialHref;
 	const link = {
-		closest: ( selector ) => selector === 'a[href]' || selector === '.wd-auth-return-' + marker ? link : null,
+		closest: ( selector ) => selector === 'a[href]' || [].concat( marker ).some( ( id ) => selector === '.wd-auth-return-' + id ) ? link : null,
 		getAttribute: () => current,
 		setAttribute: ( key, value ) => { assert.equal( key, 'href' ); current = value; }
 	};
@@ -92,4 +92,18 @@ test( 'Watch fallback does not intercept the native CTA and resets after a cance
 	assert.equal( f.current(), watch.path + '?' + watch.query );
 	f.reset();
 	assert.equal( f.current(), href );
+} );
+
+test( 'Form warning shares both markers and uses distinct generic absolute URLs', () => {
+	const login = { href: 'https://fr.wikidebates.org/wiki/Special:UserLogin',
+		path: '/w/index.php', query: 'title=Special:UserLogin&returnto=Special:FormEdit&returntoquery=form%3DExample%26target%3DTopic' };
+	const signup = { ...login, href: 'https://fr.wikidebates.org/wiki/Special:UserLogin/signup',
+		query: login.query.replace( 'title=Special:UserLogin', 'title=Special:UserLogin/signup' ) };
+	for ( const link of [ login, signup ] ) {
+		const f = fixture( { login, signup }, [ 'login', 'signup' ], link.href );
+		f.event();
+		assert.equal( f.current(), link.path + '?' + link.query );
+		f.reset();
+		assert.equal( f.current(), link.href );
+	}
 } );
