@@ -374,6 +374,65 @@ final class GraphChangeJournal {
 		return $db->affectedRows() === 1;
 	}
 
+	/** A reviewed index proved this template has no graph consumers. Bind
+	 * that absence to the current relationship generation and exact token;
+	 * a later relation change or new template revision cancels the proof.
+	 */
+	public static function markUnusedTemplate( IDatabase $db, int $page, string $title,
+		int $revision, int $epoch, string $contract ): bool {
+		self::requireTransaction( $db );
+		if ( $revision < 1 || $epoch < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			return false;
+		}
+		$key = self::identity( [ 'namespace' => NS_TEMPLATE, 'title' => $title, 'page' => $page ] ) +
+			[ 'wagc_generation' => 0 ];
+		$table = $db->tableName( self::TABLE );
+		$where = $db->makeList( $key, IDatabase::LIST_AND );
+		$digest = self::unusedTemplateDigest( $db, $contract, 'wagc_token', (string)$revision, (string)$epoch );
+		$db->query( "UPDATE $table SET wagc_checkpoint=$revision, wagc_contract=$digest
+			WHERE $where AND wagc_token IS NOT NULL", __METHOD__ );
+		return $db->affectedRows() === 1;
+	}
+
+	private static function unusedTemplateDigest( IDatabase $db, string $contract, string $token,
+		string $revision, string $epoch ): string {
+		$quoted = $db->addQuotes( $contract );
+		return "SHA2(CONCAT('unused-template:', $quoted,':',HEX($token),':',$revision,':',$epoch),256)";
+	}
+
+	private static function unusedTemplateCondition( IDatabase $db, string $contract,
+		string $journal, string $epoch ): string {
+		$pages = $db->tableName( 'page' );
+		$digest = self::unusedTemplateDigest( $db, $contract, "$journal.wagc_token",
+			"$journal.wagc_checkpoint", $epoch );
+		$namespace = NS_TEMPLATE;
+		return "$journal.wagc_namespace=$namespace AND $journal.wagc_generation=0
+			AND $journal.wagc_contract=$digest AND EXISTS (SELECT 1 FROM $pages AS p_unused
+				WHERE p_unused.page_id=$journal.wagc_page AND p_unused.page_namespace=$namespace
+				AND p_unused.page_title=$journal.wagc_title AND p_unused.page_latest=$journal.wagc_checkpoint)";
+	}
+
+	/** Consume only exact unused-template observations, not graph repairs. */
+	public static function acknowledgeUnusedTemplates( IDatabase $db, string $contract ): int {
+		self::requireTransaction( $db );
+		if ( !GraphRenderCache::semanticEnabled() || $db->getType() !== 'mysql' ) {
+			return 0;
+		}
+		$epoch = self::epoch( $db );
+		$condition = self::unusedTemplateCondition( $db, $contract, $db->tableName( self::TABLE ), (string)$epoch );
+		$entries = self::readPendingRange( $db, $condition, 100 );
+		if ( !$entries || self::epoch( $db, true ) !== $epoch ) {
+			return 0;
+		}
+		$count = 0;
+		foreach ( $entries as $entry ) {
+			if ( self::acknowledge( $db, $entry, true ) ) {
+				$count++;
+			}
+		}
+		return $count;
+	}
+
 	private static function neutralDigest( IDatabase $db, string $contract, string $token,
 		string $revision, string $edges ): string {
 		$quoted = $db->addQuotes( $contract );
@@ -424,6 +483,8 @@ final class GraphChangeJournal {
 			$neutral = self::neutralCondition( $db, $contract, 'graph_pending', 'p_neutral', 'g_neutral' );
 			$dirty .= " AND NOT EXISTS (SELECT 1 FROM $pages AS p_neutral
 				JOIN $graph AS g_neutral ON g_neutral.wagp_page=p_neutral.page_id WHERE $neutral)";
+			$unused = self::unusedTemplateCondition( $db, $contract, 'graph_pending', 'graph_control.wagc_generation' );
+			$dirty .= " AND NOT COALESCE(($unused),0)";
 		}
 		return "EXISTS (SELECT 1 FROM $table AS graph_control
 			WHERE graph_control.wagc_namespace=-1 AND graph_control.wagc_title=''

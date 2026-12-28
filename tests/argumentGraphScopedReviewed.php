@@ -2322,7 +2322,27 @@ try {
 		// A model used only by the summary is not a relation dependency,
 		// even when it expands nested renderers. Only the canonical root
 		// wrapper contributes this parent's outgoing relations.
-		$save( $summaryModelTitle, '{{Argument|summary=Unexpected nested argument}}' );
+		$beforeNeutralSave();
+		$httpLab->commitEditorialSave( $summaryModelTitle->getPrefixedText(),
+			'{{Argument|summary=Unexpected nested argument}}', $editor );
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(),
+			$independentParentTitle->getPrefixedText(), 'global', $editor );
+		$assertImmediate();
+		echo "WD_GRAPH_UNUSED_TEMPLATE_EDIT=PASS $language\n";
+		// The same native path must not exempt a model with actual relation
+		// consumers. Restore the exact fixture before ordinary repair.
+		$modelTitle = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
+		$model = $services->getRevisionLookup()->getRevisionByTitle( $modelTitle, 0, IDBAccessObject::READ_LATEST );
+		$modelText = $model->getContent( SlotRecord::MAIN )->getText();
+		$changedModel = str_replace( '|justifications={{{justifications|}}}', '|justifications={{{objections|}}}', $modelText );
+		check( $changedModel !== $modelText, 'Actual relation model forwarding change' );
+		$httpLab->commitEditorialSave( $modelTitle->getPrefixedText(), $changedModel, $editor );
+		$commit();
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Referenced relation model cannot be exempted' );
+		check( Journal::pending( $db ) !== [], 'Referenced model stays pending' );
+		$commit();
+		$httpLab->commitEditorialSave( $modelTitle->getPrefixedText(), $modelText, $editor );
+		$refresh();
 		$unsafe = $db->doAtomicSection( __METHOD__, static fn () =>
 			GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true, true ),
 			IDatabase::ATOMIC_CANCELABLE );

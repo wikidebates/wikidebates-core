@@ -96,7 +96,13 @@ or CLI flag. Explicit installation, release handoff and quarantine recovery
 retain their verified setup checks. An isolated CLI test checks that an
 unrelated settings change alone preserves the generation and certification,
 then repairs an actual edit using the original review. These changes remain
-pending full validation. Presentation-only touch/model mutations still need
+pending full validation. An actual ordinary edit of an existing presentation
+model with zero consumers in the already verified dependency index is now
+classified using the existing exact capture token and graph generation.
+The ordinary post-save continuation or existing worker consumes that token
+without graph/index writes, and a later genuine relation change cancels the
+absence proof. No SQL capture or schema change for this path. Pure cache
+touches and edits to models that are actual relation dependencies still need
 separate treatment.
 
 ## Problem and evidence

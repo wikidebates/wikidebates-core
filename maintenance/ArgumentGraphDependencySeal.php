@@ -63,6 +63,34 @@ final class ArgumentGraphDependencySeal {
 		return self::reconcileLiteralObservations( $page, $revision ) !== null;
 	}
 
+	/**
+	 * Ordinary edit of a presentation model with no graph consumers.
+	 * Observe the already verified dependency index in the native save's
+	 * transaction; no graph lock, write, reconstruction or publication.
+	 */
+	public static function classifyUnusedTemplate( int $page, string $title, int $revision,
+		string $contract ): bool {
+		if ( !GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+			return false;
+		}
+		$db = GraphStore::database();
+		if ( $db->getType() !== 'mysql' || !$db->trxLevel() ) {
+			return false;
+		}
+		$review = MediaWikiServices::getInstance()->getMainConfig()->get( GraphReadReview::CONFIG );
+		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
+		$seal = new self( $db, $review['campaign_id'], $contract, true );
+		$epoch = Journal::epoch( $db );
+		$plan = $seal->plan( $db, $epoch, [
+			[ 'namespace' => NS_TEMPLATE, 'title' => $title, 'page' => $page ],
+		] );
+		// The changed/current identity itself is always in the plan even
+		// for a page outside the graph. Zero actual matches proves absence.
+		return $plan !== null && $plan['matched_rows'] === 0 &&
+			array_keys( $plan['sources'] ) === [ $page ] &&
+			Journal::markUnusedTemplate( $db, $page, $title, $revision, $epoch, $contract );
+	}
+
 	/** Same reviewed rebind for the worker, only with a live neutral journal. */
 	public static function reconcileNeutralWorker(): ?array {
 		return PHP_SAPI === 'cli' ? self::reconcileLiteralObservations( null, null ) : null;
@@ -87,6 +115,16 @@ final class ArgumentGraphDependencySeal {
 		return $db->doAtomicSection( __METHOD__, static function () use (
 			$db, $review, $contract, $language, $page, $revision, $worker
 		): ?array {
+			// A native template observation may survive a stopped web request.
+			// Consume it with the same exact-token writer, without a graph plan.
+			if ( $worker ) {
+				$unused = Journal::acknowledgeUnusedTemplates( $db, $contract );
+				if ( $unused > 0 ) {
+					return [ 'status' => 'reconciled-candidates', 'processed_sources' => 0,
+						'acknowledged' => $unused, 'committed_chunks' => 1,
+						'coverage_certified' => false, 'equivalent_checkpoint' => true ];
+				}
+			}
 			// A worker may use this observational path only if every
 			// pending capture is already proven neutral by the live fence.
 			if ( !Journal::matchesFence( $db, $contract, time() ) ) {

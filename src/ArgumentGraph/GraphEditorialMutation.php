@@ -77,7 +77,7 @@ final class GraphEditorialMutation {
 				return;
 			}
 			$title = $wikiPage->getTitle();
-			if ( !$title->inNamespace( NS_MAIN ) || $title->isExternal() ||
+			if ( !in_array( $title->getNamespace(), [ NS_MAIN, NS_TEMPLATE ], true ) || $title->isExternal() ||
 				$revisionRecord->getVisibility() !== 0 || $revisionRecord->getParentId() < 1 ) {
 				return;
 			}
@@ -92,6 +92,17 @@ final class GraphEditorialMutation {
 				$previous->getVisibility() === 0 ? $previous->getContent( SlotRecord::MAIN ) : null;
 			if ( $contract === null || !$content instanceof WikitextContent ||
 				!$old instanceof WikitextContent || $content->isRedirect() || $old->isRedirect() ) {
+				return;
+			}
+			if ( $title->inNamespace( NS_TEMPLATE ) ) {
+				$db = GraphStore::database();
+				if ( $db->getType() === 'mysql' && $db->trxLevel() ) {
+					require_once dirname( __DIR__, 2 ) . '/maintenance/ArgumentGraphDependencySeal.php';
+					$db->doAtomicSection( __METHOD__, static fn () =>
+						\ArgumentGraphDependencySeal::classifyUnusedTemplate( (int)$revisionRecord->getPageId(),
+							$title->getDBkey(), (int)$revisionRecord->getId(), $contract ),
+						\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+				}
 				return;
 			}
 			$projection = GraphLiteralEvidence::project( $content->getText(), $language );
@@ -123,6 +134,23 @@ final class GraphEditorialMutation {
 				return;
 			}
 			$title = $wikiPage->getTitle();
+			if ( $title->inNamespace( NS_TEMPLATE ) && !$title->isExternal() && GraphRenderCache::semanticEnabled() ) {
+				$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+				$contract = GraphReadReview::configuredContract( $language );
+				if ( $contract !== null ) {
+					DeferredUpdates::addCallableUpdate( static function () use ( $contract ): void {
+						try {
+							$db = GraphStore::database();
+							$db->doAtomicSection( __METHOD__, static fn () =>
+								GraphChangeJournal::acknowledgeUnusedTemplates( $db, $contract ),
+								\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+						} catch ( \Throwable $error ) {
+							self::logFailure( $error );
+						}
+					}, DeferredUpdates::PRESEND );
+				}
+				return;
+			}
 			if ( !$title->inNamespace( NS_MAIN ) || $title->isExternal() ||
 				$revisionRecord->getVisibility() !== 0 ) {
 				return;
