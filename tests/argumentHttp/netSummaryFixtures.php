@@ -18,9 +18,10 @@ $referenceField = $fr ? 'références-bibliographiques' : 'bibliography';
 $work = $fr ? 'ouvrage' : 'work';
 $authors = $fr ? 'auteurs' : 'authors';
 
-foreach ( [ 'A', 'B', 'C', 'Move', 'Replacement', 'Intermediate' ] as $suffix ) {
+foreach ( [ 'Canonical A', 'B', 'C', 'Move', 'Replacement', 'Intermediate' ] as $suffix ) {
 	$save( Title::newFromText( 'WD summary ' . $suffix ), '{{' . $template . '|' . $summary . '=Fixture}}' );
 }
+$save( Title::newFromText( 'WD summary A' ), '#REDIRECT [[WD summary Canonical A]]' );
 $save( Title::newFromText( 'WD summary alias' ), '#REDIRECT [[WD summary B]]' );
 foreach ( [ 'Alpha', 'Beta', 'Gamma' ] as $keyword ) {
 	$save( Title::newFromText( 'WD keyword ' . $keyword ), '[[Category:WD summary keywords]]' );

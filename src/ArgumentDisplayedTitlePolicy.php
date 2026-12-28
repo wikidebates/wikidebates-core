@@ -92,6 +92,11 @@ final class ArgumentDisplayedTitlePolicy {
 			return $keep;
 		}
 		$automatic = self::automatic( $submitted, $page, $label );
+		// An exact literal automatic label renders identically without a parameter,
+		// including a redirect or missing page. No destination lookup is needed.
+		if ( $automatic && $label === $page ) {
+			return $remove;
+		}
 		if ( $label !== $page && !$automatic ) {
 			return $keep;
 		}
