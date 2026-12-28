@@ -108,7 +108,8 @@ final class ArgumentGraphCheckpointCycle {
 	 * The caller must revoke its owned checkpoint after any failed guard.
 	 */
 	public static function finish( IDatabase $db, string $language, string $contract, int $seconds,
-		array $maintenance, callable $commit, callable $guard, ?string $previousContract = null ): array {
+		array $maintenance, callable $commit, callable $guard, ?string $previousContract = null,
+		bool $relationOnly = false ): array {
 		if ( $seconds < 1 || $seconds > 3600 ) {
 			throw new InvalidArgumentException( 'Invalid experimental checkpoint lifetime' );
 		}
@@ -127,7 +128,7 @@ final class ArgumentGraphCheckpointCycle {
 		$epoch = GraphChangeJournal::epoch( $db );
 		$commit();
 		$result = ArgumentGraphCheckpointAssessment::publishReviewed(
-			$db, $language, $contract, $epoch, $seconds, $previousContract );
+			$db, $language, $contract, $epoch, $seconds, $previousContract, $relationOnly );
 		$commit();
 		$guard();
 		$commit();

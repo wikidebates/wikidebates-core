@@ -27,6 +27,7 @@ final class ArgumentGraphNavigationImpact {
 
 	private function __construct( private readonly IDatabase $connection, private readonly array $witness,
 		private readonly GraphRepairBatch $batch, private readonly array $sourceIds,
+		private readonly int $evidenceUntil,
 		private readonly ?ArgumentGraphDependencyObservationInstallation $installation = null,
 		private readonly ?ArgumentGraphDependencySeal $seal = null, private readonly array $planner = [],
 		private readonly bool $equivalent = false ) {
@@ -203,7 +204,10 @@ final class ArgumentGraphNavigationImpact {
 		if ( $result['status'] !== 'candidate' ) {
 			return $result;
 		}
-		$witness['valid_until'] = min( $witness['valid_until'], $started + self::MAX_REFERENCE_AGE );
+		// The short publication deadline limits the concurrent repair witness;
+		// it is not the lifetime of the independently verified graph.
+		$evidenceUntil = $witness['valid_until'];
+		$witness['valid_until'] = min( $evidenceUntil, $started + self::MAX_REFERENCE_AGE );
 		if ( $witness['valid_until'] <= time() ) {
 			return self::unavailable( 'expired-preparation' );
 		}
@@ -222,7 +226,7 @@ final class ArgumentGraphNavigationImpact {
 			'reused_sources' => count( array_filter( $shared['prepared'], static fn ( array $source ): bool =>
 				( $source['origin'] ?? null ) === 'reviewed-reuse' ) ),
 			'reference' => new self( $db, $witness, $shared['batch'], array_keys( $shared['source_reasons'] ),
-				$installation, $seal, $planner, ( $shared['equivalent'] ?? false ) === true ) ];
+				$evidenceUntil, $installation, $seal, $planner, ( $shared['equivalent'] ?? false ) === true ) ];
 	}
 
 	/**
@@ -434,7 +438,7 @@ final class ArgumentGraphNavigationImpact {
 				$before === $this->witness['epoch'] && $ids === $this->sourceIds &&
 				$nextSeal !== null && $this->witness['valid_until'] > $now &&
 				Journal::lockCleanEpoch( $connection, $after ) === 'locked' ) {
-				$until = $this->witness['valid_until'];
+				$until = $this->evidenceUntil;
 				$now = time();
 				if ( $until > $now ) {
 					$carried = Journal::checkpoint( $connection, $after, $this->witness['contract'], $until, $now );

@@ -1866,6 +1866,9 @@ try {
 		'Reused exact relation rows match separate private reconstruction' );
 	same( null, GraphLiteralEvidence::staticModels( '{{Argument|text={{REVISIONID}}}}', $language ),
 		'Dynamic unrelated field cannot use whole-source shortcut' );
+	$previousLease = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
+		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )->caller( __METHOD__ )->fetchField();
+	$commit();
 	$db->doAtomicSection( __METHOD__, static fn () => GraphRepairBatch::requestRefresh( $db, [ $reuseId ] ),
 		IDatabase::ATOMIC_CANCELABLE );
 	$commit();
@@ -1874,6 +1877,10 @@ try {
 	check( $reuseScope['reused_sources'] >= 1, 'Real sealed planner reused an unchanged source' );
 	same( 'published', $reuseScope['reference']->publishReviewed()['status'], 'Reused scope published' );
 	$repairScoped( $reuseScope['reference'] );
+	$retainedLease = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
+		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )->caller( __METHOD__ )->fetchField();
+	$commit();
+	same( $previousLease, $retainedLease, 'Equivalent permanent source does not shorten the baseline to the scope deadline' );
 	$checkpoint();
 	$savedLease = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
 		->where( [ 'wagp_page' => $reuseId ] )->caller( __METHOD__ )->fetchField();
@@ -2188,9 +2195,11 @@ try {
 	check( !Journal::matchesFence( $db, $contract, time() ), 'Maintenance pass has no publication authority' );
 	$commit();
 	$restoredSeal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, 300,
-		$renewal, $commit, $lifecycleGuard );
+		$renewal, $commit, $lifecycleGuard, null, true );
 	same( 'checkpoint-written', $restoredSeal['status'], 'Only full checkpoint assessment restores live authority: ' .
 		json_encode( $restoredSeal, JSON_THROW_ON_ERROR ) );
+	same( $restoredSeal['expiry']['min_valid_until'], $restoredSeal['potential_valid_until'],
+		'Persistent checkpoint lifetime is actual verified evidence, not the cron interval' );
 	same( $oldEpoch, Journal::epoch( $db ), 'Republished exact graph keeps epoch' );
 	same( 'candidate', $read()['status'], 'Current parent navigation restored' );
 	check( $admitExpiry(), 'Exact graph and separately renewed checkpoint admit unchanged proof again' );

@@ -13,6 +13,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -932,7 +933,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 						$observation );
 					if ( $contract !== null ) {
 						$seal = ArgumentGraphCheckpointCycle::finish( $db, $language, $contract, $seconds,
-							$result, fn () => $this->commit(), $guard, $previousContract );
+							$result, fn () => $this->commit(), $guard, $previousContract, $relationOnly &&
+								GraphScopedNavigationProof::enabledForContract( $contract ) );
 						$result[$sealKey] = $seal;
 						if ( $seal['status'] === 'blocked' ) {
 							$result['status'] = 'blocked';
