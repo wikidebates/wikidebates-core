@@ -2341,6 +2341,43 @@ try {
 		$commit();
 		$repairScoped( $editorialScope );
 		$checkpoint();
+		// The source article must render its new local child list before
+		// even a private scope has been prepared. Check the real pending
+		// tokens and outgoing rows on both sides of each registered GET.
+		$sourceId = $independentParent->getPageId();
+		$sourceEdges = static function () use ( $db, $sourceId, $commit ): array {
+			$rows = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
+				->from( GraphStore::EDGES )->where( [ 'wage_parent' => $sourceId ] )
+				->orderBy( [ 'wage_type', 'wage_position' ] )->caller( __METHOD__ )->fetchResultSet(), false );
+			$commit();
+			return array_map( static fn ( object $row ): array => (array)$row, $rows );
+		};
+		foreach ( [
+			[ '{{Argument|summary=WD immediate topology removal}}',
+				[ 'WD immediate topology removal' ], [ $target ], false ],
+			[ substr( $newText, 0, -2 ) . '|summary=WD immediate topology addition}}',
+				[ 'WD immediate topology addition', $target ], [], true ],
+		] as [ $sourceText, $required, $absent, $present ] ) {
+			$beforeEdges = $sourceEdges();
+			$beforeEpoch = Journal::epoch( $db );
+			$commit();
+			$httpLab->savedBodyBeforeGraphRepair( $independentParentTitle->getPrefixedText(),
+				$sourceText, $required, $absent, $editor,
+				static function () use ( $db, $commit, $contract, $sourceId, $sourceEdges, $beforeEdges, $beforeEpoch ): void {
+					$commit();
+					$pending = Journal::pending( $db );
+					check( in_array( $sourceId, array_column( $pending, 'page' ), true ),
+						'Saved source still pending, not silently repaired by GET' );
+					same( $beforeEpoch, Journal::epoch( $db ), 'Source view performs no graph write' );
+					check( !Journal::matchesFence( $db, $contract, time() ),
+						'Changed relations not globally certified before repair' );
+					$commit();
+					same( $beforeEdges, $sourceEdges(), 'Old outgoing rows remain until worker' );
+				} );
+			$refresh();
+			$httpLab->scopedViews( $independentTitle->getPrefixedText(),
+				$independentParentTitle->getPrefixedText(), $present ? 'global' : 'removed', $editor );
+		}
 	}
 	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
 	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";

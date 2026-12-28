@@ -151,7 +151,14 @@ final class GraphEditorialMutation {
 						}
 					}
 					$subjects = [];
-					if ( $kind === $config['argumentTemplate'] ) {
+					// An ordinary edit of an existing argument changes its own
+					// wikitext immediately. Only the incoming navigation depends
+					// on the SQL graph. The native renderer already withholds an
+					// unproved panel and marks that output uncacheable; do not
+					// gate the entire saved article on a graph publication.
+					$localArticle = GraphRenderCache::semanticEnabled() &&
+						$kind === $config['argumentTemplate'] && $oldKind === $kind;
+					if ( $kind === $config['argumentTemplate'] && !$localArticle ) {
 						$subjects[$id] = [
 							'title' => $title, 'id' => $id, 'revision' => $revision, 'parent' => false,
 						];
@@ -170,7 +177,9 @@ final class GraphEditorialMutation {
 						}
 						$child = $resolved['revision'];
 						$childId = (int)$child->getPageId();
-						if ( !isset( $subjects[$childId] ) ) {
+						// A self-link or cycle still cannot delay the article's
+						// own body; its uncertain navigation stays unavailable.
+						if ( !( $localArticle && $childId === $id ) && !isset( $subjects[$childId] ) ) {
 							$subjects[$childId] = [
 								'title' => $resolved['title'], 'id' => $childId,
 								'revision' => (int)$child->getId(), 'parent' => true,

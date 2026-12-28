@@ -4923,6 +4923,24 @@ PHP;
 			round( ( hrtime( true ) - $started ) / 1e6, 2 ) . " ms\n";
 	}
 
+	/** Native edit response, then both editor views before ANY scope or worker. */
+	public function savedBodyBeforeGraphRepair( string $title, string $source, array $required,
+		array $absent, array $cookies, callable $assertPending ): void {
+		$this->commitEditorialSave( $title, $source, $cookies );
+		$assertPending();
+		foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+			$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'useskin' => $skin,
+			] ), $cookies );
+			same( 200, $view['status'], 'Changed source body first GET before graph repair: ' . $skin );
+			$this->content( $view, $required, [ ...$absent,
+				'wk-graph-post-move-wait', 'http-equiv="refresh"',
+			] );
+			$assertPending();
+		}
+		echo "WD_GRAPH_SOURCE_BODY_BEFORE_REPAIR=PASS {$this->language}\n";
+	}
+
 	/** The first saved-page GET can use the directional proof or completed maintenance. */
 	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
 		callable $publish, ?array $cacheReader = null, ?callable $intervening = null,
