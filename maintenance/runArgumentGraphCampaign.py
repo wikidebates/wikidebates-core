@@ -442,8 +442,12 @@ def main():
 	pending = pending_path.exists() or pending_path.is_symlink()
 	deployment_fds = reviewed_deployment_lock(mw, root, args.mode,
 		exclusive=handoff or staging or bootstrapping or completing or selecting or pending or args.deployment_hold_id is not None)
-	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
-		check=True, pass_fds=deployment_fds)
+	# Production installation/release operations retain their pinned runtime.
+	# Ordinary maintenance uses the installed MediaWiki's own PHP requirements.
+	if not (args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds > 0 and
+			not (handoff or staging or bootstrapping or completing or selecting or pending or args.deployment_hold_id)):
+		subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
+			check=True, pass_fds=deployment_fds)
 	if not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
 		parser.error("MediaWiki installation or vendor directory missing")
 	state_dir = private_dir(args.directory)
@@ -520,6 +524,9 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			if args.complete_review_handoff and (len(set(directions.values())) != 1 or
 				(intent.get("selection") is not None and set(directions.values()) != {intent["selection"]})):
 				raise RuntimeError("Cannot complete a handoff before all active reviews match the selected direction")
+	relation_only = (args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds > 0 and
+		intent is None and not previous_reviews and not (args.stage_review_handoff or args.bootstrap_review_handoff or
+			args.select_review_handoff or args.complete_review_handoff or args.deployment_hold_id))
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode in ("maintain", "maintain-reviewed") else state_dir
 	reports = private_dir(reports_root / stamp)
@@ -538,6 +545,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			command.extend(["--server", settings["server"]])
 		if expected:
 			command.extend(["--expected-database", expected])
+		if relation_only and mode in ("preflight", "maintain-reviewed"):
+			command.append("--relation-only-maintenance")
 		if mode == "preflight" and (intent is not None or args.stage_review_handoff or args.bootstrap_review_handoff):
 			command.append("--observe-review-installation")
 		if mode == "run":
@@ -640,7 +649,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				review = reviews[language][1]
 				if result.get("database_sha256") != review["database_sha256"]:
 					raise RuntimeError("Reviewed installation preflight differs for " + language)
-				if preflight_mode == "preflight" and not reviewed_runtime_matches(review, result):
+				if preflight_mode == "preflight" and not (relation_only and result.get("relation_only_maintenance") is True) and \
+						not reviewed_runtime_matches(review, result):
 					runtime_mismatches.add(language)
 					summary["wikis"][language]["maintenance_status"] = "runtime-mismatch"
 					# Only runtime compatibility is independent. A database or

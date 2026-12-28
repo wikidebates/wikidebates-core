@@ -46,6 +46,7 @@
 		"PageForms::AnonEditWarning": "MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onPageFormsAnonEditWarning",
 		"PageForms::NormalizeSubmittedTemplate": "MediaWiki\\Extension\\Wikidebates\\ArgumentDisplayedTitleHooks::onNormalizeSubmittedTemplate",
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
+		"RevisionFromEditComplete": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::onRevisionFromEditComplete",
 		"PageSaveComplete": [
 			"MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onPageSaveComplete",
 			"MediaWiki\\Extension\\Wikidebates\\Hooks::onPageSaveComplete",
@@ -1317,6 +1318,10 @@
 		"WikidebatesNativeGraphCacheReuse": {
 			"value": false,
 			"description": "Reuse reviewed graph parser/fragment entries only after fresh identity, permission and graph fence checks. Disabled by default; not a file-cache enable flag."
+		},
+		"WikidebatesNativeGraphSemanticCacheReuse": {
+			"value": false,
+			"description": "Opt-in current semantic incoming adjacency cache proof. Requires reviewed cache reuse, excludes historical parent-file retention. Default off pending validation."
 		},
 		"WikidebatesNativeGraphHtmlCacheReuse": {
 			"value": false,

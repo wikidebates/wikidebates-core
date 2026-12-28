@@ -4,6 +4,7 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
+use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Html\Html;
 use MediaWiki\MediaWikiServices;
@@ -25,6 +26,7 @@ final class GraphMoveViewGate {
 	private const SESSION = 'wikidebates-post-move-view';
 	private const TARGET = 'wikidebates-post-move-target';
 	private const PROOF = 'wikidebates-post-move-render-proof';
+	private const SEMANTIC_OUTPUT = 'wikidebates-post-move-semantic-output';
 	private const SCOPED = 'wikidebates-post-move-scoped-proof';
 	private const SCOPED_OUTPUT = 'wikidebates-post-move-scoped-output';
 	private const WAITING = 'wikidebates-post-move-waiting';
@@ -169,25 +171,33 @@ final class GraphMoveViewGate {
 				$db->getReferenceRole() === ILoadBalancer::DB_PRIMARY && !$db->trxLevel() &&
 				!$db->getFlag( IDatabase::DBO_TRX ) ) {
 				if ( GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
-					// Force a fresh actual render for this one continuation. Ordinary
-					// page views keep their normal ParserCache policy.
-					$useParserCache = false;
+					// v4 ParserCache admission already validates the complete current
+					// reverse witness. Keep normal cache selection and separately
+					// revalidate the actual output at finishView. Legacy continuations
+					// still require a fresh actual render.
+					if ( !GraphRenderCache::semanticEnabled() ) {
+						$useParserCache = false;
+					}
 					return;
 				}
 				self::renotifyPending( $out, $record, $db );
 				// A reviewed unaffected scoped read may be ready even when the
-				// global graph is dirty. Let the actual fresh renderer prove it.
+				// global graph is dirty. Let the actual cache or renderer prove it.
 				if ( GraphScopedNavigationProof::enabledForContract( $contract ) ) {
 					$scope = GraphScopedNavigationProof::load( $db, $contract, time() );
 					if ( $scope !== null && isset( $scope['index_seal'] ) &&
 						!in_array( $record['id'], GraphScopedNavigationProof::incomingImpact( $scope ), true ) ) {
-						$useParserCache = false;
+						if ( !GraphRenderCache::semanticEnabled() ) {
+							$useParserCache = false;
+						}
 						return;
 					}
 				}
 				// Publication may have completed while notifying or inspecting scope.
 				if ( GraphChangeJournal::matchesFence( $db, $contract, time() ) ) {
-					$useParserCache = false;
+					if ( !GraphRenderCache::semanticEnabled() ) {
+						$useParserCache = false;
+					}
 					return;
 				}
 			}
@@ -278,11 +288,42 @@ final class GraphMoveViewGate {
 		$stamp = $parserOutput->getExtensionData( GraphNavigationCache::DATA_KEY );
 		if ( is_array( $stamp ) && self::matchesTarget( $stamp, $record ) ) {
 			$out->setProperty( self::PROOF, $stamp );
+			$semantic = $parserOutput->getExtensionData( GraphRenderCache::DATA_KEY );
+			$out->setProperty( self::SEMANTIC_OUTPUT,
+				is_array( $semantic ) && ( $semantic['version'] ?? null ) === GraphRenderCache::SEMANTIC_PROOF_VERSION ?
+					$parserOutput : null );
 		} elseif ( $stamp === [ 'status' => 'scoped-uncacheable' ] ) {
 			$render = $out->getProperty( self::SCOPED_OUTPUT );
 			if ( is_array( $render ) && $render['output'] === $parserOutput ) {
 				$out->setProperty( self::SCOPED, $render['result'] );
 			}
+		}
+	}
+
+	/**
+	 * A cache hit for an already-current article needs the same proof at
+	 * response time as any other semantic cache consumer. An older root
+	 * stamp alone cannot certify this. Also respect MediaWiki's ordinary
+	 * ParserOutput expiry/touched checks: the graph digest says nothing
+	 * about unrelated dynamic content on the article.
+	 */
+	private static function semanticStillCurrent( OutputPage $out, array $record ): bool {
+		$output = $out->getProperty( self::SEMANTIC_OUTPUT );
+		if ( !GraphRenderCache::semanticEnabled() || !$output instanceof ParserOutput ||
+			!$output->isCacheable() || (int)$output->getCacheRevisionId() !== $record['revision'] ) {
+			return false;
+		}
+		try {
+			$title = $out->getTitle();
+			$identity = AnonymousCacheSafety::forTitle( $title );
+			if ( $identity === null || $identity['pageId'] !== $record['id'] ||
+				$identity['revisionId'] !== $record['revision'] || $output->expired( $identity['touched'] ) ) {
+				return false;
+			}
+			return GraphRenderCache::admits( $output->getExtensionData( GraphRenderCache::DATA_KEY ),
+				$title, $record['id'], $record['revision'], $identity['touched'], 'page-view' );
+		} catch ( \Throwable $error ) {
+			return false;
 		}
 	}
 
@@ -319,11 +360,17 @@ final class GraphMoveViewGate {
 			return;
 		}
 		$stamp = $out->getProperty( self::PROOF );
-		$global = is_array( $stamp ) &&
-			is_string( $stamp['contract'] ?? null ) && is_int( $stamp['epoch'] ?? null ) &&
-			is_int( $stamp['valid_until'] ?? null ) &&
-			GraphReadReview::currentEpochMatches( $stamp['contract'], $stamp['epoch'], $stamp['valid_until'] );
-		if ( ( $global || self::scopedStillCurrent( $out, $record ) ) &&
+		// When an actual v4 output exists, prefer its complete semantic
+		// proof over the old root's exact-generation shortcut. It can
+		// survive a newer clean epoch or a sealed unaffected pending scope.
+		$verified = $out->getProperty( self::SEMANTIC_OUTPUT ) instanceof ParserOutput ?
+			self::semanticStillCurrent( $out, $record ) :
+			( ( is_array( $stamp ) &&
+				is_string( $stamp['contract'] ?? null ) && is_int( $stamp['epoch'] ?? null ) &&
+				is_int( $stamp['valid_until'] ?? null ) &&
+				GraphReadReview::currentEpochMatches( $stamp['contract'], $stamp['epoch'], $stamp['valid_until'] ) ) ||
+				self::scopedStillCurrent( $out, $record ) );
+		if ( $verified &&
 			(int)$out->getRevisionId() === $record['revision'] &&
 			!str_contains( $out->getHTML(), 'wk-graph-navigation-unavailable' ) &&
 			!str_contains( $out->getHTML(), 'data-wk-graph-navigation="unavailable"' ) ) {

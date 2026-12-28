@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -178,6 +179,29 @@ final class ArgumentGraphDependencyIndex {
 				'wdi_title' => $row['title'], 'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
 			], $chunk ), __METHOD__ );
 		}
+	}
+
+	/** Shared exact-key deletion for both ordinary maintenance and recovery. */
+	private static function deleteRows( IDatabase $db, array $rows ): void {
+		foreach ( $rows as $row ) {
+			$db->delete( self::TABLE, [
+				'wdi_source' => $row['source'], 'wdi_namespace' => $row['namespace'],
+				'wdi_title' => $row['title'], 'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
+			], __METHOD__ );
+			if ( $db->affectedRows() !== 1 ) {
+				throw new RuntimeException( 'Dependency deletion mismatch' );
+			}
+		}
+	}
+
+	/** Apply only changed keys of the already locked source rows. */
+	private static function synchronizeRows( IDatabase $db, array $old, array $expected ): void {
+		$wanted = [];
+		foreach ( $expected as $row ) {
+			$wanted[self::key( $row )] = $row;
+		}
+		self::deleteRows( $db, array_diff_key( $old, $wanted ) );
+		self::insertRows( $db, array_diff_key( $wanted, $old ) );
 	}
 
 	/**
@@ -572,7 +596,8 @@ final class ArgumentGraphDependencyIndex {
 			array_values( array_filter( $sources, static fn ( int $id ): bool => $id <= $cursor ) );
 		$through = max( $through, max( $sources ) );
 		$old = $oldPrefix = 0;
-		foreach ( $db->newSelectQueryBuilder()->select( 'wdi_source' )->from( self::TABLE )
+		$oldRows = [];
+		foreach ( $db->newSelectQueryBuilder()->select( self::fields() )->from( self::TABLE )
 			->where( [ 'wdi_source' => $sources ] )->limit( self::MAX_BATCH_ROWS + 1 )
 			->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
 			$id = (int)$row->wdi_source;
@@ -580,6 +605,8 @@ final class ArgumentGraphDependencyIndex {
 				throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-build-write-budget-or-prefix' );
 			}
 			$oldPrefix += $id <= $cursor ? 1 : 0;
+			$entry = self::fromRow( $row );
+			$oldRows[self::key( $entry )] = $entry;
 		}
 		$replacement = [];
 		if ( $maintain ) {
@@ -601,11 +628,7 @@ final class ArgumentGraphDependencyIndex {
 			throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-build-row-budget' );
 		}
 		if ( $maintain ) {
-			$db->delete( self::TABLE, [ 'wdi_source' => $maintain ], __METHOD__ );
-			if ( $db->affectedRows() !== $old ) {
-				throw new RuntimeException( 'fixture-index-delete-mismatch' );
-			}
-			self::insertRows( $db, $replacement );
+			self::synchronizeRows( $db, $oldRows, $replacement );
 			if ( !self::matchesSourceRows( $db, $maintain, $replacement ) ) {
 				throw new RuntimeException( 'fixture-index-build-row-mismatch' );
 			}
@@ -629,7 +652,7 @@ final class ArgumentGraphDependencyIndex {
 	 * graph changes, acknowledgements, index rows and generation.
 	 */
 	public static function synchronize( IDatabase $db, int $before, int $after, array $sources ): void {
-		if ( !$db->trxLevel() || $before < 1 || $after <= $before ||
+		if ( !$db->trxLevel() || $before < 1 || $after < $before ||
 			Journal::epoch( $db, true ) !== $after ) {
 			throw new RuntimeException( 'fixture-index-invalid-boundary' );
 		}
@@ -646,7 +669,7 @@ final class ArgumentGraphDependencyIndex {
 			->from( self::GENERATION )->where( [ 'wdg_id' => 1 ] )
 			->forUpdate()->caller( __METHOD__ )->fetchRow();
 		$build = self::buildControl( $db );
-		if ( !$control && $build ) {
+		if ( !$control && $build && $after > $before ) {
 			self::synchronizeBuild( $db, $build, $before, $after, $sources );
 			return;
 		}
@@ -658,26 +681,32 @@ final class ArgumentGraphDependencyIndex {
 		if ( $expected['status'] !== 'candidate' ) {
 			throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-projection-unavailable' );
 		}
-		// Check the old batch size before deleting, and bound total
-		// maintained rows. A source excluded by GraphStore has no state
-		// or outgoing edges, so its obsolete index rows are just removed.
+		if ( $after === $before ) {
+			// Observation-only writer: the generation and every dependency
+			// row must already match. Do not repair anything at this epoch.
+			if ( !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
+				throw new RuntimeException( 'fixture-index-observation-changed-keys' );
+			}
+			return;
+		}
+		// Lock the exact old keys, not just their number. A neutral source
+		// revision has the same dependency keys; preserve every such row.
 		$old = 0;
-		foreach ( $db->newSelectQueryBuilder()->select( 'wdi_source' )->from( self::TABLE )
+		$oldRows = [];
+		foreach ( $db->newSelectQueryBuilder()->select( self::fields() )->from( self::TABLE )
 			->where( [ 'wdi_source' => $sources ] )->limit( self::MAX_BATCH_ROWS + 1 )
 			->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
 			if ( ++$old > self::MAX_BATCH_ROWS ) {
 				throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-write-budget' );
 			}
+			$entry = self::fromRow( $row );
+			$oldRows[self::key( $entry )] = $entry;
 		}
 		$count = (int)$control->wdg_rows - $old + count( $expected['rows'] );
 		if ( $old > (int)$control->wdg_rows || $count < 0 || $count > self::MAX_ROWS ) {
 			throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-row-budget' );
 		}
-		$db->delete( self::TABLE, [ 'wdi_source' => $sources ], __METHOD__ );
-		if ( $db->affectedRows() !== $old ) {
-			throw new RuntimeException( 'fixture-index-delete-mismatch' );
-		}
-		self::insertRows( $db, $expected['rows'] );
+		self::synchronizeRows( $db, $oldRows, $expected['rows'] );
 		if ( !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
 			throw new RuntimeException( 'fixture-index-generation-row-mismatch' );
 		}
@@ -926,15 +955,7 @@ final class ArgumentGraphDependencyIndex {
 		if ( $expected['status'] !== 'candidate' ) {
 			return null;
 		}
-		foreach ( $delta['delete'] as $row ) {
-			$db->delete( self::TABLE, [
-				'wdi_source' => $row['source'], 'wdi_namespace' => $row['namespace'],
-				'wdi_title' => $row['title'], 'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
-			], __METHOD__ );
-			if ( $db->affectedRows() !== 1 ) {
-				throw new RuntimeException( 'Audited dependency deletion mismatch' );
-			}
-		}
+		self::deleteRows( $db, $delta['delete'] );
 		self::insertRows( $db, $delta['insert'] );
 		if ( $sources && !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
 			throw new RuntimeException( 'Audited dependency repair mismatch' );
@@ -976,6 +997,37 @@ final class ArgumentGraphDependencyIndex {
 			'scanned_edges' => $reference['scanned']['edges'],
 			'matched_rows' => $indexed['matched_rows'],
 		];
+	}
+
+	/**
+	 * Caller owns a verified index observation for the current graph epoch.
+	 * A missing consumer, or a consumer outside the independently known
+	 * literal relation contract, must not be hidden by a model edit.
+	 * The two existing reverse index keys avoid materializing all parents.
+	 */
+	public static function templateChangeIsNeutral( IDatabase $db, int $page, string $title,
+		bool $sameDefinition ): bool {
+		if ( !self::validId( $page ) || !self::validName( NS_TEMPLATE, $title ) ) {
+			return false;
+		}
+		foreach ( [
+			[ 'i.wdi_page' => $page ],
+			[ 'i.wdi_namespace' => NS_TEMPLATE, 'i.wdi_title' => $title ],
+		] as $identity ) {
+			$query = $db->newSelectQueryBuilder()->select( 'i.wdi_source' )
+				->from( self::TABLE, 'i' );
+			if ( $sameDefinition ) {
+				$literal = GraphCandidate::LITERAL_VALID_UNTIL;
+				$namespace = NS_TEMPLATE;
+				$query->leftJoin( GraphStore::PAGES, 'g', 'g.wagp_page=i.wdi_source' );
+				$identity[] = "(i.wdi_reason<>'transclusion' OR i.wdi_namespace<>$namespace OR
+					g.wagp_page IS NULL OR g.wagp_status<>'candidate' OR g.wagp_valid_until<>$literal)";
+			}
+			if ( $query->where( $identity )->limit( 1 )->caller( __METHOD__ )->fetchField() !== false ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

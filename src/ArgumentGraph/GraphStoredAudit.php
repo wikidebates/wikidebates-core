@@ -353,7 +353,7 @@ final class GraphStoredAudit {
 				$inspection = $prepared === null ?
 					GraphCandidate::inspect( $titles[$key], false, true, $storage ) : $prepared[$id];
 				$candidate = $inspection['candidate'] ?? null;
-				if ( !$candidate instanceof GraphCandidate || ( $inspection['origin'] ?? null ) !== 'private-projection' ) {
+				if ( !GraphCandidate::preparedProjection( $inspection ) ) {
 					$status = 'unavailable';
 					$reason = $inspection['status'];
 					$freshUnavailable[$reason] = ( $freshUnavailable[$reason] ?? 0 ) + 1;
@@ -383,9 +383,26 @@ final class GraphStoredAudit {
 				}
 			}
 		}
+		$literalModels = null;
 		foreach ( $dependencies as $id => $deps ) {
 			foreach ( $deps as $key => $dep ) {
 				$actual = $current[$key];
+				// A canonical model may have new documentation or a new
+				// presentation fingerprint. Verify its actual current stable
+				// relation definition, not the historical observation revision.
+				if ( GraphRenderCache::semanticEnabled() &&
+					(int)$states[$id]->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
+					$dep['namespace'] === NS_TEMPLATE && $dep['page'] > 0 &&
+					$actual['status'] === 'public' && $actual['identity']['pageId'] === $dep['page'] &&
+					( $actual['identity']['revisionId'] !== $dep['revision'] ||
+						$actual['identity']['fingerprint'] !== $dep['fingerprint'] ) ) {
+					$literalModels ??= GraphLiteralEvidence::inspectModels( $language )['models'];
+					$model = $literalModels[str_replace( '_', ' ', $dep['title'] )] ?? null;
+					if ( ( $model['status'] ?? null ) === 'compatible' &&
+						$model['identity'] === $actual['identity'] ) {
+						continue;
+					}
+				}
 				if ( $dep['page'] === 0 ? $actual['status'] !== 'missing' :
 					( $actual['status'] !== 'public' || $actual['identity']['pageId'] !== $dep['page'] ||
 						$actual['identity']['revisionId'] !== $dep['revision'] ||
@@ -394,13 +411,6 @@ final class GraphStoredAudit {
 				}
 			}
 		}
-		foreach ( $targets as $id => $observations ) {
-			if ( !RelationRows::observationsMatch( array_values( $observations ),
-				array_map( static fn ( string $key ): array => $current[$key], array_keys( $observations ) ) ) ) {
-				$mark( $id, 'target-identity-changed' );
-			}
-		}
-
 		// Identities alone do not prove that the claimed path is real.
 		// Check each actual redirect destination once per public revision,
 		// including the hop to a missing terminal. A recomputed edge digest
@@ -434,30 +444,49 @@ final class GraphStoredAudit {
 			foreach ( $entries as $entry ) {
 				if ( $deferTerminalStates && !isset( $prepared[$entry['id']] ) ) {
 					$deferred++;
-					continue;
+					// Deferred exact terminal claims are checked by the final
+					// coverage pass. A historical claim still needs current
+					// evidence here to detach its revision from the relation.
+					if ( ( $current[NS_MAIN . ':' . $entry['title']]['identity']['revisionId'] ?? null ) === $entry['revision'] ) {
+						continue;
+					}
 				}
 				$terminalIds[$entry['id']] = true;
 			}
 		}
 		foreach ( array_chunk( array_keys( $terminalIds ), 500 ) as $chunk ) {
-			foreach ( $db->newSelectQueryBuilder()->select( [
-				'wagp_page', 'wagp_revision', 'wagp_title', 'wagp_kind', 'wagp_status', 'wagp_language',
-				'wagp_format', 'wagp_valid_until',
-			] )->from( GraphStore::PAGES )->where( [ 'wagp_page' => $chunk ] )
+			foreach ( self::terminalStateQuery( $db )->where( [ 'g.wagp_page' => $chunk ] )
 				->caller( __METHOD__ )->fetchResultSet() as $row ) {
 				$terminalStates[(int)$row->wagp_page] = $row;
 			}
 		}
 		foreach ( $ends as $id => $entries ) {
 			foreach ( $entries as $entry ) {
-				if ( $deferTerminalStates && !isset( $prepared[$entry['id']] ) ) {
+				$key = NS_MAIN . ':' . $entry['title'];
+				$actual = $current[$key]['identity'] ?? null;
+				$revisionChanged = $actual !== null && $actual['revisionId'] !== $entry['revision'];
+				if ( $deferTerminalStates && !isset( $prepared[$entry['id']] ) && !$revisionChanged ) {
 					continue;
 				}
-				if ( !self::terminalStateMatches( $terminalStates[$entry['id']] ?? null, $entry, $language, $now ) ) {
+				$state = $terminalStates[$entry['id']] ?? null;
+				if ( !self::terminalStateMatches( $state, $entry, $language, $now ) ) {
 					$mark( $id, 'terminal-state-mismatch' );
+				} elseif ( $revisionChanged && self::currentLiteralTerminal( $state ) &&
+					$actual['pageId'] === $entry['id'] && $actual['revisionId'] === (int)$state->wagp_revision &&
+					( $targets[$id][$key]['revision'] ?? null ) === $entry['revision'] ) {
+					// The current canonical terminal has the same ID, title
+					// and kind. Its new body revision is not a changed edge.
+					$targets[$id][$key]['revision'] = $actual['revisionId'];
 				}
 			}
 		}
+		foreach ( $targets as $id => $observations ) {
+			if ( !RelationRows::observationsMatch( array_values( $observations ),
+				array_map( static fn ( string $key ): array => $current[$key], array_keys( $observations ) ) ) ) {
+				$mark( $id, 'target-identity-changed' );
+			}
+		}
+
 		$storageCounts = [];
 		if ( $storage ) {
 			// Verify consulted public inputs including redirects/templates.
@@ -519,8 +548,27 @@ final class GraphStoredAudit {
 		];
 	}
 
+	/** Current public terminal identity, independent of historical edge metadata. */
+	private static function terminalStateQuery( IDatabase $db ) {
+		return $db->newSelectQueryBuilder()->select( [
+			'g.wagp_page', 'g.wagp_revision', 'g.wagp_title', 'g.wagp_kind', 'g.wagp_status',
+			'g.wagp_language', 'g.wagp_format', 'g.wagp_valid_until',
+			'actual_revision' => 'CASE WHEN p.page_namespace=0 AND p.page_title=g.wagp_title
+				AND p.page_is_redirect=0 AND p.page_content_model=\'wikitext\' AND r.rev_deleted=0 THEN p.page_latest ELSE NULL END',
+		] )->from( GraphStore::PAGES, 'g' )
+			->leftJoin( 'page', 'p', 'p.page_id=g.wagp_page' )
+			->leftJoin( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' );
+	}
+
+	private static function currentLiteralTerminal( ?object $row ): bool {
+		return GraphRenderCache::semanticEnabled() && $row !== null &&
+			(int)$row->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
+			(int)$row->wagp_revision > 0 && (int)( $row->actual_revision ?? 0 ) === (int)$row->wagp_revision;
+	}
+
 	private static function terminalStateMatches( ?object $row, array $entry, string $language, int $now ): bool {
-		return $row !== null && (int)$row->wagp_revision === $entry['revision'] &&
+		return $row !== null && ( (int)$row->wagp_revision === $entry['revision'] ||
+			self::currentLiteralTerminal( $row ) ) &&
 			$row->wagp_title === $entry['title'] && (int)$row->wagp_kind === $entry['kind'] &&
 			$row->wagp_status === 'candidate' && $row->wagp_language === $language &&
 			$row->wagp_format === ArgumentMapProjection::DATA_KEY && (int)$row->wagp_valid_until > $now;
@@ -626,10 +674,7 @@ final class GraphStoredAudit {
 			}
 			$states = [];
 			if ( $ids ) {
-				foreach ( $db->newSelectQueryBuilder()->select( [
-					'wagp_page', 'wagp_revision', 'wagp_title', 'wagp_kind', 'wagp_status', 'wagp_language',
-					'wagp_format', 'wagp_valid_until',
-				] )->from( GraphStore::PAGES )->where( [ 'wagp_page' => array_keys( $ids ) ] )
+				foreach ( self::terminalStateQuery( $db )->where( [ 'g.wagp_page' => array_keys( $ids ) ] )
 					->caller( __METHOD__ )->fetchResultSet() as $state ) {
 					$states[(int)$state->wagp_page] = $state;
 				}
@@ -687,10 +732,7 @@ final class GraphStoredAudit {
 			throw new \InvalidArgumentException( 'Invalid terminal coverage language or time' );
 		}
 		$states = [];
-		foreach ( $db->newSelectQueryBuilder()->select( [
-			'wagp_page', 'wagp_revision', 'wagp_title', 'wagp_kind', 'wagp_status', 'wagp_language',
-			'wagp_format', 'wagp_valid_until',
-		] )->from( GraphStore::PAGES )->limit( 100001 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+		foreach ( self::terminalStateQuery( $db )->limit( 100001 )->caller( __METHOD__ )->fetchResultSet() as $row ) {
 			$states[(int)$row->wagp_page] = $row;
 			if ( count( $states ) > 100000 ) {
 				return [ 'status' => 'state-budget', 'checked_occurrences' => 0, 'coverage_certified' => false ];
@@ -754,7 +796,7 @@ final class GraphStoredAudit {
 			$id = $source['id'];
 			$candidate = $source['candidate'];
 			if ( $candidate instanceof GraphCandidate ) {
-				if ( $source['origin'] !== 'private-projection' ||
+				if ( !GraphCandidate::preparedProjection( $source ) ||
 					( $source['template_evidence']['status'] ?? null ) !== 'agrees' ||
 					$candidate->language !== $language || $candidate->identity['pageId'] !== $id ) {
 					throw new \RuntimeException( 'Missing traced refresh evidence for source ' . $id );

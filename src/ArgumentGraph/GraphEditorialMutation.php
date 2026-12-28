@@ -66,6 +66,67 @@ final class GraphEditorialMutation {
 	}
 
 	/**
+	 * MediaWiki 1.43 calls RevisionFromEditComplete after updateRevisionOn,
+	 * still inside the native page transaction. Classify the exact saved
+	 * source before its capture token becomes visible to other readers.
+	 * A refusal leaves the existing conservative journal path unchanged.
+	 */
+	public static function onRevisionFromEditComplete( $wikiPage, $revisionRecord ): void {
+		try {
+			if ( PHP_SAPI === 'cli' || !GraphRenderCache::semanticEnabled() ) {
+				return;
+			}
+			$title = $wikiPage->getTitle();
+			if ( !in_array( $title->getNamespace(), [ NS_MAIN, NS_TEMPLATE ], true ) || $title->isExternal() ||
+				$revisionRecord->getVisibility() !== 0 || $revisionRecord->getParentId() < 1 ) {
+				return;
+			}
+			$services = MediaWikiServices::getInstance();
+			$language = $services->getContentLanguage()->getCode();
+			$contract = GraphReadReview::configuredContract( $language );
+			$content = $revisionRecord->getContent( SlotRecord::MAIN );
+			$previous = $services->getRevisionLookup()->getRevisionById(
+				$revisionRecord->getParentId(), IDBAccessObject::READ_LATEST
+			);
+			$old = $previous && $previous->getPageId() === $revisionRecord->getPageId() &&
+				$previous->getVisibility() === 0 ? $previous->getContent( SlotRecord::MAIN ) : null;
+			if ( $contract === null || !$content instanceof WikitextContent ||
+				!$old instanceof WikitextContent || $content->isRedirect() || $old->isRedirect() ) {
+				return;
+			}
+			if ( $title->inNamespace( NS_TEMPLATE ) ) {
+				// Documentation and unrelated forwarding fields are ignored
+				// only when both definitions implement the known relation map.
+				$model = str_replace( '_', ' ', $title->getDBkey() );
+				$sameDefinition = GraphLiteralEvidence::verifyDefinition( $language, $model, $old->getText() ) &&
+					GraphLiteralEvidence::verifyDefinition( $language, $model, $content->getText() );
+				$db = GraphStore::database();
+				if ( $db->getType() === 'mysql' && $db->trxLevel() ) {
+					require_once dirname( __DIR__, 2 ) . '/maintenance/ArgumentGraphDependencySeal.php';
+					$db->doAtomicSection( __METHOD__, static fn () =>
+						\ArgumentGraphDependencySeal::classifyNeutralTemplate( (int)$revisionRecord->getPageId(),
+							$title->getDBkey(), (int)$revisionRecord->getId(), $contract, $sameDefinition ),
+						\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+				}
+				return;
+			}
+			$projection = GraphLiteralEvidence::project( $content->getText(), $language );
+			if ( !GraphLiteralEvidence::sameRelations( $projection, GraphLiteralEvidence::project( $old->getText(), $language ) ) ) {
+				return;
+			}
+			$db = GraphStore::database();
+			if ( $db->getType() === 'mysql' && $db->trxLevel() ) {
+				$classified = $db->doAtomicSection( __METHOD__, static fn () =>
+					GraphStore::markNeutralEditorialRevision( $title, $revisionRecord, $contract ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+				wfDebugLog( 'WikidebatesGraphMove', $classified ?
+					'Native neutral relation token classified' : 'Native neutral relation token refused' );
+			}
+		} catch ( \Throwable $error ) {
+			self::logFailure( $error );
+		}
+	}
+
+	/**
 	 * Native article and PageForms saves, undo and rollback share PageSaveComplete.
 	 * The exact committed public argument and directly affected existing
 	 * children get the first-view continuation. A debate itself never
@@ -78,6 +139,23 @@ final class GraphEditorialMutation {
 				return;
 			}
 			$title = $wikiPage->getTitle();
+			if ( $title->inNamespace( NS_TEMPLATE ) && !$title->isExternal() && GraphRenderCache::semanticEnabled() ) {
+				$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+				$contract = GraphReadReview::configuredContract( $language );
+				if ( $contract !== null ) {
+					DeferredUpdates::addCallableUpdate( static function () use ( $contract ): void {
+						try {
+							$db = GraphStore::database();
+							$db->doAtomicSection( __METHOD__, static fn () =>
+								GraphChangeJournal::acknowledgeNeutralTemplates( $db, $contract ),
+								\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+						} catch ( \Throwable $error ) {
+							self::logFailure( $error );
+						}
+					}, DeferredUpdates::PRESEND );
+				}
+				return;
+			}
 			if ( !$title->inNamespace( NS_MAIN ) || $title->isExternal() ||
 				$revisionRecord->getVisibility() !== 0 ) {
 				return;
@@ -135,8 +213,31 @@ final class GraphEditorialMutation {
 					if ( $kind === null && $oldKind === null ) {
 						return;
 					}
+					// A literal text edit does not need a private publication
+					// or a waiting article. The existing verified writer can
+					// reconcile only this bounded equivalent graph scope.
+					if ( GraphRenderCache::semanticEnabled() && $kind !== null && $kind === $oldKind ) {
+						$language = $services->getContentLanguage()->getCode();
+						$projection = GraphLiteralEvidence::project( $content->getText(), $language );
+						if ( GraphLiteralEvidence::sameRelations( $projection,
+							GraphLiteralEvidence::project( $oldContent->getText(), $language ) ) ) {
+							try {
+								require_once dirname( __DIR__, 2 ) . '/maintenance/ArgumentGraphDependencySeal.php';
+								\ArgumentGraphDependencySeal::reconcileLiteralEdit( $id, $revision );
+							} catch ( \Throwable $error ) {
+								self::logFailure( $error );
+							}
+						}
+					}
 					$subjects = [];
-					if ( $kind === $config['argumentTemplate'] ) {
+					// An ordinary edit of an existing argument changes its own
+					// wikitext immediately. Only the incoming navigation depends
+					// on the SQL graph. The native renderer already withholds an
+					// unproved panel and marks that output uncacheable; do not
+					// gate the entire saved article on a graph publication.
+					$localArticle = GraphRenderCache::semanticEnabled() &&
+						$kind === $config['argumentTemplate'] && $oldKind === $kind;
+					if ( $kind === $config['argumentTemplate'] && !$localArticle ) {
 						$subjects[$id] = [
 							'title' => $title, 'id' => $id, 'revision' => $revision, 'parent' => false,
 						];
@@ -155,7 +256,9 @@ final class GraphEditorialMutation {
 						}
 						$child = $resolved['revision'];
 						$childId = (int)$child->getPageId();
-						if ( !isset( $subjects[$childId] ) ) {
+						// A self-link or cycle still cannot delay the article's
+						// own body; its uncertain navigation stays unavailable.
+						if ( !( $localArticle && $childId === $id ) && !isset( $subjects[$childId] ) ) {
 							$subjects[$childId] = [
 								'title' => $resolved['title'], 'id' => $childId,
 								'revision' => (int)$child->getId(), 'parent' => true,

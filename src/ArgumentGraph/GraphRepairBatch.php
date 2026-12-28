@@ -127,10 +127,10 @@ final class GraphRepairBatch {
 	}
 
 	private static function prepareSources( array $ids, bool $parseMissing, bool $forcePrivate = false,
-		bool $verify = false ): array {
+		bool $verify = false, bool $reuseReviewed = false ): array {
 		$prepared = [];
 		foreach ( $ids as $id ) {
-			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate, $verify );
+			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate, $verify, $reuseReviewed );
 			if ( !GraphStore::actionable( $source ) ) {
 				return [ 'status' => 'unavailable-source', 'reason' => $source['status'],
 					'source_id' => $id, 'parser_limit_issues' => $source['parser_limit_issues'] ?? [] ];
@@ -174,10 +174,13 @@ final class GraphRepairBatch {
 	 * private traced projections for evidence AND verified writes.
 	 * The caller owns a consistent read snapshot.
 	 */
-	public static function prepareCompleteReference( int $limit = 100, ?callable $verifiedPlanner = null ): array {
+	public static function prepareCompleteReference( int $limit = 100, ?callable $verifiedPlanner = null,
+		bool $reuseReviewed = false ): array {
 		$db = GraphStore::database();
-		if ( PHP_SAPI !== 'cli' || !$db->trxLevel() ) {
-			return [ 'status' => 'fresh-cli-reference-required' ];
+		$editorial = PHP_SAPI !== 'cli';
+		if ( !$db->trxLevel() || ( $editorial && ( !$reuseReviewed || $verifiedPlanner === null ||
+			$limit > 10 || !GraphRenderCache::semanticEnabled() ) ) ) {
+			return [ 'status' => 'fresh-reviewed-reference-required' ];
 		}
 		self::validateBounds( $limit, $limit );
 		$plan = self::plan( $db, $limit, null, true, $verifiedPlanner );
@@ -187,7 +190,11 @@ final class GraphRepairBatch {
 		if ( !$plan['sources'] || $plan['sources'] > $limit ) {
 			return [ 'status' => 'source-budget' ];
 		}
-		$source = self::prepareSources( $plan['ids'], true, true, true );
+		if ( $editorial && !$plan['local_only'] ) {
+			return [ 'status' => 'nonlocal-editorial-scope' ];
+		}
+		$source = self::prepareSources( $plan['ids'], true, true, true,
+			$reuseReviewed && $verifiedPlanner !== null && $plan['local_only'] );
 		if ( $source['status'] !== 'prepared' ) {
 			return $source;
 		}
@@ -217,10 +224,11 @@ final class GraphRepairBatch {
 	 */
 	private function applyIndexedChunk( bool $final, callable $synchronize, bool $verify,
 		bool $deferTerminalStates, ?callable $referenceGuard = null,
-		string $guardRefusal = 'scope-publication-unavailable' ): array {
+		string $guardRefusal = 'scope-publication-unavailable', ?array $renewal = null,
+		bool $observationOnly = false ): array {
 		$db = GraphStore::database();
 		return $db->doAtomicSection( __METHOD__, function () use (
-			$db, $final, $synchronize, $verify, $deferTerminalStates, $referenceGuard, $guardRefusal
+			$db, $final, $synchronize, $verify, $deferTerminalStates, $referenceGuard, $guardRefusal, $renewal, $observationOnly
 		): array {
 			if ( $referenceGuard !== null ) {
 				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
@@ -231,12 +239,39 @@ final class GraphRepairBatch {
 						'coverage_certified' => false ];
 				}
 			}
-			$result = $this->applyChunk( $final, null, $verify, $deferTerminalStates );
+			$result = $this->applyChunk( $final, $renewal, $verify, $deferTerminalStates, $observationOnly );
 			if ( in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				$synchronize( $db, $this->epoch, $result['epoch'], array_column( $this->prepared, 'id' ) );
 			}
 			return $result;
 		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
+	 * Finish a complete, already independently compared neutral editorial
+	 * batch in the caller's transaction. No publication or worker wait.
+	 * The same index guard, exact-token acknowledgements, row verification
+	 * and baseline carry-forward used by maintenance still apply.
+	 */
+	public function applyEditorialLiteral( string $contract, string $language,
+		callable $guard, callable $synchronize ): array {
+		$limit = PHP_SAPI === 'cli' ? 100 : 10;
+		if ( !GraphRenderCache::semanticEnabled() || !$this->localOnly ||
+			!$this->prepared || count( $this->prepared ) > $limit ) {
+			return [ 'status' => 'unsupported-editorial-scope' ];
+		}
+		foreach ( $this->prepared as $source ) {
+			if ( !( $source['candidate'] instanceof GraphCandidate ) || !$source['candidate']->reused ) {
+				return [ 'status' => 'unverified-editorial-source' ];
+			}
+		}
+		return $this->applyIndexedChunk( true, $synchronize, true, false,
+			function ( IDatabase $db, int $epoch ) use ( $guard, $contract, $limit ): bool {
+				return $guard( $db, $epoch ) &&
+					GraphChangeJournal::lockedBaseline( $db, $epoch, $contract, MWTimestamp::time() ) !== null &&
+					GraphChangeJournal::matchesFence( $db, $contract, time() ) &&
+					GraphChangeJournal::pending( $db, $limit + 1 ) === $this->changes;
+			}, 'editorial-scope-superseded', [ 'contract' => $contract, 'language' => $language ], true );
 	}
 
 	/**
@@ -318,8 +353,9 @@ final class GraphRepairBatch {
 		return false;
 	}
 
-	private function renewalScopeSupported( string $language ): bool {
-		if ( !$this->localOnly || !$this->prepared || count( $this->prepared ) > 25 ||
+	private function renewalScopeSupported( string $language, bool $observationOnly = false ): bool {
+		$limit = $observationOnly && PHP_SAPI === 'cli' ? 100 : 25;
+		if ( !$this->localOnly || !$this->prepared || count( $this->prepared ) > $limit ||
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ) {
 			return false;
 		}
@@ -332,9 +368,9 @@ final class GraphRepairBatch {
 				continue;
 			}
 			// A current ParserCache hit may omit resource reports and
-			// transclusions. Only freshly reconstructed candidates may
-			// carry the experimental baseline; still not a coverage proof.
-			if ( $source['origin'] !== 'private-projection' ||
+			// transclusions. Only independently checked projections may
+			// carry the baseline; still not a coverage proof.
+			if ( !GraphCandidate::preparedProjection( $source ) ||
 				!$candidate instanceof GraphCandidate || $candidate->language !== $language ||
 				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ) {
 				return false;
@@ -408,10 +444,10 @@ final class GraphRepairBatch {
 	}
 
 	private function applyChunk( bool $final, ?array $renewal = null, bool $verify = false,
-		bool $deferTerminalStates = false ): array {
+		bool $deferTerminalStates = false, bool $observationOnly = false ): array {
 		$db = GraphStore::database();
 		try {
-			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $renewal, $verify, $deferTerminalStates ): array {
+			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $renewal, $verify, $deferTerminalStates, $observationOnly ): array {
 				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
 					throw new GraphRepairAbort( 'superseded-epoch' );
 				}
@@ -425,7 +461,7 @@ final class GraphRepairBatch {
 					if ( $this->hasUnavailablePublicInput() ) {
 						throw new GraphRepairAbort( 'unavailable-public-input' );
 					}
-					if ( !$final || !$this->renewalScopeSupported( $renewal['language'] ) ) {
+					if ( !$final || !$this->renewalScopeSupported( $renewal['language'], $observationOnly ) ) {
 						$renewalStatus = 'unsupported-scope';
 					} else {
 						$baselineUntil = GraphChangeJournal::lockedBaseline(
@@ -436,14 +472,25 @@ final class GraphRepairBatch {
 				}
 				$writes = [];
 				foreach ( $this->prepared as $source ) {
-					$result = GraphStore::applyPrepared( $source );
+					$result = GraphStore::applyPrepared( $source, $observationOnly );
 					if ( !in_array( $result, [ 'staged', 'unchanged-edges', 'excluded-cleared' ], true ) ) {
 						throw new GraphRepairAbort( 'unavailable-source' );
 					}
 					$writes[$result] = ( $writes[$result] ?? 0 ) + 1;
 				}
-				$verified = $verify ? GraphStoredAudit::verifyPrepared( $this->prepared,
-					MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $deferTerminalStates ) : null;
+				$verified = null;
+				if ( $verify ) {
+					// Reuse exactly the normal bounded verification; observation
+					// batches stay in ONE transaction, not one publication per chunk.
+					$verified = [ 'sources' => 0, 'excluded' => 0, 'deferred_terminal_occurrences' => 0 ];
+					foreach ( array_chunk( $this->prepared, 10 ) as $chunk ) {
+						$fact = GraphStoredAudit::verifyPrepared( $chunk,
+							MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $deferTerminalStates );
+						foreach ( $verified as $key => $count ) {
+							$verified[$key] += $fact[$key] ?? 0;
+						}
+					}
+				}
 				// Independently check the newly written rows and the actual
 				// model definitions before acknowledging the observed tokens.
 				// No parse or whole-wiki validation occurs under these locks.
@@ -476,9 +523,12 @@ final class GraphRepairBatch {
 						}
 					}
 				}
+				if ( $observationOnly && ( $until === null || $until <= MWTimestamp::time() ) ) {
+					throw new GraphRepairAbort( 'unverified-observation-rebind' );
+				}
 				if ( $final ) {
 					foreach ( $this->changes as $entry ) {
-						if ( !GraphChangeJournal::acknowledge( $db, $entry ) ) {
+						if ( !GraphChangeJournal::acknowledge( $db, $entry, $observationOnly ) ) {
 							throw new GraphRepairAbort( 'superseded-token' );
 						}
 					}
@@ -497,6 +547,9 @@ final class GraphRepairBatch {
 							$db, $epoch, $renewal['contract'], $until, $now
 						);
 					}
+				}
+				if ( $observationOnly && ( $epoch !== $this->epoch || $renewalStatus !== 'carried-forward' ) ) {
+					throw new GraphRepairAbort( 'unverified-observation-rebind' );
 				}
 				return [
 					'status' => $final ? 'reconciled-candidates' : 'staged-chunk',

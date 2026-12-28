@@ -6,7 +6,8 @@ use Wikimedia\Rdbms\IDatabase;
 
 /**
  * Staging-only decentralized journal. Dirty source identities carry unique
- * tokens; only graph writes and acknowledgements advance the repair epoch.
+ * tokens; graph writes and acknowledgements advance the repair epoch except
+ * for a complete locked observation-only rebind of unchanged relations.
  * The checkpoint primitives do not establish coverage or authorize rendering.
  */
 final class GraphChangeJournal {
@@ -168,7 +169,7 @@ final class GraphChangeJournal {
 	}
 
 	/** Conditional acknowledgement; a false return must abort the whole repair. */
-	public static function acknowledge( IDatabase $db, array $entry ): bool {
+	public static function acknowledge( IDatabase $db, array $entry, bool $observationOnly = false ): bool {
 		$key = self::identity( $entry );
 		$token = $entry['token'] ?? null;
 		if ( !is_string( $token ) || !preg_match( '/^[0-9a-f]{32}$/D', $token ) ) {
@@ -181,7 +182,9 @@ final class GraphChangeJournal {
 		if ( $db->affectedRows() !== 1 ) {
 			return false;
 		}
-		self::advance( $db, $epoch );
+		if ( !$observationOnly ) {
+			self::advance( $db, $epoch );
+		}
 		return true;
 	}
 
@@ -342,6 +345,129 @@ final class GraphChangeJournal {
 	}
 
 	/**
+	 * The ordinary capture token is still needed for observation-metadata
+	 * maintenance. A neutral source revision does not dirty the relation
+	 * graph. On a non-control journal row the two otherwise unused
+	 * checkpoint fields bind that exact token, actual revision, reviewed
+	 * graph row and contract. The next capture replaces the token and
+	 * automatically cancels this proof, without changing SQL triggers.
+	 * No control-row lock or graph write in the editor's transaction.
+	 */
+	public static function markNeutralRevision( IDatabase $db, int $page, string $title,
+		int $revision, int $graphRevision, string $edgeHash, string $contract ): bool {
+		self::requireTransaction( $db );
+		if ( $revision < 1 || $graphRevision < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $edgeHash ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			return false;
+		}
+		$key = self::identity( [ 'namespace' => NS_MAIN, 'title' => $title, 'page' => $page ] ) +
+			[ 'wagc_generation' => 0 ];
+		// The capture row is already owned by the originating transaction.
+		// Produce and consume the digest with exactly the same SQL function;
+		// no separate token decoding, character-case conversion or read.
+		$digest = self::neutralDigest( $db, $contract, 'wagc_token',
+			(string)$graphRevision, $db->addQuotes( $edgeHash ) );
+		$table = $db->tableName( self::TABLE );
+		$where = $db->makeList( $key, IDatabase::LIST_AND );
+		$db->query( "UPDATE $table SET wagc_checkpoint=$revision, wagc_contract=$digest
+			WHERE $where AND wagc_token IS NOT NULL", __METHOD__ );
+		return $db->affectedRows() === 1;
+	}
+
+	/** A reviewed index proved this model edit cannot alter any relations. Bind
+	 * that observation to the current relationship generation and exact token;
+	 * a later relation change or new template revision cancels the proof.
+	 */
+	public static function markNeutralTemplate( IDatabase $db, int $page, string $title,
+		int $revision, int $epoch, string $contract ): bool {
+		self::requireTransaction( $db );
+		if ( $revision < 1 || $epoch < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			return false;
+		}
+		$key = self::identity( [ 'namespace' => NS_TEMPLATE, 'title' => $title, 'page' => $page ] ) +
+			[ 'wagc_generation' => 0 ];
+		$table = $db->tableName( self::TABLE );
+		$where = $db->makeList( $key, IDatabase::LIST_AND );
+		$digest = self::neutralTemplateDigest( $db, $contract, 'wagc_token', (string)$revision, (string)$epoch );
+		$db->query( "UPDATE $table SET wagc_checkpoint=$revision, wagc_contract=$digest
+			WHERE $where AND wagc_token IS NOT NULL", __METHOD__ );
+		return $db->affectedRows() === 1;
+	}
+
+	private static function neutralTemplateDigest( IDatabase $db, string $contract, string $token,
+		string $revision, string $epoch ): string {
+		$quoted = $db->addQuotes( $contract );
+		return "SHA2(CONCAT('neutral-template:', $quoted,':',HEX($token),':',$revision,':',$epoch),256)";
+	}
+
+	private static function neutralTemplateCondition( IDatabase $db, string $contract,
+		string $journal, string $epoch ): string {
+		$pages = $db->tableName( 'page' );
+		$digest = self::neutralTemplateDigest( $db, $contract, "$journal.wagc_token",
+			"$journal.wagc_checkpoint", $epoch );
+		$namespace = NS_TEMPLATE;
+		return "$journal.wagc_namespace=$namespace AND $journal.wagc_generation=0
+			AND $journal.wagc_contract=$digest AND EXISTS (SELECT 1 FROM $pages AS p_unused
+				WHERE p_unused.page_id=$journal.wagc_page AND p_unused.page_namespace=$namespace
+				AND p_unused.page_title=$journal.wagc_title AND p_unused.page_latest=$journal.wagc_checkpoint)";
+	}
+
+	/** Consume only exact neutral-template observations, not graph repairs. */
+	public static function acknowledgeNeutralTemplates( IDatabase $db, string $contract ): int {
+		self::requireTransaction( $db );
+		if ( !GraphRenderCache::semanticEnabled() || $db->getType() !== 'mysql' ) {
+			return 0;
+		}
+		$epoch = self::epoch( $db );
+		$condition = self::neutralTemplateCondition( $db, $contract, $db->tableName( self::TABLE ), (string)$epoch );
+		$entries = self::readPendingRange( $db, $condition, 100 );
+		if ( !$entries || self::epoch( $db, true ) !== $epoch ) {
+			return 0;
+		}
+		$count = 0;
+		foreach ( $entries as $entry ) {
+			if ( self::acknowledge( $db, $entry, true ) ) {
+				$count++;
+			}
+		}
+		return $count;
+	}
+
+	private static function neutralDigest( IDatabase $db, string $contract, string $token,
+		string $revision, string $edges ): string {
+		$quoted = $db->addQuotes( $contract );
+		return "SHA2(CONCAT($quoted,':',HEX($token),':',$revision,':',$edges),256)";
+	}
+
+	/** Fixed aliases from the two SQL consumers below, never caller input. */
+	private static function neutralCondition( IDatabase $db, string $contract, string $j, string $p, string $g ): string {
+		$digest = self::neutralDigest( $db, $contract, "$j.wagc_token", "$g.wagp_revision", "$g.wagp_edges_hash" );
+		// The exact capture distinguishes a mere cache timestamp from a
+		// changed revision. Only a current literal graph row can use this.
+		$touchDigest = "SHA2(CONCAT('wd-touch-v1:',HEX($j.wagc_token),':',$p.page_latest),256)";
+		$literal = GraphCandidate::LITERAL_VALID_UNTIL;
+		return "$j.wagc_namespace=0 AND $j.wagc_generation=0 AND $j.wagc_page=$p.page_id
+			AND $j.wagc_title=$p.page_title AND $p.page_namespace=0 AND $p.page_is_redirect=0
+			AND $p.page_content_model='wikitext' AND $j.wagc_checkpoint=$p.page_latest
+			AND $g.wagp_page=$p.page_id AND $g.wagp_title=$p.page_title AND $g.wagp_status='candidate'
+			AND ($j.wagc_contract=$digest OR ($g.wagp_valid_until=$literal
+				AND $g.wagp_revision=$p.page_latest AND $j.wagc_contract=$touchDigest))";
+	}
+
+	/** Current semantic identity (fixed aliases p=page and g=graph state).
+	 * The article body still requires MediaWiki's exact current revision.
+	 */
+	public static function sourceIdentityPredicate( IDatabase $db, string $contract, bool $semantic ): string {
+		$exact = 'p.page_latest=g.wagp_revision AND p.page_title=g.wagp_title AND p.page_touched=g.wagp_touched';
+		if ( !$semantic || $db->getType() !== 'mysql' ) {
+			return "($exact)";
+		}
+		$table = $db->tableName( self::TABLE );
+		$neutral = self::neutralCondition( $db, $contract, 'j_neutral', 'p', 'g' );
+		return "($exact OR EXISTS (SELECT 1 FROM $table AS j_neutral WHERE $neutral))";
+	}
+
+	/**
 	 * SQL predicate for an experimental read fence. Both the gate and the
 	 * graph rows must be observed by the same nonlocking SELECT statement.
 	 * The only interpolated values are the validated clock/contract and
@@ -355,12 +481,22 @@ final class GraphChangeJournal {
 		$table = $db->tableName( self::TABLE );
 		$quoted = $db->addQuotes( $contract );
 		$expectedEpoch = $epoch === null ? '' : " AND graph_control.wagc_generation=$epoch";
+		$dirty = 'graph_pending.wagc_namespace<>-1';
+		if ( $db->getType() === 'mysql' && GraphRenderCache::semanticEnabled() ) {
+			$pages = $db->tableName( 'page' );
+			$graph = $db->tableName( GraphStore::PAGES );
+			$neutral = self::neutralCondition( $db, $contract, 'graph_pending', 'p_neutral', 'g_neutral' );
+			$dirty .= " AND NOT EXISTS (SELECT 1 FROM $pages AS p_neutral
+				JOIN $graph AS g_neutral ON g_neutral.wagp_page=p_neutral.page_id WHERE $neutral)";
+			$unused = self::neutralTemplateCondition( $db, $contract, 'graph_pending', 'graph_control.wagc_generation' );
+			$dirty .= " AND NOT COALESCE(($unused),0)";
+		}
 		return "EXISTS (SELECT 1 FROM $table AS graph_control
 			WHERE graph_control.wagc_namespace=-1 AND graph_control.wagc_title=''
 				AND graph_control.wagc_page=0 AND graph_control.wagc_generation>0
 				AND graph_control.wagc_checkpoint=graph_control.wagc_generation
 				AND graph_control.wagc_contract=$quoted AND graph_control.wagc_valid_until>$now$expectedEpoch
-				AND NOT EXISTS (SELECT 1 FROM $table AS graph_pending WHERE graph_pending.wagc_namespace<>-1))";
+				AND NOT EXISTS (SELECT 1 FROM $table AS graph_pending WHERE $dirty))";
 	}
 
 	/** Standalone diagnostic only. Do not preflight a later graph read with this method. */

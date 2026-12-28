@@ -187,8 +187,9 @@ def main():
 	php = shutil.which(args.php)
 	if not php or not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
 		raise RuntimeError("Expected installed MediaWiki and PHP")
-	subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
-		check=True, pass_fds=fds)
+	if not maintain or recover:
+		subprocess.run([php, "-r", "exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===4 ? 0 : 1);"],
+			check=True, pass_fds=fds)
 	state = native["private_dir"](args.directory)
 	with (state / "launcher.lock").open("a", encoding="utf-8") as lock:
 		fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -238,6 +239,8 @@ def launch(args, native, mw, php, state, fds):
 		for option in ("wiki", "server"):
 			if settings[option]:
 				command.extend(["--" + option, settings[option]])
+		if maintain and not recover:
+			command.append("--relation-only-maintenance")
 		if mode == "preflight":
 			command.append("--observe-review-installation")
 		else:
@@ -339,7 +342,8 @@ def launch(args, native, mw, php, state, fds):
 			event = observations[lang]
 			if (event.get("ready") is not True or event.get("database_sha256") != plan["databases"][lang] or
 				not native["reviewed_installation_matches"](review, event) or
-				not native["reviewed_runtime_matches"](review, event) or
+				(not (maintain and not recover and event.get("relation_only_maintenance") is True) and
+					not native["reviewed_runtime_matches"](review, event)) or
 				not native["shared_review_matches"](path, review, event)):
 				raise RuntimeError("Reviewed observation preflight differs: " + lang)
 			summary["wikis"][lang] = {"preflight": True}

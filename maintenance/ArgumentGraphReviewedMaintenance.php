@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 
 /**
  * Explicit review for handing off the completed migration to the deployed
@@ -29,8 +30,11 @@ final class ArgumentGraphReviewedMaintenance {
 			( $installed['foreign_tables'] ?? null ) !== [] ) {
 			throw new RuntimeException( 'Reviewed maintenance requires completed producer and owned capture' );
 		}
+		if ( ( $state['capture_sha256'] ?? null ) !== $review['capture_sha256'] ||
+			!GraphSqlCapture::matchesBinding( $installed['capture'], $review['capture_sha256'] ) ) {
+			throw new RuntimeException( 'Reviewed maintenance installation differs: capture_sha256' );
+		}
 		foreach ( [ 'database_sha256' => $installed['database_sha256'] ?? null,
-			'capture_sha256' => $installed['capture']['metadata_sha256'] ?? null,
 			'schema_sha256' => $installed['schema_sha256'] ?? null ] as $key => $observed ) {
 			$saved = $state[$key] ?? null;
 			$approved = $review[$key];

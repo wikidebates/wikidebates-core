@@ -10,6 +10,8 @@ use MediaWiki\Extension\MinervaFileCache\Prewarm;
 use MediaWiki\Extension\MinervaFileCache\Store as HtmlStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReverseCacheWitness;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Title\Title;
 
@@ -21,7 +23,16 @@ use MediaWiki\Title\Title;
 final class ReviewedCacheCoverage {
 	private const REVIEWED_BLOBS = [
 		GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
-		GraphRenderCache::class => '7e3f95e845aa2ed6e14baece39d1432ad181a213',
+		// PR #557: reviewed exact v4 bytes. Old/new complete adjacency,
+		// current/original public identity and exact live fence are checked
+		// after permissions, with no v4 use under historical retention.
+		// Neutral revision tokens are bound to actual source/graph identity;
+		// a changed ancestor revision uses the complete semantic witness.
+		// This diagnostic pin is not authority to enable the candidate.
+		GraphRenderCache::class => '9f4f9a00875a87bedb56cf2ef051871631117db2',
+		GraphReverseCacheWitness::class => '1d372cf0fc0b18c68681e6419ea54a08a38a0031',
+		// Compact directional shape is opt-in, exact and never a continuation.
+		GraphScopedNavigationProof::class => 'dbcdaab430f26179ded806ce763a733f43e1c32c',
 		// Only explicitly reviewed Store/Hooks pairs. The last two
 		// Stores add isolated interlanguage candidate and handoff APIs.
 		// Ordinary validators remain exact; pair admission has its own pins.

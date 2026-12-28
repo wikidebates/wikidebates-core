@@ -3,6 +3,8 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -61,13 +63,19 @@ final class ArgumentGraphCheckpointAssessment {
 	 * its only caller today is the disposable installation test.
 	 */
 	public static function publishReviewed( IDatabase $db, string $language, string $contract,
-		int $expectedEpoch, int $maxSeconds = 300, ?string $previousContract = null ): array {
+		int $expectedEpoch, int $maxSeconds = 300, ?string $previousContract = null, bool $relationOnly = false ): array {
 		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $expectedEpoch < 1 ||
 			( $previousContract !== null && ( $previousContract === $contract ||
 				!preg_match( '/^[0-9a-f]{64}$/D', $previousContract ) ) ) ) {
 			throw new InvalidArgumentException( 'Expected reviewed contract pair and positive epoch' );
 		}
-		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch, $previousContract );
+		// Only the existing persistent reviewed scope may use the actual
+		// evidence lifetime instead of a scheduled maintenance lease.
+		if ( $relationOnly && ( $previousContract !== null || !GraphRenderCache::semanticEnabled() ||
+			!GraphScopedNavigationProof::enabledForContract( $contract ) ) ) {
+			throw new InvalidArgumentException( 'Persistent checkpoint requires the installed semantic scope' );
+		}
+		return self::check( $db, $language, $maxSeconds, $contract, $expectedEpoch, $previousContract, null, $relationOnly );
 	}
 
 	/**
@@ -87,7 +95,8 @@ final class ArgumentGraphCheckpointAssessment {
 	}
 
 	private static function check( IDatabase $db, string $language, int $maxSeconds,
-		?string $contract, ?int $expectedEpoch, ?string $previousContract, ?int $freshDeadline = null ): array {
+		?string $contract, ?int $expectedEpoch, ?string $previousContract, ?int $freshDeadline = null,
+		bool $relationOnly = false ): array {
 		if ( !in_array( $language, [ 'fr', 'en' ], true ) || $maxSeconds < 1 || $maxSeconds > 3600 ||
 			( $freshDeadline === null ? (bool)$db->trxLevel() : !$db->trxLevel() ) ) {
 			throw new InvalidArgumentException( 'Expected a fresh dedicated primary and bounded assessment' );
@@ -95,7 +104,7 @@ final class ArgumentGraphCheckpointAssessment {
 		$started = time();
 		$start = hrtime( true );
 		$result = $db->doAtomicSection( __METHOD__, static function () use (
-			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch, $previousContract, $freshDeadline
+			$db, $language, $maxSeconds, $started, $contract, $expectedEpoch, $previousContract, $freshDeadline, $relationOnly
 		): array {
 			$epoch = GraphChangeJournal::epoch( $db );
 			$pending = GraphChangeJournal::pending( $db, 1 );
@@ -145,7 +154,8 @@ final class ArgumentGraphCheckpointAssessment {
 			if ( $boundary !== 'locked' ) {
 				return [ 'status' => 'blocked', 'reason' => $boundary ] + $report;
 			}
-			$until = min( $started + $maxSeconds, $expiry['min_valid_until'], $freshDeadline ?? PHP_INT_MAX );
+			$until = min( $relationOnly ? PHP_INT_MAX : $started + $maxSeconds,
+				$expiry['min_valid_until'], $freshDeadline ?? PHP_INT_MAX );
 			if ( $until <= time() ) {
 				return [ 'status' => 'blocked', 'reason' => 'expired-during-assessment' ] + $report;
 			}

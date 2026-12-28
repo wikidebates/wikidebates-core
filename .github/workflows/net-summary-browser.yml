@@ -72,7 +72,7 @@
 					"name": "Exact candidate PageForms fork",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-farm",
-						"ref": "e44f1ed0582b1b8ff98d0f86fe6d5a925f4b089f",
+						"ref": "b3819085cbfb5a7121dd589e5d2880791a36a558",
 						"path": ".summary-lab/farm",
 						"sparse-checkout": "extensions/PageFormsWikidebates",
 						"persist-credentials": false
@@ -109,7 +109,7 @@
 				},
 				{
 					"name": "Install disposable dependencies",
-					"run": "set -euo pipefail\ntest \"$(git -C .summary-lab/mediawiki/skins/MinervaNeue rev-parse HEAD)\" = \"$(git -C .summary-lab/farm ls-tree HEAD skins/MinervaNeue | awk '$1 == \"160000\" {print $3}')\"\ntest \"$(git -C .summary-lab/farm rev-parse HEAD)\" = 'e44f1ed0582b1b8ff98d0f86fe6d5a925f4b089f'\ntest \"$(git -C .summary-lab/mediawiki/skins/Vector rev-parse HEAD)\" = \"$(git -C .summary-lab/farm ls-tree HEAD skins/Vector | awk '$1 == \"160000\" {print $3}')\"\ntest \"$(git -C .summary-lab/mediawiki/extensions/MobileFrontend rev-parse HEAD)\" = \"$(git -C .summary-lab/farm ls-tree HEAD extensions/MobileFrontend | awk '$1 == \"160000\" {print $3}')\"\nmv .summary-lab/farm/extensions/PageFormsWikidebates .summary-lab/mediawiki/extensions/\ncomposer install --working-dir=.summary-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
+					"run": "set -euo pipefail\ntest \"$(git -C .summary-lab/mediawiki/skins/MinervaNeue rev-parse HEAD)\" = \"$(git -C .summary-lab/farm ls-tree HEAD skins/MinervaNeue | awk '$1 == \"160000\" {print $3}')\"\ntest \"$(git -C .summary-lab/farm rev-parse HEAD)\" = 'b3819085cbfb5a7121dd589e5d2880791a36a558'\ntest \"$(git -C .summary-lab/mediawiki/skins/Vector rev-parse HEAD)\" = \"$(git -C .summary-lab/farm ls-tree HEAD skins/Vector | awk '$1 == \"160000\" {print $3}')\"\ntest \"$(git -C .summary-lab/mediawiki/extensions/MobileFrontend rev-parse HEAD)\" = \"$(git -C .summary-lab/farm ls-tree HEAD extensions/MobileFrontend | awk '$1 == \"160000\" {print $3}')\"\nmv .summary-lab/farm/extensions/PageFormsWikidebates .summary-lab/mediawiki/extensions/\ncomposer install --working-dir=.summary-lab/mediawiki --no-interaction --prefer-dist --no-progress\nnpm ci --prefix tests --ignore-scripts\nnode tests/node_modules/playwright-core/cli.js install --with-deps chromium"
 				},
 				{
 					"name": "Test rule mapping and real bilingual FormEdit publication",

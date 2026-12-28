@@ -3,8 +3,10 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -26,6 +28,7 @@ final class ArgumentGraphNavigationImpact {
 
 	private function __construct( private readonly IDatabase $connection, private readonly array $witness,
 		private readonly GraphRepairBatch $batch, private readonly array $sourceIds,
+		private readonly int $evidenceUntil,
 		private readonly ?ArgumentGraphDependencyObservationInstallation $installation = null,
 		private readonly ?ArgumentGraphDependencySeal $seal = null, private readonly array $planner = [],
 		private readonly bool $equivalent = false ) {
@@ -168,7 +171,8 @@ final class ArgumentGraphNavigationImpact {
 	}
 
 	/** Actual maintenance entry point, never a request-selected publisher. */
-	public static function prepareReviewed( ArgumentGraphDependencyObservationInstallation $installation ): array {
+	public static function prepareReviewed( ArgumentGraphDependencyObservationInstallation $installation,
+		?int $singleChunk = null ): array {
 		$contract = $installation->reviewedContract();
 		if ( PHP_SAPI !== 'cli' || !Publication::enabledForContract( $contract ) ||
 			!$installation->scopedPublicationReady() ) {
@@ -176,12 +180,15 @@ final class ArgumentGraphNavigationImpact {
 		}
 		$seal = $installation->plannerSeal();
 		$seal->resetPlan();
-		return self::prepareFreshness( $contract, $installation, $seal );
+		return self::prepareFreshness( $contract, $installation, $seal, $singleChunk );
 	}
 
 	private static function prepareFreshness( string $contract,
 		?ArgumentGraphDependencyObservationInstallation $installation = null,
-		?ArgumentGraphDependencySeal $seal = null ): array {
+		?ArgumentGraphDependencySeal $seal = null, ?int $singleChunk = null ): array {
+		if ( $singleChunk !== null && ( $singleChunk < 1 || $singleChunk > 10 ) ) {
+			throw new InvalidArgumentException( 'Expected bounded single verified repair chunk' );
+		}
 		if ( PHP_SAPI !== 'cli' || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			return self::unavailable( 'invalid-observation-context' );
 		}
@@ -191,14 +198,17 @@ final class ArgumentGraphNavigationImpact {
 		}
 		$started = time();
 		$witness = $shared = null;
-		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, &$witness, &$shared, $seal ): array {
-			return self::inspectReference( $db, $contract, $witness, $shared, $seal );
+		$result = $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, &$witness, &$shared, $seal, $singleChunk ): array {
+			return self::inspectReference( $db, $contract, $witness, $shared, $seal, $singleChunk );
 		}, IDatabase::ATOMIC_CANCELABLE );
 		\MediaWiki\MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 		if ( $result['status'] !== 'candidate' ) {
 			return $result;
 		}
-		$witness['valid_until'] = min( $witness['valid_until'], $started + self::MAX_REFERENCE_AGE );
+		// The short publication deadline limits the concurrent repair witness;
+		// it is not the lifetime of the independently verified graph.
+		$evidenceUntil = $witness['valid_until'];
+		$witness['valid_until'] = min( $evidenceUntil, $started + self::MAX_REFERENCE_AGE );
 		if ( $witness['valid_until'] <= time() ) {
 			return self::unavailable( 'expired-preparation' );
 		}
@@ -213,8 +223,11 @@ final class ArgumentGraphNavigationImpact {
 		$planner = array_intersect_key( $shared, array_flip( [ 'planner_mode', 'planner_elapsed_us', 'planner_matched_rows' ] ) );
 		return [ 'status' => 'prepared', 'authoritative' => false,
 			'impact_count' => count( $witness['impact'] ),
+			'local_adjacency' => isset( $witness['directional']['local'] ),
+			'reused_sources' => count( array_filter( $shared['prepared'], static fn ( array $source ): bool =>
+				( $source['origin'] ?? null ) === 'reviewed-reuse' ) ),
 			'reference' => new self( $db, $witness, $shared['batch'], array_keys( $shared['source_reasons'] ),
-				$installation, $seal, $planner, ( $shared['equivalent'] ?? false ) === true ) ];
+				$evidenceUntil, $installation, $seal, $planner, ( $shared['equivalent'] ?? false ) === true ) ];
 	}
 
 	/**
@@ -232,6 +245,11 @@ final class ArgumentGraphNavigationImpact {
 		}
 		$now = time();
 		$w = $this->witness;
+		// A local publication intentionally cannot certify an arbitrary subject
+		// without reading its complete reverse closure.
+		if ( isset( $w['directional']['local'] ) ) {
+			return self::unavailable( 'local-adjacency-requires-reverse-witness' );
+		}
 		if ( $w['valid_until'] <= $now || in_array( $id, $w['impact'], true ) ) {
 			return self::unavailable( 'expired-or-impacted-subject' );
 		}
@@ -359,7 +377,8 @@ final class ArgumentGraphNavigationImpact {
 		): bool {
 			if ( $current === null || $current['epoch'] !== $before ||
 				array_slice( $remaining, 0, count( $ids ) ) !== $ids ||
-				$final !== ( count( $ids ) === count( $remaining ) ) ) {
+				$final !== ( count( $ids ) === count( $remaining ) ) ||
+				( isset( $current['directional']['local'] ) && !$final ) ) {
 				return false;
 			}
 			if ( $seal !== null && ( !Publication::enabledForContract( $current['contract'] ) ||
@@ -420,7 +439,7 @@ final class ArgumentGraphNavigationImpact {
 				$before === $this->witness['epoch'] && $ids === $this->sourceIds &&
 				$nextSeal !== null && $this->witness['valid_until'] > $now &&
 				Journal::lockCleanEpoch( $connection, $after ) === 'locked' ) {
-				$until = $this->witness['valid_until'];
+				$until = $this->evidenceUntil;
 				$now = time();
 				if ( $until > $now ) {
 					$carried = Journal::checkpoint( $connection, $after, $this->witness['contract'], $until, $now );
@@ -457,13 +476,13 @@ final class ArgumentGraphNavigationImpact {
 	 * Narrow direct-edge equivalence against the sealed old graph, in the
 	 * SAME consistent preparation snapshot. Revision/touched/expiry are
 	 * allowed to advance; kind, title, dependencies, ordered direct edge
-	 * identities and roles may not change. Target revision changes must
-	 * be backed by another exact positive candidate in this complete batch.
-	 * Redirects, exclusions, unresolved targets and larger batches fall back.
+	 * identities and roles may not change. Terminal revision and compatible model observation changes do not
+	 * alter canonical literal relations; retain exact redirect hop identity.
+	 * Unknown candidates and larger batches fall back.
 	 * No hash-only equality and no literal-text shortcut.
 	 */
-	private static function equivalentTopology( IDatabase $db, array $prepared ): bool {
-		if ( !$prepared || count( $prepared ) > 10 ) {
+	public static function equivalentTopology( IDatabase $db, array $prepared ): bool {
+		if ( !$prepared || count( $prepared ) > ( PHP_SAPI === 'cli' ? 100 : 10 ) ) {
 			return false;
 		}
 		$candidates = [];
@@ -482,10 +501,13 @@ final class ArgumentGraphNavigationImpact {
 				return false;
 			}
 			foreach ( [ 'wagp_page', 'wagp_title', 'wagp_kind', 'wagp_language',
-				'wagp_status', 'wagp_format', 'wagp_dependencies' ] as $field ) {
+				'wagp_status', 'wagp_format' ] as $field ) {
 				if ( (string)$row->$field !== (string)$expected['state'][$field] ) {
 					return false;
 				}
+			}
+			if ( !GraphStore::sameLiteralDependencies( $row->wagp_dependencies, $expected['state']['wagp_dependencies'] ) ) {
+				return false;
 			}
 			$old = [];
 			foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )
@@ -497,24 +519,9 @@ final class ArgumentGraphNavigationImpact {
 				GraphStore::edgeHash( $old ) !== $row->wagp_edges_hash ) {
 				return false;
 			}
-			foreach ( $expected['edges'] as $i => $edge ) {
-				$before = $old[$i];
-				if ( $edge['wage_resolution'] !== 'argument' || $edge['wage_trace'] !== null ||
-					$before['wage_trace'] !== null || $edge['wage_child'] !== $edge['wage_target_page'] ||
-					!self::validId( $edge['wage_child'] ) || !self::validId( $edge['wage_target_revision'] ) ||
-					!self::validId( $before['wage_target_revision'] ) ) {
-					return false;
-				}
-				if ( $before['wage_target_revision'] !== $edge['wage_target_revision'] ) {
-					$target = $candidates[$edge['wage_child']] ?? null;
-					if ( !$target || $target->identity['revisionId'] !== $edge['wage_target_revision'] ) {
-						return false;
-					}
-				}
-				unset( $before['wage_target_revision'], $edge['wage_target_revision'] );
-				if ( $before !== $edge ) {
-					return false;
-				}
+			if ( $candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ||
+				!RelationRows::sameTopology( $old, $expected['edges'] ) ) {
+				return false;
 			}
 		}
 		return true;
@@ -528,7 +535,7 @@ final class ArgumentGraphNavigationImpact {
 	 * Other transitions retain the conservative original impact.
 	 */
 	private static function directionalImpact( IDatabase $db, array $prepared, array $changes,
-		callable $oldEdges, array $redirects, bool &$renameEquivalent ): ?array {
+		callable $oldEdges, array $redirects, bool &$renameEquivalent, bool $local = false ): ?array {
 		if ( !$prepared || count( $prepared ) > 10 ) {
 			return null;
 		}
@@ -621,18 +628,26 @@ final class ArgumentGraphNavigationImpact {
 		// starts at a changed child. Its suffix after the last newly added
 		// edge consists entirely of old edges. Seed both additions and
 		// removals; the existing bounded old-closure handles cycles.
-		$affected = $seeds ? self::calculate( $seeds, $oldEdges ) : [ 'status' => 'candidate', 'ids' => [] ];
+		// Every first differing reverse edge starts at a node in the old
+		// complete reverse witness. Checking ALL reached nodes on read is
+		// equivalent to materializing the descendant closure on write.
+		// Only a single atomic reviewed chunk can use this compact scope;
+		// legacy/continuation publications keep the conservative closure.
+		$direct = array_keys( $seeds );
+		sort( $direct, SORT_NUMERIC );
+		$affected = $local ? [ 'status' => 'candidate', 'ids' => $direct ] :
+			( $seeds ? self::calculate( $seeds, $oldEdges ) : [ 'status' => 'candidate', 'ids' => [] ] );
 		if ( $affected['status'] !== 'candidate' ) {
 			return null;
 		}
 		$renameEquivalent = $moves !== [] && $orderedEquivalent && !$affected['ids'];
 		ksort( $current, SORT_NUMERIC );
 		return [ 'affected' => $affected['ids'], 'current' => array_values( $current ),
-			'aliases' => array_keys( $moves ) ];
+			'aliases' => array_keys( $moves ) ] + ( $local ? [ 'local' => true ] : [] );
 	}
 
 	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness, ?array &$shared,
-		?ArgumentGraphDependencySeal $seal = null ): array {
+		?ArgumentGraphDependencySeal $seal = null, ?int $singleChunk = null ): array {
 		$witness = $shared = null;
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		require_once __DIR__ . '/ArgumentGraphScopedEvidence.php';
@@ -676,7 +691,8 @@ final class ArgumentGraphNavigationImpact {
 			return self::unavailable( 'index-unavailable' );
 		}
 		$shared = GraphRepairBatch::prepareCompleteReference( self::MAX_SOURCES,
-			$seal === null ? null : $seal->plan( ... ) );
+			$seal === null ? null : $seal->plan( ... ),
+			$seal !== null && $singleChunk !== null && GraphRenderCache::semanticEnabled() );
 		if ( $shared['status'] !== 'prepared' ) {
 			return self::unavailable( $shared['reason'] ?? $shared['status'] );
 		}
@@ -708,7 +724,7 @@ final class ArgumentGraphNavigationImpact {
 			if ( !$candidate instanceof GraphCandidate ) {
 				return self::unavailable( 'unsupported-source' );
 			}
-			if ( $source['origin'] !== 'private-projection' ||
+			if ( !GraphCandidate::preparedProjection( $source ) ||
 				$candidate->identity['pageId'] !== $id || !$candidate->sourceStillCurrent() ||
 				!$candidate->targetsStillCurrent() ) {
 				return self::unavailable( 'changed-projection' );
@@ -742,10 +758,23 @@ final class ArgumentGraphNavigationImpact {
 			}
 			return $edges;
 		};
-		$result = self::calculate( $proposed, $oldEdges );
 		$renameEquivalent = false;
+		$local = $seal !== null && $singleChunk !== null && count( $prepared ) <= $singleChunk &&
+			GraphRenderCache::semanticEnabled();
 		$directional = $seal === null ? null : self::directionalImpact( $db, $prepared, $changes, $oldEdges,
-			$evidence['redirects'], $renameEquivalent );
+			$evidence['redirects'], $renameEquivalent, $local );
+		if ( isset( $directional['local'] ) ) {
+			// In the local format impact only indexes the exact identities
+			// and direct changed children. It must not be used as a closure
+			// or converted into a conservative continuation.
+			$ids = array_values( array_unique( array_merge( array_keys( $proposed ), $directional['affected'] ) ) );
+			sort( $ids, SORT_NUMERIC );
+			$result = count( $ids ) <= self::MAX_NODES ?
+				[ 'status' => 'candidate', 'authoritative' => false, 'ids' => $ids,
+					'seeds' => count( $ids ), 'examined_rows' => 0 ] : self::unavailable( 'node-budget' );
+		} else {
+			$result = self::calculate( $proposed, $oldEdges );
+		}
 		$shared['equivalent'] = $shared['equivalent'] || $renameEquivalent;
 		if ( $result['status'] !== 'candidate' ) {
 			return $result;

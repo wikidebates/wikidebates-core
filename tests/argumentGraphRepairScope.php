@@ -16,15 +16,18 @@ $db = GraphStore::database();
 foreach ( [ 'page', 'edge' ] as $table ) {
 	$db->sourceFile( dirname( __DIR__ ) . '/sql/' . $db->getType() . "/argument-graph-$table.sql" );
 }
-$source = static function ( int $id, string $title, array $dependencies ) use ( $db ): void {
-	$db->insert( GraphStore::PAGES, [
+$sourceRow = static function ( int $id, string $title, array $dependencies ): array {
+	return [
 		'wagp_page' => $id, 'wagp_revision' => $id * 3, 'wagp_title' => $title,
 		'wagp_touched' => '20010101000000', 'wagp_fingerprint' => str_repeat( 'a', 64 ),
 		'wagp_kind' => 2, 'wagp_language' => 'en', 'wagp_status' => 'candidate',
 		'wagp_format' => ArgumentMapProjection::DATA_KEY, 'wagp_valid_until' => time() + 600,
 		'wagp_dependencies' => json_encode( $dependencies, JSON_THROW_ON_ERROR ),
 		'wagp_edges_hash' => str_repeat( 'b', 64 ),
-	], __METHOD__ );
+	];
+};
+$source = static function ( int $id, string $title, array $dependencies ) use ( $db, $sourceRow ): void {
+	$db->insert( GraphStore::PAGES, $sourceRow( $id, $title, $dependencies ), __METHOD__ );
 };
 $source( 10, 'Source_A', [
 	[ 'namespace' => NS_TEMPLATE, 'title' => '123', 'page' => 0, 'revision' => 0, 'fingerprint' => 'missing' ],
@@ -368,6 +371,12 @@ $db->update( GraphStore::PAGES, [ 'wagp_title' => 'Source_A' ], [ 'wagp_page' =>
 echo 'WD_DEPENDENCY_INDEX_PARITY=PASS ' . $db->getType() . ' states=' . $expected['states'] .
 	' index_rows=' . count( $expected['rows'] ) . ' max_matched_rows=' . $maximum . "\n";
 
+// Retain the exact previous rows, so the scale exercise reuses this
+// same independently checked generation after the negative tests.
+$priorDependencies = $db->newSelectQueryBuilder()->select( 'wagp_dependencies' )->from( GraphStore::PAGES )
+	->where( [ 'wagp_page' => 10 ] )->caller( __METHOD__ )->fetchField();
+$priorTrace = $db->newSelectQueryBuilder()->select( 'wage_trace' )->from( GraphStore::EDGES )
+	->where( [ 'wage_parent' => 20 ] )->caller( __METHOD__ )->fetchField();
 $db->update( GraphStore::PAGES, [ 'wagp_dependencies' => '{' ], [ 'wagp_page' => 10 ], __METHOD__ );
 same( 'invalid-dependencies', $plan( $change( NS_MAIN, 'Unrelated', 200 ) )['reason'],
 	'Malformed dependency cannot silently narrow scope' );
@@ -380,3 +389,107 @@ same( 'invalid-target-observation', $plan( $change( NS_MAIN, 'Unrelated', 200 ) 
 same( 'invalid-target-observation', ArgumentGraphDependencyIndex::audit( $db )['reason'],
 	'Malformed redirect trace cannot be certified by the index' );
 echo "OK: {$db->getType()} targeted repair scope, missing names, nested redirects, namespace, title reuse, corruption and global fallback\n";
+
+// This is explicitly a synthetic *index workload*, not corpus or HTTP
+// performance. Reuse the same disposable MariaDB fixture, source writer,
+// independent scan and audit; no second benchmark schema or production work.
+// Scale by index rows (not page counts): the current FR/EN observations
+// were approximately 138853 and 50101 index rows. One synthetic source
+// contributes one stored source, one dependency, and two edge observations.
+if ( $db->getType() === 'mysql' ) {
+	$db->update( GraphStore::PAGES, [ 'wagp_dependencies' => $priorDependencies ],
+		[ 'wagp_page' => 10 ], __METHOD__ );
+	$db->update( GraphStore::EDGES, [ 'wage_trace' => $priorTrace ], [ 'wage_parent' => 20 ], __METHOD__ );
+	$commit();
+	same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Restore precise small-scale baseline' );
+	$commit();
+	$nextId = 10000;
+	$summary = static function ( array $samples ): array {
+		sort( $samples, SORT_NUMERIC );
+		$n = count( $samples );
+		return [
+			'n' => $n, 'p50_ms' => round( $samples[(int)ceil( $n * .5 ) - 1], 3 ),
+			'p95_ms' => round( $samples[(int)ceil( $n * .95 ) - 1], 3 ),
+		];
+	};
+	foreach ( [ 50101, 138853 ] as $targetRows ) {
+		$beforeRows = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( $index )
+			->caller( __METHOD__ )->fetchField();
+		$commit();
+		$add = (int)ceil( ( $targetRows - $beforeRows ) / 4 );
+		$firstId = $nextId;
+		$started = hrtime( true );
+		foreach ( array_chunk( range( $nextId, $nextId + $add - 1 ), 100 ) as $chunk ) {
+			$writeIndexed( $chunk, static function () use ( $db, $sourceRow, $chunk ): void {
+				$states = $edges = [];
+				foreach ( $chunk as $id ) {
+					$states[] = $sourceRow( $id, 'Scale_source_' . $id, [ [
+						'namespace' => NS_TEMPLATE, 'title' => 'Scale_model_' . ( $id % 100 ),
+						'page' => 0, 'revision' => 0, 'fingerprint' => 'missing',
+					] ] );
+					$rows = RelationRows::build( [
+						'kind' => 'argument', 'language' => 'en', 'right' => [],
+						'left' => [ [ 'page' => 'Scale_target_' . $id, 'title' => 'Label' ] ],
+					], 'en', static fn ( string $name ): string => $name,
+						static fn ( string $name ): array => [ 'status' => 'missing' ] );
+					same( 1, count( $rows['edges'] ), 'One synthetic direct target observation' );
+					$edges[] = [ 'wage_parent' => $id ] + $rows['edges'][0];
+				}
+				$db->insert( GraphStore::PAGES, $states, __METHOD__ );
+				$db->insert( GraphStore::EDGES, $edges, __METHOD__ );
+			} );
+		}
+		$nextId += $add;
+		$buildMs = ( hrtime( true ) - $started ) / 1e6;
+		$actual = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( $index )
+			->caller( __METHOD__ )->fetchField();
+		same( $beforeRows + 4 * $add, $actual, 'Exact scaled observation cardinality' );
+		check( $actual >= $targetRows && $actual < $targetRows + 4, 'Production-order synthetic index size' );
+		$commit();
+		$started = hrtime( true );
+		$audit = ArgumentGraphDependencyIndex::audit( $db );
+		same( 'matching', $audit['status'], 'Independently audit every scaled graph/index row' );
+		$auditMs = ( hrtime( true ) - $started ) / 1e6;
+		$commit();
+		$cases = [
+			'known-redirect' => [ $change( NS_MAIN, 'Intermediate', 82 ) ],
+			'newly-created-target' => [ $change( NS_MAIN, 'Scale_target_' . $firstId, 700000 ) ],
+			'changed-source' => [ $change( NS_MAIN, 'Scale_source_' . $firstId, $firstId ) ],
+			'absent-unrelated' => [ $change( NS_MAIN, 'Never_indexed', 700001 ) ],
+		];
+		$results = [];
+		foreach ( $cases as $name => $entries ) {
+			$scanTimes = $indexTimes = [];
+			$reference = null;
+			for ( $i = 0; $i < 9; $i++ ) {
+				$start = hrtime( true );
+				$scan = $plan( ...$entries );
+				$scanTimes[] = ( hrtime( true ) - $start ) / 1e6;
+				same( 'targeted', $scan['mode'], 'Scaled complete scan remains within state and edge bounds' );
+				$reference = $scan['sources'];
+				$commit();
+			}
+			for ( $i = 0; $i < 25; $i++ ) {
+				$start = hrtime( true );
+				$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $entries );
+				$indexTimes[] = ( hrtime( true ) - $start ) / 1e6;
+				same( 'candidate', $indexed['status'], 'Scaled indexed result available' );
+				same( $reference, $indexed['sources'], 'Exact scaled scope and reasons match independent scan' );
+				same( false, $indexed['authoritative'], 'Synthetic scale never grants authority' );
+				check( $indexed['matched_rows'] < 50, 'Local match count independent of scaled row count' );
+				$commit();
+			}
+			$results[$name] = [
+				'scan' => $summary( $scanTimes ), 'index' => $summary( $indexTimes ),
+				'matched_rows' => $indexed['matched_rows'], 'sources' => count( $reference ),
+				'scanned' => $scan['scanned'],
+			];
+		}
+		echo 'WD_DEPENDENCY_INDEX_SCALE=' . json_encode( [
+			'synthetic' => true, 'authoritative' => false, 'engine' => $db->getType(),
+			'target_rows' => $targetRows, 'actual_rows' => $actual,
+			'build_ms' => round( $buildMs, 3 ), 'audit_ms' => round( $auditMs, 3 ),
+			'cases' => $results,
+		], JSON_THROW_ON_ERROR ) . "\n";
+	}
+}

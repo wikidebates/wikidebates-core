@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Exercise the bounded, non-authoritative graph journal observer."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 M = runpy.run_path(str(Path(__file__).resolve().parents[1] / "maintenance/watchArgumentGraphJournal.py"))
 C = runpy.run_path(str(Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphDependencyObservation.py"))
@@ -31,6 +35,66 @@ class Clock:
 
 
 class WakeupTest(unittest.TestCase):
+	def test_reviewed_runner_diagnostic(self):
+		state = Path("/private")
+		validate = mock.Mock(return_value=("runner",))
+		read = mock.Mock(return_value=b"private crontab")
+		self.assertEqual(M["reviewed_runner"](validate, state, read), ("runner",))
+		read.assert_called_once_with(["crontab", "-l"], stderr=subprocess.PIPE)
+		validate.assert_called_once_with(b"private crontab", state)
+		for error, reason in (
+			(PermissionError("private path"), "cron-read-denied"),
+			(subprocess.CalledProcessError(1, ["crontab"], stderr=b"private: Permission denied"), "cron-read-denied"),
+			(subprocess.CalledProcessError(1, ["crontab"], stderr=b"private: failure"), "cron-read-failed"),
+			(FileNotFoundError("private path"), "cron-read-failed"),
+		):
+			validate.reset_mock()
+			with self.assertRaises(M["RunnerUnavailable"]) as failure:
+				M["reviewed_runner"](validate, state, mock.Mock(side_effect=error))
+			self.assertEqual(str(failure.exception), reason)
+			validate.assert_not_called()
+		with self.assertRaisesRegex(M["RunnerUnavailable"], "^cron-runner-rejected$"):
+			M["reviewed_runner"](mock.Mock(side_effect=ValueError("private runner")), state, read)
+		with self.assertRaises(BlockingIOError):
+			M["reviewed_runner"](validate, state, mock.Mock(side_effect=BlockingIOError()))
+
+	def test_unavailable_runner_report_is_redacted_and_fail_closed(self):
+		with tempfile.TemporaryDirectory() as directory:
+			root = Path(directory)
+			maintenance = root / "extensions/Wikidebates/maintenance"
+			maintenance.mkdir(parents=True)
+			state = root / "state"
+			active = root / "reviews"
+			state.mkdir()
+			active.mkdir()
+			validate = mock.Mock()
+			acquire = mock.Mock()
+			helpers = [
+				{"WAKEUP_EXCLUSION_VERSION": 1, "acquire_wakeup_exclusion": acquire, "cron_runner": validate},
+				{"private_dir": lambda path: path},
+				{},
+			]
+			output = io.StringIO()
+			argv = ["observer", "--directory", str(state), "--review-directory", str(active),
+				"--hint-fr", str(root / "fr"), "--hint-en", str(root / "en"), "--service", "--wake"]
+			with mock.patch.dict(M["main"].__globals__, {"PRODUCTION": root,
+					"__file__": str(maintenance / "watchArgumentGraphJournal.py")}), \
+					mock.patch.object(sys, "argv", argv), \
+					mock.patch.object(runpy, "run_path", side_effect=helpers), \
+					mock.patch.object(subprocess, "check_output",
+						side_effect=subprocess.CalledProcessError(1, ["crontab"], stderr=b"secret: Permission denied")), \
+					mock.patch("shutil.which", return_value="/usr/bin/php"), \
+					contextlib.redirect_stdout(output):
+				self.assertEqual(M["main"](), 1)
+			row = json.loads(output.getvalue())
+			self.assertEqual((row["status"], row["reason"], row["batches"], row["wakes"]),
+				("unavailable", "cron-read-denied", 0, 0))
+			self.assertNotIn("secret", output.getvalue())
+			validate.assert_not_called()
+			acquire.assert_not_called()
+			self.assertFalse((state / "journal-observer-edit-cursor.json").exists())
+			self.assertFalse(M["busy"](state / "journal-observer.lock"))
+
 	def test_hints(self):
 		for status in ("idle", "dirty", "quarantined", "unavailable"):
 			self.assertEqual(M["parse_hint"](hint(status=status), "fr"), status)
