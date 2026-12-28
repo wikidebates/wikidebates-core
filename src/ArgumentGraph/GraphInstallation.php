@@ -292,7 +292,7 @@ final class GraphInstallation {
 			@@session.sql_mode AS session_mode, @@session.character_set_client AS session_charset,
 			@@session.collation_connection AS session_collation
 			FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
-			AND TRIGGER_NAME='wd_graph_lab_page_update'", __METHOD__ )->fetchRow();
+			AND TRIGGER_NAME='wd_graph_lab_page_update'", __METHOD__ )->fetchObject();
 		$atomic = $row && preg_match( '/^(?:5\.5\.5-)?([0-9]+\.[0-9]+\.[0-9]+).*MariaDB/i', $row->version, $version ) &&
 			version_compare( $version[1], '10.6.2', '>=' );
 		if ( !$row || !(int)$row->same_definer || !(int)$row->same_collation || !(int)$row->same_order || !$atomic ) {
