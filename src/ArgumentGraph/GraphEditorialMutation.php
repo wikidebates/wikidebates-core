@@ -135,6 +135,21 @@ final class GraphEditorialMutation {
 					if ( $kind === null && $oldKind === null ) {
 						return;
 					}
+					// A literal text edit does not need a private publication
+					// or a waiting article. The existing verified writer can
+					// reconcile only this bounded equivalent graph scope.
+					if ( GraphRenderCache::semanticEnabled() && $kind !== null && $kind === $oldKind ) {
+						$language = $services->getContentLanguage()->getCode();
+						$projection = GraphLiteralEvidence::project( $content->getText(), $language );
+						if ( $projection !== null && $projection === GraphLiteralEvidence::project( $oldContent->getText(), $language ) ) {
+							try {
+								require_once dirname( __DIR__, 2 ) . '/maintenance/ArgumentGraphDependencySeal.php';
+								\ArgumentGraphDependencySeal::reconcileLiteralEdit( $id, $revision );
+							} catch ( \Throwable $error ) {
+								self::logFailure( $error );
+							}
+						}
+					}
 					$subjects = [];
 					if ( $kind === $config['argumentTemplate'] ) {
 						$subjects[$id] = [

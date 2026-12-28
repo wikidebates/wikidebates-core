@@ -8,6 +8,10 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
@@ -34,8 +38,10 @@ final class ArgumentGraphDependencySeal {
 	private bool $locked = false;
 
 	public function __construct( private readonly IDatabase $db, private readonly string $token,
-		private readonly string $contract ) {
-		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' ||
+		private readonly string $contract, bool $editorial = false ) {
+		if ( ( PHP_SAPI !== 'cli' && ( !$editorial || !GraphRenderCache::semanticEnabled() ||
+			GraphReadReview::configuredContract( MediaWikiServices::getInstance()->getContentLanguage()->getCode() ) !== $contract ) ) ||
+			$db->getType() !== 'mysql' ||
 			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			throw new InvalidArgumentException( 'Expected reviewed private dependency seal' );
 		}
@@ -45,6 +51,58 @@ final class ArgumentGraphDependencySeal {
 				throw new InvalidArgumentException( 'Unsupported dependency seal table mapping' );
 			}
 		}
+	}
+
+	/**
+	 * Complete literal-only reconciliation after a committed ordinary save.
+	 * Reuse the already audited dependency index and its atomic writer;
+	 * do not install anything, parse arbitrary sources, publish a transient
+	 * scope or run a campaign. The deferred-update owner commits/rolls back.
+	 */
+	public static function reconcileLiteralEdit( int $page, int $revision ): bool {
+		$services = MediaWikiServices::getInstance();
+		$language = $services->getContentLanguage()->getCode();
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( !GraphRenderCache::semanticEnabled() || $contract === null ||
+			!GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+			return false;
+		}
+		$review = $services->getMainConfig()->get( GraphReadReview::CONFIG );
+		$db = GraphStore::database();
+		if ( $db->getType() !== 'mysql' ) {
+			return false;
+		}
+		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
+		require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
+		return $db->doAtomicSection( __METHOD__, static function () use (
+			$db, $review, $contract, $language, $page, $revision
+		): bool {
+			$seal = new self( $db, $review['campaign_id'], $contract, true );
+			$prepared = GraphRepairBatch::prepareCompleteReference( 10, $seal->plan( ... ), true );
+			if ( $prepared['status'] !== 'prepared' ||
+				!in_array( $page, array_column( $prepared['changes'], 'page' ), true ) ) {
+				return false;
+			}
+			$matched = false;
+			foreach ( $prepared['prepared'] as $source ) {
+				$candidate = $source['candidate'];
+				if ( !$candidate instanceof GraphCandidate || !$candidate->reused ) {
+					return false;
+				}
+				$matched = $matched || ( $source['id'] === $page &&
+					$candidate->identity['revisionId'] === $revision );
+			}
+			if ( !$matched || !ArgumentGraphNavigationImpact::equivalentTopology( $db, $prepared['prepared'] ) ) {
+				return false;
+			}
+			$result = $prepared['batch']->applyEditorialLiteral( $contract, $language,
+				$seal->lockPlanned( ... ), static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( $seal ): void {
+					ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids );
+					$seal->finish( $connection, $before, $after, true );
+				} );
+			return $result['status'] === 'reconciled-candidates' &&
+				$result['renewal'] === 'carried-forward';
+		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
 	private function tables(): array {

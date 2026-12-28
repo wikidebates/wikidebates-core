@@ -177,8 +177,10 @@ final class GraphRepairBatch {
 	public static function prepareCompleteReference( int $limit = 100, ?callable $verifiedPlanner = null,
 		bool $reuseReviewed = false ): array {
 		$db = GraphStore::database();
-		if ( PHP_SAPI !== 'cli' || !$db->trxLevel() ) {
-			return [ 'status' => 'fresh-cli-reference-required' ];
+		$editorial = PHP_SAPI !== 'cli';
+		if ( !$db->trxLevel() || ( $editorial && ( !$reuseReviewed || $verifiedPlanner === null ||
+			$limit > 10 || !GraphRenderCache::semanticEnabled() ) ) ) {
+			return [ 'status' => 'fresh-reviewed-reference-required' ];
 		}
 		self::validateBounds( $limit, $limit );
 		$plan = self::plan( $db, $limit, null, true, $verifiedPlanner );
@@ -187,6 +189,9 @@ final class GraphRepairBatch {
 		}
 		if ( !$plan['sources'] || $plan['sources'] > $limit ) {
 			return [ 'status' => 'source-budget' ];
+		}
+		if ( $editorial && !$plan['local_only'] ) {
+			return [ 'status' => 'nonlocal-editorial-scope' ];
 		}
 		$source = self::prepareSources( $plan['ids'], true, true, true,
 			$reuseReviewed && $verifiedPlanner !== null && $plan['local_only'] );
@@ -219,10 +224,10 @@ final class GraphRepairBatch {
 	 */
 	private function applyIndexedChunk( bool $final, callable $synchronize, bool $verify,
 		bool $deferTerminalStates, ?callable $referenceGuard = null,
-		string $guardRefusal = 'scope-publication-unavailable' ): array {
+		string $guardRefusal = 'scope-publication-unavailable', ?array $renewal = null ): array {
 		$db = GraphStore::database();
 		return $db->doAtomicSection( __METHOD__, function () use (
-			$db, $final, $synchronize, $verify, $deferTerminalStates, $referenceGuard, $guardRefusal
+			$db, $final, $synchronize, $verify, $deferTerminalStates, $referenceGuard, $guardRefusal, $renewal
 		): array {
 			if ( $referenceGuard !== null ) {
 				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
@@ -233,12 +238,37 @@ final class GraphRepairBatch {
 						'coverage_certified' => false ];
 				}
 			}
-			$result = $this->applyChunk( $final, null, $verify, $deferTerminalStates );
+			$result = $this->applyChunk( $final, $renewal, $verify, $deferTerminalStates );
 			if ( in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				$synchronize( $db, $this->epoch, $result['epoch'], array_column( $this->prepared, 'id' ) );
 			}
 			return $result;
 		}, IDatabase::ATOMIC_CANCELABLE );
+	}
+
+	/**
+	 * Finish a complete, already independently compared neutral editorial
+	 * batch in the caller's transaction. No publication or worker wait.
+	 * The same index guard, exact-token acknowledgements, row verification
+	 * and baseline carry-forward used by maintenance still apply.
+	 */
+	public function applyEditorialLiteral( string $contract, string $language,
+		callable $guard, callable $synchronize ): array {
+		if ( !GraphRenderCache::semanticEnabled() || !$this->localOnly ||
+			!$this->prepared || count( $this->prepared ) > 10 ) {
+			return [ 'status' => 'unsupported-editorial-scope' ];
+		}
+		foreach ( $this->prepared as $source ) {
+			if ( !( $source['candidate'] instanceof GraphCandidate ) || !$source['candidate']->reused ) {
+				return [ 'status' => 'unverified-editorial-source' ];
+			}
+		}
+		return $this->applyIndexedChunk( true, $synchronize, true, false,
+			function ( IDatabase $db, int $epoch ) use ( $guard, $contract ): bool {
+				return $guard( $db, $epoch ) &&
+					GraphChangeJournal::lockedBaseline( $db, $epoch, $contract, MWTimestamp::time() ) !== null &&
+					GraphChangeJournal::pending( $db, 11 ) === $this->changes;
+			}, 'editorial-scope-superseded', [ 'contract' => $contract, 'language' => $language ] );
 	}
 
 	/**
@@ -334,9 +364,9 @@ final class GraphRepairBatch {
 				continue;
 			}
 			// A current ParserCache hit may omit resource reports and
-			// transclusions. Only freshly reconstructed candidates may
-			// carry the experimental baseline; still not a coverage proof.
-			if ( $source['origin'] !== 'private-projection' ||
+			// transclusions. Only independently checked projections may
+			// carry the baseline; still not a coverage proof.
+			if ( !GraphCandidate::preparedProjection( $source ) ||
 				!$candidate instanceof GraphCandidate || $candidate->language !== $language ||
 				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ) {
 				return false;

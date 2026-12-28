@@ -4905,6 +4905,24 @@ PHP;
 		return $edit;
 	}
 
+	/** Real neutral API save, then the first editor GET without any private callback. */
+	public function immediateEditorialSave( string $title, string $source, string $parent, array $cookies ): void {
+		$this->commitEditorialSave( $title, $source, $cookies );
+		$started = hrtime( true );
+		foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+			$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+				'title' => $title, 'useskin' => $skin,
+			] ), $cookies );
+			same( 200, $view['status'], 'Neutral API edit first GET before worker: ' . $skin );
+			$this->content( $view, [ $parent ], [
+				'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable',
+				'data-wk-graph-navigation="unavailable"', 'http-equiv="refresh"',
+			] );
+		}
+		echo 'WD_GRAPH_IMMEDIATE_EDITORIAL_SAVE=PASS ' . $this->language . ' ' .
+			round( ( hrtime( true ) - $started ) / 1e6, 2 ) . " ms\n";
+	}
+
 	/** The first saved-page GET can use the directional proof or completed maintenance. */
 	public function directionalEditorialSave( string $title, string $source, string $parent, array $cookies,
 		callable $publish, ?array $cacheReader = null, ?callable $intervening = null,
@@ -5636,7 +5654,7 @@ PHP;
 
 	/** Ordinary existing-argument edit through a real non-VisualEditor PageForms form. */
 	public function pageFormsSaveViews( string $title, string $editor, string $password,
-		array $config, callable $inspectSaved, callable $repair, array $parents ): void {
+		array $config, callable $inspectSaved, callable $repair, array $parents, bool $immediate = false ): void {
 		// Load the exact production PageForms fork only for this fixture.
 		$this->setFlag( 'editorial-links', true );
 		$cookies = [];
@@ -5668,6 +5686,10 @@ PHP;
 		] );
 		same( 'Success', json_decode( $created['body'], true, 512, JSON_THROW_ON_ERROR )['edit']['result'],
 			'Actual ordinary PageForms form is saved' );
+		if ( $immediate ) {
+			// Prepare the fixture form itself, before either argument save.
+			$repair();
+		}
 		foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
 			$summary = 'WD ordinary PageForms save ' . $skin;
 			// The Minerva edit button uses a Special:FormEdit subpage;
@@ -5691,16 +5713,19 @@ PHP;
 			$inspectSaved( $summary );
 			check( $hint !== $this->moveHintStamp(), 'Ordinary form save signals the observer after commit' );
 			$viewPath = $saved['location'] . ( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) );
-			// No worker is active here. A real PageForms POST must still
-			// retain the same private continuation as a native source edit.
-			$pending = $this->editorialRequest( $viewPath, $cookies );
-			$this->pendingEditorView( $pending );
-			check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
-			$repair();
+			// Legacy continuation fixtures still exercise their old worker
+			// path. The current neutral argument save must be ready on the
+			// actual first GET, without any repair callback after the POST.
+			if ( !$immediate ) {
+				$pending = $this->editorialRequest( $viewPath, $cookies );
+				$this->pendingEditorView( $pending );
+				check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
+				$repair();
+			}
 			$ready = $this->editorialRequest( $viewPath, $cookies );
 			same( 200, $ready['status'], 'Ordinary form first complete article is available' );
 			$this->content( $ready, $parents,
-				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"', 'http-equiv="refresh"' ] );
 			$dom = new DOMDocument();
 			check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $ready['body'], LIBXML_NONET ), 'Parse current form-save article' );
 			$xpath = new DOMXPath( $dom );
@@ -5710,7 +5735,7 @@ PHP;
 			}
 		}
 		$this->setFlag( 'editorial-links', false );
-		echo "WD_POST_PAGEFORMS_SAVE_HTTP=PASS\n";
+		echo $immediate ? "WD_GRAPH_IMMEDIATE_PAGEFORMS_SAVE=PASS\n" : "WD_POST_PAGEFORMS_SAVE_HTTP=PASS\n";
 	}
 
 	/** Real authenticated session and actual PageForms schema on the disposable wiki. */

@@ -476,7 +476,7 @@ final class ArgumentGraphNavigationImpact {
 	 * Redirects, exclusions, unresolved targets and larger batches fall back.
 	 * No hash-only equality and no literal-text shortcut.
 	 */
-	private static function equivalentTopology( IDatabase $db, array $prepared ): bool {
+	public static function equivalentTopology( IDatabase $db, array $prepared ): bool {
 		if ( !$prepared || count( $prepared ) > 10 ) {
 			return false;
 		}

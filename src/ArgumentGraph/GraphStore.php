@@ -356,14 +356,18 @@ final class GraphStore {
 		if ( $status === 'inspect' ) {
 			$title = Title::makeTitle( NS_MAIN, $page->page_title );
 			$inspection = null;
-			if ( $reuseReviewed && $forcePrivate && $traceTemplates && PHP_SAPI === 'cli' && $db->trxLevel() ) {
+			if ( $reuseReviewed && $forcePrivate && $traceTemplates && $db->trxLevel() ) {
 				$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
 					->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
 				if ( $state ) {
 					$inspection = GraphCandidate::reuseReviewed( $title, $state, self::storedEdges( $db, $id ) );
 				}
 			}
-			$inspection ??= GraphCandidate::inspect( $title, $parseMissing, $forcePrivate, $traceTemplates );
+			// The editorial caller may only reuse a fully checked literal
+			// projection. Never fall back to a private parse on its save path.
+			$inspection ??= PHP_SAPI !== 'cli' && $reuseReviewed ?
+				[ 'status' => 'literal-proof-unavailable' ] :
+				GraphCandidate::inspect( $title, $parseMissing, $forcePrivate, $traceTemplates );
 			$origin = $inspection['origin'] ?? 'none';
 			$status = $inspection['status'];
 			$candidate = $inspection['candidate'] ?? null;

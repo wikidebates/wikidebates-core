@@ -112,9 +112,9 @@ final class GraphCandidate {
 			return null;
 		}
 		$sameRevision = (int)$state->wagp_revision === $identity['revisionId'];
-		if ( $sameRevision && $state->wagp_fingerprint !== $identity['fingerprint'] ) {
-			return null;
-		}
+		// A touch changes article-cache identity, not the literal source.
+		// Recheck current public bytes and the complete old relation rows
+		// below instead of requiring a previous presentation fingerprint.
 		$content = self::publicContent( $identity['pageId'], $identity['revisionId'] );
 		if ( !$content || $content->isRedirect() ) {
 			return null;
@@ -140,7 +140,7 @@ final class GraphCandidate {
 		}
 		$remaining = array_fill_keys( $models, true );
 		$hashes = [ NS_MAIN . ':' . $title->getDBkey() => hash( 'sha256', $source ) ];
-		foreach ( $dependencies as $dep ) {
+		foreach ( $dependencies as &$dep ) {
 			if ( !is_array( $dep ) || ( $dep['namespace'] ?? null ) !== NS_TEMPLATE ||
 				!is_string( $dep['title'] ?? null ) || !is_int( $dep['page'] ?? null ) ||
 				!is_int( $dep['revision'] ?? null ) || !is_string( $dep['fingerprint'] ?? null ) ) {
@@ -156,8 +156,24 @@ final class GraphCandidate {
 				!GraphLiteralEvidence::verifyDefinition( $language, $name, $model->getText() ) ) {
 				return null;
 			}
-			$hashes[NS_TEMPLATE . ':' . $dep['title']] = hash( 'sha256', $model->getText() );
+			// Model documentation or a touch can change its ordinary
+			// revision/fingerprint without changing its relation definition.
+			// Independently verify the current definition, then record its
+			// current identity, not the previous presentation metadata.
+			$current = AnonymousCacheSafety::forTitle( Title::makeTitle( NS_TEMPLATE, $dep['title'] ) );
+			$currentModel = $current === null ? null :
+				( $current['pageId'] === $dep['page'] && $current['revisionId'] === $dep['revision'] ?
+					$model : self::publicContent( $current['pageId'], $current['revisionId'] ) );
+			if ( !$currentModel || $currentModel->isRedirect() ||
+				!GraphLiteralEvidence::verifyDefinition( $language, $name, $currentModel->getText() ) ) {
+				return null;
+			}
+			$dep['page'] = $current['pageId'];
+			$dep['revision'] = $current['revisionId'];
+			$dep['fingerprint'] = $current['fingerprint'];
+			$hashes[NS_TEMPLATE . ':' . $dep['title']] = hash( 'sha256', $currentModel->getText() );
 		}
+		unset( $dep );
 		$rows = RelationRows::build( $literal, $language, [ self::class, 'normalize' ],
 			static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
 		if ( $rows === null ) {

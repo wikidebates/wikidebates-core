@@ -2203,10 +2203,27 @@ try {
 	if ( $httpLab !== null ) {
 		$editor = $httpLab->scopedLogin( $readerName, $password );
 		$cacheReader = $httpLab->scopedLogin( $readerName, $password );
+		$assertImmediate = static function () use ( $db, $contract, $commit ): void {
+			$commit();
+			same( [], Journal::pending( $db ), 'Neutral web save requires no private repair' );
+			check( Journal::matchesFence( $db, $contract, time() ), 'Neutral web save retains current graph baseline' );
+			$commit();
+		};
+		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
+			'{{Argument|summary=Immediate literal summary}}', $independentParentTitle->getPrefixedText(), $editor );
+		$assertImmediate();
+		$httpLab->pageFormsSaveViews( $independentTitle->getPrefixedText(), $readerName, $password,
+			$config, static function ( string $summary ) use ( $assertImmediate, $services, $independentTitle, $commit ): void {
+				$commit();
+				$current = $services->getRevisionLookup()->getRevisionByTitle( $independentTitle, 0, IDBAccessObject::READ_LATEST );
+				check( $current && str_contains( $current->getContent( SlotRecord::MAIN )->getText(), $summary ),
+					'Actual PageForms summary saved' );
+				$assertImmediate();
+			}, $refresh, [ $independentParentTitle->getPrefixedText() ], true );
 		$editorialScope = null;
 		$httpLab->directionalEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|text=Editorial semantic cache reuse}}', $independentParentTitle->getPrefixedText(),
-			$editor, $refresh, $cacheReader, static function () use (
+			$editor, $assertImmediate, $cacheReader, static function () use (
 				$save, $independentParentTitle, $body, $prepareLocal, &$editorialScope
 			): void {
 				$save( $independentParentTitle, str_replace( 'Semantic cache body edit', 'Editorial parent body edit', $body ) );
