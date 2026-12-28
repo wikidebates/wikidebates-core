@@ -5,6 +5,60 @@ wikidebates-mediawiki-farm #945. No production schema, cache policy, feature fla
 in this draft. Existing graph/index remain the source of truth. The discontinued
 shadow table experiment is retained in history (ab68b9e3), not in the active diff.
 
+## Governing relation-only contract (implementation revision)
+
+The graph is the typed child-page relations of the canonical parent wikitext,
+not the article's other fields, its rendered HTML, or its deployment settings.
+A body-only edit must leave the relation graph and its live certification
+usable; a page's own body and child list must render immediately following
+its save, without waiting for any graph worker or intermediate publication.
+
+Implemented in this series:
+- `GraphEditorialMutation` no longer gates an ordinary existing argument's
+  own saved article in current semantic mode. The normal renderer can withhold
+  an unproved incoming panel without withholding the local article. Related
+  child continuations and specialized move/create flows retain their existing
+  correctness rules. Real registered Vector/Minerva tests observe the updated
+  body/child list before any scope/repair and compare the old outgoing rows
+  and epoch before/after both GETs.
+- `GraphLiteralEvidence::relationSource` extracts the canonical root's two
+  relation fields using the existing source boundaries and native list decoder.
+  `GraphCandidate` independently checks the actual relation model definitions,
+  parses only that input in its private graph producer, compares the literal
+  witness and parser output, and records only those relation dependencies.
+  Editorial template complexity, revision magic words, citation/keyword fields,
+  and child display labels are not graph dependencies. No changes to the full
+  article renderer or the public map contract. Unknown relation expressions
+  or ambiguous root shapes retain the conservative native path.
+- The existing native `RevisionFromEditComplete` hook (after page_latest
+  update, inside MW's page transaction) classifies an exact neutral revision
+  from the previously verified graph source and current relation evidence.
+  It does not repair the graph or take the global control lock. Reuse the
+  existing capture token; bind the otherwise unused non-control checkpoint
+  fields to that token, actual revision, reviewed graph state and contract.
+  The semantic fence and existing complete reverse witness accept the neutral
+  observation; a later capture replaces the token and invalidates only that
+  proof. The usual metadata reconciliation remains separate and can consume
+  the token; no new graph, tables, triggers, dependencies on LocalSettings or
+  deployment change is introduced by this classification.
+- The HTTP fixture uses a separate primary observation in PageSaveComplete
+  (before deferred metadata reconciliation) to assert that the committed
+  article revision is new, the graph observation is still old, its token is
+  pending only for metadata, the graph's certification is live, and the actual
+  incoming navigation is available. Additional test replaces a classified
+  token to prove that it cannot hide later edits.
+
+Scope and validation boundary: a pending metadata token is not a changed
+relation. Existing repair metadata, review/integrity safeguards and activation
+remain; none grants deployment authority. A genuinely unknown input, unusual
+non-native source, direct SQL mutation/import, unmatched dependency, or
+unobserved relation change cannot be classified as neutral by assertion.
+Ordinary source-body continuity does not certify uncertain incoming navigation
+(e.g. a cycle or concurrent relation change). Remaining work must explicitly
+test high-fanout metadata reconciliation and presentation-only touch/model
+mutations independently of ordinary native saves. A complete green workflow
+suite alone does not establish those missing cases. No merge or deployment.
+
 ## Problem and evidence
 
 The SQL capture deliberately journals changes to page state, including changes

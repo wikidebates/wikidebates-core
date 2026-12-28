@@ -95,7 +95,7 @@ final class GraphEditorialMutation {
 				return;
 			}
 			$projection = GraphLiteralEvidence::project( $content->getText(), $language );
-			if ( $projection === null || $projection !== GraphLiteralEvidence::project( $old->getText(), $language ) ) {
+			if ( !GraphLiteralEvidence::sameRelations( $projection, GraphLiteralEvidence::project( $old->getText(), $language ) ) ) {
 				return;
 			}
 			$db = GraphStore::database();
@@ -185,7 +185,8 @@ final class GraphEditorialMutation {
 					if ( GraphRenderCache::semanticEnabled() && $kind !== null && $kind === $oldKind ) {
 						$language = $services->getContentLanguage()->getCode();
 						$projection = GraphLiteralEvidence::project( $content->getText(), $language );
-						if ( $projection !== null && $projection === GraphLiteralEvidence::project( $oldContent->getText(), $language ) ) {
+						if ( GraphLiteralEvidence::sameRelations( $projection,
+							GraphLiteralEvidence::project( $oldContent->getText(), $language ) ) ) {
 							try {
 								require_once dirname( __DIR__, 2 ) . '/maintenance/ArgumentGraphDependencySeal.php';
 								\ArgumentGraphDependencySeal::reconcileLiteralEdit( $id, $revision );

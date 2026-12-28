@@ -275,6 +275,20 @@ final class GraphLiteralEvidence {
 		return ArgumentMapProjection::compact( $argument ? 'argument' : 'debate', $language, $lists[0], $lists[1] );
 	}
 
+	/** The parent graph depends on typed page targets, never their displayed labels. */
+	public static function sameRelations( ?array $before, ?array $after ): bool {
+		if ( $before === null || $after === null ||
+			$before['kind'] !== $after['kind'] || $before['language'] !== $after['language'] ) {
+			return false;
+		}
+		foreach ( [ 'left', 'right' ] as $side ) {
+			if ( array_column( $before[$side], 'page' ) !== array_column( $after[$side], 'page' ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	private static function plainText( string $text ): bool {
 		return strpbrk( $text, '{}<>' ) === false && !str_contains( $text, '__' ) &&
 			!str_contains( $text, '&' );

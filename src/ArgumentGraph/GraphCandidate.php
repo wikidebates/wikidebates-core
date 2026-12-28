@@ -172,7 +172,7 @@ final class GraphCandidate {
 			$literal = $relation['projection'];
 			$previous = $sameRevision ? $content : self::publicContent( $identity['pageId'], (int)$state->wagp_revision );
 			if ( !$previous || $previous->isRedirect() ||
-				GraphLiteralEvidence::project( $previous->getText(), $language ) !== $literal ||
+				!GraphLiteralEvidence::sameRelations( GraphLiteralEvidence::project( $previous->getText(), $language ), $literal ) ||
 				!GraphLiteralEvidence::agrees( $literal, (int)$state->wagp_kind, $oldEdges, [ self::class, 'normalize' ] ) ) {
 				return null;
 			}

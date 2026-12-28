@@ -1874,6 +1874,10 @@ try {
 	same( null, GraphLiteralEvidence::relationSource(
 		'{{Argument|justifications={{Justification|page=WD {{REVISIONID}}}}}}', $language ),
 		'Actually dynamic relation fields keep the native parser path' );
+	check( GraphLiteralEvidence::sameRelations(
+		GraphLiteralEvidence::project( $newText, $language ),
+		GraphLiteralEvidence::project( str_replace( 'page=' . $target, 'page=' . $target . '|' . $label . '=New display label', $newText ), $language ) ),
+		'Changing a displayed child label leaves typed targets unchanged' );
 	same( [ 'Argument' ], GraphLiteralEvidence::staticModels( '{{Argument|summary=Text with [[Ordinary link]]}}', $language ),
 		'Literal link in an unrelated field does not add a relation model' );
 	same( [ 'Argument', 'WD editorial summary text' ], GraphLiteralEvidence::staticModels(
@@ -2355,6 +2359,24 @@ try {
 		$commit();
 		$repairScoped( $editorialScope );
 		$checkpoint();
+		// A neutral token must be a property of the exact native revision,
+		// never a permanent exemption of the page from journal capture.
+		$neutralRevision = $save( $independentParentTitle,
+			substr( $newText, 0, -2 ) . '|summary=Neutral token cancellation fixture}}' );
+		$neutralId = $neutralRevision->getPageId();
+		$db->doAtomicSection( __METHOD__, static function () use ( $independentParentTitle, $neutralId, $neutralRevision, $contract ): void {
+			check( GraphStore::markNeutralEditorialRevision( $independentParentTitle, $neutralId,
+				$neutralRevision->getId(), $contract ), 'Independent exact equivalent source certifies existing token' );
+		}, IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		check( Journal::matchesFence( $db, $contract, time() ), 'Neutral token preserves existing live fence' );
+		$commit();
+		$db->doAtomicSection( __METHOD__, static fn () => GraphRepairBatch::requestRefresh( $db, [ $neutralId ] ),
+			IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		check( !Journal::matchesFence( $db, $contract, time() ), 'A replacement token cancels old neutral proof' );
+		$commit();
+		$refresh();
 		// The source article must render its new local child list before
 		// even a private scope has been prepared. Check the real pending
 		// tokens and outgoing rows on both sides of each registered GET.
