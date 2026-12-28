@@ -41,7 +41,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
 		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, rollback', false, true );
-		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight and positive reviewed maintenance: validate actual relations, not the historical runtime digest' );
+		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight: validate actual relations, not the historical runtime digest (automatic for positive semantic maintenance)' );
 		$this->addOption( 'observe-review-installation', 'Preflight only: observe exact graph schema, capture and seal presence without writes' );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
@@ -841,8 +841,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 		// In persistent semantic mode the review binds this installation, not
 		// the lifetime of unrelated parser or deployment settings. The existing
 		// repair/audit path verifies actual source, model and target evidence.
-		$relationOnly = $review !== null && $this->hasOption( 'relation-only-maintenance' ) &&
-			GraphRenderCache::semanticEnabled();
+		$relationOnly = $review !== null && $maintain && $seconds > 0 && $previousContract === null &&
+			!$this->hasOption( 'recover-quarantine' ) && GraphRenderCache::semanticEnabled();
 		$runtime = null;
 		try {
 			if ( $relationOnly ) {

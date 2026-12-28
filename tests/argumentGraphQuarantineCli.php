@@ -239,10 +239,20 @@ if ( !$launcherFixture ) {
 		], 'preflight' );
 		check( $relations['ready'] && $relations['relation_only_maintenance'] &&
 			!isset( $relations['runtime_sha256'] ), 'Ordinary semantic preflight uses no runtime digest' );
+		$commit();
+		$beforeIdle = Journal::epoch( $db );
+		$commit();
+		$run( [ ...$maintain, '--maintain-dependency-observation',
+			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
+		$commit();
+		same( $beforeIdle, Journal::epoch( $db ), 'Unrelated setting alone leaves graph generation unchanged' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Unrelated setting alone leaves certification live' );
+		same( [], Journal::pending( $db ), 'No edit or repair for unrelated setting' );
+		$commit();
 		$save( Title::newFromText( 'WD CLI parent' ),
 			'{{Argument|justifications={{Justification|page=WD CLI child}}|summary=Neutral summary.}}' );
 		$repaired = $run( [ ...$maintain, '--maintain-dependency-observation',
-			'--relation-only-maintenance', '--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
+			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
 		same( 'checkpoint-written', $repaired['reviewed_maintenance_checkpoint']['status'],
 			'Actual semantic repair keeps original review after unrelated settings drift' );
 		$commit();

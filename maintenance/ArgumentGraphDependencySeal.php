@@ -944,6 +944,12 @@ final class ArgumentGraphDependencySeal {
 		}
 		$row = $this->row( true );
 		$count = $this->generation( $after, true );
+		// An editorial rebind can now leave every dependency key and edge
+		// untouched. The exact locked seal is still valid; no new stamp.
+		if ( $after === $before && $row === $planned && $count === $planned['rows'] ) {
+			$this->planned = $row;
+			return;
+		}
 		if ( $row === null || $count === null || $row['revision'] <= $planned['revision'] ||
 			$row['verified_revision'] !== $planned['verified_revision'] || $row['epoch'] !== $before ||
 			$row['rows'] !== $planned['rows'] || $row['binding'] !== $planned['binding'] ||

@@ -71,10 +71,8 @@ non-native source, direct SQL mutation/import, unmatched dependency, or
 unobserved relation change cannot be classified as neutral by assertion.
 Ordinary source-body continuity does not certify uncertain incoming navigation
 (e.g. a cycle or concurrent relation change). Remaining work must explicitly
-verify the high-fanout test below, remove residual per-parent observation
-revision rebinds (currently bounded by the existing worker budget), and
-address presentation-only touch/model mutations independently of ordinary
-native saves. A complete green workflow
+verify the source-only high-fanout test below and address presentation-only
+touch/model mutations independently of ordinary native saves. A complete green workflow
 suite alone does not establish those missing cases. No merge or deployment.
 
 ### Source-only neutral observation
@@ -90,8 +88,16 @@ digest is still verified; no schema or capture trigger changes. The test
 requires no pending repair, byte-identical incoming edges and parent states
 through two real saves and an idle worker pass, and a fresh independent audit
 of those parent rows. Real localized citation/section/keyword changes also
-have separate tests. Presentation-only mutations and administrative runtime
-identity still require separate validation and treatment.
+have separate tests. The source-only writer reuses the already locked dependency seal unchanged
+when no watched dependency row changed (rather than demanding a fabricated
+mutation). Ordinary positive reviewed semantic maintenance automatically
+uses the existing relation-only path, without requiring a new configuration
+or CLI flag. Explicit installation, release handoff and quarantine recovery
+retain their verified setup checks. An isolated CLI test checks that an
+unrelated settings change alone preserves the generation and certification,
+then repairs an actual edit using the original review. These changes remain
+pending full validation. Presentation-only touch/model mutations still need
+separate treatment.
 
 ## Problem and evidence
 
