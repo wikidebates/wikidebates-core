@@ -2261,6 +2261,34 @@ try {
 		$save( $independentTitle, '{{Argument|summary=Literal summary again}}' );
 		$refresh();
 		echo "WD_GRAPH_IMMEDIATE_TEXT_TRANSCLUSION=PASS $language\n";
+		// A rich but unchanged parent must not force a new parse when only
+		// its child has a neutral edit. Keep the existing observation's
+		// finite validity, rather than granting permanent dynamic evidence.
+		$dynamicParent = substr( $newText, 0, -2 ) . '|summary=Parent {{REVISIONID}}}}';
+		$parentRevision = $save( $independentParentTitle, $dynamicParent );
+		$refresh();
+		$parentId = $parentRevision->getPageId();
+		$parentExpiry = static function () use ( $db, $parentId, $commit ): int {
+			$value = (int)$db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
+				->where( [ 'wagp_page' => $parentId ] )->caller( __METHOD__ )->fetchField();
+			$commit();
+			return $value;
+		};
+		$finite = $parentExpiry();
+		check( $finite > time() && $finite < GraphCandidate::LITERAL_VALID_UNTIL,
+			'Unchanged dynamic parent has a current finite observation' );
+		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
+			'{{Argument|summary=Child of a rich parent}}', $independentParentTitle->getPrefixedText(), $editor );
+		$assertImmediate();
+		same( $finite, $parentExpiry(), 'Neutral child edit does not extend parent parser evidence' );
+		$save( $independentParentTitle, str_replace( 'Parent ', 'Modified parent ', $dynamicParent ) );
+		$changedDynamic = $db->doAtomicSection( __METHOD__, static fn () =>
+			GraphStore::preparePage( $parentId, true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		check( $changedDynamic['origin'] !== 'reviewed-reuse', 'Changed dynamic parent requires a fresh observation' );
+		$save( $independentParentTitle, $body );
+		$refresh();
+		echo "WD_GRAPH_IMMEDIATE_UNCHANGED_DYNAMIC_PARENT=PASS $language\n";
 		$httpLab->pageFormsSaveViews( $independentTitle->getPrefixedText(), $readerName, $password,
 			$config, static function ( string $summary ) use ( $assertImmediate, $services, $independentTitle, $commit ): void {
 				$commit();

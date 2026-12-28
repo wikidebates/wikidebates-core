@@ -97,7 +97,9 @@ final class GraphCandidate {
 	 * ordered relations. The current model identities, definitions and target
 	 * resolutions must still agree. Once independently revalidated, this
 	 * relation evidence has no clock expiry, even if the old ParserOutput
-	 * observation expired. This never renews a parser or reader lease.
+	 * observation expired. For an unchanged source outside that static
+	 * witness, retain its existing finite observation only while all its
+	 * dependency identities still match. Neither path renews a parser lease.
 	 */
 	public static function reuseReviewed( Title $title, object $state, array $oldEdges ): ?array {
 		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
@@ -121,7 +123,14 @@ final class GraphCandidate {
 		}
 		$source = $content->getText();
 		$models = GraphLiteralEvidence::staticModels( $source, $language );
-		$literal = $models === null ? null : GraphLiteralEvidence::project( $source, $language );
+		$literal = GraphLiteralEvidence::project( $source, $language );
+		$validUntil = $models === null ? (int)$state->wagp_valid_until : self::LITERAL_VALID_UNTIL;
+		if ( $models === null && ( !$sameRevision || $state->wagp_fingerprint !== $identity['fingerprint'] ||
+			$validUntil <= MWTimestamp::time() || $validUntil === self::LITERAL_VALID_UNTIL ) ) {
+			// Unknown dynamic input cannot renew or move a previous parser
+			// observation to a different source revision.
+			return null;
+		}
 		if ( !$literal || !GraphLiteralEvidence::agrees( $literal, (int)$state->wagp_kind, $oldEdges,
 			[ self::class, 'normalize' ] ) ) {
 			return null;
@@ -135,10 +144,11 @@ final class GraphCandidate {
 			}
 		}
 		$dependencies = json_decode( $state->wagp_dependencies, true );
-		if ( !is_array( $dependencies ) || !array_is_list( $dependencies ) || count( $dependencies ) !== count( $models ) ) {
+		if ( !is_array( $dependencies ) || !array_is_list( $dependencies ) || !$dependencies ||
+			( $models !== null && count( $dependencies ) !== count( $models ) ) ) {
 			return null;
 		}
-		$remaining = array_fill_keys( $models, true );
+		$remaining = $models === null ? [] : array_fill_keys( $models, true );
 		$hashes = [ NS_MAIN . ':' . $title->getDBkey() => hash( 'sha256', $source ) ];
 		foreach ( $dependencies as &$dep ) {
 			if ( !is_array( $dep ) || ( $dep['namespace'] ?? null ) !== NS_TEMPLATE ||
@@ -147,13 +157,13 @@ final class GraphCandidate {
 				return null;
 			}
 			$name = str_replace( '_', ' ', $dep['title'] );
-			if ( !isset( $remaining[$name] ) || $dep['page'] < 1 || $dep['revision'] < 1 ) {
+			if ( ( $models !== null && !isset( $remaining[$name] ) ) || $dep['page'] < 1 || $dep['revision'] < 1 ) {
 				return null;
 			}
 			unset( $remaining[$name] );
 			$model = self::publicContent( $dep['page'], $dep['revision'] );
 			if ( !$model || $model->isRedirect() ||
-				!GraphLiteralEvidence::verifyStaticDefinition( $language, $name, $model->getText() ) ) {
+				( $models !== null && !GraphLiteralEvidence::verifyStaticDefinition( $language, $name, $model->getText() ) ) ) {
 				return null;
 			}
 			// Model documentation or a touch can change its ordinary
@@ -161,11 +171,15 @@ final class GraphCandidate {
 			// Independently verify the current definition, then record its
 			// current identity, not the previous presentation metadata.
 			$current = AnonymousCacheSafety::forTitle( Title::makeTitle( NS_TEMPLATE, $dep['title'] ) );
+			if ( $models === null && ( !$current || $current['pageId'] !== $dep['page'] ||
+				$current['revisionId'] !== $dep['revision'] || $current['fingerprint'] !== $dep['fingerprint'] ) ) {
+				return null;
+			}
 			$currentModel = $current === null ? null :
 				( $current['pageId'] === $dep['page'] && $current['revisionId'] === $dep['revision'] ?
 					$model : self::publicContent( $current['pageId'], $current['revisionId'] ) );
 			if ( !$currentModel || $currentModel->isRedirect() ||
-				!GraphLiteralEvidence::verifyStaticDefinition( $language, $name, $currentModel->getText() ) ) {
+				( $models !== null && !GraphLiteralEvidence::verifyStaticDefinition( $language, $name, $currentModel->getText() ) ) ) {
 				return null;
 			}
 			$dep['page'] = $current['pageId'];
@@ -179,7 +193,7 @@ final class GraphCandidate {
 		if ( $rows === null ) {
 			return null;
 		}
-		$candidate = new self( $title, $identity, $dependencies, self::LITERAL_VALID_UNTIL,
+		$candidate = new self( $title, $identity, $dependencies, $validUntil,
 			$language, $rows['kind'], $rows['edges'], true );
 		if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
 			return null;
