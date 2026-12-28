@@ -224,6 +224,36 @@ check( $observed['generation_matches_observed'], 'Actual CLI index generation' )
 $observe( 'seal-install' );
 same( 'sealed', $observe( 'seal-audit' )['detail']['status'], 'Actual CLI index seal' );
 same( 'installed', $observe( 'scope-install' )['detail']['status'], 'Actual CLI scope storage' );
+if ( !$launcherFixture ) {
+	// Keep the exact original reconstruction, review and SQL installation.
+	// Change only an unrelated setting in a fresh CLI process.
+	$write( $configPath, $fixture + [
+		'review' => $review, 'contract' => $contract, 'semantic_maintenance' => true,
+	] );
+	try {
+		$changed = $run( [ '--mode=preflight', '--observe-review-installation' ], 'preflight' );
+		check( $changed['runtime_sha256'] !== $review['maintenance_runtime_sha256'],
+			'Actual unrelated setting changes the historical runtime digest' );
+		$relations = $run( [
+			'--mode=preflight', '--observe-review-installation', '--relation-only-maintenance',
+		], 'preflight' );
+		check( $relations['ready'] && $relations['relation_only_maintenance'] &&
+			!isset( $relations['runtime_sha256'] ), 'Ordinary semantic preflight uses no runtime digest' );
+		$save( Title::newFromText( 'WD CLI parent' ),
+			'{{Argument|justifications={{Justification|page=WD CLI child}}}} Neutral summary.' );
+		$repaired = $run( [ ...$maintain, '--maintain-dependency-observation',
+			'--relation-only-maintenance', '--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
+		same( 'checkpoint-written', $repaired['reviewed_maintenance_checkpoint']['status'],
+			'Actual semantic repair keeps original review after unrelated settings drift' );
+		$commit();
+		check( Journal::matchesFence( $db, $contract, time() ), 'Original contract remains live' );
+		same( [], Journal::pending( $db ), 'Actual neutral edit acknowledged' );
+		$commit();
+	} finally {
+		$configure( $review );
+	}
+	echo "WD_GRAPH_RELATION_ONLY_MAINTENANCE=PASS\n";
+}
 $recovery = [ ...$maintain, '--maintain-dependency-observation', '--recover-quarantine',
 	'--confirm=recover-reviewed-graph-quarantine' ];
 $noMarker = $run( [ ...$recovery, '--quarantine-inventory-limit=100' ], 'maintained', false );

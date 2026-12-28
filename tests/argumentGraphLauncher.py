@@ -135,6 +135,11 @@ event = dict(event={{'status':'status','preflight':'preflight','run':'complete',
 if mode == 'preflight':
 	event['runtime_sha256'] = ('f' if os.environ.get('FAKE_DRIFT') == language else 'd') * 64
 	event['maintenance_compatibility_sha256'] = ('f' if os.environ.get('FAKE_COMPAT_DRIFT') == language else '7') * 64
+	if '--relation-only-maintenance' in sys.argv and os.environ.get('FAKE_RELATION_ONLY'):
+		event['relation_only_maintenance'] = True
+		# An ordinary semantic preflight need not compute runtime digests.
+		event.pop('runtime_sha256')
+		event.pop('maintenance_compatibility_sha256')
 	if '--observe-review-installation' in sys.argv:
 		event['reviewed_installation'] = dict(
 			schema_sha256=dict.fromkeys(('wk_argument_graph_change','wk_argument_graph_edge','wk_argument_graph_page'),
@@ -640,6 +645,9 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == []
 	invoke(directory, *observe_maintenance, launcher=observation_launcher, extra=observation_extra | {"FAKE_OBSERVATION_MAINTENANCE":"1", "WD_GRAPH_WAKE_PRIORITY":""})
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	invoke(directory, *observe_maintenance, launcher=observation_launcher, extra=observation_extra | {
+		"FAKE_OBSERVATION_MAINTENANCE":"1", "WD_GRAPH_WAKE_PRIORITY":"", "FAKE_DRIFT":"en", "FAKE_RELATION_ONLY":"1"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	# Exercise the deployed companion entry point, not just its scheduling
 	# helper. Two independent subprocesses must rendezvous before either
 	# can finish; the writer refuses to start before both have finished.
@@ -738,6 +746,8 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en", "FAKE_RELATION_ONLY":"1"})
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_SAME":"1"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight"]
 	invoke(directory, *reviewed, launcher=reviewed_launcher, extra={"FAKE_BLOCKED":"en"}, ok=False)
@@ -775,7 +785,7 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher)
 	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
 	assert hold_path.read_bytes() == hold_bytes
-	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en"}, ok=False)
+	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en", "FAKE_RELATION_ONLY":"1"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
 	# Revocation remains possible even for a malformed hold; positive
 	# maintenance cannot bypass it by interpreting invalid state as absent.

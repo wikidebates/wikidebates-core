@@ -12,6 +12,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -39,6 +40,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
 		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, rollback', false, true );
+		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight and positive reviewed maintenance: validate actual relations, not the historical runtime digest' );
 		$this->addOption( 'observe-review-installation', 'Preflight only: observe exact graph schema, capture and seal presence without writes' );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
@@ -165,6 +167,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode !== 'dependency-observation' && ( $this->hasOption( 'dependency-observation-action' ) ||
 				$this->hasOption( 'dependency-observation-limit' ) ) ) ||
 			( $mode !== 'preflight' && $this->hasOption( 'observe-review-installation' ) ) ||
+			( $this->hasOption( 'relation-only-maintenance' ) &&
+				( !in_array( $mode, [ 'preflight', 'maintain-reviewed' ], true ) ||
+					$this->hasOption( 'previous-reviewed-maintenance-file' ) || $this->hasOption( 'recover-quarantine' ) ||
+					( $mode === 'maintain-reviewed' && (int)$this->getOption( 'reviewed-checkpoint-seconds', 0 ) <= 0 ) ) ) ||
 			!in_array( $language, [ 'fr', 'en' ], true ) ||
 			$services->getContentLanguage()->getCode() !== $language ||
 			( $mode === 'run' && $this->getOption( 'confirm' ) !== 'install-experiment' ) ||
@@ -241,6 +247,11 @@ class RunArgumentGraphCampaign extends Maintenance {
 			return;
 		}
 		if ( $mode === 'preflight' ) {
+			if ( $this->hasOption( 'relation-only-maintenance' ) && GraphRenderCache::semanticEnabled() ) {
+				$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ) ) +
+					[ 'relation_only_maintenance' => true ] + ArgumentGraphReviewedMaintenance::configuredReviewObservation( $language ) );
+				return;
+			}
 			$runtime = $this->runtimePreflight( $language );
 			$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ) ) + [
 				'runtime_sha256' => $runtime['runtime_sha256'],
@@ -826,13 +837,23 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$sealKey => [ 'status' => $revoke() ], 'revocation_only' => true ] );
 			return;
 		}
+		// In persistent semantic mode the review binds this installation, not
+		// the lifetime of unrelated parser or deployment settings. The existing
+		// repair/audit path verifies actual source, model and target evidence.
+		$relationOnly = $review !== null && $this->hasOption( 'relation-only-maintenance' ) &&
+			GraphRenderCache::semanticEnabled();
+		$runtime = null;
 		try {
-			$runtime = $this->runtimePreflight( $language );
-			if ( $review !== null ) {
-				ArgumentGraphReviewedMaintenance::assertRuntime( $review, $runtime, $language );
-			} elseif ( $verify && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
-				( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) ) {
-				throw new RuntimeException( 'Verified refresh runtime changed before reconciliation' );
+			if ( $relationOnly ) {
+				ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
+			} else {
+				$runtime = $this->runtimePreflight( $language );
+				if ( $review !== null ) {
+					ArgumentGraphReviewedMaintenance::assertRuntime( $review, $runtime, $language );
+				} elseif ( $verify && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
+					( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) ) {
+					throw new RuntimeException( 'Verified refresh runtime changed before reconciliation' );
+				}
 			}
 		} catch ( Throwable $error ) {
 			if ( $contract !== null ) {
@@ -841,7 +862,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			throw $error;
 		}
 		$this->emit( 'reconciliation-start', [
-			'runtime_matches_reconstruction' => $runtime['runtime_sha256'] === ( $state['runtime_sha256'] ?? null ),
+			'runtime_matches_reconstruction' => $runtime === null ? null : $runtime['runtime_sha256'] === ( $state['runtime_sha256'] ?? null ),
+			'relation_only_maintenance' => $relationOnly,
 			'previous_scan_complete' => true,
 			'reviewed_maintenance' => $review !== null,
 			'metadata_sha256' => $installed['capture']['metadata_sha256'],
@@ -854,13 +876,17 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$observation = new ArgumentGraphDependencyObservationInstallation( $db, $token,
 					$installed['database_sha256'], $contract );
 			}
-			// Check the fully initialized private runtime and exact installed
-			// schema before and after each bounded repair campaign.
+			// Keep the verified installation stable across bounded repair. Only
+			// explicit release/recovery or legacy operations bind the runtime.
 			$guard = function ( bool $acknowledged = false ) use (
-				$db, $verifyInstallation, $runtime, $language, $previousContract, $review, $observation
+				$db, $verifyInstallation, $runtime, $language, $previousContract, $review, $observation, $relationOnly
 			): void {
 				$verifyInstallation();
 				try {
+					if ( $relationOnly ) {
+						ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
+						return;
+					}
 					$current = $this->runtimePreflight( $language );
 					if ( $previousContract !== null || $observation !== null ) {
 						ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
