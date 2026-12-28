@@ -60,40 +60,55 @@ final class ArgumentGraphDependencySeal {
 	 * scope or run a campaign. The deferred-update owner commits/rolls back.
 	 */
 	public static function reconcileLiteralEdit( int $page, int $revision ): bool {
+		return self::reconcileLiteralObservations( $page, $revision ) !== null;
+	}
+
+	/** Same reviewed rebind for the worker, only with a live neutral journal. */
+	public static function reconcileNeutralWorker(): ?array {
+		return PHP_SAPI === 'cli' ? self::reconcileLiteralObservations( null, null ) : null;
+	}
+
+	private static function reconcileLiteralObservations( ?int $page, ?int $revision ): ?array {
+		$worker = $page === null;
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
 		if ( !GraphRenderCache::semanticEnabled() || $contract === null ||
 			!GraphScopedNavigationProof::enabledForContract( $contract ) ) {
-			return false;
+			return null;
 		}
 		$review = $services->getMainConfig()->get( GraphReadReview::CONFIG );
 		$db = GraphStore::database();
 		if ( $db->getType() !== 'mysql' ) {
-			return false;
+			return null;
 		}
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
 		return $db->doAtomicSection( __METHOD__, static function () use (
-			$db, $review, $contract, $language, $page, $revision
-		): bool {
-			$seal = new self( $db, $review['campaign_id'], $contract, true );
-			$prepared = GraphRepairBatch::prepareCompleteReference( 10, $seal->plan( ... ), true );
-			if ( $prepared['status'] !== 'prepared' ||
-				!in_array( $page, array_column( $prepared['changes'], 'page' ), true ) ) {
-				return false;
+			$db, $review, $contract, $language, $page, $revision, $worker
+		): ?array {
+			// A worker may use this observational path only if every
+			// pending capture is already proven neutral by the live fence.
+			if ( $worker && !Journal::matchesFence( $db, $contract, time() ) ) {
+				return null;
 			}
-			$matched = false;
+			$seal = new self( $db, $review['campaign_id'], $contract, true );
+			$prepared = GraphRepairBatch::prepareCompleteReference( $worker ? 100 : 10, $seal->plan( ... ), true );
+			if ( $prepared['status'] !== 'prepared' ||
+				( !$worker && !in_array( $page, array_column( $prepared['changes'], 'page' ), true ) ) ) {
+				return null;
+			}
+			$matched = $worker;
 			foreach ( $prepared['prepared'] as $source ) {
 				$candidate = $source['candidate'];
 				if ( !$candidate instanceof GraphCandidate || !$candidate->reused ) {
-					return false;
+					return null;
 				}
 				$matched = $matched || ( $source['id'] === $page &&
 					$candidate->identity['revisionId'] === $revision );
 			}
 			if ( !$matched || !ArgumentGraphNavigationImpact::equivalentTopology( $db, $prepared['prepared'] ) ) {
-				return false;
+				return null;
 			}
 			$result = $prepared['batch']->applyEditorialLiteral( $contract, $language,
 				$seal->lockPlanned( ... ), static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( $seal ): void {
@@ -101,7 +116,9 @@ final class ArgumentGraphDependencySeal {
 					$seal->finish( $connection, $before, $after, true );
 				} );
 			return $result['status'] === 'reconciled-candidates' &&
-				$result['renewal'] === 'carried-forward';
+				$result['renewal'] === 'carried-forward' ?
+				$result + [ 'processed_sources' => $result['sources'], 'committed_chunks' => 1,
+					'equivalent_checkpoint' => true ] : null;
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 

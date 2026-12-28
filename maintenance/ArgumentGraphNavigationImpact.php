@@ -481,7 +481,7 @@ final class ArgumentGraphNavigationImpact {
 	 * No hash-only equality and no literal-text shortcut.
 	 */
 	public static function equivalentTopology( IDatabase $db, array $prepared ): bool {
-		if ( !$prepared || count( $prepared ) > 10 ) {
+		if ( !$prepared || count( $prepared ) > ( PHP_SAPI === 'cli' ? 100 : 10 ) ) {
 			return false;
 		}
 		$candidates = [];

@@ -4906,7 +4906,8 @@ PHP;
 	}
 
 	/** Real neutral API save, then the first editor GET without any private callback. */
-	public function immediateEditorialSave( string $title, string $source, string $parent, array $cookies ): void {
+	public function immediateEditorialSave( string $title, string $source, string $parent, array $cookies,
+		?int $graphRevision = null ): void {
 		$observe = $this->state . '/observe-neutral-commit';
 		$log = $this->state . '/neutral-commit.json';
 		if ( is_file( $log ) ) { unlink( $log ); }
@@ -4919,7 +4920,7 @@ PHP;
 		check( is_file( $log ), 'Observe exact committed neutral revision before deferred repair' );
 		$fact = json_decode( file_get_contents( $log ), true, 16, JSON_THROW_ON_ERROR );
 		same( (int)$edit['newrevid'], $fact['revision'], 'Observed actual committed revision' );
-		same( (int)$edit['oldrevid'], $fact['graph_revision'], 'Graph observation still belongs to old body revision' );
+		same( $graphRevision ?? (int)$edit['oldrevid'], $fact['graph_revision'], 'Graph observation still belongs to old body revision' );
 		same( true, $fact['pending'], 'Only observation metadata remains to reconcile' );
 		same( true, $fact['fence'], 'Neutral edit never invalidates committed graph certification: ' .
 			json_encode( $fact, JSON_THROW_ON_ERROR ) );

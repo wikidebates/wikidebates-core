@@ -255,8 +255,9 @@ final class GraphRepairBatch {
 	 */
 	public function applyEditorialLiteral( string $contract, string $language,
 		callable $guard, callable $synchronize ): array {
+		$limit = PHP_SAPI === 'cli' ? 100 : 10;
 		if ( !GraphRenderCache::semanticEnabled() || !$this->localOnly ||
-			!$this->prepared || count( $this->prepared ) > 10 ) {
+			!$this->prepared || count( $this->prepared ) > $limit ) {
 			return [ 'status' => 'unsupported-editorial-scope' ];
 		}
 		foreach ( $this->prepared as $source ) {
@@ -265,10 +266,10 @@ final class GraphRepairBatch {
 			}
 		}
 		return $this->applyIndexedChunk( true, $synchronize, true, false,
-			function ( IDatabase $db, int $epoch ) use ( $guard, $contract ): bool {
+			function ( IDatabase $db, int $epoch ) use ( $guard, $contract, $limit ): bool {
 				return $guard( $db, $epoch ) &&
 					GraphChangeJournal::lockedBaseline( $db, $epoch, $contract, MWTimestamp::time() ) !== null &&
-					GraphChangeJournal::pending( $db, 11 ) === $this->changes;
+					GraphChangeJournal::pending( $db, $limit + 1 ) === $this->changes;
 			}, 'editorial-scope-superseded', [ 'contract' => $contract, 'language' => $language ], true );
 	}
 
@@ -351,8 +352,9 @@ final class GraphRepairBatch {
 		return false;
 	}
 
-	private function renewalScopeSupported( string $language ): bool {
-		if ( !$this->localOnly || !$this->prepared || count( $this->prepared ) > 25 ||
+	private function renewalScopeSupported( string $language, bool $observationOnly = false ): bool {
+		$limit = $observationOnly && PHP_SAPI === 'cli' ? 100 : 25;
+		if ( !$this->localOnly || !$this->prepared || count( $this->prepared ) > $limit ||
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ) {
 			return false;
 		}
@@ -458,7 +460,7 @@ final class GraphRepairBatch {
 					if ( $this->hasUnavailablePublicInput() ) {
 						throw new GraphRepairAbort( 'unavailable-public-input' );
 					}
-					if ( !$final || !$this->renewalScopeSupported( $renewal['language'] ) ) {
+					if ( !$final || !$this->renewalScopeSupported( $renewal['language'], $observationOnly ) ) {
 						$renewalStatus = 'unsupported-scope';
 					} else {
 						$baselineUntil = GraphChangeJournal::lockedBaseline(
@@ -475,8 +477,19 @@ final class GraphRepairBatch {
 					}
 					$writes[$result] = ( $writes[$result] ?? 0 ) + 1;
 				}
-				$verified = $verify ? GraphStoredAudit::verifyPrepared( $this->prepared,
-					MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $deferTerminalStates ) : null;
+				$verified = null;
+				if ( $verify ) {
+					// Reuse exactly the normal bounded verification; observation
+					// batches stay in ONE transaction, not one publication per chunk.
+					$verified = [ 'sources' => 0, 'excluded' => 0, 'deferred_terminal_occurrences' => 0 ];
+					foreach ( array_chunk( $this->prepared, 10 ) as $chunk ) {
+						$fact = GraphStoredAudit::verifyPrepared( $chunk,
+							MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $deferTerminalStates );
+						foreach ( $verified as $key => $count ) {
+							$verified[$key] += $fact[$key] ?? 0;
+						}
+					}
+				}
 				// Independently check the newly written rows and the actual
 				// model definitions before acknowledging the observed tokens.
 				// No parse or whole-wiki validation occurs under these locks.

@@ -48,7 +48,11 @@ Implemented in this series:
   relation/dependency keys. The existing dependency-index seal is checked
   and refreshed without rewriting its unchanged rows or generation. Any
   failed check cancels the observation transaction; ordinary repair remains
-  conservative. No additional generation, table, SQL trigger or config.
+  conservative. The private worker reuses the same complete neutral rebind
+  for the existing 100-source batch budget, rather than publishing a series
+  of changed graph epochs when a neutral argument has more than ten parents.
+  The web request retains its ten-source budget. No additional generation,
+  table, SQL trigger or config.
 - The HTTP fixture uses a separate primary observation in PageSaveComplete
   (before deferred metadata reconciliation) to assert that the committed
   article revision is new, the graph observation is still old, its token is
@@ -56,7 +60,9 @@ Implemented in this series:
   incoming navigation is available. Additional test replaces a classified
   token to prove that it cannot hide later edits. After each neutral web
   save and its deferred continuation the tests additionally assert the
-  exact pre-save graph generation is unchanged (including PageForms).
+  exact pre-save graph generation is unchanged (including PageForms), and
+  exercise two consecutive actual edits to an argument with over ten parents,
+  including both skins before the worker and the final private worker pass.
 
 Scope and validation boundary: a pending metadata token is not a changed
 relation. Existing repair metadata, review/integrity safeguards and activation
@@ -65,8 +71,10 @@ non-native source, direct SQL mutation/import, unmatched dependency, or
 unobserved relation change cannot be classified as neutral by assertion.
 Ordinary source-body continuity does not certify uncertain incoming navigation
 (e.g. a cycle or concurrent relation change). Remaining work must explicitly
-test high-fanout metadata reconciliation and presentation-only touch/model
-mutations independently of ordinary native saves. A complete green workflow
+verify the high-fanout test below, remove residual per-parent observation
+revision rebinds (currently bounded by the existing worker budget), and
+address presentation-only touch/model mutations independently of ordinary
+native saves. A complete green workflow
 suite alone does not establish those missing cases. No merge or deployment.
 
 ## Problem and evidence

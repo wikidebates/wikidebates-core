@@ -299,6 +299,16 @@ final class ArgumentGraphMaintenancePass {
 			$seal?->resetPlan();
 			$repair = null;
 			if ( $scopeEnabled ) {
+				// Entirely neutral captures are already readable, including
+				// a scope larger than the request's ten-source budget. Consume
+				// their observations with the same unchanged-generation writer.
+				$repair = ArgumentGraphDependencySeal::reconcileNeutralWorker();
+				$commit();
+				if ( $repair !== null ) {
+					$observationReport['equivalent_checkpoints']++;
+				}
+			}
+			if ( $scopeEnabled && $repair === null ) {
 				require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
 				$scopeStart = hrtime( true );
 				$prepared = ArgumentGraphNavigationImpact::prepareReviewed( $observation, 10 );

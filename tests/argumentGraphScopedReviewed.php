@@ -2357,7 +2357,12 @@ try {
 				check( $current && str_contains( $current->getContent( SlotRecord::MAIN )->getText(), $summary ),
 					'Actual PageForms summary saved' );
 				$assertImmediate();
-			}, $refresh, [ $independentParentTitle->getPrefixedText() ], true );
+			}, static function () use ( $refresh, $beforeNeutralSave ): void {
+				// The fixture first creates a form page, separately from
+				// either argument edit. Compare generation only across saves.
+				$refresh();
+				$beforeNeutralSave();
+			}, [ $independentParentTitle->getPrefixedText() ], true );
 		echo "WD_GRAPH_NEUTRAL_GENERATION=PASS $language\n";
 		$editorialScope = null;
 		$beforeNeutralSave();
@@ -2428,6 +2433,50 @@ try {
 			$httpLab->scopedViews( $independentTitle->getPrefixedText(),
 				$independentParentTitle->getPrefixedText(), $present ? 'global' : 'removed', $editor );
 		}
+		// More parents than the web reconciliation budget, two actual
+		// consecutive API edits, both first views, then the actual worker.
+		// No relation generation change at any of those boundaries.
+		for ( $n = 1; $n <= 11; $n++ ) {
+			$save( Title::newFromText( 'WD neutral fanout parent ' . $n ), $newText );
+		}
+		$refresh();
+		$fanoutId = $independent->getPageId();
+		$fanoutRows = static function () use ( $db, $fanoutId, $commit ): array {
+			$rows = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
+				->from( GraphStore::EDGES )->where( [ 'wage_child' => $fanoutId ] )
+				->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )
+				->caller( __METHOD__ )->fetchResultSet(), false );
+			$commit();
+			return array_map( static fn ( object $row ): array => (array)$row, $rows );
+		};
+		$oldFanout = $fanoutRows();
+		check( count( array_unique( array_column( $oldFanout, 'wage_parent' ) ) ) > 10, 'Real high-fanout graph fixture' );
+		$fanoutEpoch = Journal::epoch( $db );
+		$fanoutRevision = (int)$db->newSelectQueryBuilder()->select( 'wagp_revision' )
+			->from( GraphStore::PAGES )->where( [ 'wagp_page' => $fanoutId ] )
+			->caller( __METHOD__ )->fetchField();
+		$commit();
+		foreach ( [ 'First neutral high-fanout summary', 'Second neutral high-fanout summary' ] as $summary ) {
+			$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
+				'{{Argument|summary=' . $summary . '}}', $independentParentTitle->getPrefixedText(),
+				$editor, $fanoutRevision );
+			$commit();
+			same( [ $fanoutId ], array_column( Journal::pending( $db ), 'page' ), 'Metadata-only token remains for private worker' );
+			same( $fanoutEpoch, Journal::epoch( $db ), 'High-fanout neutral save leaves relationship generation' );
+			check( Journal::matchesFence( $db, $contract, time() ), 'High-fanout neutral save leaves live certification' );
+			$commit();
+			same( $oldFanout, $fanoutRows(), 'High-fanout native save and GET never write parent graph rows' );
+		}
+		$refresh();
+		same( $fanoutEpoch, Journal::epoch( $db ), 'Actual worker consumes neutral observations without invalidating graph generation' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'High-fanout observation worker retains live certification' );
+		$commit();
+		$relationRows = static fn ( array $rows ): array => array_map( static function ( array $row ): array {
+			unset( $row['wage_target_revision'] );
+			return $row;
+		}, $rows );
+		same( $relationRows( $oldFanout ), $relationRows( $fanoutRows() ), 'Worker changes only observation revision, never relations' );
+		echo "WD_GRAPH_NEUTRAL_HIGH_FANOUT=PASS $language\n";
 	}
 	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
 	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";
