@@ -2324,7 +2324,8 @@ try {
 		// wrapper contributes this parent's outgoing relations.
 		$beforeNeutralSave();
 		$httpLab->commitEditorialSave( $summaryModelTitle->getPrefixedText(),
-			'{{Argument|summary=Unexpected nested argument}}', $editor );
+			'<noinclude>Documentation</noinclude><includeonly>{{{text|}}} updated ({{{source|}}})</includeonly>', $editor );
+		$assertImmediate();
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(),
 			$independentParentTitle->getPrefixedText(), 'global', $editor );
 		$assertImmediate();
@@ -2343,6 +2344,7 @@ try {
 		$commit();
 		$httpLab->commitEditorialSave( $modelTitle->getPrefixedText(), $modelText, $editor );
 		$refresh();
+		$save( $summaryModelTitle, '{{Argument|summary=Unexpected nested argument}}' );
 		$unsafe = $db->doAtomicSection( __METHOD__, static fn () =>
 			GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true, true ),
 			IDatabase::ATOMIC_CANCELABLE );
