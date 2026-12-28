@@ -55,6 +55,7 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\DerivativeContext;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
@@ -1848,19 +1849,17 @@ try {
 		same( 'reconciled-candidates', $result['status'], 'Actual scoped semantic repair' );
 		$commit();
 	};
-	// Exact unchanged revision: the sealed producer reuses the already
-	// reviewed projection, not a new edit/render hint. Verify that the
-	// actual persisted lease is not renewed by this shortcut.
+	// Exact unchanged revision: the sealed producer revalidates the
+	// relation projection independently of the old parser observation.
+	// The relation lifetime is permanent without renewing the reader.
 	$reuseId = $independentParent->getPageId();
-	$oldLease = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
-		->where( [ 'wagp_page' => $reuseId ] )->caller( __METHOD__ )->fetchField();
-	$commit();
 	$directReuse = $db->doAtomicSection( __METHOD__, static fn () =>
 		GraphStore::preparePage( $reuseId, true, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
 	$commit();
 	same( 'reviewed-reuse', $directReuse['origin'], 'Exact previously reviewed source reused' );
 	same( 0, $directReuse['template_evidence']['calls'], 'No template parser calls on reused source' );
-	same( (int)$oldLease, $directReuse['candidate']->validUntil, 'Reuse preserves old parser lease' );
+	same( GraphCandidate::LITERAL_VALID_UNTIL, $directReuse['candidate']->validUntil,
+		'Independent literal evidence has no parser expiry' );
 	$freshReference = GraphStore::preparePage( $reuseId, true, true, true );
 	$commit();
 	same( $freshReference['candidate']->edges, $directReuse['candidate']->edges,
@@ -1879,7 +1878,7 @@ try {
 	$savedLease = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
 		->where( [ 'wagp_page' => $reuseId ] )->caller( __METHOD__ )->fetchField();
 	$commit();
-	same( (int)$oldLease, (int)$savedLease, 'Verified writer did not extend reused lease' );
+	same( GraphCandidate::LITERAL_VALID_UNTIL, (int)$savedLease, 'Verified literal relation is persisted without expiry' );
 	echo "WD_GRAPH_REVIEWED_PROJECTION_REUSE=PASS $language\n";
 	$body = substr( $newText, 0, -2 ) . '|text=Semantic cache body edit}}';
 	$seed = $save( $independentParentTitle, $body );
@@ -1890,7 +1889,8 @@ try {
 	$commit();
 	same( 'reviewed-reuse', $changedSource['origin'], 'Literal body-only revision reuses equivalent projection' );
 	same( 0, $changedSource['template_evidence']['calls'], 'No template parse for equivalent literal body edit' );
-	same( (int)$savedLease, $changedSource['candidate']->validUntil, 'Body-only reuse preserves old lease' );
+	same( GraphCandidate::LITERAL_VALID_UNTIL, $changedSource['candidate']->validUntil,
+		'Body-only revision preserves non-expiring literal relation evidence' );
 	$freshBody = GraphStore::preparePage( $seed->getPageId(), true, true, true );
 	$commit();
 	same( $freshBody['candidate']->identity, $changedSource['candidate']->identity,
@@ -2141,8 +2141,12 @@ try {
 	check( !$admitExpiry(), 'Old semantic proof cannot be served with expired control' );
 	same( [], Journal::pending( $db ), 'Clock expiry itself is not a dirty edit' );
 	$commit();
-	$source = GraphStore::preparePage( $expiryParent, false, true, true );
+	$source = $db->doAtomicSection( __METHOD__, static fn () =>
+		GraphStore::preparePage( $expiryParent, false, true, true, true ), IDatabase::ATOMIC_CANCELABLE );
 	$commit();
+	same( 'reviewed-reuse', $source['origin'], 'Expired parser evidence can be revalidated from literal source' );
+	same( 0, $source['template_evidence']['calls'], 'Expired literal source requires no template parse' );
+	same( GraphCandidate::LITERAL_VALID_UNTIL, $source['candidate']->validUntil, 'Literal relation is non-expiring' );
 	$wrong = GraphStore::renewIdentical( [ $source ], $language, str_repeat( 'f', 64 ), $oldEpoch );
 	same( 'refused', $wrong['status'], 'Foreign expired contract cannot renew' );
 	$commit();
@@ -2165,6 +2169,10 @@ try {
 		[ 'language' => $language, 'contract' => $contract ], $observation );
 	same( 1, $renewal['renewal_identical'], 'Existing maintenance renews remaining expired target' );
 	same( 0, $renewal['renewal_queued'], 'No synthetic repair requested' );
+	$permanent = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
+		->where( [ 'wagp_page' => [ $expiryParent, $expiryChild ] ] )->caller( __METHOD__ )->fetchFieldValues();
+	same( [ GraphCandidate::LITERAL_VALID_UNTIL, GraphCandidate::LITERAL_VALID_UNTIL ],
+		array_map( 'intval', $permanent ), 'Both literal sources leave the expiry schedule permanently' );
 	same( $oldEpoch, Journal::epoch( $db ), 'Whole expiry recovery keeps graph epoch' );
 	check( !Journal::matchesFence( $db, $contract, time() ), 'Maintenance pass has no publication authority' );
 	$commit();

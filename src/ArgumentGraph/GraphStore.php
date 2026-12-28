@@ -143,8 +143,9 @@ final class GraphStore {
 	}
 
 	/**
-	 * Maintenance-only fast path for a bounded, freshly reconstructed expiry
-	 * batch. Never acknowledge a dirty token or issue a checkpoint here.
+	 * Maintenance-only fast path for a bounded expiry batch, independently
+	 * reconstructed or revalidated from complete literal source evidence.
+	 * Never acknowledge a dirty token or issue a checkpoint here.
 	 * The owned reviewed seal (live, expired or canonically absent for the
 	 * opt-in recovery path), exact graph state and both empty dirty
 	 * ranges must survive until the transaction commits. Only the expiry
@@ -198,7 +199,7 @@ final class GraphStore {
 					$id = $source['id'] ?? null;
 					if ( !$candidate instanceof GraphCandidate || !is_int( $id ) ||
 						$id !== $candidate->identity['pageId'] || isset( $seen[$id] ) ||
-						$candidate->language !== $language || ( $source['origin'] ?? null ) !== 'private-projection' ||
+						$candidate->language !== $language || !GraphCandidate::preparedProjection( $source ) ||
 						( $source['template_evidence']['status'] ?? null ) !== 'agrees' ) {
 						throw new GraphIdenticalRenewalAbort( 'unverified-source' );
 					}

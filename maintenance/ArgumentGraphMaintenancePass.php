@@ -234,10 +234,17 @@ final class ArgumentGraphMaintenancePass {
 					}
 					$guard();
 					$commit();
-					$sources = [];
-					foreach ( $chunk as $id ) {
-						$sources[] = GraphStore::preparePage( $id, false, true, true );
-					}
+					// Use the existing consistent preparation boundary for the
+					// complete literal proof. Such rows leave the expiry queue
+					// permanently; dynamic/unknown inputs retain private parsing.
+					$sources = $db->doAtomicSection( __METHOD__, static function () use ( $chunk ): array {
+						$sources = [];
+						foreach ( $chunk as $id ) {
+							$sources[] = GraphStore::preparePage( $id, false, true, true,
+								GraphRenderCache::semanticEnabled() );
+						}
+						return $sources;
+					}, IDatabase::ATOMIC_CANCELABLE );
 					$commit();
 					$result = GraphStore::renewIdentical( $sources, $reviewedRenewal['language'],
 						$reviewedRenewal['contract'], $epoch );

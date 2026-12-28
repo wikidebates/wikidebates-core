@@ -21,6 +21,9 @@ use Wikimedia\Rdbms\IDBAccessObject;
 final class GraphCandidate {
 	public const NO_NATIVE_CALL = 0;
 	public const NO_CALL_STATUS = 'nonargument-candidate';
+	// Reserved non-expiring value in the existing BIGINT/INTEGER column.
+	// This describes literal relation evidence, not a ParserOutput or reader lease.
+	public const LITERAL_VALID_UNTIL = PHP_INT_MAX;
 
 	private function __construct(
 		public readonly Title $title,
@@ -89,12 +92,12 @@ final class GraphCandidate {
 	}
 
 	/**
-	 * Reuse a still-live, previously reviewed literal projection. For a new
-	 * revision, independently compare both complete static sources and their
-	 * ordered literal relations before reusing the existing model proof.
-	 * The sealed maintenance caller still verifies current identities and
-	 * source/model bytes and recalculates target resolution.
-	 * Never renew the existing parser lease or use this as a web cache.
+	 * Revalidate a previously reviewed literal projection from source bytes.
+	 * For a new revision compare both complete static sources and their
+	 * ordered relations. The current model identities, definitions and target
+	 * resolutions must still agree. Once independently revalidated, this
+	 * relation evidence has no clock expiry, even if the old ParserOutput
+	 * observation expired. This never renews a parser or reader lease.
 	 */
 	public static function reuseReviewed( Title $title, object $state, array $oldEdges ): ?array {
 		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
@@ -104,7 +107,7 @@ final class GraphCandidate {
 			$state->wagp_format !== ArgumentMapProjection::DATA_KEY || $state->wagp_language !== $language ||
 			(int)$state->wagp_page !== $identity['pageId'] ||
 			$state->wagp_title !== $title->getDBkey() ||
-			(int)$state->wagp_valid_until <= MWTimestamp::time() ||
+			(int)$state->wagp_valid_until < 1 ||
 			$state->wagp_edges_hash !== GraphStore::edgeHash( $oldEdges ) ) {
 			return null;
 		}
@@ -160,7 +163,7 @@ final class GraphCandidate {
 		if ( $rows === null ) {
 			return null;
 		}
-		$candidate = new self( $title, $identity, $dependencies, (int)$state->wagp_valid_until,
+		$candidate = new self( $title, $identity, $dependencies, self::LITERAL_VALID_UNTIL,
 			$language, $rows['kind'], $rows['edges'], true );
 		if ( !$candidate->sourceStillCurrent() || !$candidate->targetsStillCurrent() ) {
 			return null;
