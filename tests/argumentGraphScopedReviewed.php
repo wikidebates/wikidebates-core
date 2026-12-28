@@ -2555,6 +2555,42 @@ try {
 		$save( $modelTitle, $modelText );
 		$refresh();
 		echo "WD_GRAPH_REFERENCED_MODEL_CAPTURE=PASS $language\n";
+		// The same serializer's documentation is not its relation
+		// definition. Its actual dependents have just been independently
+		// repaired. Preserve historical dependency revisions and all edges.
+		$documentedModel = str_replace( '<noinclude>', '<noinclude>WD documentation updated. ', $modelText );
+		check( $documentedModel !== $modelText &&
+			GraphLiteralEvidence::verifyDefinition( $language, 'Justification', $documentedModel ),
+			'Actual model documentation changes no relation definition' );
+		$docEpoch = Journal::epoch( $db );
+		$commit();
+		$docEdges = $fanoutRows();
+		$docDeps = array_column( $parentStates(), 'wagp_dependencies', 'wagp_page' );
+		$httpLab->commitEditorialSave( $modelTitle->getPrefixedText(), $documentedModel, $editor );
+		$commit();
+		check( Journal::matchesFence( $db, $contract, time() ), 'Compatible relation model documentation leaves graph live' );
+		same( $docEpoch, Journal::epoch( $db ), 'Compatible model edit leaves graph generation' );
+		$commit();
+		if ( Journal::pending( $db ) ) {
+			$commit();
+			ArgumentGraphMaintenancePass::run( $db, 2, 0, 0, $commit,
+				static fn () => $owner->verifyInstalled( $contract ),
+				static function ( string $event, array $data ): void {},
+				[ 'language' => $language, 'contract' => $contract ], $observation );
+		}
+		$commit();
+		same( [], Journal::pending( $db ), 'Model documentation has no relationship repair' );
+		same( $docEpoch, Journal::epoch( $db ), 'Documentation maintenance leaves graph generation' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Documentation maintenance retains certification' );
+		$commit();
+		same( $docEdges, $fanoutRows(), 'Model documentation retains incoming edges' );
+		same( $docDeps, array_column( $parentStates(), 'wagp_dependencies', 'wagp_page' ),
+			'Model documentation never rewrites parent dependency observations' );
+		$audit = GraphStoredAudit::inspectBatch( $parentIds, $language, time(), true, true, true );
+		same( 'observations-match', $audit['status'], 'Current compatible model proof accepts historical model revisions: ' .
+			json_encode( $audit['issues'], JSON_THROW_ON_ERROR ) );
+		$commit();
+		echo "WD_GRAPH_MODEL_DOCUMENTATION_NEUTRAL=PASS $language\n";
 	}
 	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
 	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";

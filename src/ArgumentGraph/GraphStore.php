@@ -122,11 +122,14 @@ final class GraphStore {
 					$candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ||
 					array_diff_key( array_diff_assoc( $state, (array)$oldState ), array_fill_keys( [
 						'wagp_revision', 'wagp_touched', 'wagp_fingerprint', 'wagp_valid_until', 'wagp_edges_hash',
+						'wagp_dependencies',
 					], true ) ) ||
-					!RelationRows::sameTopology( $stored, $candidate->edges ) ) {
+					!RelationRows::sameTopology( $stored, $candidate->edges ) ||
+					!self::sameLiteralDependencies( $oldState->wagp_dependencies, $state['wagp_dependencies'] ) ) {
 					return 'changed-topology';
 				}
 				$state['wagp_edges_hash'] = $oldHash;
+				$state['wagp_dependencies'] = $oldState->wagp_dependencies;
 				$delta = null;
 				$rewrite = false;
 			}
@@ -460,6 +463,31 @@ final class GraphStore {
 		return 'unavailable';
 	}
 
+	/** A literal relation model has identity and a verified definition,
+	 * not a dependency on its documentation revision or cache timestamp.
+	 * Both lists come from existing graph observations; the new candidate
+	 * has independently checked the current canonical model definitions.
+	 */
+	public static function sameLiteralDependencies( string $left, string $right ): bool {
+		$keys = static function ( string $value ): ?array {
+			$rows = json_decode( $value, true );
+			if ( !is_array( $rows ) || !array_is_list( $rows ) ) {
+				return null;
+			}
+			$result = [];
+			foreach ( $rows as $row ) {
+				if ( ( $row['namespace'] ?? null ) !== NS_TEMPLATE ||
+					!is_string( $row['title'] ?? null ) || !is_int( $row['page'] ?? null ) || $row['page'] < 1 ) {
+					return null;
+				}
+				$result[] = [ $row['namespace'], $row['title'], $row['page'] ];
+			}
+			return $result;
+		};
+		$before = $keys( $left );
+		return $before !== null && $before === $keys( $right );
+	}
+
 	/**
 	 * Shared diagnostic comparison of an observed state and the actual
 	 * ordered edge rows, not just the saved digest. The caller must own
@@ -474,7 +502,11 @@ final class GraphStore {
 				continue;
 			}
 			$actual = is_int( $value ) ? (int)$state->$field : $state->$field;
-			$matchesSource = $matchesSource && $actual === $value;
+			$matchesSource = $matchesSource && ( $actual === $value ||
+				( $field === 'wagp_dependencies' && GraphRenderCache::semanticEnabled() &&
+					$candidate->validUntil === GraphCandidate::LITERAL_VALID_UNTIL &&
+					(int)$state->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
+					self::sameLiteralDependencies( $actual, $value ) ) );
 		}
 		$storedHash = self::edgeHash( $storedEdges );
 		return match ( true ) {

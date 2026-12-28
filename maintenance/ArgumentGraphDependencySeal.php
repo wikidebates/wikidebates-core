@@ -64,12 +64,12 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/**
-	 * Ordinary edit of a presentation model with no graph consumers.
+	 * Ordinary model edit whose relation definition and consumers are unchanged.
 	 * Observe the already verified dependency index in the native save's
 	 * transaction; no graph lock, write, reconstruction or publication.
 	 */
-	public static function classifyUnusedTemplate( int $page, string $title, int $revision,
-		string $contract ): bool {
+	public static function classifyNeutralTemplate( int $page, string $title, int $revision,
+		string $contract, bool $sameDefinition = false ): bool {
 		if ( !GraphScopedNavigationProof::enabledForContract( $contract ) ) {
 			return false;
 		}
@@ -81,14 +81,9 @@ final class ArgumentGraphDependencySeal {
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		$seal = new self( $db, $review['campaign_id'], $contract, true );
 		$epoch = Journal::epoch( $db );
-		$plan = $seal->plan( $db, $epoch, [
-			[ 'namespace' => NS_TEMPLATE, 'title' => $title, 'page' => $page ],
-		] );
-		// The changed/current identity itself is always in the plan even
-		// for a page outside the graph. Zero actual matches proves absence.
-		return $plan !== null && $plan['matched_rows'] === 0 &&
-			array_keys( $plan['sources'] ) === [ $page ] &&
-			Journal::markUnusedTemplate( $db, $page, $title, $revision, $epoch, $contract );
+		return $seal->verifiedPlanRow( $db, $epoch ) !== null &&
+			ArgumentGraphDependencyIndex::templateChangeIsNeutral( $db, $page, $title, $sameDefinition ) &&
+			Journal::markNeutralTemplate( $db, $page, $title, $revision, $epoch, $contract );
 	}
 
 	/** Same reviewed rebind for the worker, only with a live neutral journal. */
@@ -118,7 +113,7 @@ final class ArgumentGraphDependencySeal {
 			// A native template observation may survive a stopped web request.
 			// Consume it with the same exact-token writer, without a graph plan.
 			if ( $worker ) {
-				$unused = Journal::acknowledgeUnusedTemplates( $db, $contract );
+				$unused = Journal::acknowledgeNeutralTemplates( $db, $contract );
 				if ( $unused > 0 ) {
 					return [ 'status' => 'reconciled-candidates', 'processed_sources' => 0,
 						'acknowledged' => $unused, 'committed_chunks' => 1,
@@ -908,8 +903,7 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/** Actual maintenance planner; null means use the ordinary scan. */
-	public function plan( IDatabase $db, int $epoch, array $changes, bool $neutral = false ): ?array {
-		$this->resetPlan();
+	private function verifiedPlanRow( IDatabase $db, int $epoch, ?array &$scopeMetadata = null ): ?array {
 		if ( !$this->sameConnection( $db ) ) {
 			return null;
 		}
@@ -918,7 +912,13 @@ final class ArgumentGraphDependencySeal {
 			return null;
 		}
 		$row = $this->row( false );
-		if ( !self::matches( $row, $binding, $epoch, $this->generation( $epoch, false ) ) ) {
+		return self::matches( $row, $binding, $epoch, $this->generation( $epoch, false ) ) ? $row : null;
+	}
+
+	public function plan( IDatabase $db, int $epoch, array $changes, bool $neutral = false ): ?array {
+		$this->resetPlan();
+		$row = $this->verifiedPlanRow( $db, $epoch, $scopeMetadata );
+		if ( $row === null ) {
 			return null;
 		}
 		if ( $neutral ) {

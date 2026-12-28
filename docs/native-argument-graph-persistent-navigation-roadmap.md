@@ -110,13 +110,29 @@ still accepted with its previous digest (conservative touch handling);
 new installations use the touch-aware trigger. A future rollout to existing
 installations needs an independently reviewed replacement of that one SQL
 trigger and the corresponding capture binding, not a reconstruction or a
-LocalSettings change. Edits to models that are actual relation dependencies
-still need separate treatment when their relation definition is unchanged.
+LocalSettings change. All 20 pull-request workflows passed on 2dced294.
+
+A documentation or compatible forwarding-field edit of a real relation
+model is also neutral when both actual definitions implement the verified
+literal relation contract and every indexed consumer uses that contract.
+Reuse the same model token, exact sealed index observation and current model
+definition check; look for a counterexample via the existing two reverse keys,
+not a parent list. Keep the historical model revision/fingerprint in the
+stored parent rows, just like terminal revision metadata, and independently
+verify the current compatible model at audit time. Unknown/dynamic consumers
+and actual relation definition changes remain conservative. The dedicated
+FR/EN HTTP test and complete latest workflow suite must pass before any
+rollout.
 The ordinary presentation-model edit passed real FR and EN HTTP checks.
 The broad root-model change correctly blocked stale certification, but
-restoration in the mixed historical fixture was blocked; the next test
-uses the directly referenced relation serializer and reports bounded repair
-failure details. Do not equate any of these results with release approval.
+restoration in the broad disposable regression fixture was blocked; the
+historical matched fixture also used differently formatted model source.
+The directly
+referenced relation serializer change and repair, along with a pure cache
+touch and the original high-fanout cases, passed the full disposable FR/EN
+HTTP checks on 2dced294. The broad model restoration remains a separate
+regression case to resolve if it reproduces in a supported live input.
+Do not equate any of these results with release approval.
 
 ## Problem and evidence
 

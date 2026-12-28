@@ -476,9 +476,9 @@ final class ArgumentGraphNavigationImpact {
 	 * Narrow direct-edge equivalence against the sealed old graph, in the
 	 * SAME consistent preparation snapshot. Revision/touched/expiry are
 	 * allowed to advance; kind, title, dependencies, ordered direct edge
-	 * identities and roles may not change. Target revision changes must
-	 * be backed by another exact positive candidate in this complete batch.
-	 * Redirects, exclusions, unresolved targets and larger batches fall back.
+	 * identities and roles may not change. Terminal revision and compatible model observation changes do not
+	 * alter canonical literal relations; retain exact redirect hop identity.
+	 * Unknown candidates and larger batches fall back.
 	 * No hash-only equality and no literal-text shortcut.
 	 */
 	public static function equivalentTopology( IDatabase $db, array $prepared ): bool {
@@ -501,10 +501,13 @@ final class ArgumentGraphNavigationImpact {
 				return false;
 			}
 			foreach ( [ 'wagp_page', 'wagp_title', 'wagp_kind', 'wagp_language',
-				'wagp_status', 'wagp_format', 'wagp_dependencies' ] as $field ) {
+				'wagp_status', 'wagp_format' ] as $field ) {
 				if ( (string)$row->$field !== (string)$expected['state'][$field] ) {
 					return false;
 				}
+			}
+			if ( !GraphStore::sameLiteralDependencies( $row->wagp_dependencies, $expected['state']['wagp_dependencies'] ) ) {
+				return false;
 			}
 			$old = [];
 			foreach ( $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::EDGES )

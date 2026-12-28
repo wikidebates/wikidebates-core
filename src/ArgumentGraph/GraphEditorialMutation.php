@@ -95,12 +95,17 @@ final class GraphEditorialMutation {
 				return;
 			}
 			if ( $title->inNamespace( NS_TEMPLATE ) ) {
+				// Documentation and unrelated forwarding fields are ignored
+				// only when both definitions implement the known relation map.
+				$model = str_replace( '_', ' ', $title->getDBkey() );
+				$sameDefinition = GraphLiteralEvidence::verifyDefinition( $language, $model, $old->getText() ) &&
+					GraphLiteralEvidence::verifyDefinition( $language, $model, $content->getText() );
 				$db = GraphStore::database();
 				if ( $db->getType() === 'mysql' && $db->trxLevel() ) {
 					require_once dirname( __DIR__, 2 ) . '/maintenance/ArgumentGraphDependencySeal.php';
 					$db->doAtomicSection( __METHOD__, static fn () =>
-						\ArgumentGraphDependencySeal::classifyUnusedTemplate( (int)$revisionRecord->getPageId(),
-							$title->getDBkey(), (int)$revisionRecord->getId(), $contract ),
+						\ArgumentGraphDependencySeal::classifyNeutralTemplate( (int)$revisionRecord->getPageId(),
+							$title->getDBkey(), (int)$revisionRecord->getId(), $contract, $sameDefinition ),
 						\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
 				}
 				return;
@@ -142,7 +147,7 @@ final class GraphEditorialMutation {
 						try {
 							$db = GraphStore::database();
 							$db->doAtomicSection( __METHOD__, static fn () =>
-								GraphChangeJournal::acknowledgeUnusedTemplates( $db, $contract ),
+								GraphChangeJournal::acknowledgeNeutralTemplates( $db, $contract ),
 								\Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
 						} catch ( \Throwable $error ) {
 							self::logFailure( $error );

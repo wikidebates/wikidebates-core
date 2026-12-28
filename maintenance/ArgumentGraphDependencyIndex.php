@@ -2,6 +2,7 @@
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -996,6 +997,37 @@ final class ArgumentGraphDependencyIndex {
 			'scanned_edges' => $reference['scanned']['edges'],
 			'matched_rows' => $indexed['matched_rows'],
 		];
+	}
+
+	/**
+	 * Caller owns a verified index observation for the current graph epoch.
+	 * A missing consumer, or a consumer outside the independently known
+	 * literal relation contract, must not be hidden by a model edit.
+	 * The two existing reverse index keys avoid materializing all parents.
+	 */
+	public static function templateChangeIsNeutral( IDatabase $db, int $page, string $title,
+		bool $sameDefinition ): bool {
+		if ( !self::validId( $page ) || !self::validName( NS_TEMPLATE, $title ) ) {
+			return false;
+		}
+		foreach ( [
+			[ 'i.wdi_page' => $page ],
+			[ 'i.wdi_namespace' => NS_TEMPLATE, 'i.wdi_title' => $title ],
+		] as $identity ) {
+			$query = $db->newSelectQueryBuilder()->select( 'i.wdi_source' )
+				->from( self::TABLE, 'i' );
+			if ( $sameDefinition ) {
+				$literal = GraphCandidate::LITERAL_VALID_UNTIL;
+				$namespace = NS_TEMPLATE;
+				$query->leftJoin( GraphStore::PAGES, 'g', 'g.wagp_page=i.wdi_source' );
+				$identity[] = "(i.wdi_reason<>'transclusion' OR i.wdi_namespace<>$namespace OR
+					g.wagp_page IS NULL OR g.wagp_status<>'candidate' OR g.wagp_valid_until<>$literal)";
+			}
+			if ( $query->where( $identity )->limit( 1 )->caller( __METHOD__ )->fetchField() !== false ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

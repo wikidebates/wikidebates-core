@@ -383,9 +383,26 @@ final class GraphStoredAudit {
 				}
 			}
 		}
+		$literalModels = null;
 		foreach ( $dependencies as $id => $deps ) {
 			foreach ( $deps as $key => $dep ) {
 				$actual = $current[$key];
+				// A canonical model may have new documentation or a new
+				// presentation fingerprint. Verify its actual current stable
+				// relation definition, not the historical observation revision.
+				if ( GraphRenderCache::semanticEnabled() &&
+					(int)$states[$id]->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
+					$dep['namespace'] === NS_TEMPLATE && $dep['page'] > 0 &&
+					$actual['status'] === 'public' && $actual['identity']['pageId'] === $dep['page'] &&
+					( $actual['identity']['revisionId'] !== $dep['revision'] ||
+						$actual['identity']['fingerprint'] !== $dep['fingerprint'] ) ) {
+					$literalModels ??= GraphLiteralEvidence::inspectModels( $language )['models'];
+					$model = $literalModels[str_replace( '_', ' ', $dep['title'] )] ?? null;
+					if ( ( $model['status'] ?? null ) === 'compatible' &&
+						$model['identity'] === $actual['identity'] ) {
+						continue;
+					}
+				}
 				if ( $dep['page'] === 0 ? $actual['status'] !== 'missing' :
 					( $actual['status'] !== 'public' || $actual['identity']['pageId'] !== $dep['page'] ||
 						$actual['identity']['revisionId'] !== $dep['revision'] ||
