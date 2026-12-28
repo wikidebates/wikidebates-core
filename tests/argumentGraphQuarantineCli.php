@@ -40,6 +40,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard as Capture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
@@ -178,6 +179,30 @@ $originalState = file_get_contents( $statePath );
 $state = json_decode( $originalState, true, 32, JSON_THROW_ON_ERROR );
 check( $state['scan_complete'] && $state['migration'] === 'verified-refresh-v1', 'Actual completed cursor' );
 
+// Reproduce a completed pre-upgrade installation in the isolated fixture.
+// The graph was built from the same real pages; only the capture body's
+// exact legacy bytes differ. Bind the test review to the actual old digest.
+$replacePageCapture = static function ( bool $touchAware ) use ( $db, $commit ): array {
+	$name = 'wd_graph_lab_page_update';
+	$definition = GraphSqlCapture::complement( true, $touchAware )[$name];
+	$sql = GraphSqlCapture::statement( $name, $definition );
+	$commit();
+	$db->query( preg_replace( '/^CREATE TRIGGER /', 'CREATE OR REPLACE TRIGGER ', $sql ),
+		__METHOD__, IDatabase::QUERY_CHANGE_SCHEMA | IDatabase::QUERY_NO_RETRY );
+	$commit();
+	$capture = GraphSqlCapture::inspect( $db );
+	same( 'metadata-match', $capture['status'], 'Exact capture installed' );
+	same( $touchAware, $capture['touch_aware'], 'Expected actual capture version' );
+	$commit();
+	return $capture;
+};
+if ( !$launcherFixture ) {
+	$legacy = $replacePageCapture( false );
+	$state['capture_sha256'] = $legacy['metadata_sha256'];
+	$write( $statePath, $state );
+	$originalState = file_get_contents( $statePath );
+}
+
 // Test-only review of the installation just produced by the CLI. This
 // is never an auto-approval of a production runtime or descriptor.
 $review = [
@@ -259,6 +284,39 @@ if ( !$launcherFixture ) {
 		check( Journal::matchesFence( $db, $contract, time() ), 'Original contract remains live' );
 		same( [], Journal::pending( $db ), 'Actual neutral edit acknowledged' );
 		$commit();
+
+		// Upgrade the populated, certified legacy installation in place.
+		// Use the original review and cursor; never rebuild or rewrite them.
+		$beforeUpgrade = Journal::epoch( $db );
+		$edgesBefore = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
+			->from( GraphStore::EDGES )->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )
+			->caller( __METHOD__ )->fetchResultSet() );
+		$edgesBefore = json_encode( $edgesBefore, JSON_THROW_ON_ERROR );
+		$commit();
+		$upgradeArgs = [ ...$reviewed, '--mode=upgrade-touch-capture', '--confirm=upgrade-reviewed-touch-capture' ];
+		$upgrade = $run( $upgradeArgs, 'touch-capture-upgraded' );
+		same( 'upgraded', $upgrade['status'], 'Actual explicit upgrade CLI' );
+		$upgraded = $upgrade['capture'];
+		same( 'already-current', $run( $upgradeArgs, 'touch-capture-upgraded' )['status'],
+			'Actual upgrade is safely idempotent' );
+		same( $review['capture_sha256'], $upgraded['previous_touch_capture_sha256'],
+			'Actual predecessor metadata differs only in the reviewed body' );
+		check( $upgraded['metadata_sha256'] !== $review['capture_sha256'] &&
+			!GraphSqlCapture::matchesBinding( $upgraded, str_repeat( '0', 64 ) ),
+			'Unexpected binding is not accepted' );
+		$run( [ ...$maintain, '--maintain-dependency-observation',
+			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
+		$commit();
+		same( $beforeUpgrade, Journal::epoch( $db ), 'Capture upgrade leaves graph epoch unchanged' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Original reviewed fence remains valid' );
+		same( [], Journal::pending( $db ), 'No graph rebuild after capture upgrade' );
+		$edgesAfter = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
+			->from( GraphStore::EDGES )->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )
+			->caller( __METHOD__ )->fetchResultSet() );
+		same( $edgesBefore, json_encode( $edgesAfter, JSON_THROW_ON_ERROR ), 'Capture upgrade preserves edge bytes' );
+		same( $originalState, file_get_contents( $statePath ), 'Original migration provenance retained' );
+		$commit();
+		echo "WD_GRAPH_CAPTURE_UPGRADE=PASS $language\n";
 	} finally {
 		$configure( $review );
 	}

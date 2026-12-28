@@ -231,6 +231,14 @@ final class GraphSqlCapture {
 			FOR EACH ROW {$definition['body']}";
 	}
 
+	/** Exact current binding or the single known forward capture upgrade. */
+	public static function matchesBinding( array $capture, mixed $digest ): bool {
+		return ( $capture['status'] ?? null ) === 'metadata-match' &&
+			is_string( $digest ) && preg_match( '/^[0-9a-f]{64}$/D', $digest ) &&
+			( $digest === ( $capture['metadata_sha256'] ?? null ) ||
+				$digest === ( $capture['previous_touch_capture_sha256'] ?? null ) );
+	}
+
 	private static function body( string $sql ): string {
 		// Exact comparison apart from leading/trailing whitespace and CRLF.
 		// Do not collapse internal whitespace or rewrite quoted SQL literals.
@@ -344,15 +352,26 @@ final class GraphSqlCapture {
 			}
 		}
 		$unexpected = count( array_diff_key( $observed, $expected ) );
+		$match = !$missing && !$different && !$unexpected && !$nontransactional;
+		// The one supported forward transition changes only the exact page
+		// UPDATE body. Derive the predecessor digest from the ACTUAL current
+		// metadata: definer, SQL mode, order, schema, server, other triggers
+		// and engines must still match the original reviewed installation.
+		$previousDigest = null;
+		if ( $match && $touchAware ) {
+			$previous = $observed;
+			$previous['wd_graph_lab_page_update']['action_statement'] = self::body( $previousPageUpdate );
+			$previousDigest = hash( 'sha256', json_encode( [ $server, $engines, $previous ], JSON_THROW_ON_ERROR ) );
+		}
 		return [
-			'status' => $missing || $different || $unexpected || $nontransactional ?
-				'metadata-different' : 'metadata-match',
+			'status' => $match ? 'metadata-match' : 'metadata-different',
 			'expected_triggers' => count( $expected ), 'matched_triggers' => $matched,
 			'missing_triggers' => $missing, 'different_triggers' => $different,
 			'unexpected_visible_triggers' => $unexpected, 'missing_or_non_innodb_tables' => $nontransactional,
 			'metadata_sha256' => hash( 'sha256', json_encode( [
 				$server, $engines, $observed,
 			], JSON_THROW_ON_ERROR ) ),
+			'previous_touch_capture_sha256' => $previousDigest,
 			'touch_aware' => $touchAware, 'capture_certified' => false,
 		];
 	}

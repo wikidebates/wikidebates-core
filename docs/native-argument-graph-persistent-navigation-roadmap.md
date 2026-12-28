@@ -107,10 +107,18 @@ exact capture token; only a current literal graph source can consume it
 as a neutral source observation. The tested writer does not visit or write
 parents, and the same generation remains valid. The old exact capture is
 still accepted with its previous digest (conservative touch handling);
-new installations use the touch-aware trigger. A future rollout to existing
-installations needs an independently reviewed replacement of that one SQL
-trigger and the corresponding capture binding, not a reconstruction or a
-LocalSettings change. All 20 pull-request workflows passed on 2dced294.
+new installations use the touch-aware trigger. For existing installations use the explicit reviewed CLI mode
+`upgrade-touch-capture` under the same campaign lock and completed state.
+It refuses a changed definer, SQL mode, charset, collation, trigger order or
+unrecognized reviewed digest; uses atomic MariaDB CREATE OR REPLACE; and
+checks actual metadata afterwards. The predecessor digest is derived from
+actual current metadata with only the exact old trigger body substituted.
+Ordinary reviewed maintenance can retain that exact original state and
+review, never accept an arbitrary changed capture. No state/cursor rewrite,
+graph reconstruction, new table or LocalSettings change. The isolated FR/EN
+CLI fixture exercises the real upgrade and idempotent retry, compares edge
+bytes, graph epoch and live fence, then exercises existing recovery gates.
+No production operation until all validation and release gates succeed.
 
 A documentation or compatible forwarding-field edit of a real relation
 model is also neutral when both actual definitions implement the verified

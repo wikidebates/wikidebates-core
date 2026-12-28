@@ -272,6 +272,41 @@ final class GraphInstallation {
 		return $status + [ 'schema_sha256' => $schemas, 'epoch' => $epoch ];
 	}
 
+	/** One explicitly reviewed, in-place upgrade. No graph rows are written. */
+	public function upgradeTouchCapture( string $contract, string $reviewedDigest ): array {
+		$before = $this->verifyInstalled( $contract );
+		if ( !GraphSqlCapture::matchesBinding( $before['capture'], $reviewedDigest ) ) {
+			throw new \RuntimeException( 'Touch capture upgrade requires the reviewed predecessor' );
+		}
+		if ( $before['capture']['touch_aware'] ) {
+			return [ 'status' => 'already-current', 'capture' => $before['capture'] ];
+		}
+		// Avoid changing the definer, SQL mode, collation, or trigger order.
+		// MariaDB 10.6.2+ provides atomic CREATE OR REPLACE TRIGGER DDL.
+		$row = $this->db->query( "SELECT VERSION() AS version,
+			DEFINER=CURRENT_USER() AND SQL_MODE=@@session.sql_mode
+			AND CHARACTER_SET_CLIENT=@@session.character_set_client
+			AND COLLATION_CONNECTION=@@session.collation_connection
+			AND DATABASE_COLLATION=@@collation_database AND ACTION_ORDER=1 AS same_context
+			FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
+			AND TRIGGER_NAME='wd_graph_lab_page_update'", __METHOD__ )->fetchRow();
+		if ( !$row || !(int)$row->same_context ||
+			!preg_match( '/^(?:5\\.5\\.5-)?([0-9]+\\.[0-9]+\\.[0-9]+).*MariaDB/i', $row->version, $version ) ||
+			version_compare( $version[1], '10.6.2', '<' ) ) {
+			throw new \RuntimeException( 'Capture execution context or atomic DDL support differs' );
+		}
+		$name = 'wd_graph_lab_page_update';
+		$sql = GraphSqlCapture::statement( $name, GraphSqlCapture::expected()[$name] );
+		$this->ddl( preg_replace( '/^CREATE TRIGGER /', 'CREATE OR REPLACE TRIGGER ', $sql ) );
+		$after = $this->verifyInstalled( $contract );
+		if ( !$after['capture']['touch_aware'] ||
+			$after['capture']['previous_touch_capture_sha256'] !== $before['capture']['metadata_sha256'] ||
+			$after['schema_sha256'] !== $before['schema_sha256'] ) {
+			throw new \RuntimeException( 'Capture upgrade metadata differs; no further writes authorized' );
+		}
+		return [ 'status' => 'upgraded', 'capture' => $after['capture'] ];
+	}
+
 	/** Remove only exact matching triggers and our owned tables, in that order. */
 	public function rollback(): array {
 		$this->assertLock();

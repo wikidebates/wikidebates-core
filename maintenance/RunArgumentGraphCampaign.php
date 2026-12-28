@@ -15,6 +15,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
@@ -40,7 +41,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, upgrade-touch-capture, rollback', false, true );
 		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight: validate actual relations, not the historical runtime digest (automatic for positive semantic maintenance)' );
 		$this->addOption( 'observe-review-installation', 'Preflight only: observe exact graph schema, capture and seal presence without writes' );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
@@ -157,7 +158,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
 		$observationAction = $this->getOption( 'dependency-observation-action' );
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'transition', 'navigation-checkpoint', 'dependency-observation', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'transition', 'navigation-checkpoint', 'dependency-observation', 'upgrade-touch-capture', 'rollback' ], true ) ||
 			( $mode === 'dependency-observation' && (
 				!in_array( $observationAction, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
 					'seal-install', 'seal-audit', 'seal-rollback', 'scope-install', 'scope-rollback' ], true ) ||
@@ -194,13 +195,16 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'maintain-reviewed' && ( !$this->hasOption( 'expected-database' ) ||
 				!$this->hasOption( 'reviewed-maintenance-file' ) || !$this->hasOption( 'reviewed-checkpoint-seconds' ) ||
 				$this->hasOption( 'pause-ms' ) ) ) ||
-			( !in_array( $mode, [ 'maintain-reviewed', 'dependency-observation' ], true ) &&
+			( !in_array( $mode, [ 'maintain-reviewed', 'dependency-observation', 'upgrade-touch-capture' ], true ) &&
 				$this->hasOption( 'reviewed-maintenance-file' ) ) ||
 			( $mode !== 'maintain-reviewed' && $this->hasOption( 'reviewed-checkpoint-seconds' ) ) ||
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
 			( $this->hasOption( 'resume-initialized-runtime' ) &&
 				( $mode !== 'migrate' || $this->hasOption( 'restart-scan' ) ) ) ||
 			( $mode !== 'reconcile' && ( $this->hasOption( 'refresh-pages' ) || $this->hasOption( 'verified-repair' ) ) ) ||
+			( $mode === 'upgrade-touch-capture' && ( !$this->hasOption( 'expected-database' ) ||
+				!$this->hasOption( 'reviewed-maintenance-file' ) ||
+				$this->getOption( 'confirm' ) !== 'upgrade-reviewed-touch-capture' ) ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
@@ -237,7 +241,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 					( $maintainObservation ? 'maintain-reviewed-graph-observation' : 'maintain-reviewed-graph' ) ) ) ) {
 			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
 		}
-		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'dependency-observation' ], true ) ||
+		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'dependency-observation', 'upgrade-touch-capture' ], true ) ||
 			( $reviewedSeconds !== null && $reviewedSeconds > 0 ) ||
 			( $navigationSeconds !== null && $navigationSeconds > 0 ) );
 		$db = GraphStore::database();
@@ -281,6 +285,16 @@ class RunArgumentGraphCampaign extends Maintenance {
 				return;
 			}
 			$this->stateFile();
+			if ( $mode === 'upgrade-touch-capture' ) {
+				$review = $this->readMaintenanceReview( 'reviewed-maintenance-file', $language );
+				$contract = ArgumentGraphReviewedMaintenance::contract( $review, $language );
+				ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
+				$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
+				$installed = $this->installation->verifyInstalled( $contract );
+				ArgumentGraphReviewedMaintenance::assertBinding( $state, $installed, $review, $language, $token );
+				$this->emit( 'touch-capture-upgraded', $this->installation->upgradeTouchCapture( $contract, $review['capture_sha256'] ) );
+				return;
+			}
 			if ( $mode === 'dependency-observation' ) {
 				$this->dependencyObservation( $language, $token, $observationAction );
 				return;
@@ -804,7 +818,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 		if ( !is_array( $state ) || ( $state['scan_complete'] ?? false ) !== true ||
 			( $state['campaign_id'] ?? null ) !== $token || ( $state['language'] ?? null ) !== $language ||
 			( $state['database_sha256'] ?? null ) !== $installed['database_sha256'] ||
-			( $state['capture_sha256'] ?? null ) !== $installed['capture']['metadata_sha256'] ||
+			!( $review !== null ? GraphSqlCapture::matchesBinding( $installed['capture'], $state['capture_sha256'] ?? null ) :
+				( $state['capture_sha256'] ?? null ) === $installed['capture']['metadata_sha256'] ) ||
 			( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ) {
 			throw new RuntimeException( 'Completed reconstruction does not match installed database and capture' );
 		}
