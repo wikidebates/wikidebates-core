@@ -605,8 +605,7 @@
 				"jquery",
 				"mediawiki.util",
 				"ext.wikidebates.common.core",
-				"ext.wikidebates.common.i18n",
-				"ext.pageforms.main"
+				"ext.wikidebates.common.i18n"
 			],
 			"messages": [
 				"wk-summary-add-argument-existing",
