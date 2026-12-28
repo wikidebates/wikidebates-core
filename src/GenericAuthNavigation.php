@@ -109,7 +109,7 @@ final class GenericAuthNavigation {
 		}
 		$targets = [];
 		$genericLinks = [];
-		foreach ( [ 'login' => '', 'signup' => 'signup' ] as $id => $subpage ) {
+		foreach ( [ 'login' => null, 'signup' => 'signup' ] as $id => $subpage ) {
 			$destination = SpecialPage::getTitleFor( 'Userlogin', $subpage );
 			$target = self::target( $destination->getLocalURL(), $destination->getLocalURL( $params ) );
 			if ( $target === null ) {
