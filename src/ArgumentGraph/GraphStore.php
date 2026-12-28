@@ -4,6 +4,9 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -31,37 +34,32 @@ final class GraphStore {
 	 * the edited parent. No reverse fanout or new graph/index generation:
 	 * the current journal token becomes metadata-only if the graph agrees.
 	 */
-	public static function markNeutralEditorialRevision( Title $title, int $id, int $revision, string $contract ): bool {
+	public static function markNeutralEditorialRevision( Title $title, RevisionRecord $revision, string $contract ): bool {
 		$db = self::database();
-		if ( !$db->trxLevel() || !self::available( $db ) ||
-			!$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
+		$id = (int)$revision->getPageId();
+		$revisionId = (int)$revision->getId();
+		$content = $revision->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+		if ( !$db->trxLevel() || $id < 1 || $revisionId < 1 || !$content instanceof WikitextContent ||
+			$content->isRedirect() || $revision->getVisibility() !== 0 ||
+			!self::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
+			return false;
+		}
+		$current = $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+			->where( [ 'page_id' => $id, 'page_latest' => $revisionId, 'page_namespace' => NS_MAIN,
+				'page_title' => $title->getDBkey(), 'page_is_redirect' => 0, 'page_content_model' => 'wikitext' ] )
+			->caller( __METHOD__ )->fetchField();
+		if ( (int)$current !== $id ) {
 			return false;
 		}
 		$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
 			->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
-		if ( !$state || (int)$state->wagp_valid_until <= time() ) {
+		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+		if ( !$state || (int)$state->wagp_valid_until <= time() ||
+			!GraphCandidate::literalRelationsUnchanged( $title, $state, self::storedEdges( $db, $id ),
+				$content->getText(), $language ) ) {
 			return false;
 		}
-		$oldEdges = self::storedEdges( $db, $id );
-		$observed = GraphCandidate::reuseReviewed( $title, $state, $oldEdges );
-		$candidate = $observed['candidate'] ?? null;
-		if ( !$candidate instanceof GraphCandidate || !$candidate->reused ||
-			$candidate->identity['revisionId'] !== $revision ||
-			$candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ) {
-			return false;
-		}
-		// Different resolution/typed edges are never neutral. A target's
-		// observation revision alone is not part of the relation.
-		$delta = self::edgeDelta( $oldEdges, $candidate->edges );
-		if ( $delta['insert'] || $delta['delete'] ) {
-			return false;
-		}
-		foreach ( $delta['update'] as $edge ) {
-			if ( array_diff( array_keys( $edge ), [ 'wage_type', 'wage_position', 'wage_target_revision' ] ) ) {
-				return false;
-			}
-		}
-		return GraphChangeJournal::markNeutralRevision( $db, $id, $title->getDBkey(), $revision,
+		return GraphChangeJournal::markNeutralRevision( $db, $id, $title->getDBkey(), $revisionId,
 			(int)$state->wagp_revision, $state->wagp_edges_hash, $contract );
 	}
 

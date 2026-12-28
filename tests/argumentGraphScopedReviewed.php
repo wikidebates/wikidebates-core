@@ -2364,9 +2364,8 @@ try {
 		$neutralRevision = $save( $independentParentTitle,
 			substr( $newText, 0, -2 ) . '|summary=Neutral token cancellation fixture}}' );
 		$neutralId = $neutralRevision->getPageId();
-		$db->doAtomicSection( __METHOD__, static function () use ( $independentParentTitle, $neutralId, $neutralRevision, $contract ): void {
-			check( GraphStore::markNeutralEditorialRevision( $independentParentTitle, $neutralId,
-				$neutralRevision->getId(), $contract ), 'Independent exact equivalent source certifies existing token' );
+		$db->doAtomicSection( __METHOD__, static function () use ( $independentParentTitle, $neutralRevision, $contract ): void {
+			check( GraphStore::markNeutralEditorialRevision( $independentParentTitle, $neutralRevision, $contract ), 'Independent exact equivalent source certifies existing token' );
 		}, IDatabase::ATOMIC_CANCELABLE );
 		$commit();
 		check( Journal::matchesFence( $db, $contract, time() ), 'Neutral token preserves existing live fence' );

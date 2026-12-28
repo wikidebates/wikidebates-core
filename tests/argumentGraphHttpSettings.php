@@ -209,12 +209,40 @@ function wdGraphHttpSettings( $settings ): void {
 								'marked' => $row->wagc_contract !== null,
 							];
 						}
+						$detail = $db->newSelectQueryBuilder()->select( [
+							'p.page_latest', 'p.page_namespace', 'p.page_title', 'p.page_is_redirect', 'p.page_content_model',
+							'g.wagp_revision', 'g.wagp_title', 'g.wagp_status', 'g.wagp_edges_hash',
+							'j.wagc_checkpoint', 'j.wagc_generation', 'j.wagc_contract', 'j.wagc_token',
+							'matches_identity' => \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::sourceIdentityPredicate(
+								$db, $contract, true ),
+						] )->from( 'page', 'p' )->join(
+							\MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore::PAGES, 'g', 'g.wagp_page=p.page_id' )
+							->join( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::TABLE, 'j',
+								'j.wagc_page=p.page_id AND j.wagc_namespace=p.page_namespace AND j.wagc_title=p.page_title' )
+							->where( [ 'p.page_id' => $id ] )->caller( __METHOD__ )->fetchRow();
+						$control = $db->newSelectQueryBuilder()->select( [
+							'wagc_checkpoint', 'wagc_generation', 'wagc_contract', 'wagc_valid_until',
+						] )->from( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::TABLE )
+							->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+							->caller( __METHOD__ )->fetchRow();
+						$marker = $detail ? [
+							'latest' => (int)$detail->page_latest, 'kind' => $detail->page_content_model,
+							'title_match' => $detail->page_title === $detail->wagp_title,
+							'status' => $detail->wagp_status, 'generation' => (int)$detail->wagc_generation,
+							'hash_match_php' => $detail->wagc_contract === hash( 'sha256', $contract . ':' .
+								bin2hex( $db->decodeBlob( $detail->wagc_token ) ) . ':' . $detail->wagp_revision . ':' . $detail->wagp_edges_hash ),
+							'identity_match_sql' => (bool)$detail->matches_identity,
+						] : null;
 						$navigation = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation::observeCurrentOnPrimary(
 							$db, $id, $page->getTitle()->getDBkey(), (int)$revision->getId(), $language, $contract );
 						file_put_contents( $state . '/neutral-commit.json', json_encode( [
 							'revision' => (int)$revision->getId(), 'graph_revision' => $graphRevision,
 							'pending' => in_array( $id, array_column( $pending, 'page' ), true ),
 							'journal_rows' => $journalRows, 'navigation_reason' => $navigation['reason'] ?? null,
+							'marker' => $marker, 'control_valid' => $control &&
+								(int)$control->wagc_generation === (int)$control->wagc_checkpoint &&
+								$control->wagc_contract === $contract && (int)$control->wagc_valid_until > time(),
+							'semantic_enabled' => \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache::semanticEnabled(),
 							'fence' => \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::matchesFence( $db, $contract, time() ),
 							'navigation' => $navigation['status'],
 						], JSON_THROW_ON_ERROR ), LOCK_EX );

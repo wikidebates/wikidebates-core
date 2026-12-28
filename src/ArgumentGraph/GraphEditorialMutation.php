@@ -101,8 +101,7 @@ final class GraphEditorialMutation {
 			$db = GraphStore::database();
 			if ( $db->getType() === 'mysql' && $db->trxLevel() ) {
 				$classified = $db->doAtomicSection( __METHOD__, static fn () =>
-					GraphStore::markNeutralEditorialRevision( $title, (int)$revisionRecord->getPageId(),
-						(int)$revisionRecord->getId(), $contract ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+					GraphStore::markNeutralEditorialRevision( $title, $revisionRecord, $contract ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
 				wfDebugLog( 'WikidebatesGraphMove', $classified ?
 					'Native neutral relation token classified' : 'Native neutral relation token refused' );
 			}

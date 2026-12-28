@@ -137,6 +137,31 @@ final class GraphCandidate {
 	}
 
 	/**
+	 * A neutral native save needs only the supplied actual source and the
+	 * previous graph projection. Do not fetch the uncommitted new revision
+	 * again or resolve every target: independent target mutations have their
+	 * own capture tokens. Verify the canonical relation models and actual
+	 * stored rows; a candidate's observation revision is not a relation.
+	 */
+	public static function literalRelationsUnchanged( Title $title, object $state, array $edges,
+		string $source, string $language ): bool {
+		if ( $state->wagp_status !== 'candidate' || $state->wagp_format !== ArgumentMapProjection::DATA_KEY ||
+			$state->wagp_language !== $language || $state->wagp_title !== $title->getDBkey() ||
+			$state->wagp_edges_hash !== GraphStore::edgeHash( $edges ) ) {
+			return false;
+		}
+		$relation = self::relationInput( $source, $language );
+		if ( $relation === null ) {
+			return false;
+		}
+		$stored = self::publicContent( (int)$state->wagp_page, (int)$state->wagp_revision );
+		return $stored && !$stored->isRedirect() &&
+			GraphLiteralEvidence::sameRelations( GraphLiteralEvidence::project( $stored->getText(), $language ),
+				$relation['projection'] ) &&
+			GraphLiteralEvidence::agrees( $relation['projection'], (int)$state->wagp_kind, $edges, [ self::class, 'normalize' ] );
+	}
+
+	/**
 	 * Revalidate a previously reviewed literal projection from source bytes.
 	 * For a new revision compare both complete static sources and their
 	 * ordered relations. The current model identities, definitions and target
