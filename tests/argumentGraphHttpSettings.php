@@ -196,11 +196,25 @@ function wdGraphHttpSettings( $settings ): void {
 							->from( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore::PAGES )
 							->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchField();
 						$pending = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::pending( $db );
+						$journalRows = [];
+						foreach ( $db->newSelectQueryBuilder()->select( [
+							'wagc_namespace', 'wagc_title', 'wagc_page', 'wagc_checkpoint', 'wagc_contract',
+							'wagc_token',
+						] )->from( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::TABLE )
+							->where( 'wagc_namespace<>-1' )->caller( __METHOD__ )->fetchResultSet() as $row ) {
+							$journalRows[] = [
+								'namespace' => (int)$row->wagc_namespace, 'title' => $row->wagc_title,
+								'page' => (int)$row->wagc_page,
+								'marked_revision' => (int)$row->wagc_checkpoint,
+								'marked' => $row->wagc_contract !== null,
+							];
+						}
 						$navigation = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation::observeCurrentOnPrimary(
 							$db, $id, $page->getTitle()->getDBkey(), (int)$revision->getId(), $language, $contract );
 						file_put_contents( $state . '/neutral-commit.json', json_encode( [
 							'revision' => (int)$revision->getId(), 'graph_revision' => $graphRevision,
 							'pending' => in_array( $id, array_column( $pending, 'page' ), true ),
+							'journal_rows' => $journalRows, 'navigation_reason' => $navigation['reason'] ?? null,
 							'fence' => \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::matchesFence( $db, $contract, time() ),
 							'navigation' => $navigation['status'],
 						], JSON_THROW_ON_ERROR ), LOCK_EX );

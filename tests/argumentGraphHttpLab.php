@@ -4921,7 +4921,8 @@ PHP;
 		same( (int)$edit['newrevid'], $fact['revision'], 'Observed actual committed revision' );
 		same( (int)$edit['oldrevid'], $fact['graph_revision'], 'Graph observation still belongs to old body revision' );
 		same( true, $fact['pending'], 'Only observation metadata remains to reconcile' );
-		same( true, $fact['fence'], 'Neutral edit never invalidates committed graph certification' );
+		same( true, $fact['fence'], 'Neutral edit never invalidates committed graph certification: ' .
+			json_encode( $fact, JSON_THROW_ON_ERROR ) );
 		same( 'candidate', $fact['navigation'], 'Actual navigation available before graph metadata repair' );
 		$started = hrtime( true );
 		foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
