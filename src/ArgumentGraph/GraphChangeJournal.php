@@ -359,28 +359,32 @@ final class GraphChangeJournal {
 		}
 		$key = self::identity( [ 'namespace' => NS_MAIN, 'title' => $title, 'page' => $page ] ) +
 			[ 'wagc_generation' => 0 ];
-		$row = $db->newSelectQueryBuilder()->select( 'wagc_token' )->from( self::TABLE )
-			->where( $key )->caller( __METHOD__ )->fetchRow();
-		$token = $row && $row->wagc_token !== null ? $db->decodeBlob( $row->wagc_token ) : null;
-		if ( !is_string( $token ) || strlen( $token ) !== 16 ) {
-			return false;
-		}
-		$db->update( self::TABLE, [
-			'wagc_checkpoint' => $revision,
-			'wagc_contract' => hash( 'sha256', $contract . ':' . bin2hex( $token ) . ':' . $graphRevision . ':' . $edgeHash ),
-		], $key + [ 'wagc_token' => $db->encodeBlob( $token ) ], __METHOD__ );
+		// The capture row is already owned by the originating transaction.
+		// Produce and consume the digest with exactly the same SQL function;
+		// no separate token decoding, character-case conversion or read.
+		$digest = self::neutralDigest( $db, $contract, 'wagc_token',
+			(string)$graphRevision, $db->addQuotes( $edgeHash ) );
+		$table = $db->tableName( self::TABLE );
+		$where = $db->makeList( $key, IDatabase::LIST_AND );
+		$db->query( "UPDATE $table SET wagc_checkpoint=$revision, wagc_contract=$digest
+			WHERE $where AND wagc_token IS NOT NULL", __METHOD__ );
 		return $db->affectedRows() === 1;
+	}
+
+	private static function neutralDigest( IDatabase $db, string $contract, string $token,
+		string $revision, string $edges ): string {
+		$quoted = $db->addQuotes( $contract );
+		return "SHA2(CONCAT($quoted,':',HEX($token),':',$revision,':',$edges),256)";
 	}
 
 	/** Fixed aliases from the two SQL consumers below, never caller input. */
 	private static function neutralCondition( IDatabase $db, string $contract, string $j, string $p, string $g ): string {
-		$quoted = $db->addQuotes( $contract );
+		$digest = self::neutralDigest( $db, $contract, "$j.wagc_token", "$g.wagp_revision", "$g.wagp_edges_hash" );
 		return "$j.wagc_namespace=0 AND $j.wagc_generation=0 AND $j.wagc_page=$p.page_id
 			AND $j.wagc_title=$p.page_title AND $p.page_namespace=0 AND $p.page_is_redirect=0
 			AND $p.page_content_model='wikitext' AND $j.wagc_checkpoint=$p.page_latest
 			AND $g.wagp_page=$p.page_id AND $g.wagp_title=$p.page_title AND $g.wagp_status='candidate'
-			AND $j.wagc_contract=SHA2(CONCAT($quoted,':',LOWER(HEX($j.wagc_token)),':',
-				$g.wagp_revision,':',$g.wagp_edges_hash),256)";
+			AND $j.wagc_contract=$digest";
 	}
 
 	/** Current semantic identity (fixed aliases p=page and g=graph state).

@@ -230,7 +230,7 @@ function wdGraphHttpSettings( $settings ): void {
 							'title_match' => $detail->page_title === $detail->wagp_title,
 							'status' => $detail->wagp_status, 'generation' => (int)$detail->wagc_generation,
 							'hash_match_php' => $detail->wagc_contract === hash( 'sha256', $contract . ':' .
-								bin2hex( $db->decodeBlob( $detail->wagc_token ) ) . ':' . $detail->wagp_revision . ':' . $detail->wagp_edges_hash ),
+								strtoupper( bin2hex( $db->decodeBlob( $detail->wagc_token ) ) ) . ':' . $detail->wagp_revision . ':' . $detail->wagp_edges_hash ),
 							'identity_match_sql' => (bool)$detail->matches_identity,
 						] : null;
 						$navigation = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation::observeCurrentOnPrimary(
