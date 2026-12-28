@@ -89,11 +89,13 @@ final class ArgumentGraphDependencySeal {
 		): ?array {
 			// A worker may use this observational path only if every
 			// pending capture is already proven neutral by the live fence.
-			if ( $worker && !Journal::matchesFence( $db, $contract, time() ) ) {
+			if ( !Journal::matchesFence( $db, $contract, time() ) ) {
 				return null;
 			}
 			$seal = new self( $db, $review['campaign_id'], $contract, true );
-			$prepared = GraphRepairBatch::prepareCompleteReference( $worker ? 100 : 10, $seal->plan( ... ), true );
+			$prepared = GraphRepairBatch::prepareCompleteReference( $worker ? 100 : 10,
+				static fn ( IDatabase $connection, int $epoch, array $changes ): ?array =>
+					$seal->plan( $connection, $epoch, $changes, true ), true );
 			if ( $prepared['status'] !== 'prepared' ||
 				( !$worker && !in_array( $page, array_column( $prepared['changes'], 'page' ), true ) ) ) {
 				return null;
@@ -868,7 +870,7 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/** Actual maintenance planner; null means use the ordinary scan. */
-	public function plan( IDatabase $db, int $epoch, array $changes ): ?array {
+	public function plan( IDatabase $db, int $epoch, array $changes, bool $neutral = false ): ?array {
 		$this->resetPlan();
 		if ( !$this->sameConnection( $db ) ) {
 			return null;
@@ -881,7 +883,24 @@ final class ArgumentGraphDependencySeal {
 		if ( !self::matches( $row, $binding, $epoch, $this->generation( $epoch, false ) ) ) {
 			return null;
 		}
-		$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
+		if ( $neutral ) {
+			// The native capture already proves identical outgoing relations and
+			// kind. A still-live graph fence proves all pending changes neutral.
+			// There is no reason to visit their incoming relations.
+			if ( !Journal::matchesFence( $db, $this->contract, time() ) ) {
+				return null;
+			}
+			$sources = [];
+			foreach ( $changes as $entry ) {
+				if ( $entry['namespace'] !== NS_MAIN || $entry['page'] < 1 ) {
+					return null;
+				}
+				$sources[$entry['page']] = [ 'changed-identity' ];
+			}
+			$indexed = [ 'status' => 'candidate', 'sources' => $sources, 'matched_rows' => 0 ];
+		} else {
+			$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
+		}
 		if ( $indexed['status'] !== 'candidate' || !$indexed['sources'] ) {
 			return null;
 		}

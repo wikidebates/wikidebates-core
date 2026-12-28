@@ -77,6 +77,22 @@ address presentation-only touch/model mutations independently of ordinary
 native saves. A complete green workflow
 suite alone does not establish those missing cases. No merge or deployment.
 
+### Source-only neutral observation
+
+The neutral source's verified native capture now admits a source-only plan
+using the existing sealed planner boundary, with zero reverse dependency
+lookup. Neither the outgoing edges of the saved page nor any parent rows are
+rewritten. Historical terminal revisions are observation metadata: compare
+the existing typed relations, retain redirect hop identities, and independently
+check the current terminal ID, title and kind against the current literal
+graph state and the actual public revision. The original exact stored edge
+digest is still verified; no schema or capture trigger changes. The test
+requires no pending repair, byte-identical incoming edges and parent states
+through two real saves and an idle worker pass, and a fresh independent audit
+of those parent rows. Real localized citation/section/keyword changes also
+have separate tests. Presentation-only mutations and administrative runtime
+identity still require separate validation and treatment.
+
 ## Problem and evidence
 
 The SQL capture deliberately journals changes to page state, including changes

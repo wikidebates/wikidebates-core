@@ -269,6 +269,7 @@ final class GraphRepairBatch {
 			function ( IDatabase $db, int $epoch ) use ( $guard, $contract, $limit ): bool {
 				return $guard( $db, $epoch ) &&
 					GraphChangeJournal::lockedBaseline( $db, $epoch, $contract, MWTimestamp::time() ) !== null &&
+					GraphChangeJournal::matchesFence( $db, $contract, time() ) &&
 					GraphChangeJournal::pending( $db, $limit + 1 ) === $this->changes;
 			}, 'editorial-scope-superseded', [ 'contract' => $contract, 'language' => $language ], true );
 	}

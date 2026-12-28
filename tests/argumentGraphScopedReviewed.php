@@ -2266,6 +2266,19 @@ try {
 			'{{Argument|summary=Revision {{REVISIONID}}|citation=[[WD ordinary link]]|keywords=New keyword}}',
 			$independentParentTitle->getPrefixedText(), $editor );
 		$assertImmediate();
+		// Actual FR/EN editorial fields, independently changed, not the
+		// fallback English aliases on a French fixture.
+		[ $summaryField, $quoteField, $sectionField, $keywordField ] = $language === 'fr' ?
+			[ 'résumé', 'citations', 'rubriques', 'mots-clés' ] : [ 'summary', 'quotes', 'sections', 'keywords' ];
+		$editorialText = '{{Argument|' . $summaryField . '=WD real editorial summary';
+		foreach ( [ $quoteField, $sectionField, $keywordField ] as $field ) {
+			$editorialText .= '|' . $field . '=WD independent editorial field';
+			$beforeNeutralSave();
+			$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(), $editorialText . '}}',
+				$independentParentTitle->getPrefixedText(), $editor );
+			$assertImmediate();
+		}
+		echo "WD_GRAPH_LOCALIZED_EDITORIAL_FIELDS=PASS $language\n";
 		// A summary can transclude a text-only template. Seed the real
 		// parser observation once, then a word change is still immediate.
 		$summaryModelTitle = Title::makeTitle( NS_TEMPLATE, 'WD editorial summary text' );
@@ -2433,9 +2446,9 @@ try {
 			$httpLab->scopedViews( $independentTitle->getPrefixedText(),
 				$independentParentTitle->getPrefixedText(), $present ? 'global' : 'removed', $editor );
 		}
-		// More parents than the web reconciliation budget, two actual
+		// More parents than the old web reconciliation budget, two actual
 		// consecutive API edits, both first views, then the actual worker.
-		// No relation generation change at any of those boundaries.
+		// Only the saved article observation is rebound, never its parents.
 		for ( $n = 1; $n <= 11; $n++ ) {
 			$save( Title::newFromText( 'WD neutral fanout parent ' . $n ), $newText );
 		}
@@ -2452,30 +2465,44 @@ try {
 		$oldFanout = $fanoutRows();
 		check( count( array_unique( array_column( $oldFanout, 'wage_parent' ) ) ) > 10, 'Real high-fanout graph fixture' );
 		$fanoutEpoch = Journal::epoch( $db );
-		$fanoutRevision = (int)$db->newSelectQueryBuilder()->select( 'wagp_revision' )
-			->from( GraphStore::PAGES )->where( [ 'wagp_page' => $fanoutId ] )
-			->caller( __METHOD__ )->fetchField();
+		$parentIds = array_values( array_unique( array_map( 'intval', array_column( $oldFanout, 'wage_parent' ) ) ) );
+		$parentStates = static function () use ( $db, $parentIds, $commit ): array {
+			$rows = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
+				->from( GraphStore::PAGES )->where( [ 'wagp_page' => $parentIds ] )
+				->orderBy( 'wagp_page' )->caller( __METHOD__ )->fetchResultSet(), false );
+			$commit();
+			return array_map( static fn ( object $row ): array => (array)$row, $rows );
+		};
 		$commit();
+		$oldParentStates = $parentStates();
 		foreach ( [ 'First neutral high-fanout summary', 'Second neutral high-fanout summary' ] as $summary ) {
 			$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
-				'{{Argument|summary=' . $summary . '}}', $independentParentTitle->getPrefixedText(),
-				$editor, $fanoutRevision );
+				'{{Argument|summary=' . $summary . '}}', $independentParentTitle->getPrefixedText(), $editor );
 			$commit();
-			same( [ $fanoutId ], array_column( Journal::pending( $db ), 'page' ), 'Metadata-only token remains for private worker' );
+			same( [], Journal::pending( $db ), 'Neutral source is complete without any parent repair' );
 			same( $fanoutEpoch, Journal::epoch( $db ), 'High-fanout neutral save leaves relationship generation' );
 			check( Journal::matchesFence( $db, $contract, time() ), 'High-fanout neutral save leaves live certification' );
 			$commit();
-			same( $oldFanout, $fanoutRows(), 'High-fanout native save and GET never write parent graph rows' );
+			same( $oldFanout, $fanoutRows(), 'Native edit and GET leave every incoming edge byte unchanged' );
+			same( $oldParentStates, $parentStates(), 'Native edit and GET do not rebind any parent observation' );
 		}
-		$refresh();
-		same( $fanoutEpoch, Journal::epoch( $db ), 'Actual worker consumes neutral observations without invalidating graph generation' );
-		check( Journal::matchesFence( $db, $contract, time() ), 'High-fanout observation worker retains live certification' );
+		$idle = ArgumentGraphMaintenancePass::run( $db, 2, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		same( 'idle', $idle['status'], 'Actual worker has no neutral parent work' );
+		same( $fanoutEpoch, Journal::epoch( $db ), 'Worker leaves relation generation' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Worker retains live certification' );
 		$commit();
-		$relationRows = static fn ( array $rows ): array => array_map( static function ( array $row ): array {
-			unset( $row['wage_target_revision'] );
-			return $row;
-		}, $rows );
-		same( $relationRows( $oldFanout ), $relationRows( $fanoutRows() ), 'Worker changes only observation revision, never relations' );
+		same( $oldFanout, $fanoutRows(), 'Worker leaves every incoming edge byte unchanged' );
+		same( $oldParentStates, $parentStates(), 'Worker leaves every parent observation byte unchanged' );
+		$audit = GraphStoredAudit::inspectBatch( $parentIds, $language, time(), true, true, true );
+		same( 'observations-match', $audit['status'], 'Independent fresh audit accepts current relation identity despite historical target revision: ' .
+			json_encode( $audit['issues'], JSON_THROW_ON_ERROR ) );
+		$commit();
+		$terminal = GraphStoredAudit::terminalCoverageCompact( $db, $language, time() );
+		same( 'observations-match', $terminal['status'], 'Independent terminal coverage accepts current type/identity' );
+		$commit();
 		echo "WD_GRAPH_NEUTRAL_HIGH_FANOUT=PASS $language\n";
 	}
 	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";

@@ -6,6 +6,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -515,24 +516,9 @@ final class ArgumentGraphNavigationImpact {
 				GraphStore::edgeHash( $old ) !== $row->wagp_edges_hash ) {
 				return false;
 			}
-			foreach ( $expected['edges'] as $i => $edge ) {
-				$before = $old[$i];
-				if ( $edge['wage_resolution'] !== 'argument' || $edge['wage_trace'] !== null ||
-					$before['wage_trace'] !== null || $edge['wage_child'] !== $edge['wage_target_page'] ||
-					!self::validId( $edge['wage_child'] ) || !self::validId( $edge['wage_target_revision'] ) ||
-					!self::validId( $before['wage_target_revision'] ) ) {
-					return false;
-				}
-				if ( $before['wage_target_revision'] !== $edge['wage_target_revision'] ) {
-					$target = $candidates[$edge['wage_child']] ?? null;
-					if ( !$target || $target->identity['revisionId'] !== $edge['wage_target_revision'] ) {
-						return false;
-					}
-				}
-				unset( $before['wage_target_revision'], $edge['wage_target_revision'] );
-				if ( $before !== $edge ) {
-					return false;
-				}
+			if ( $candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ||
+				!RelationRows::sameTopology( $old, $expected['edges'] ) ) {
+				return false;
 			}
 		}
 		return true;

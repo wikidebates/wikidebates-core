@@ -114,24 +114,21 @@ final class GraphStore {
 			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( $stored ) !== $hash );
 			$delta = $rewrite ? self::edgeDelta( $stored, $candidate->edges ) : null;
 			if ( $observationOnly ) {
-				// Recheck the existing equivalent-topology plan under the actual
-				// writer locks. An observation rebind may change revision evidence,
-				// never a vertex, relation, raw target, order or dependency key.
+				// Recheck the relation-only projection under the writer locks.
+				// Retain the original edge bytes, including historical terminal
+				// revision metadata. A neutral source never writes any edge.
 				if ( !$repair || !$candidate->reused || !$oldState ||
 					$oldState->wagp_status !== 'candidate' || $oldHash !== self::edgeHash( $stored ) ||
+					$candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ||
 					array_diff_key( array_diff_assoc( $state, (array)$oldState ), array_fill_keys( [
 						'wagp_revision', 'wagp_touched', 'wagp_fingerprint', 'wagp_valid_until', 'wagp_edges_hash',
 					], true ) ) ||
-					( $delta !== null && ( $delta['delete'] || $delta['insert'] ) ) ) {
+					!RelationRows::sameTopology( $stored, $candidate->edges ) ) {
 					return 'changed-topology';
 				}
-				foreach ( $delta['update'] ?? [] as $row ) {
-					if ( array_diff_key( $row, array_fill_keys( [
-						'wage_type', 'wage_position', 'wage_target_revision',
-					], true ) ) ) {
-						return 'changed-topology';
-					}
-				}
+				$state['wagp_edges_hash'] = $oldHash;
+				$delta = null;
+				$rewrite = false;
 			}
 			// Even a zero-edge projection has a state row. A new revision
 			// changes observation metadata, not necessarily the dependency
@@ -483,7 +480,10 @@ final class GraphStore {
 		return match ( true ) {
 			$state->wagp_edges_hash !== $storedHash => 'corrupt-edges',
 			!$matchesSource || (int)$state->wagp_valid_until <= $now || $candidate->validUntil <= $now => 'stale-state',
-			$storedHash !== $expected['wagp_edges_hash'] => 'changed-edges',
+			$storedHash !== $expected['wagp_edges_hash'] &&
+				!( GraphRenderCache::semanticEnabled() && $candidate->validUntil === GraphCandidate::LITERAL_VALID_UNTIL &&
+					(int)$state->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
+					RelationRows::sameTopology( $storedEdges, $candidate->edges ) ) => 'changed-edges',
 			default => 'matching-candidate',
 		};
 	}
