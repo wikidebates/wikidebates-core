@@ -85,11 +85,12 @@ final class GraphStore {
 		}
 	}
 
-	private static function replace( IDatabase $db, GraphCandidate $candidate, bool $repair = false ): string {
+	private static function replace( IDatabase $db, GraphCandidate $candidate, bool $repair = false,
+		bool $observationOnly = false ): string {
 		$id = $candidate->identity['pageId'];
 		$revision = $candidate->identity['revisionId'];
 		$hash = self::edgeHash( $candidate->edges );
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash, $repair ): string {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash, $repair, $observationOnly ): string {
 			$epoch = self::lockRepairEpoch( $db );
 			// Serialize writers for the same source with ordinary MediaWiki page edits.
 			$page = $db->newSelectQueryBuilder()
@@ -109,6 +110,29 @@ final class GraphStore {
 				->from( self::PAGES )->where( [ 'wagp_page' => $id ] )
 				->forUpdate()->caller( __METHOD__ )->fetchRow();
 			$oldHash = $oldState ? $oldState->wagp_edges_hash : false;
+			$stored = ( $oldHash !== $hash || $repair ) ? self::storedEdges( $db, $id, true ) : null;
+			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( $stored ) !== $hash );
+			$delta = $rewrite ? self::edgeDelta( $stored, $candidate->edges ) : null;
+			if ( $observationOnly ) {
+				// Recheck the existing equivalent-topology plan under the actual
+				// writer locks. An observation rebind may change revision evidence,
+				// never a vertex, relation, raw target, order or dependency key.
+				if ( !$repair || !$candidate->reused || !$oldState ||
+					$oldState->wagp_status !== 'candidate' || $oldHash !== self::edgeHash( $stored ) ||
+					array_diff_key( array_diff_assoc( $state, (array)$oldState ), array_fill_keys( [
+						'wagp_revision', 'wagp_touched', 'wagp_fingerprint', 'wagp_valid_until', 'wagp_edges_hash',
+					], true ) ) ||
+					( $delta !== null && ( $delta['delete'] || $delta['insert'] ) ) ) {
+					return 'changed-topology';
+				}
+				foreach ( $delta['update'] ?? [] as $row ) {
+					if ( array_diff_key( $row, array_fill_keys( [
+						'wage_type', 'wage_position', 'wage_target_revision',
+					], true ) ) ) {
+						return 'changed-topology';
+					}
+				}
+			}
 			// Even a zero-edge projection has a state row. A new revision
 			// changes observation metadata, not necessarily the dependency
 			// projection. Update only differing columns of the existing row.
@@ -121,10 +145,7 @@ final class GraphStore {
 					$db->update( self::PAGES, $changed, [ 'wagp_page' => $id ], __METHOD__ );
 				}
 			}
-			$stored = ( $oldHash !== $hash || $repair ) ? self::storedEdges( $db, $id, true ) : null;
-			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( $stored ) !== $hash );
-			if ( $rewrite ) {
-				$delta = self::edgeDelta( $stored, $candidate->edges );
+			if ( $delta !== null ) {
 				foreach ( $delta['delete'] as $type => $positions ) {
 					foreach ( array_chunk( $positions, 200 ) as $chunk ) {
 						$db->delete( self::EDGES, [ 'wage_parent' => $id,
@@ -142,7 +163,9 @@ final class GraphStore {
 						[ 'wage_parent' => $id ] + $row, $chunk ), __METHOD__ );
 				}
 			}
-			self::noteWrite( $db, $epoch );
+			if ( !$observationOnly ) {
+				self::noteWrite( $db, $epoch );
+			}
 			return $rewrite ? 'staged' : 'unchanged-edges';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
@@ -427,14 +450,14 @@ final class GraphStore {
 	}
 
 	/** Internal staging API; a caller must not acknowledge on failure. */
-	public static function applyPrepared( array $prepared ): string {
+	public static function applyPrepared( array $prepared, bool $observationOnly = false ): string {
 		$db = self::database();
 		$id = $prepared['id'];
 		$candidate = $prepared['candidate'];
 		if ( $candidate instanceof GraphCandidate && $candidate->identity['pageId'] === $id ) {
-			return self::replace( $db, $candidate, true );
+			return self::replace( $db, $candidate, true, $observationOnly );
 		}
-		if ( $candidate === null && self::actionable( $prepared ) ) {
+		if ( !$observationOnly && $candidate === null && self::actionable( $prepared ) ) {
 			return self::discardExcluded( $db, $id );
 		}
 		return 'unavailable';

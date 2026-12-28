@@ -6,7 +6,8 @@ use Wikimedia\Rdbms\IDatabase;
 
 /**
  * Staging-only decentralized journal. Dirty source identities carry unique
- * tokens; only graph writes and acknowledgements advance the repair epoch.
+ * tokens; graph writes and acknowledgements advance the repair epoch except
+ * for a complete locked observation-only rebind of unchanged relations.
  * The checkpoint primitives do not establish coverage or authorize rendering.
  */
 final class GraphChangeJournal {
@@ -168,7 +169,7 @@ final class GraphChangeJournal {
 	}
 
 	/** Conditional acknowledgement; a false return must abort the whole repair. */
-	public static function acknowledge( IDatabase $db, array $entry ): bool {
+	public static function acknowledge( IDatabase $db, array $entry, bool $observationOnly = false ): bool {
 		$key = self::identity( $entry );
 		$token = $entry['token'] ?? null;
 		if ( !is_string( $token ) || !preg_match( '/^[0-9a-f]{32}$/D', $token ) ) {
@@ -181,7 +182,9 @@ final class GraphChangeJournal {
 		if ( $db->affectedRows() !== 1 ) {
 			return false;
 		}
-		self::advance( $db, $epoch );
+		if ( !$observationOnly ) {
+			self::advance( $db, $epoch );
+		}
 		return true;
 	}
 

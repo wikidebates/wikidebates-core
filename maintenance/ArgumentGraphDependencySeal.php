@@ -903,14 +903,15 @@ final class ArgumentGraphDependencySeal {
 			return;
 		}
 		if ( !$this->sameConnection( $db ) || $planned === null ||
-			$planned['epoch'] !== $before || $after <= $before || Journal::epoch( $db, true ) !== $after ) {
+			$planned['epoch'] !== $before || $after < $before || Journal::epoch( $db, true ) !== $after ) {
 			throw new RuntimeException( 'Dependency seal writer boundary mismatch' );
 		}
 		$row = $this->row( true );
 		$count = $this->generation( $after, true );
 		if ( $row === null || $count === null || $row['revision'] <= $planned['revision'] ||
 			$row['verified_revision'] !== $planned['verified_revision'] || $row['epoch'] !== $before ||
-			$row['rows'] !== $planned['rows'] || $row['binding'] !== $planned['binding'] ) {
+			$row['rows'] !== $planned['rows'] || $row['binding'] !== $planned['binding'] ||
+			( $after === $before && $count !== $planned['rows'] ) ) {
 			throw new RuntimeException( 'Dependency seal writer revision mismatch' );
 		}
 		$this->planned = $this->stamp( $row, $planned['binding'], $after, $count );

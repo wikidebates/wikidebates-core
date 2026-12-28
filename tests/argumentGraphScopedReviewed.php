@@ -2244,15 +2244,24 @@ try {
 	if ( $httpLab !== null ) {
 		$editor = $httpLab->scopedLogin( $readerName, $password );
 		$cacheReader = $httpLab->scopedLogin( $readerName, $password );
-		$assertImmediate = static function () use ( $db, $contract, $commit ): void {
+		$expectedObservationEpoch = 0;
+		$beforeNeutralSave = static function () use ( $db, $commit, &$expectedObservationEpoch ): void {
+			$commit();
+			$expectedObservationEpoch = Journal::epoch( $db );
+			$commit();
+		};
+		$assertImmediate = static function () use ( $db, $contract, $commit, &$expectedObservationEpoch ): void {
 			$commit();
 			same( [], Journal::pending( $db ), 'Neutral web save requires no private repair' );
+			same( $expectedObservationEpoch, Journal::epoch( $db ), 'Neutral web save does not advance the relationship generation' );
 			check( Journal::matchesFence( $db, $contract, time() ), 'Neutral web save retains current graph baseline' );
 			$commit();
 		};
+		$beforeNeutralSave();
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|summary=Immediate literal summary with [[WD ordinary link]]}}', $independentParentTitle->getPrefixedText(), $editor );
 		$assertImmediate();
+		$beforeNeutralSave();
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|summary=Revision {{REVISIONID}}|citation=[[WD ordinary link]]|keywords=New keyword}}',
 			$independentParentTitle->getPrefixedText(), $editor );
@@ -2263,6 +2272,7 @@ try {
 		$save( $summaryModelTitle, 'Editorial transclusion text' );
 		$save( $independentTitle, '{{Argument|summary=Before {{Template:WD editorial summary text}}}}' );
 		$refresh();
+		$beforeNeutralSave();
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|summary=After {{Template:WD editorial summary text}}}}',
 			$independentParentTitle->getPrefixedText(), $editor );
@@ -2281,6 +2291,7 @@ try {
 		$save( $summaryModelTitle, '<noinclude>Documentation</noinclude><includeonly>{{{text|}}} ({{{source|}}})</includeonly>' );
 		$save( $independentTitle, '{{Argument|summary={{WD editorial summary text|text=Before|source=[[WD ordinary link]]}}}}' );
 		$refresh();
+		$beforeNeutralSave();
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|summary={{WD editorial summary text|text=After|source=[[WD ordinary link]]}}}}',
 			$independentParentTitle->getPrefixedText(), $editor );
@@ -2325,6 +2336,7 @@ try {
 		$finite = $parentExpiry();
 		same( GraphCandidate::LITERAL_VALID_UNTIL, $finite,
 			'Literal relations have no parser expiry despite dynamic editorial content' );
+		$beforeNeutralSave();
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|summary=Child of a rich parent}}', $independentParentTitle->getPrefixedText(), $editor );
 		$assertImmediate();
@@ -2337,6 +2349,7 @@ try {
 		$save( $independentParentTitle, $body );
 		$refresh();
 		echo "WD_GRAPH_IMMEDIATE_UNCHANGED_DYNAMIC_PARENT=PASS $language\n";
+		$beforeNeutralSave();
 		$httpLab->pageFormsSaveViews( $independentTitle->getPrefixedText(), $readerName, $password,
 			$config, static function ( string $summary ) use ( $assertImmediate, $services, $independentTitle, $commit ): void {
 				$commit();
@@ -2345,7 +2358,9 @@ try {
 					'Actual PageForms summary saved' );
 				$assertImmediate();
 			}, $refresh, [ $independentParentTitle->getPrefixedText() ], true );
+		echo "WD_GRAPH_NEUTRAL_GENERATION=PASS $language\n";
 		$editorialScope = null;
+		$beforeNeutralSave();
 		$httpLab->directionalEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|text=Editorial semantic cache reuse}}', $independentParentTitle->getPrefixedText(),
 			$editor, $assertImmediate, $cacheReader, static function () use (

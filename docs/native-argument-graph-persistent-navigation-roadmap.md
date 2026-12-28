@@ -41,12 +41,22 @@ Implemented in this series:
   proof. The usual metadata reconciliation remains separate and can consume
   the token; no new graph, tables, triggers, dependencies on LocalSettings or
   deployment change is introduced by this classification.
+- The existing complete verified editorial rebind keeps the relationship
+  generation/checkpoint unchanged. The writer rechecks the exact stored
+  topology under its original locks: only observation fields and direct
+  target revision metadata may differ, no inserts/deletes or changed
+  relation/dependency keys. The existing dependency-index seal is checked
+  and refreshed without rewriting its unchanged rows or generation. Any
+  failed check cancels the observation transaction; ordinary repair remains
+  conservative. No additional generation, table, SQL trigger or config.
 - The HTTP fixture uses a separate primary observation in PageSaveComplete
   (before deferred metadata reconciliation) to assert that the committed
   article revision is new, the graph observation is still old, its token is
   pending only for metadata, the graph's certification is live, and the actual
   incoming navigation is available. Additional test replaces a classified
-  token to prove that it cannot hide later edits.
+  token to prove that it cannot hide later edits. After each neutral web
+  save and its deferred continuation the tests additionally assert the
+  exact pre-save graph generation is unchanged (including PageForms).
 
 Scope and validation boundary: a pending metadata token is not a changed
 relation. Existing repair metadata, review/integrity safeguards and activation

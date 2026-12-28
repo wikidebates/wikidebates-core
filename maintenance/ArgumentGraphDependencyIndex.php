@@ -651,7 +651,7 @@ final class ArgumentGraphDependencyIndex {
 	 * graph changes, acknowledgements, index rows and generation.
 	 */
 	public static function synchronize( IDatabase $db, int $before, int $after, array $sources ): void {
-		if ( !$db->trxLevel() || $before < 1 || $after <= $before ||
+		if ( !$db->trxLevel() || $before < 1 || $after < $before ||
 			Journal::epoch( $db, true ) !== $after ) {
 			throw new RuntimeException( 'fixture-index-invalid-boundary' );
 		}
@@ -668,7 +668,7 @@ final class ArgumentGraphDependencyIndex {
 			->from( self::GENERATION )->where( [ 'wdg_id' => 1 ] )
 			->forUpdate()->caller( __METHOD__ )->fetchRow();
 		$build = self::buildControl( $db );
-		if ( !$control && $build ) {
+		if ( !$control && $build && $after > $before ) {
 			self::synchronizeBuild( $db, $build, $before, $after, $sources );
 			return;
 		}
@@ -679,6 +679,14 @@ final class ArgumentGraphDependencyIndex {
 		$expected = self::expected( $db, $sources, true );
 		if ( $expected['status'] !== 'candidate' ) {
 			throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-projection-unavailable' );
+		}
+		if ( $after === $before ) {
+			// Observation-only writer: the generation and every dependency
+			// row must already match. Do not repair anything at this epoch.
+			if ( !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
+				throw new RuntimeException( 'fixture-index-observation-changed-keys' );
+			}
+			return;
 		}
 		// Lock the exact old keys, not just their number. A neutral source
 		// revision has the same dependency keys; preserve every such row.

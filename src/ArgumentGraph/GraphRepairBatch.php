@@ -224,10 +224,11 @@ final class GraphRepairBatch {
 	 */
 	private function applyIndexedChunk( bool $final, callable $synchronize, bool $verify,
 		bool $deferTerminalStates, ?callable $referenceGuard = null,
-		string $guardRefusal = 'scope-publication-unavailable', ?array $renewal = null ): array {
+		string $guardRefusal = 'scope-publication-unavailable', ?array $renewal = null,
+		bool $observationOnly = false ): array {
 		$db = GraphStore::database();
 		return $db->doAtomicSection( __METHOD__, function () use (
-			$db, $final, $synchronize, $verify, $deferTerminalStates, $referenceGuard, $guardRefusal, $renewal
+			$db, $final, $synchronize, $verify, $deferTerminalStates, $referenceGuard, $guardRefusal, $renewal, $observationOnly
 		): array {
 			if ( $referenceGuard !== null ) {
 				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
@@ -238,7 +239,7 @@ final class GraphRepairBatch {
 						'coverage_certified' => false ];
 				}
 			}
-			$result = $this->applyChunk( $final, $renewal, $verify, $deferTerminalStates );
+			$result = $this->applyChunk( $final, $renewal, $verify, $deferTerminalStates, $observationOnly );
 			if ( in_array( $result['status'], [ 'staged-chunk', 'reconciled-candidates' ], true ) ) {
 				$synchronize( $db, $this->epoch, $result['epoch'], array_column( $this->prepared, 'id' ) );
 			}
@@ -268,7 +269,7 @@ final class GraphRepairBatch {
 				return $guard( $db, $epoch ) &&
 					GraphChangeJournal::lockedBaseline( $db, $epoch, $contract, MWTimestamp::time() ) !== null &&
 					GraphChangeJournal::pending( $db, 11 ) === $this->changes;
-			}, 'editorial-scope-superseded', [ 'contract' => $contract, 'language' => $language ] );
+			}, 'editorial-scope-superseded', [ 'contract' => $contract, 'language' => $language ], true );
 	}
 
 	/**
@@ -440,10 +441,10 @@ final class GraphRepairBatch {
 	}
 
 	private function applyChunk( bool $final, ?array $renewal = null, bool $verify = false,
-		bool $deferTerminalStates = false ): array {
+		bool $deferTerminalStates = false, bool $observationOnly = false ): array {
 		$db = GraphStore::database();
 		try {
-			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $renewal, $verify, $deferTerminalStates ): array {
+			return $db->doAtomicSection( __METHOD__, function () use ( $db, $final, $renewal, $verify, $deferTerminalStates, $observationOnly ): array {
 				if ( GraphChangeJournal::epoch( $db, true ) !== $this->epoch ) {
 					throw new GraphRepairAbort( 'superseded-epoch' );
 				}
@@ -468,7 +469,7 @@ final class GraphRepairBatch {
 				}
 				$writes = [];
 				foreach ( $this->prepared as $source ) {
-					$result = GraphStore::applyPrepared( $source );
+					$result = GraphStore::applyPrepared( $source, $observationOnly );
 					if ( !in_array( $result, [ 'staged', 'unchanged-edges', 'excluded-cleared' ], true ) ) {
 						throw new GraphRepairAbort( 'unavailable-source' );
 					}
@@ -508,9 +509,12 @@ final class GraphRepairBatch {
 						}
 					}
 				}
+				if ( $observationOnly && ( $until === null || $until <= MWTimestamp::time() ) ) {
+					throw new GraphRepairAbort( 'unverified-observation-rebind' );
+				}
 				if ( $final ) {
 					foreach ( $this->changes as $entry ) {
-						if ( !GraphChangeJournal::acknowledge( $db, $entry ) ) {
+						if ( !GraphChangeJournal::acknowledge( $db, $entry, $observationOnly ) ) {
 							throw new GraphRepairAbort( 'superseded-token' );
 						}
 					}
@@ -529,6 +533,9 @@ final class GraphRepairBatch {
 							$db, $epoch, $renewal['contract'], $until, $now
 						);
 					}
+				}
+				if ( $observationOnly && ( $epoch !== $this->epoch || $renewalStatus !== 'carried-forward' ) ) {
+					throw new GraphRepairAbort( 'unverified-observation-rebind' );
 				}
 				return [
 					'status' => $final ? 'reconciled-candidates' : 'staged-chunk',
