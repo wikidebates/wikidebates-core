@@ -1,5 +1,6 @@
 <?php
 
+use MediaWiki\Extension\Wikidebates\ArgumentDisplayedTitlePolicy;
 use MediaWiki\Extension\Wikidebates\ArgumentTitleUpdate;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 
@@ -246,6 +247,38 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		$plan = ArgumentTitleUpdate::redundantDisplayedTitles( $dynamic, $config, $resolve );
 		same( $dynamic, $plan['text'], "$lang dynamic relation list preserved" );
 		same( 1, $plan['audit']['ambiguousFields'], "$lang dynamic relation list reported" );
+	}
+}
+
+
+/** Form-generated literal fallbacks are omission-safe, independently of target existence. */
+foreach ( [ 'fr', 'en' ] as $lang ) {
+	$config = AutoParentLink::supportedConfig( $lang );
+	$p = $config['childPageParam'];
+	$l = $config['childDisplayTitleParam'];
+	$editable = [ $p => [ 'tokens' ], $l => [ 'textarea' ] ];
+	$raw = 'An old literal page alias';
+	$params = [
+		[ 'name' => $p, 'value' => $raw ],
+		[ 'name' => $l, 'value' => $raw ],
+	];
+	$marker = [ ArgumentDisplayedTitlePolicy::MARKER => json_encode( [ 'page' => $raw, 'label' => $raw ] ) ];
+	$noLookup = static function ( string $name ): ?array {
+		throw new RuntimeException( 'A generated literal label must not resolve its target' );
+	};
+	foreach ( array_keys( $config['types'] ) as $child ) {
+		same( [ 'status' => 'omit', 'omit' => 1 ],
+			ArgumentDisplayedTitlePolicy::plan( $child, $params, $editable, $marker, $config, $noLookup ),
+			"$lang/$child generated literal label omitted without a lookup" );
+		same( [ 'status' => 'keep', 'omit' => null ],
+			ArgumentDisplayedTitlePolicy::plan( $child, $params, $editable, [], $config,
+				static fn () => [ 'status' => 'redirect', 'canonical' => 'Destination title' ] ),
+			"$lang/$child stored equal alias remains explicit" );
+		$custom = $params;
+		$custom[1]['value'] = 'Custom wording';
+		same( [ 'status' => 'keep', 'omit' => null ],
+			ArgumentDisplayedTitlePolicy::plan( $child, $custom, $editable, $marker, $config, $noLookup ),
+			"$lang/$child stale marker never removes unrelated editorial wording" );
 	}
 }
 

@@ -106,12 +106,13 @@ async function main() {
 				await open( skin === 'minerva' ? 'WD summary form alias' : debate, target, debate );
 				assert.equal( await rows( pro ).count(), 4 );
 				assert.equal( await rows( con ).count(), 1 );
-				// Wait for the initial title controller to settle, including a
-				// direct redundant stored title and an explicitly stored alias.
+				// A missing label uses the literal redirect name, while any stored
+				// label (including a redundant direct label) remains explicit.
 				await page.waitForFunction( ( { pro, label } ) => {
 					const fields = Array.from( document.querySelectorAll( '.multipleTemplateList[data-pf-template="' + pro + '"] > .multipleTemplateInstance [name$="[' + label + ']"]' ) );
 					return fields.length === 4 && fields[0].getAttribute( 'data-pf-summary-derived' ) === 'WD summary A' &&
-						fields[1].getAttribute( 'data-pf-summary-derived' ) === 'WD summary B' &&
+						fields[0].value === 'WD summary A' && fields[1].value === 'WD summary B' &&
+						!fields[1].hasAttribute( 'data-pf-summary-derived' ) &&
 						fields[2].value === 'WD summary alias' && !fields[2].hasAttribute( 'data-pf-summary-derived' );
 				}, { pro, label }, { timeout: 30000 } );
 				await waitSummary( '' );
