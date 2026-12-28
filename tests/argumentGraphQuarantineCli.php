@@ -240,7 +240,7 @@ if ( !$launcherFixture ) {
 		check( $relations['ready'] && $relations['relation_only_maintenance'] &&
 			!isset( $relations['runtime_sha256'] ), 'Ordinary semantic preflight uses no runtime digest' );
 		$save( Title::newFromText( 'WD CLI parent' ),
-			'{{Argument|justifications={{Justification|page=WD CLI child}}}} Neutral summary.' );
+			'{{Argument|justifications={{Justification|page=WD CLI child}}|summary=Neutral summary.}}' );
 		$repaired = $run( [ ...$maintain, '--maintain-dependency-observation',
 			'--relation-only-maintenance', '--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
 		same( 'checkpoint-written', $repaired['reviewed_maintenance_checkpoint']['status'],

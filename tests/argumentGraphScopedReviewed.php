@@ -1866,6 +1866,8 @@ try {
 		'Reused exact relation rows match separate private reconstruction' );
 	same( null, GraphLiteralEvidence::staticModels( '{{Argument|text={{REVISIONID}}}}', $language ),
 		'Dynamic unrelated field cannot use whole-source shortcut' );
+	same( [ 'Argument' ], GraphLiteralEvidence::staticModels( '{{Argument|summary=Text with [[Ordinary link]]}}', $language ),
+		'Literal link in an unrelated field does not add a relation model' );
 	$previousLease = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
 		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )->caller( __METHOD__ )->fetchField();
 	$commit();
@@ -2219,7 +2221,7 @@ try {
 			$commit();
 		};
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
-			'{{Argument|summary=Immediate literal summary}}', $independentParentTitle->getPrefixedText(), $editor );
+			'{{Argument|summary=Immediate literal summary with [[WD ordinary link]]}}', $independentParentTitle->getPrefixedText(), $editor );
 		$assertImmediate();
 		$httpLab->pageFormsSaveViews( $independentTitle->getPrefixedText(), $readerName, $password,
 			$config, static function ( string $summary ) use ( $assertImmediate, $services, $independentTitle, $commit ): void {

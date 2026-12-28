@@ -47,6 +47,7 @@ $wgCacheDirectory = dirname( $fixture );
 $wgMainCacheType = CACHE_NONE;
 $wgMessageCacheType = CACHE_NONE;
 $wgParserCacheType = CACHE_NONE;
+$wgParserCacheExpireTime = 86400;
 $wgUseDatabaseMessages = false;
 $wgJobRunRate = 0;
 $wgEnableParserLimitReporting = true;
@@ -68,7 +69,7 @@ $wgWikidebatesNativeGraphScopedReadContract = $cfg['contract'] ?? false;
 if ( ( $cfg['semantic_maintenance'] ?? false ) === true ) {
 	$wgWikidebatesNativeGraphCacheReuse = true;
 	$wgWikidebatesNativeGraphSemanticCacheReuse = true;
-	$wgCacheEpoch = '20260101000000';
+	$wgParserCacheExpireTime = 234567;
 }
 $wgWikidebatesNativeGraphDependencyIdentityReview = $identityReview;
 $wgShowExceptionDetails = true;

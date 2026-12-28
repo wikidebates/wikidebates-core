@@ -244,7 +244,8 @@ final class GraphLiteralEvidence {
 
 	/**
 	 * Narrow whole-source witness for reusing a previously reviewed literal
-	 * projection. Unlike project(), reject dynamic unrelated fields.
+	 * projection. Unlike project(), reject dynamic unrelated fields; literal
+	 * wiki/external links cannot transclude extra relation templates.
 	 * Return exactly the model names that this literal source can transclude.
 	 */
 	public static function staticModels( string $source, string $language ): ?array {
@@ -264,7 +265,7 @@ final class GraphLiteralEvidence {
 				foreach ( TemplateSyntax::templates( $value ) as $child ) {
 					$models[str_replace( '_', ' ', $child['name'] )] = true;
 				}
-			} elseif ( strpbrk( $value, '{}<>[]' ) !== false || str_contains( $value, '__' ) ||
+			} elseif ( strpbrk( $value, '{}<>' ) !== false || str_contains( $value, '__' ) ||
 				str_contains( $value, '&' ) ) {
 				return null;
 			}
