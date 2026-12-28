@@ -16,7 +16,8 @@ putenv( 'WD_TEST_EXTENSIONS=' );
 // The simultaneous bilingual launcher lab uses two separate direct
 // identity databases: the existing single-wiki restricted fixture owns
 // fixed view/definer names and cannot coexist with another such fixture.
-$launcherFixture = ( $argv[2] ?? '' ) === '--launcher-fixture';
+$ordinaryLauncher = ( $argv[2] ?? '' ) === '--ordinary-launcher-fixture';
+$launcherFixture = $ordinaryLauncher || ( $argv[2] ?? '' ) === '--launcher-fixture';
 if ( $launcherFixture ) {
 	checkLauncherFixtureEnvironment();
 } else {
@@ -87,7 +88,7 @@ foreach ( $config['types'] as $type ) {
 $child = $save( Title::newFromText( 'WD CLI child' ), '{{Argument}}' );
 $parent = $save( Title::newFromText( 'WD CLI parent' ),
 	'{{Argument|justifications={{Justification|page=WD CLI child}}}}' );
-$population = $launcherFixture ? ( $language === 'fr' ? 512 : 128 ) : 0;
+$population = $launcherFixture && !$ordinaryLauncher ? ( $language === 'fr' ? 512 : 128 ) : 0;
 // Real native pages/revisions, not invented graph state. Distinct pairs
 // limit fanout. This is a moderate size full-path benchmark, not a
 // production-sized inventory or representative editorial distribution.
@@ -109,7 +110,7 @@ $write = static function ( string $path, array $data ): void {
 	check( file_put_contents( $path, $bytes ) === strlen( $bytes ) && chmod( $path, 0600 ), 'Private fixture file' );
 };
 $fixture = [ 'socket' => $testSocket, 'database' => $testDatabase, 'language' => $language,
-	'launcher_fixture' => $launcherFixture ];
+	'launcher_fixture' => $launcherFixture, 'ordinary_launcher_fixture' => $ordinaryLauncher ];
 $write( $configPath, $fixture );
 $token = bin2hex( random_bytes( 16 ) );
 $command = [ PHP_BINARY, dirname( __DIR__ ) . '/maintenance/RunArgumentGraphCampaign.php',
@@ -196,7 +197,7 @@ $replacePageCapture = static function ( bool $touchAware ) use ( $db, $commit ):
 	$commit();
 	return $capture;
 };
-if ( !$launcherFixture ) {
+if ( !$launcherFixture || $ordinaryLauncher ) {
 	$legacy = $replacePageCapture( false );
 	$state['capture_sha256'] = $legacy['metadata_sha256'];
 	$write( $statePath, $state );
@@ -249,6 +250,38 @@ check( $observed['generation_matches_observed'], 'Actual CLI index generation' )
 $observe( 'seal-install' );
 same( 'sealed', $observe( 'seal-audit' )['detail']['status'], 'Actual CLI index seal' );
 same( 'installed', $observe( 'scope-install' )['detail']['status'], 'Actual CLI scope storage' );
+if ( $ordinaryLauncher ) {
+	// Reproduce the actual production path: legacy reviewed descriptor,
+	// current trigger body, historical parent retention, unchanged settings.
+	$beforeEpoch = Journal::epoch( $db );
+	$edges = static function () use ( $db, $commit ): string {
+		$result = json_encode( iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
+			->from( GraphStore::EDGES )->orderBy( [ 'wage_parent', 'wage_type', 'wage_position' ] )
+			->caller( __METHOD__ )->fetchResultSet() ), JSON_THROW_ON_ERROR );
+		$commit();
+		return $result;
+	};
+	$beforeEdges = $edges();
+	$upgrade = $run( [ ...$reviewed, '--mode=upgrade-touch-capture',
+		'--confirm=upgrade-reviewed-touch-capture' ], 'touch-capture-upgraded' );
+	same( 'upgraded', $upgrade['status'], 'Actual migration before ordinary scheduled maintenance' );
+	same( $review['capture_sha256'], $upgrade['capture']['previous_touch_capture_sha256'], 'Verified predecessor' );
+	echo 'WD_GRAPH_QUARANTINE_LAUNCHER_FIXTURE ' . json_encode( [
+		'language' => $language, 'settings' => $settingsPath, 'state' => $statePath,
+		'review' => $reviewPath, 'token' => $token, 'database_sha256' => $state['database_sha256'],
+	], JSON_THROW_ON_ERROR ) . "\n";
+	flush();
+	same( 'finish', trim( (string)fgets( STDIN ) ), 'Ordinary wrapper completed' );
+	$commit();
+	same( $beforeEpoch, Journal::epoch( $db ), 'Ordinary maintenance preserves graph epoch' );
+	same( [], Journal::pending( $db ), 'No synthetic dirty tokens' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Original reviewed fence live after ordinary wrapper' );
+	$commit();
+	same( $beforeEdges, $edges(), 'All graph edges unchanged' );
+	same( $originalState, file_get_contents( $statePath ), 'Original cursor preserved' );
+	echo "WD_GRAPH_ORDINARY_LAUNCHER_NATIVE=PASS $language\n";
+	return;
+}
 if ( !$launcherFixture ) {
 	// Keep the exact original reconstruction, review and SQL installation.
 	// Change only an unrelated setting in a fresh CLI process.
