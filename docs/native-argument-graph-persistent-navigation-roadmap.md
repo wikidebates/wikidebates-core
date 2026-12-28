@@ -109,8 +109,9 @@ parents, and the same generation remains valid. The old exact capture is
 still accepted with its previous digest (conservative touch handling);
 new installations use the touch-aware trigger. For existing installations use the explicit reviewed CLI mode
 `upgrade-touch-capture` under the same campaign lock and completed state.
-It refuses a changed definer, SQL mode, charset, collation, trigger order or
-unrecognized reviewed digest; uses atomic MariaDB CREATE OR REPLACE; and
+It preserves the exact reviewed SQL mode, charset and connection collation
+in the upgrade session, refuses a changed definer, database collation, trigger
+order or unrecognized digest, uses atomic MariaDB CREATE OR REPLACE, and
 checks actual metadata afterwards. The predecessor digest is derived from
 actual current metadata with only the exact old trigger body substituted.
 Ordinary reviewed maintenance can retain that exact original state and

@@ -281,23 +281,37 @@ final class GraphInstallation {
 		if ( $before['capture']['touch_aware'] ) {
 			return [ 'status' => 'already-current', 'capture' => $before['capture'] ];
 		}
-		// Avoid changing the definer, SQL mode, collation, or trigger order.
-		// MariaDB 10.6.2+ provides atomic CREATE OR REPLACE TRIGGER DDL.
+		// Inherit the exact reviewed SQL execution context, not the current
+		// CLI defaults. The definer, database collation and order may not
+		// change. MariaDB 10.6.2+ provides atomic trigger DDL.
 		$row = $this->db->query( "SELECT VERSION() AS version,
-			DEFINER=CURRENT_USER() AND SQL_MODE=@@session.sql_mode
-			AND CHARACTER_SET_CLIENT=@@session.character_set_client
-			AND COLLATION_CONNECTION=@@session.collation_connection
-			AND DATABASE_COLLATION=@@collation_database AND ACTION_ORDER=1 AS same_context
+			DEFINER=CURRENT_USER() AS same_definer,
+			DATABASE_COLLATION=(SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=DATABASE()) AS same_collation,
+			ACTION_ORDER=1 AS same_order, SQL_MODE AS trigger_mode,
+			CHARACTER_SET_CLIENT AS trigger_charset, COLLATION_CONNECTION AS trigger_collation,
+			@@session.sql_mode AS session_mode, @@session.character_set_client AS session_charset,
+			@@session.collation_connection AS session_collation
 			FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
 			AND TRIGGER_NAME='wd_graph_lab_page_update'", __METHOD__ )->fetchRow();
-		if ( !$row || !(int)$row->same_context ||
-			!preg_match( '/^(?:5\\.5\\.5-)?([0-9]+\\.[0-9]+\\.[0-9]+).*MariaDB/i', $row->version, $version ) ||
+		if ( !$row || !(int)$row->same_definer || !(int)$row->same_collation || !(int)$row->same_order ||
+			!preg_match( '/^(?:5\.5\.5-)?([0-9]+\.[0-9]+\.[0-9]+).*MariaDB/i', $row->version, $version ) ||
 			version_compare( $version[1], '10.6.2', '<' ) ) {
-			throw new \RuntimeException( 'Capture execution context or atomic DDL support differs' );
+			throw new \RuntimeException( 'Capture definer, database collation, order or atomic DDL support differs' );
 		}
+		$setContext = function ( string $mode, string $charset, string $collation ): void {
+			$this->db->query( 'SET SESSION sql_mode=' . $this->db->addQuotes( $mode ) .
+				', SESSION character_set_client=' . $this->db->addQuotes( $charset ) .
+				', SESSION collation_connection=' . $this->db->addQuotes( $collation ), __METHOD__ );
+			$this->commit();
+		};
 		$name = 'wd_graph_lab_page_update';
 		$sql = GraphSqlCapture::statement( $name, GraphSqlCapture::expected()[$name] );
-		$this->ddl( preg_replace( '/^CREATE TRIGGER /', 'CREATE OR REPLACE TRIGGER ', $sql ) );
+		try {
+			$setContext( $row->trigger_mode, $row->trigger_charset, $row->trigger_collation );
+			$this->ddl( preg_replace( '/^CREATE TRIGGER /', 'CREATE OR REPLACE TRIGGER ', $sql ) );
+		} finally {
+			$setContext( $row->session_mode, $row->session_charset, $row->session_collation );
+		}
 		$after = $this->verifyInstalled( $contract );
 		if ( !$after['capture']['touch_aware'] ||
 			$after['capture']['previous_touch_capture_sha256'] !== $before['capture']['metadata_sha256'] ||
