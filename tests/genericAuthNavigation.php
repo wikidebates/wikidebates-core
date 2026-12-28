@@ -105,5 +105,19 @@ use MediaWiki\Extension\Wikidebates\GenericAuthNavigation as Nav;
 	$custom = $toolbar;
 	$custom['toolbar'][0]['components'][0]['array-attributes'][2]['value'] = 'menu.unwatch';
 	same( $custom, Nav::rewriteMinervaPageActions( $custom, $watchTargets ), 'Unwatch tracking unchanged' );
+	// Form warnings must preserve the simple form/target continuation,
+	// without copying unrelated or potentially sensitive query parameters.
+	$formTitle = 'Special:FormEdit/Example/Topic';
+	same( [ 'returnto' => $formTitle ], Nav::formReturnParams( $formTitle, [] ), 'Short form route retained' );
+	same( [ 'returnto' => 'Special:FormEdit', 'returntoquery' => 'form=Example&target=Topic%20A' ],
+		Nav::formReturnParams( 'Special:FormEdit', [ 'title' => 'Special:FormEdit', 'form' => 'Example', 'target' => 'Topic A' ] ),
+		'Explicit form and target query retained' );
+	same( [ 'returnto' => $formTitle, 'returntoquery' => 'useskin=minerva' ],
+		Nav::formReturnParams( $formTitle, [ 'action' => 'view', 'useskin' => 'minerva' ] ), 'Known presentation parameter retained' );
+	foreach ( [ [ 'wpEditToken' => 'secret' ], [ 'target' => [ 'Topic' ] ], [ 'action' => 'submit' ],
+		[ 'alt_form' => [ 'Example' ] ], [ 'useskin' => 'unknown' ] ] as $query ) {
+		same( null, Nav::formReturnParams( $formTitle, $query ), 'Unexpected form query keeps native warning' );
+	}
+	same( null, Nav::formReturnParams( '', [] ), 'Missing title keeps native warning' );
 	echo "Generic auth navigation: OK\n";
 } )();
