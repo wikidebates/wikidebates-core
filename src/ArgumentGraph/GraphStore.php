@@ -67,12 +67,22 @@ final class GraphStore {
 				return 'stale';
 			}
 			$state = self::candidateState( $candidate );
-			$oldHash = $db->newSelectQueryBuilder()->select( 'wagp_edges_hash' )
+			$oldState = $db->newSelectQueryBuilder()->select( '*' )
 				->from( self::PAGES )->where( [ 'wagp_page' => $id ] )
-				->forUpdate()->caller( __METHOD__ )->fetchField();
-			// Even a zero-edge projection has a state row. Missing state is not empty.
-			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
-			$db->insert( self::PAGES, $state, __METHOD__ );
+				->forUpdate()->caller( __METHOD__ )->fetchRow();
+			$oldHash = $oldState ? $oldState->wagp_edges_hash : false;
+			// Even a zero-edge projection has a state row. A new revision
+			// changes observation metadata, not necessarily the dependency
+			// projection. Update only differing columns of the existing row.
+			if ( !$oldState ) {
+				$db->insert( self::PAGES, $state, __METHOD__ );
+			} else {
+				// SQL adapters may return integral columns as strings.
+				$changed = array_diff_assoc( $state, (array)$oldState );
+				if ( $changed ) {
+					$db->update( self::PAGES, $changed, [ 'wagp_page' => $id ], __METHOD__ );
+				}
+			}
 			$stored = ( $oldHash !== $hash || $repair ) ? self::storedEdges( $db, $id, true ) : null;
 			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( $stored ) !== $hash );
 			if ( $rewrite ) {

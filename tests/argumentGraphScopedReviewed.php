@@ -1953,7 +1953,18 @@ try {
 		check( !$admit( $proof ), 'Current permission veto overrides semantic equality during scope' );
 	} finally { $denial = null; }
 	$commit();
+	// Existing mutation guard counts physical dependency/graph mutations.
+	// A body-only parent edit must update revision evidence without deleting
+	///reinserting its graph state, edges or dependency keys. Only the
+	// existing dependency generation update advances this seal counter.
+	$sealRevision = static fn (): int => (int)$db->newSelectQueryBuilder()->select( 'wds_revision' )
+		->from( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphDependencyMutationGuard::TABLE )
+		->where( [ 'wds_id' => 1 ] )->caller( __METHOD__ )->fetchField();
+	$beforeMutation = $sealRevision();
+	$commit();
 	$repairScoped( $reference );
+	same( $beforeMutation + 1, $sealRevision(), 'Neutral parent edit writes no graph or dependency keys' );
+	$commit();
 	$checkpoint();
 	check( $admit( $proof ), 'Same original proof admitted after new parent revision and clean repair epoch' );
 	check( !GraphRenderCache::admits( $proof, $independentTitle, $subjectId, $subjectRevision,

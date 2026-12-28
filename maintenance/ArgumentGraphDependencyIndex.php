@@ -180,6 +180,29 @@ final class ArgumentGraphDependencyIndex {
 		}
 	}
 
+	/** Shared exact-key deletion for both ordinary maintenance and recovery. */
+	private static function deleteRows( IDatabase $db, array $rows ): void {
+		foreach ( $rows as $row ) {
+			$db->delete( self::TABLE, [
+				'wdi_source' => $row['source'], 'wdi_namespace' => $row['namespace'],
+				'wdi_title' => $row['title'], 'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
+			], __METHOD__ );
+			if ( $db->affectedRows() !== 1 ) {
+				throw new RuntimeException( 'Dependency deletion mismatch' );
+			}
+		}
+	}
+
+	/** Apply only changed keys of the already locked source rows. */
+	private static function synchronizeRows( IDatabase $db, array $old, array $expected ): void {
+		$wanted = [];
+		foreach ( $expected as $row ) {
+			$wanted[self::key( $row )] = $row;
+		}
+		self::deleteRows( $db, array_diff_key( $old, $wanted ) );
+		self::insertRows( $db, array_diff_key( $wanted, $old ) );
+	}
+
 	/**
 	 * Initial generation for SMALL disposable fixtures. Full current scan
 	 * under the repair lock is intentionally not a production migration
@@ -572,7 +595,8 @@ final class ArgumentGraphDependencyIndex {
 			array_values( array_filter( $sources, static fn ( int $id ): bool => $id <= $cursor ) );
 		$through = max( $through, max( $sources ) );
 		$old = $oldPrefix = 0;
-		foreach ( $db->newSelectQueryBuilder()->select( 'wdi_source' )->from( self::TABLE )
+		$oldRows = [];
+		foreach ( $db->newSelectQueryBuilder()->select( self::fields() )->from( self::TABLE )
 			->where( [ 'wdi_source' => $sources ] )->limit( self::MAX_BATCH_ROWS + 1 )
 			->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
 			$id = (int)$row->wdi_source;
@@ -580,6 +604,8 @@ final class ArgumentGraphDependencyIndex {
 				throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-build-write-budget-or-prefix' );
 			}
 			$oldPrefix += $id <= $cursor ? 1 : 0;
+			$entry = self::fromRow( $row );
+			$oldRows[self::key( $entry )] = $entry;
 		}
 		$replacement = [];
 		if ( $maintain ) {
@@ -601,11 +627,7 @@ final class ArgumentGraphDependencyIndex {
 			throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-build-row-budget' );
 		}
 		if ( $maintain ) {
-			$db->delete( self::TABLE, [ 'wdi_source' => $maintain ], __METHOD__ );
-			if ( $db->affectedRows() !== $old ) {
-				throw new RuntimeException( 'fixture-index-delete-mismatch' );
-			}
-			self::insertRows( $db, $replacement );
+			self::synchronizeRows( $db, $oldRows, $replacement );
 			if ( !self::matchesSourceRows( $db, $maintain, $replacement ) ) {
 				throw new RuntimeException( 'fixture-index-build-row-mismatch' );
 			}
@@ -658,26 +680,24 @@ final class ArgumentGraphDependencyIndex {
 		if ( $expected['status'] !== 'candidate' ) {
 			throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-projection-unavailable' );
 		}
-		// Check the old batch size before deleting, and bound total
-		// maintained rows. A source excluded by GraphStore has no state
-		// or outgoing edges, so its obsolete index rows are just removed.
+		// Lock the exact old keys, not just their number. A neutral source
+		// revision has the same dependency keys; preserve every such row.
 		$old = 0;
-		foreach ( $db->newSelectQueryBuilder()->select( 'wdi_source' )->from( self::TABLE )
+		$oldRows = [];
+		foreach ( $db->newSelectQueryBuilder()->select( self::fields() )->from( self::TABLE )
 			->where( [ 'wdi_source' => $sources ] )->limit( self::MAX_BATCH_ROWS + 1 )
 			->forUpdate()->caller( __METHOD__ )->fetchResultSet() as $row ) {
 			if ( ++$old > self::MAX_BATCH_ROWS ) {
 				throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-write-budget' );
 			}
+			$entry = self::fromRow( $row );
+			$oldRows[self::key( $entry )] = $entry;
 		}
 		$count = (int)$control->wdg_rows - $old + count( $expected['rows'] );
 		if ( $old > (int)$control->wdg_rows || $count < 0 || $count > self::MAX_ROWS ) {
 			throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-row-budget' );
 		}
-		$db->delete( self::TABLE, [ 'wdi_source' => $sources ], __METHOD__ );
-		if ( $db->affectedRows() !== $old ) {
-			throw new RuntimeException( 'fixture-index-delete-mismatch' );
-		}
-		self::insertRows( $db, $expected['rows'] );
+		self::synchronizeRows( $db, $oldRows, $expected['rows'] );
 		if ( !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
 			throw new RuntimeException( 'fixture-index-generation-row-mismatch' );
 		}
@@ -926,15 +946,7 @@ final class ArgumentGraphDependencyIndex {
 		if ( $expected['status'] !== 'candidate' ) {
 			return null;
 		}
-		foreach ( $delta['delete'] as $row ) {
-			$db->delete( self::TABLE, [
-				'wdi_source' => $row['source'], 'wdi_namespace' => $row['namespace'],
-				'wdi_title' => $row['title'], 'wdi_page' => $row['page'], 'wdi_reason' => $row['reason'],
-			], __METHOD__ );
-			if ( $db->affectedRows() !== 1 ) {
-				throw new RuntimeException( 'Audited dependency deletion mismatch' );
-			}
-		}
+		self::deleteRows( $db, $delta['delete'] );
 		self::insertRows( $db, $delta['insert'] );
 		if ( $sources && !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
 			throw new RuntimeException( 'Audited dependency repair mismatch' );
