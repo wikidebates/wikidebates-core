@@ -2,7 +2,8 @@
 
 Status: draft; no deployment/activation authorized. Follow wikidebates-core #552 and
 wikidebates-mediawiki-farm #945. No production schema, cache policy, feature flag or job changes
-in this draft. Existing graph/index remain the source of truth. The discontinued
+have been deployed. The touch-aware capture is tested only in disposable
+installations; its rollout is not authorized. Existing graph/index remain the source of truth. The discontinued
 shadow table experiment is retained in history (ab68b9e3), not in the active diff.
 
 ## Governing relation-only contract (implementation revision)
@@ -101,9 +102,21 @@ model with zero consumers in the already verified dependency index is now
 classified using the existing exact capture token and graph generation.
 The ordinary post-save continuation or existing worker consumes that token
 without graph/index writes, and a later genuine relation change cancels the
-absence proof. No SQL capture or schema change for this path. Pure cache
-touches and edits to models that are actual relation dependencies still need
-separate treatment.
+absence proof. No SQL capture or schema change for this path. A pure main-space cache timestamp write now has a distinct
+exact capture token; only a current literal graph source can consume it
+as a neutral source observation. The tested writer does not visit or write
+parents, and the same generation remains valid. The old exact capture is
+still accepted with its previous digest (conservative touch handling);
+new installations use the touch-aware trigger. A future rollout to existing
+installations needs an independently reviewed replacement of that one SQL
+trigger and the corresponding capture binding, not a reconstruction or a
+LocalSettings change. Edits to models that are actual relation dependencies
+still need separate treatment when their relation definition is unchanged.
+The ordinary presentation-model edit passed real FR and EN HTTP checks.
+The broad root-model change correctly blocked stale certification, but
+restoration in the mixed historical fixture was blocked; the next test
+uses the directly referenced relation serializer and reports bounded repair
+failure details. Do not equate any of these results with release approval.
 
 ## Problem and evidence
 

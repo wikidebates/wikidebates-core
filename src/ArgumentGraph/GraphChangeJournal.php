@@ -442,11 +442,16 @@ final class GraphChangeJournal {
 	/** Fixed aliases from the two SQL consumers below, never caller input. */
 	private static function neutralCondition( IDatabase $db, string $contract, string $j, string $p, string $g ): string {
 		$digest = self::neutralDigest( $db, $contract, "$j.wagc_token", "$g.wagp_revision", "$g.wagp_edges_hash" );
+		// The exact capture distinguishes a mere cache timestamp from a
+		// changed revision. Only a current literal graph row can use this.
+		$touchDigest = "SHA2(CONCAT('wd-touch-v1:',HEX($j.wagc_token),':',$p.page_latest),256)";
+		$literal = GraphCandidate::LITERAL_VALID_UNTIL;
 		return "$j.wagc_namespace=0 AND $j.wagc_generation=0 AND $j.wagc_page=$p.page_id
 			AND $j.wagc_title=$p.page_title AND $p.page_namespace=0 AND $p.page_is_redirect=0
 			AND $p.page_content_model='wikitext' AND $j.wagc_checkpoint=$p.page_latest
 			AND $g.wagp_page=$p.page_id AND $g.wagp_title=$p.page_title AND $g.wagp_status='candidate'
-			AND $j.wagc_contract=$digest";
+			AND ($j.wagc_contract=$digest OR ($g.wagp_valid_until=$literal
+				AND $g.wagp_revision=$p.page_latest AND $j.wagc_contract=$touchDigest))";
 	}
 
 	/** Current semantic identity (fixed aliases p=page and g=graph state).

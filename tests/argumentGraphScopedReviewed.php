@@ -1664,7 +1664,8 @@ try {
 			static fn () => $owner->verifyInstalled( $contract ),
 			static function ( string $event, array $data ): void {},
 			[ 'language' => $language, 'contract' => $contract ], $observation );
-		same( 'processed', $result['status'], 'Actual migration fixture repair' );
+		same( 'processed', $result['status'], 'Actual migration fixture repair: ' .
+			json_encode( array_intersect_key( $result, array_flip( [ 'status', 'reason', 'rounds', 'processed_sources', 'acknowledged' ] ) ), JSON_THROW_ON_ERROR ) );
 		same( [], Journal::pending( $db ), 'Actual worker acknowledges exact tokens' );
 		$commit();
 		$checkpoint();
@@ -2330,20 +2331,6 @@ try {
 			$independentParentTitle->getPrefixedText(), 'global', $editor );
 		$assertImmediate();
 		echo "WD_GRAPH_UNUSED_TEMPLATE_EDIT=PASS $language\n";
-		// The same native path must not exempt a model with actual relation
-		// consumers. Restore the exact fixture before ordinary repair.
-		$modelTitle = Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] );
-		$model = $services->getRevisionLookup()->getRevisionByTitle( $modelTitle, 0, IDBAccessObject::READ_LATEST );
-		$modelText = $model->getContent( SlotRecord::MAIN )->getText();
-		$changedModel = str_replace( '|justifications={{{justifications|}}}', '|justifications={{{objections|}}}', $modelText );
-		check( $changedModel !== $modelText, 'Actual relation model forwarding change' );
-		$httpLab->commitEditorialSave( $modelTitle->getPrefixedText(), $changedModel, $editor );
-		$commit();
-		check( !Journal::matchesFence( $db, $contract, time() ), 'Referenced relation model cannot be exempted' );
-		check( Journal::pending( $db ) !== [], 'Referenced model stays pending' );
-		$commit();
-		$httpLab->commitEditorialSave( $modelTitle->getPrefixedText(), $modelText, $editor );
-		$refresh();
 		$save( $summaryModelTitle, '{{Argument|summary=Unexpected nested argument}}' );
 		$unsafe = $db->doAtomicSection( __METHOD__, static fn () =>
 			GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true, true ),
@@ -2526,6 +2513,48 @@ try {
 		same( 'observations-match', $terminal['status'], 'Independent terminal coverage accepts current type/identity' );
 		$commit();
 		echo "WD_GRAPH_NEUTRAL_HIGH_FANOUT=PASS $language\n";
+		// Simulate actual MediaWiki's presentation/cache timestamp write.
+		// No revision or relation has changed, even for this many parents.
+		$oldTouch = (string)$db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+			->where( [ 'page_id' => $fanoutId ] )->caller( __METHOD__ )->fetchField();
+		$commit();
+		$newTouch = wfTimestamp( TS_MW, (int)wfTimestamp( TS_UNIX, $oldTouch ) + 1 );
+		$db->update( 'page', [ 'page_touched' => $newTouch ], [ 'page_id' => $fanoutId ], __METHOD__ );
+		$commit();
+		$touchPending = Journal::pending( $db );
+		check( $touchPending !== [], 'Actual timestamp capture is observed, not silently dropped' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Pure cache touch leaves relation certification live' );
+		same( $fanoutEpoch, Journal::epoch( $db ), 'Pure cache touch does not change relation generation' );
+		$commit();
+		$httpLab->scopedViews( $independentTitle->getPrefixedText(),
+			$independentParentTitle->getPrefixedText(), 'global', $editor );
+		$rebind = ArgumentGraphMaintenancePass::run( $db, 2, 0, 0, $commit,
+			static fn () => $owner->verifyInstalled( $contract ),
+			static function ( string $event, array $data ): void {},
+			[ 'language' => $language, 'contract' => $contract ], $observation );
+		$commit();
+		same( [], Journal::pending( $db ), 'Pure cache touch observation consumed without a relation repair' );
+		same( $fanoutEpoch, Journal::epoch( $db ), 'Cache touch maintenance keeps generation' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Cache touch maintenance keeps certification' );
+		$commit();
+		same( $oldFanout, $fanoutRows(), 'Cache touch does not rewrite incoming edges' );
+		same( $oldParentStates, $parentStates(), 'Cache touch does not rewrite parent observations' );
+		echo "WD_GRAPH_NEUTRAL_CACHE_TOUCH=PASS $language\n";
+		// The same native path must not exempt a model with actual relation
+		// consumers. Restore the exact fixture before ordinary repair.
+		$modelTitle = Title::makeTitle( NS_TEMPLATE, 'Justification' );
+		$model = $services->getRevisionLookup()->getRevisionByTitle( $modelTitle, 0, IDBAccessObject::READ_LATEST );
+		$modelText = $model->getContent( SlotRecord::MAIN )->getText();
+		$changedModel = str_replace( '{{{page|}}}', '{{{' . $config['childDisplayTitleParam'] . '|}}}', $modelText );
+		check( $changedModel !== $modelText, 'Actual relation model forwarding change' );
+		$httpLab->commitEditorialSave( $modelTitle->getPrefixedText(), $changedModel, $editor );
+		$commit();
+		check( !Journal::matchesFence( $db, $contract, time() ), 'Referenced relation model cannot be exempted' );
+		check( Journal::pending( $db ) !== [], 'Referenced model stays pending' );
+		$commit();
+		$save( $modelTitle, $modelText );
+		$refresh();
+		echo "WD_GRAPH_REFERENCED_MODEL_CAPTURE=PASS $language\n";
 	}
 	echo "WD_GRAPH_EXPIRED_IDENTICAL_RENEWAL=PASS $language mysql\n";
 	echo "WD_GRAPH_LOCAL_ADJACENCY=PASS $language mysql\n";

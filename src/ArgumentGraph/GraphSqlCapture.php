@@ -11,7 +11,8 @@ use Wikimedia\Rdbms\IDatabase;
  */
 final class GraphSqlCapture {
 	/** The legacy central-generation variant is retained for comparison only. */
-	public static function complement( bool $dirtyOnly = true ): array {
+	public static function complement( bool $dirtyOnly = true, bool $touchAware = true ): array {
+		$touchAware = $dirtyOnly && $touchAware;
 		$definitions = [];
 		// The control-row increment and dirty entry share the originating
 		// InnoDB transaction. If the journal is unavailable, the mutation fails;
@@ -53,13 +54,35 @@ final class GraphSqlCapture {
 				$invalidate
 				$new
 			END" ];
+		// A cache timestamp is not a new wikitext revision. Keep a distinct
+		// observation for a main-space touch, without replacing an earlier
+		// real mutation's token. Legacy and nonliteral readers still see a
+		// pending entry. No graph table or global control lock in the trigger.
+		$touchDeclaration = $touchAware ? "\n\t\t\t\tDECLARE touch_token BINARY(16);" : '';
+		$touchCondition = $touchAware ? '' : "\n\t\t\t\t\tOR NOT (OLD.page_touched <=> NEW.page_touched)";
+		$touchCapture = $touchAware ? "
+				ELSEIF NOT (OLD.page_touched <=> NEW.page_touched) THEN
+					IF NEW.page_namespace=0 THEN
+						SET touch_token=UNHEX(REPLACE(UUID(),'-',''));
+						INSERT INTO wk_argument_graph_change
+							(wagc_namespace,wagc_title,wagc_page,wagc_generation,wagc_token,wagc_checkpoint,wagc_contract)
+						VALUES (NEW.page_namespace,NEW.page_title,NEW.page_id,0,touch_token,NEW.page_latest,
+							SHA2(CONCAT('wd-touch-v1:',HEX(touch_token),':',NEW.page_latest),256))
+						ON DUPLICATE KEY UPDATE
+							wagc_contract=IF(wagc_contract=SHA2(CONCAT('wd-touch-v1:',HEX(wagc_token),':',wagc_checkpoint),256),
+								VALUES(wagc_contract),wagc_contract),
+							wagc_token=IF(wagc_contract=VALUES(wagc_contract) OR wagc_contract IS NULL,VALUES(wagc_token),wagc_token),
+							wagc_checkpoint=IF(wagc_contract=VALUES(wagc_contract),VALUES(wagc_checkpoint),wagc_checkpoint);
+					ELSE
+						$invalidate
+						$new
+					END IF;" : '';
 		$definitions['wd_graph_lab_page_update'] = [ 'table' => 'page', 'event' => 'UPDATE', 'body' => "BEGIN
-				DECLARE next_generation BIGINT UNSIGNED;
+				DECLARE next_generation BIGINT UNSIGNED;$touchDeclaration
 				IF NOT (OLD.page_latest <=> NEW.page_latest)
 					OR NOT (OLD.page_namespace <=> NEW.page_namespace)
 					OR NOT (OLD.page_title <=> NEW.page_title)
-					OR NOT (OLD.page_id <=> NEW.page_id)
-					OR NOT (OLD.page_touched <=> NEW.page_touched)
+					OR NOT (OLD.page_id <=> NEW.page_id)$touchCondition
 					OR NOT (OLD.page_is_redirect <=> NEW.page_is_redirect)
 					OR NOT (OLD.page_content_model <=> NEW.page_content_model)
 					OR NOT (OLD.page_lang <=> NEW.page_lang) THEN
@@ -69,7 +92,7 @@ final class GraphSqlCapture {
 						OR NOT (OLD.page_title <=> NEW.page_title)
 						OR NOT (OLD.page_id <=> NEW.page_id) THEN
 						$new
-					END IF;
+					END IF;$touchCapture
 				END IF;
 			END" ];
 		$definitions['wd_graph_lab_page_delete'] = [ 'table' => 'page', 'event' => 'DELETE', 'body' => "BEGIN
@@ -294,6 +317,11 @@ final class GraphSqlCapture {
 		ksort( $observed, SORT_STRING );
 		$missing = $different = [];
 		$matched = 0;
+		// The previous exact dirty-only capture remains safe and usable.
+		// Its existing review digest is unchanged; it does not yet emit
+		// touch-only observations. Any other difference still fails closed.
+		$previousPageUpdate = self::complement( true, false )['wd_graph_lab_page_update']['body'];
+		$touchAware = false;
 		foreach ( $expected as $name => $definition ) {
 			$row = $observed[$name] ?? null;
 			if ( $row === null ) {
@@ -302,13 +330,18 @@ final class GraphSqlCapture {
 			}
 			if ( $row['object_schema'] !== $database || $row['object_table'] !== $definition['table'] ||
 				$row['event_name'] !== $definition['event'] || $row['action_timing'] !== 'AFTER' ||
-				$row['action_orientation'] !== 'ROW' || $row['action_statement'] !== self::body( $definition['body'] ) ||
+				$row['action_orientation'] !== 'ROW' ||
+				( $row['action_statement'] !== self::body( $definition['body'] ) &&
+					!( $name === 'wd_graph_lab_page_update' && $row['action_statement'] === self::body( $previousPageUpdate ) ) ) ||
 				$row['action_order'] < 1 || !$row['definer'] || !$row['client_charset'] ||
 				!$row['connection_collation'] || !$row['database_collation'] || $row['sql_mode'] === null ) {
 				$different[] = $name;
 				continue;
 			}
 			$matched++;
+			if ( $name === 'wd_graph_lab_page_update' ) {
+				$touchAware = $row['action_statement'] === self::body( $definition['body'] );
+			}
 		}
 		$unexpected = count( array_diff_key( $observed, $expected ) );
 		return [
@@ -320,7 +353,7 @@ final class GraphSqlCapture {
 			'metadata_sha256' => hash( 'sha256', json_encode( [
 				$server, $engines, $observed,
 			], JSON_THROW_ON_ERROR ) ),
-			'capture_certified' => false,
+			'touch_aware' => $touchAware, 'capture_certified' => false,
 		];
 	}
 }
