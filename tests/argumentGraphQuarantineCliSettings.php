@@ -65,6 +65,11 @@ if ( $launcherFixture && is_array( $wgWikidebatesNativeGraphReadReview ) ) {
 	define( 'WD_GRAPH_READ_REVIEW_SOURCE_SHA256', hash( 'sha256', $reviewPath ) );
 }
 $wgWikidebatesNativeGraphScopedReadContract = $cfg['contract'] ?? false;
+if ( ( $cfg['ordinary_launcher_fixture'] ?? false ) === true ) {
+	$wgWikidebatesNativeGraphParentFileRetention = true;
+	$wgWikidebatesNativeGraphSemanticCacheReuse = false;
+}
+
 // Deliberate unrelated cache-configuration drift for the real semantic maintenance test.
 if ( ( $cfg['semantic_maintenance'] ?? false ) === true ) {
 	$wgWikidebatesNativeGraphCacheReuse = true;
