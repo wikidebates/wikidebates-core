@@ -4,6 +4,9 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\MediaWikiServices;
+use MediaWiki\Content\WikitextContent;
+use MediaWiki\Revision\RevisionRecord;
+use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -23,6 +26,41 @@ final class GraphStore {
 	public static function available( IDatabase $db ): bool {
 		return $db->tableExists( self::PAGES, __METHOD__ ) &&
 			$db->tableExists( self::EDGES, __METHOD__ );
+	}
+
+	/**
+	 * Called inside the native revision transaction after actual page_latest
+	 * capture. Reuse the independently verified relation projection of just
+	 * the edited parent. No reverse fanout or new graph/index generation:
+	 * the current journal token becomes metadata-only if the graph agrees.
+	 */
+	public static function markNeutralEditorialRevision( Title $title, RevisionRecord $revision, string $contract ): bool {
+		$db = self::database();
+		$id = (int)$revision->getPageId();
+		$revisionId = (int)$revision->getId();
+		$content = $revision->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
+		if ( !$db->trxLevel() || $id < 1 || $revisionId < 1 || !$content instanceof WikitextContent ||
+			$content->isRedirect() || $revision->getVisibility() !== 0 ||
+			!self::available( $db ) || !$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
+			return false;
+		}
+		$current = $db->newSelectQueryBuilder()->select( 'page_id' )->from( 'page' )
+			->where( [ 'page_id' => $id, 'page_latest' => $revisionId, 'page_namespace' => NS_MAIN,
+				'page_title' => $title->getDBkey(), 'page_is_redirect' => 0, 'page_content_model' => 'wikitext' ] )
+			->caller( __METHOD__ )->fetchField();
+		if ( (int)$current !== $id ) {
+			return false;
+		}
+		$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
+			->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
+		if ( !$state || (int)$state->wagp_valid_until <= time() ||
+			!GraphCandidate::literalRelationsUnchanged( $title, $state, self::storedEdges( $db, $id ),
+				$content->getText(), $language ) ) {
+			return false;
+		}
+		return GraphChangeJournal::markNeutralRevision( $db, $id, $title->getDBkey(), $revisionId,
+			(int)$state->wagp_revision, $state->wagp_edges_hash, $contract );
 	}
 
 	/** Explicit internal staging only; no automatic reads or writes on a web request. */
@@ -47,11 +85,12 @@ final class GraphStore {
 		}
 	}
 
-	private static function replace( IDatabase $db, GraphCandidate $candidate, bool $repair = false ): string {
+	private static function replace( IDatabase $db, GraphCandidate $candidate, bool $repair = false,
+		bool $observationOnly = false ): string {
 		$id = $candidate->identity['pageId'];
 		$revision = $candidate->identity['revisionId'];
 		$hash = self::edgeHash( $candidate->edges );
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash, $repair ): string {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $candidate, $id, $revision, $hash, $repair, $observationOnly ): string {
 			$epoch = self::lockRepairEpoch( $db );
 			// Serialize writers for the same source with ordinary MediaWiki page edits.
 			$page = $db->newSelectQueryBuilder()
@@ -67,29 +106,119 @@ final class GraphStore {
 				return 'stale';
 			}
 			$state = self::candidateState( $candidate );
-			$oldHash = $db->newSelectQueryBuilder()->select( 'wagp_edges_hash' )
+			$oldState = $db->newSelectQueryBuilder()->select( '*' )
 				->from( self::PAGES )->where( [ 'wagp_page' => $id ] )
-				->forUpdate()->caller( __METHOD__ )->fetchField();
-			// Even a zero-edge projection has a state row. Missing state is not empty.
-			$db->delete( self::PAGES, [ 'wagp_page' => $id ], __METHOD__ );
-			$db->insert( self::PAGES, $state, __METHOD__ );
-			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( self::storedEdges( $db, $id, true ) ) !== $hash );
-			if ( $rewrite ) {
-				$db->delete( self::EDGES, [ 'wage_parent' => $id ], __METHOD__ );
-				foreach ( array_chunk( $candidate->edges, 200 ) as $chunk ) {
+				->forUpdate()->caller( __METHOD__ )->fetchRow();
+			$oldHash = $oldState ? $oldState->wagp_edges_hash : false;
+			$stored = ( $oldHash !== $hash || $repair ) ? self::storedEdges( $db, $id, true ) : null;
+			$rewrite = $oldHash !== $hash || ( $repair && self::edgeHash( $stored ) !== $hash );
+			$delta = $rewrite ? self::edgeDelta( $stored, $candidate->edges ) : null;
+			if ( $observationOnly ) {
+				// Recheck the relation-only projection under the writer locks.
+				// Retain the original edge bytes, including historical terminal
+				// revision metadata. A neutral source never writes any edge.
+				if ( !$repair || !$candidate->reused || !$oldState ||
+					$oldState->wagp_status !== 'candidate' || $oldHash !== self::edgeHash( $stored ) ||
+					$candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ||
+					array_diff_key( array_diff_assoc( $state, (array)$oldState ), array_fill_keys( [
+						'wagp_revision', 'wagp_touched', 'wagp_fingerprint', 'wagp_valid_until', 'wagp_edges_hash',
+						'wagp_dependencies',
+					], true ) ) ||
+					!RelationRows::sameTopology( $stored, $candidate->edges ) ||
+					!self::sameLiteralDependencies( $oldState->wagp_dependencies, $state['wagp_dependencies'] ) ) {
+					return 'changed-topology';
+				}
+				$state['wagp_edges_hash'] = $oldHash;
+				$state['wagp_dependencies'] = $oldState->wagp_dependencies;
+				$delta = null;
+				$rewrite = false;
+			}
+			// Even a zero-edge projection has a state row. A new revision
+			// changes observation metadata, not necessarily the dependency
+			// projection. Update only differing columns of the existing row.
+			if ( !$oldState ) {
+				$db->insert( self::PAGES, $state, __METHOD__ );
+			} else {
+				// SQL adapters may return integral columns as strings.
+				$changed = array_diff_assoc( $state, (array)$oldState );
+				if ( $changed ) {
+					$db->update( self::PAGES, $changed, [ 'wagp_page' => $id ], __METHOD__ );
+				}
+			}
+			if ( $delta !== null ) {
+				foreach ( $delta['delete'] as $type => $positions ) {
+					foreach ( array_chunk( $positions, 200 ) as $chunk ) {
+						$db->delete( self::EDGES, [ 'wage_parent' => $id,
+							'wage_type' => $type, 'wage_position' => $chunk ], __METHOD__ );
+					}
+				}
+				foreach ( $delta['update'] as $row ) {
+					$key = [ 'wage_parent' => $id, 'wage_type' => $row['wage_type'],
+						'wage_position' => $row['wage_position'] ];
+					unset( $row['wage_type'], $row['wage_position'] );
+					$db->update( self::EDGES, $row, $key, __METHOD__ );
+				}
+				foreach ( array_chunk( $delta['insert'], 200 ) as $chunk ) {
 					$db->insert( self::EDGES, array_map( static fn ( array $row ): array =>
 						[ 'wage_parent' => $id ] + $row, $chunk ), __METHOD__ );
 				}
 			}
-			self::noteWrite( $db, $epoch );
+			if ( !$observationOnly ) {
+				self::noteWrite( $db, $epoch );
+			}
 			return $rewrite ? 'staged' : 'unchanged-edges';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
+	/** Exact row delta keyed by the existing edge primary key. Do not drop
+	 * raw target, order or observation evidence just because navigation is
+	 * semantically equivalent. Only changed columns of existing rows are
+	 * written; unchanged relations never get a DELETE/INSERT pair.
+	 */
+	public static function edgeDelta( array $old, array $new ): array {
+		$index = static function ( array $rows ): array {
+			$indexed = [];
+			foreach ( $rows as $row ) {
+				$key = $row['wage_type'] . ':' . $row['wage_position'];
+				if ( isset( $indexed[$key] ) ) {
+					throw new \InvalidArgumentException( 'Duplicate graph edge primary key' );
+				}
+				$indexed[$key] = $row;
+			}
+			return $indexed;
+		};
+		$before = $index( $old );
+		$after = $index( $new );
+		$delta = [ 'delete' => [], 'update' => [], 'insert' => [] ];
+		foreach ( array_diff_key( $before, $after ) as $row ) {
+			$delta['delete'][$row['wage_type']][] = $row['wage_position'];
+		}
+		foreach ( $after as $key => $row ) {
+			if ( !isset( $before[$key] ) ) {
+				$delta['insert'][] = $row;
+				continue;
+			}
+			$changed = [];
+			foreach ( $row as $field => $value ) {
+				if ( $before[$key][$field] !== $value ) {
+					$changed[$field] = $value;
+				}
+			}
+			if ( $changed ) {
+				$delta['update'][] = [
+					'wage_type' => $row['wage_type'], 'wage_position' => $row['wage_position'],
+				] + $changed;
+			}
+		}
+		return $delta;
+	}
+
 	/**
-	 * Maintenance-only fast path for a bounded, freshly reconstructed expiry
-	 * batch. Never acknowledge a dirty token or issue a checkpoint here.
-	 * The old live reviewed seal, exact graph state and both empty dirty
+	 * Maintenance-only fast path for a bounded expiry batch, independently
+	 * reconstructed or revalidated from complete literal source evidence.
+	 * Never acknowledge a dirty token or issue a checkpoint here.
+	 * The owned reviewed seal (live, expired or canonically absent for the
+	 * opt-in recovery path), exact graph state and both empty dirty
 	 * ranges must survive until the transaction commits. Only the expiry
 	 * column may change; a matching edge hash alone is insufficient.
 	 *
@@ -112,8 +241,28 @@ final class GraphStore {
 					throw new GraphIdenticalRenewalAbort( 'not-clean' );
 				}
 				$baseline = GraphChangeJournal::lockedBaseline( $db, $epoch, $contract, time() );
-				if ( $baseline === null ) {
-					throw new GraphIdenticalRenewalAbort( 'no-live-baseline' );
+				$inactive = $baseline === null;
+				if ( $inactive ) {
+					// An expired observation is not a changed graph. Under the
+					// existing clean-epoch locks, permit exact renewal without
+					// writing or resurrecting the reader checkpoint. Foreign or
+					// inconsistent control rows are never adopted.
+					if ( PHP_SAPI !== 'cli' || !GraphRenderCache::semanticEnabled() ||
+						GraphReadReview::configuredContract( $language ) !== $contract ) {
+						throw new GraphIdenticalRenewalAbort( 'no-live-baseline' );
+					}
+					$control = $db->newSelectQueryBuilder()->select( [ 'wagc_generation', 'wagc_checkpoint',
+						'wagc_contract', 'wagc_valid_until' ] )->from( GraphChangeJournal::TABLE )
+						->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+						->forUpdate()->caller( __METHOD__ )->fetchRow();
+					$deadline = (int)( $control->wagc_valid_until ?? -1 );
+					$empty = $control && $control->wagc_checkpoint === null &&
+						$control->wagc_contract === null && $deadline === 0;
+					$expired = $control && (int)$control->wagc_checkpoint === $epoch &&
+						$control->wagc_contract === $contract && $deadline > 0 && $deadline <= time();
+					if ( !$control || (int)$control->wagc_generation !== $epoch || ( !$empty && !$expired ) ) {
+						throw new GraphIdenticalRenewalAbort( 'foreign-or-inconsistent-baseline' );
+					}
 				}
 				$seen = [];
 				foreach ( $sources as $source ) {
@@ -121,7 +270,7 @@ final class GraphStore {
 					$id = $source['id'] ?? null;
 					if ( !$candidate instanceof GraphCandidate || !is_int( $id ) ||
 						$id !== $candidate->identity['pageId'] || isset( $seen[$id] ) ||
-						$candidate->language !== $language || ( $source['origin'] ?? null ) !== 'private-projection' ||
+						$candidate->language !== $language || !GraphCandidate::preparedProjection( $source ) ||
 						( $source['template_evidence']['status'] ?? null ) !== 'agrees' ) {
 						throw new GraphIdenticalRenewalAbort( 'unverified-source' );
 					}
@@ -138,7 +287,8 @@ final class GraphStore {
 						->where( [ 'wagp_page' => $id ] )->forUpdate()->caller( __METHOD__ )->fetchRow();
 					$stored = $row ? (array)$row : [];
 					$oldUntil = (int)( $stored['wagp_valid_until'] ?? 0 );
-					if ( count( $stored ) !== count( $expected ) || $oldUntil <= time() ||
+					if ( count( $stored ) !== count( $expected ) || $oldUntil < 1 ||
+						( !$inactive && $oldUntil <= time() ) ||
 						$candidate->validUntil <= $oldUntil ) {
 						throw new GraphIdenticalRenewalAbort( 'not-live-extension' );
 					}
@@ -162,10 +312,13 @@ final class GraphStore {
 						throw new GraphIdenticalRenewalAbort( 'changed-expiry' );
 					}
 				}
-				// The same independent post-write proof required by the
-				// ordinary verified repair, with no deferred terminal checks.
-				GraphStoredAudit::verifyPrepared( $sources, $language );
-				if ( $baseline <= time() ) {
+				// An inactive checkpoint cannot serve reads. As in verified
+				// repair chunks, permit terminal state checks to be deferred
+				// only there, so mutually expired nodes need not be renewed
+				// in the same chunk. The existing final checkpoint assessment
+				// MUST verify all terminals before the graph is readable again.
+				GraphStoredAudit::verifyPrepared( $sources, $language, $inactive );
+				if ( !$inactive && $baseline <= time() ) {
 					throw new GraphIdenticalRenewalAbort( 'baseline-expired' );
 				}
 				return [ 'status' => 'renewed-identically', 'renewed' => count( $seen ) ];
@@ -243,7 +396,7 @@ final class GraphStore {
 	 * explicit maintenance audit and the experimental bounded repair batch.
 	 */
 	public static function preparePage( int $id, bool $parseMissing = false, bool $forcePrivate = false,
-		bool $traceTemplates = false ): array {
+		bool $traceTemplates = false, bool $reuseReviewed = false ): array {
 		if ( $id < 1 ) {
 			throw new \InvalidArgumentException( 'Expected a positive page ID' );
 		}
@@ -262,8 +415,20 @@ final class GraphStore {
 		$candidate = null;
 		$origin = 'none';
 		if ( $status === 'inspect' ) {
-			$inspection = GraphCandidate::inspect(
-				Title::makeTitle( NS_MAIN, $page->page_title ), $parseMissing, $forcePrivate, $traceTemplates );
+			$title = Title::makeTitle( NS_MAIN, $page->page_title );
+			$inspection = null;
+			if ( $reuseReviewed && $forcePrivate && $traceTemplates && $db->trxLevel() ) {
+				$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
+					->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+				if ( $state ) {
+					$inspection = GraphCandidate::reuseReviewed( $title, $state, self::storedEdges( $db, $id ) );
+				}
+			}
+			// The editorial caller may only reuse a fully checked literal
+			// projection. Never fall back to a private parse on its save path.
+			$inspection ??= PHP_SAPI !== 'cli' && $reuseReviewed ?
+				[ 'status' => 'literal-proof-unavailable' ] :
+				GraphCandidate::inspect( $title, $parseMissing, $forcePrivate, $traceTemplates );
 			$origin = $inspection['origin'] ?? 'none';
 			$status = $inspection['status'];
 			$candidate = $inspection['candidate'] ?? null;
@@ -285,17 +450,42 @@ final class GraphStore {
 	}
 
 	/** Internal staging API; a caller must not acknowledge on failure. */
-	public static function applyPrepared( array $prepared ): string {
+	public static function applyPrepared( array $prepared, bool $observationOnly = false ): string {
 		$db = self::database();
 		$id = $prepared['id'];
 		$candidate = $prepared['candidate'];
 		if ( $candidate instanceof GraphCandidate && $candidate->identity['pageId'] === $id ) {
-			return self::replace( $db, $candidate, true );
+			return self::replace( $db, $candidate, true, $observationOnly );
 		}
-		if ( $candidate === null && self::actionable( $prepared ) ) {
+		if ( !$observationOnly && $candidate === null && self::actionable( $prepared ) ) {
 			return self::discardExcluded( $db, $id );
 		}
 		return 'unavailable';
+	}
+
+	/** A literal relation model has identity and a verified definition,
+	 * not a dependency on its documentation revision or cache timestamp.
+	 * Both lists come from existing graph observations; the new candidate
+	 * has independently checked the current canonical model definitions.
+	 */
+	public static function sameLiteralDependencies( string $left, string $right ): bool {
+		$keys = static function ( string $value ): ?array {
+			$rows = json_decode( $value, true );
+			if ( !is_array( $rows ) || !array_is_list( $rows ) ) {
+				return null;
+			}
+			$result = [];
+			foreach ( $rows as $row ) {
+				if ( ( $row['namespace'] ?? null ) !== NS_TEMPLATE ||
+					!is_string( $row['title'] ?? null ) || !is_int( $row['page'] ?? null ) || $row['page'] < 1 ) {
+					return null;
+				}
+				$result[] = [ $row['namespace'], $row['title'], $row['page'] ];
+			}
+			return $result;
+		};
+		$before = $keys( $left );
+		return $before !== null && $before === $keys( $right );
 	}
 
 	/**
@@ -312,13 +502,20 @@ final class GraphStore {
 				continue;
 			}
 			$actual = is_int( $value ) ? (int)$state->$field : $state->$field;
-			$matchesSource = $matchesSource && $actual === $value;
+			$matchesSource = $matchesSource && ( $actual === $value ||
+				( $field === 'wagp_dependencies' && GraphRenderCache::semanticEnabled() &&
+					$candidate->validUntil === GraphCandidate::LITERAL_VALID_UNTIL &&
+					(int)$state->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
+					self::sameLiteralDependencies( $actual, $value ) ) );
 		}
 		$storedHash = self::edgeHash( $storedEdges );
 		return match ( true ) {
 			$state->wagp_edges_hash !== $storedHash => 'corrupt-edges',
 			!$matchesSource || (int)$state->wagp_valid_until <= $now || $candidate->validUntil <= $now => 'stale-state',
-			$storedHash !== $expected['wagp_edges_hash'] => 'changed-edges',
+			$storedHash !== $expected['wagp_edges_hash'] &&
+				!( GraphRenderCache::semanticEnabled() && $candidate->validUntil === GraphCandidate::LITERAL_VALID_UNTIL &&
+					(int)$state->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
+					RelationRows::sameTopology( $storedEdges, $candidate->edges ) ) => 'changed-edges',
 			default => 'matching-candidate',
 		};
 	}

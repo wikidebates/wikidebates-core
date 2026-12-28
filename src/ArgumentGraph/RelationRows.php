@@ -188,6 +188,40 @@ final class RelationRows {
 		return array_values( $observations );
 	}
 
+	/**
+	 * A terminal revision records when its type was observed, not a
+	 * relationship. Compare the actual ordered typed relations and retain
+	 * all redirect-hop identities. The caller must independently verify
+	 * current target identities and kinds before accepting this comparison.
+	 */
+	public static function sameTopology( array $before, array $after ): bool {
+		$relations = static function ( array $rows ): ?array {
+			if ( self::targetObservations( $rows ) === null ) {
+				return null;
+			}
+			foreach ( $rows as &$row ) {
+				if ( !in_array( $row['wage_resolution'], [ 'argument', 'wrong-kind' ], true ) ) {
+					continue;
+				}
+				if ( $row['wage_trace'] === null ) {
+					unset( $row['wage_target_revision'] );
+				} else {
+					$trace = json_decode( $row['wage_trace'], true, 512, JSON_THROW_ON_ERROR );
+					unset( $trace[count( $trace ) - 1]['revision'] );
+					$row['wage_trace'] = $trace;
+				}
+			}
+			unset( $row );
+			return $rows;
+		};
+		try {
+			$left = $relations( $before );
+			return $left !== null && $left === $relations( $after );
+		} catch ( \JsonException $error ) {
+			return false;
+		}
+	}
+
 	/** Identity checks do not promote an unverified semantic kind to an argument. */
 	public static function observationsMatch( array $expected, array $current ): bool {
 		if ( count( $expected ) !== count( $current ) ) {

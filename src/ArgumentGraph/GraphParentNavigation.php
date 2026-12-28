@@ -107,7 +107,8 @@ final class GraphParentNavigation {
 			// All other reached nodes keep the ordinary revision/touch fence.
 			$current = $scope['directional']['current'] ?? [];
 			$except = $current ? ' AND p.page_id NOT IN (' . implode( ',', array_column( $current, 'id' ) ) . ')' : '';
-			$identity = [ '(p.page_latest=g.wagp_revision AND p.page_touched=g.wagp_touched AND p.page_title=g.wagp_title' . $except . ')' ];
+			$identity = [ '(' . GraphChangeJournal::sourceIdentityPredicate( $db, $contract,
+				$scope === null && GraphRenderCache::semanticEnabled() ) . $except . ')' ];
 			foreach ( $current as $entry ) {
 				$identity[] = '(' . $db->makeList( [
 					'p.page_id' => $entry['id'], 'p.page_latest' => $entry['revision'],

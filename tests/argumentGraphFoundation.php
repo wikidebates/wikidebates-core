@@ -131,3 +131,19 @@ rejects( static fn () => GraphInventory::migrationState(
 	array_replace( $old, [ 'scan_complete' => false ] ), $newBinding, 130, true ),
 	'Do not adopt an unfinished unverified reconstruction' );
 echo "OK: explicit migration binding, resume, controlled restart and wrong-runtime/database refusal\n";
+
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
+
+$a = [ 'wage_type' => 3, 'wage_position' => 1, 'wage_child' => 11, 'wage_trace' => null ];
+$b = array_replace( $a, [ 'wage_position' => 2, 'wage_child' => 12 ] );
+$c = array_replace( $a, [ 'wage_type' => 4, 'wage_child' => 13 ] );
+$changed = array_replace( $b, [ 'wage_child' => 14, 'wage_trace' => 'changed' ] );
+$added = array_replace( $a, [ 'wage_position' => 3 ] );
+same( [ 'delete' => [], 'update' => [], 'insert' => [] ], GraphStore::edgeDelta( [ $a, $b ], [ $a, $b ] ),
+	'Identical relations cause no writes' );
+same( [ 'delete' => [ 4 => [ 1 ] ], 'update' => [ $changed ], 'insert' => [ $added ] ],
+	GraphStore::edgeDelta( [ $a, $b, $c ], [ $a, $changed, $added ] ), 'Only removed, changed and new occurrences' );
+same( [ 'delete' => [], 'update' => [ [ 'wage_type' => 3, 'wage_position' => 2, 'wage_trace' => 'evidence' ] ], 'insert' => [] ],
+	GraphStore::edgeDelta( [ $a, $b ], [ $a, array_replace( $b, [ 'wage_trace' => 'evidence' ] ) ] ),
+	'Only changed evidence column is rewritten' );
+echo "OK: exact relation row delta\n";

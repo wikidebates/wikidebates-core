@@ -47,6 +47,7 @@ $wgCacheDirectory = dirname( $fixture );
 $wgMainCacheType = CACHE_NONE;
 $wgMessageCacheType = CACHE_NONE;
 $wgParserCacheType = CACHE_NONE;
+$wgParserCacheExpireTime = 86400;
 $wgUseDatabaseMessages = false;
 $wgJobRunRate = 0;
 $wgEnableParserLimitReporting = true;
@@ -64,6 +65,12 @@ if ( $launcherFixture && is_array( $wgWikidebatesNativeGraphReadReview ) ) {
 	define( 'WD_GRAPH_READ_REVIEW_SOURCE_SHA256', hash( 'sha256', $reviewPath ) );
 }
 $wgWikidebatesNativeGraphScopedReadContract = $cfg['contract'] ?? false;
+// Deliberate unrelated cache-configuration drift for the real semantic maintenance test.
+if ( ( $cfg['semantic_maintenance'] ?? false ) === true ) {
+	$wgWikidebatesNativeGraphCacheReuse = true;
+	$wgWikidebatesNativeGraphSemanticCacheReuse = true;
+	$wgParserCacheExpireTime = 234567;
+}
 $wgWikidebatesNativeGraphDependencyIdentityReview = $identityReview;
 $wgShowExceptionDetails = true;
 wfLoadSkin( 'Vector' );

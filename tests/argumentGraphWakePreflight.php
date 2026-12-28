@@ -69,9 +69,23 @@ try {
 } finally {
 	$owner->release( $failed );
 }
+// One actual source save after installation supplies a real captured token;
+// the other wiki remains idle. Both stay unsealed throughout this test.
+if ( $language === 'fr' ) {
+	$title = Title::makeTitle( NS_MAIN, 'WD_wake_fixture' );
+	$updater = $services->getWikiPageFactory()->newFromTitle( $title )->newPageUpdater( $user );
+	$updater->setContent( SlotRecord::MAIN, new WikitextContent( '{{' . $model['argumentTemplate'] . '}}' ) );
+	$updater->saveRevision( CommentStoreComment::newUnsavedComment( 'Disposable wake sample' ) );
+	check( $updater->wasSuccessful(), 'Actual dirty fixture saved' );
+	$commit();
+	DeferredUpdates::doUpdates();
+	$commit();
+}
 $before = $owner->readiness( true );
 $epoch = GraphChangeJournal::epoch( $db );
 $pending = GraphChangeJournal::pending( $db );
+check( $language === 'fr' ? $pending && $pending[0]['namespace'] >= 0 : !$pending,
+	'Actual ordinary dirty FR and idle EN journal fixtures' );
 $commit();
 
 // Ordinary minimal fixture settings; the actual campaign wrapper must
@@ -92,8 +106,23 @@ $source .= '$wgMainCacheType = $wgMessageCacheType = $wgParserCacheType = CACHE_
 $source .= 'wfLoadExtension( "Wikidebates", ' . var_export( dirname( __DIR__ ) . '/extension.json', true ) . " );\n";
 $path = $temporary . '/preflight-settings.php';
 check( file_put_contents( $path, $source ) === strlen( $source ) && chmod( $path, 0600 ), 'Private fixture settings' );
+// Separate CLI-only probe settings. These syntactic fixture digests grant
+// no coverage or checkpoint, and are never loaded by the preflight or web.
+$fixtureDigest = str_repeat( 'd', 64 );
+$probeReview = [
+	'language' => $language, 'campaign_id' => $token,
+	'schema_sha256' => $before['reviewed_installation']['schema_sha256'],
+	'database_sha256' => $before['database_sha256'],
+	'capture_sha256' => $before['reviewed_installation']['capture_sha256'], 'producer_runtime_sha256' => $fixtureDigest,
+	'maintenance_runtime_sha256' => $fixtureDigest, 'review_sha256' => $fixtureDigest,
+	'web_deployment_sha256' => $fixtureDigest, 'reader_review_sha256' => $fixtureDigest,
+];
+$probeSource = $source . '$wgWikidebatesNativeGraphReadReview = ' . var_export( $probeReview, true ) . ";\n";
+$probePath = $temporary . '/wake-probe-settings.php';
+check( file_put_contents( $probePath, $probeSource ) === strlen( $probeSource ) &&
+	chmod( $probePath, 0600 ), 'Private probe settings' );
 echo 'WD_GRAPH_PREFLIGHT_FIXTURE ' . json_encode( [
-	'settings' => $path, 'token' => $token, 'database_sha256' => $before['database_sha256'],
+	'settings' => $path, 'probe_settings' => $probePath, 'token' => $token, 'database_sha256' => $before['database_sha256'],
 	'reviewed_installation' => $before['reviewed_installation'],
 ], JSON_THROW_ON_ERROR ) . "\n";
 flush();

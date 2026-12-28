@@ -93,7 +93,7 @@
 				{
 					"name": "Start a fresh loopback MariaDB service only for MariaDB jobs",
 					"if": "matrix.database == 'mariadb'",
-					"run": "set -euo pipefail\ndocker run --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http \"$WD_ARGUMENT_MARIADB_IMAGE\" --innodb-snapshot-isolation=OFF\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1",
+					"run": "set -euo pipefail\nimage=\"$WD_ARGUMENT_MARIADB_IMAGE\"\nif ! docker pull \"$image\"; then\n  case \"$image\" in\n    public.ecr.aws/docker/library/mariadb:11.4|public.ecr.aws/docker/library/mariadb:11.8) image=\"${image#public.ecr.aws/docker/library/}\" ;;\n    *) exit 1 ;;\n  esac\n  docker pull \"$image\"\nfi\ndocker run --pull=never --rm -d --name wd-argument-http-db -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=disposable-root -e MARIADB_DATABASE=wd_argument_http -e MARIADB_USER=wd_argument_http -e MARIADB_PASSWORD=disposable-argument-http \"$image\" --innodb-snapshot-isolation=OFF\nfor attempt in $(seq 1 60); do\n\tif docker exec wd-argument-http-db healthcheck.sh --connect --innodb_initialized; then exit 0; fi\n\tsleep 2\ndone\ndocker logs wd-argument-http-db\nexit 1",
 					"env": {
 						"WD_ARGUMENT_MARIADB_IMAGE": "${{ matrix.image }}"
 					}

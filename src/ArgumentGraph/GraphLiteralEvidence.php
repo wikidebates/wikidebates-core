@@ -47,6 +47,13 @@ final class GraphLiteralEvidence {
 		return $specs;
 	}
 
+	private static function includedBody( string $source ): ?string {
+		return preg_match(
+			'~\A[ \t\r\n]*<noinclude>[^<>]*</noinclude>[ \t\r\n]*<includeonly>([^<>]*)</includeonly>[ \t\r\n]*\z~uD',
+			$source, $match
+		) ? trim( $match[1] ) : null;
+	}
+
 	/**
 	 * Recognize the six reviewed template structures, not their revision IDs
 	 * or whole-file hashes. Documentation and whitespace can change without
@@ -56,13 +63,10 @@ final class GraphLiteralEvidence {
 	 */
 	public static function verifyDefinition( string $language, string $name, string $source ): bool {
 		$spec = self::specs( $language )[$name] ?? null;
-		if ( $spec === null || !preg_match(
-			'~\A[ \t\r\n]*<noinclude>[^<>]*</noinclude>[ \t\r\n]*<includeonly>([^<>]*)</includeonly>[ \t\r\n]*\z~uD',
-			$source, $match
-		) ) {
+		$body = self::includedBody( $source );
+		if ( $spec === null || $body === null ) {
 			return false;
 		}
-		$body = trim( $match[1] );
 		if ( $spec['kind'] === 'serializer' ) {
 			return $body === implode( '⟬', array_map( static fn ( string $field ): string =>
 				'{{{' . $field . '|}}}', $spec['fields'] ) ) . '⟭';
@@ -194,11 +198,10 @@ final class GraphLiteralEvidence {
 	}
 
 	/**
-	 * Pure witness for literal relation fields under verified models.
-	 * Other parameters may be complex. Do not treat this as proof of the
-	 * absence of additional native calls or of dynamic dependencies.
+	 * Shared structural boundary for the canonical root wrapper. Only
+	 * its relation fields define the source's outgoing graph edges.
 	 */
-	public static function project( string $source, string $language ): ?array {
+	private static function rootRelations( string $source, string $language ): ?array {
 		$config = AutoParentLink::supportedConfig( $language );
 		if ( $config === null ) {
 			return null;
@@ -230,6 +233,36 @@ final class GraphLiteralEvidence {
 		}
 		$types = array_values( array_filter( $config['types'], static fn ( array $type ): bool =>
 			$type['parentTemplate'] === $name ) );
+		return [ 'name' => $name, 'argument' => $argument, 'fields' => $fields, 'types' => $types, 'config' => $config ];
+	}
+
+	/**
+	 * Canonical input for the graph alone: the root wrapper and its two
+	 * relation fields. Editorial values are not evaluated to certify the
+	 * graph. Callers must verify the live relational model definitions
+	 * before using this input. Unknown root shapes retain the native path.
+	 */
+	public static function relationSource( string $source, string $language ): ?string {
+		$root = self::rootRelations( $source, $language );
+		if ( $root === null || self::project( $source, $language ) === null ) {
+			return null;
+		}
+		$result = '{{' . $root['name'];
+		foreach ( $root['types'] as $type ) {
+			$key = $type['parameter'];
+			if ( isset( $root['fields'][$key] ) ) {
+				$result .= '|' . $key . '=' . $root['fields'][$key];
+			}
+		}
+		return $result . '}}';
+	}
+
+	public static function project( string $source, string $language ): ?array {
+		$root = self::rootRelations( $source, $language );
+		if ( $root === null ) {
+			return null;
+		}
+		[ 'argument' => $argument, 'fields' => $fields, 'types' => $types, 'config' => $config ] = $root;
 		$children = [ $config['childPageParam'], $config['childDisplayTitleParam'], $config['childWarningsParam'] ];
 		$lists = [];
 		foreach ( $types as $type ) {
@@ -240,6 +273,105 @@ final class GraphLiteralEvidence {
 			$lists[] = $list;
 		}
 		return ArgumentMapProjection::compact( $argument ? 'argument' : 'debate', $language, $lists[0], $lists[1] );
+	}
+
+	/** The parent graph depends on typed page targets, never their displayed labels. */
+	public static function sameRelations( ?array $before, ?array $after ): bool {
+		if ( $before === null || $after === null ||
+			$before['kind'] !== $after['kind'] || $before['language'] !== $after['language'] ) {
+			return false;
+		}
+		foreach ( [ 'left', 'right' ] as $side ) {
+			if ( array_column( $before[$side], 'page' ) !== array_column( $after[$side], 'page' ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static function plainText( string $text ): bool {
+		return strpbrk( $text, '{}<>' ) === false && !str_contains( $text, '__' ) &&
+			!str_contains( $text, '&' );
+	}
+
+	/**
+	 * An editorial template may serialize literal parameters, for example
+	 * a quote or a reference. Only plain text and empty-default parameter
+	 * slots are understood here, not nested calls, parser functions or tags.
+	 * The caller separately verifies all actual old/current model bytes.
+	 */
+	public static function verifyStaticDefinition( string $language, string $name, string $source ): bool {
+		if ( isset( self::specs( $language )[$name] ) ) {
+			return self::verifyDefinition( $language, $name, $source );
+		}
+		$body = self::includedBody( $source ) ?? $source;
+		$text = preg_replace( '~\{\{\{[\pL\pM\pN-]+\|\}\}\}~u', '', $body );
+		return $text !== null && self::plainText( $text );
+	}
+
+	/**
+	 * Narrow whole-source witness for reusing a previously reviewed literal
+	 * projection. Non-relation fields may contain literal links and simple
+	 * editorial template calls with literal arguments; their definitions and
+	 * exact dependency list must be verified by the caller. Arbitrary
+	 * expressions, magic words, parser functions and nested calls stay unknown.
+	 */
+	public static function staticModels( string $source, string $language ): ?array {
+		if ( self::project( $source, $language ) === null ) {
+			return null;
+		}
+		$source = str_replace( [ "\r\n", "\r" ], "\n", $source );
+		$root = TemplateSyntax::templates( $source )[0];
+		$name = str_replace( '_', ' ', $root['name'] );
+		$config = AutoParentLink::supportedConfig( $language );
+		$types = array_filter( $config['types'], static fn ( array $type ): bool =>
+			$type['parentTemplate'] === $name );
+		$relations = array_column( $types, 'template', 'parameter' );
+		$models = [ $name => true ];
+		$editorialNames = [];
+		foreach ( self::namedFields( $root ) as $key => $value ) {
+			if ( isset( $relations[$key] ) ) {
+				foreach ( TemplateSyntax::templates( $value ) as $child ) {
+					$models[str_replace( '_', ' ', $child['name'] )] = true;
+				}
+			} elseif ( !self::plainText( $value ) ) {
+				$offset = 0;
+				foreach ( TemplateSyntax::templates( $value ) as $template ) {
+					// MW recognizes variables only without arguments, and
+					// parser functions use a colon. An unqualified literal
+					// name with arguments is therefore a template title.
+					$call = $template['name'];
+					$qualified = str_contains( $call, ':' );
+					$args = array_slice( $template['parts'], 1 );
+					$title = Title::newFromText( $call, $qualified || !$args ? NS_MAIN : NS_TEMPLATE );
+					if ( !self::plainText( $call ) || str_contains( $call, '/' ) || ( $qualified && $args ) ||
+						!self::plainText( substr( $value, $offset, $template['start'] - $offset ) ) ||
+						!$title || !$title->inNamespace( NS_TEMPLATE ) || $title->isExternal() ||
+						$title->getFragment() !== '' || !$title->canExist() ) {
+						return null;
+					}
+					foreach ( $args as $arg ) {
+						if ( !self::plainText( $arg ) ) {
+							return null;
+						}
+					}
+					$model = str_replace( '_', ' ', $title->getDBkey() );
+					// Do not let a second spelling hide an unobserved call
+					// behind a dependency introduced by the first spelling.
+					if ( isset( self::specs( $language )[$model] ) ||
+						( isset( $editorialNames[$model] ) && $editorialNames[$model] !== $call ) ) {
+						return null;
+					}
+					$editorialNames[$model] = $call;
+					$models[$model] = true;
+					$offset = $template['end'];
+				}
+				if ( !self::plainText( substr( $value, $offset ) ) ) {
+					return null;
+				}
+			}
+		}
+		return array_keys( $models );
 	}
 
 	/** Compare only the literal ordered relation witness, not target resolution. */

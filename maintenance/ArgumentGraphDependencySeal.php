@@ -8,6 +8,10 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
@@ -34,8 +38,10 @@ final class ArgumentGraphDependencySeal {
 	private bool $locked = false;
 
 	public function __construct( private readonly IDatabase $db, private readonly string $token,
-		private readonly string $contract ) {
-		if ( PHP_SAPI !== 'cli' || $db->getType() !== 'mysql' ||
+		private readonly string $contract, bool $editorial = false ) {
+		if ( ( PHP_SAPI !== 'cli' && ( !$editorial || !GraphRenderCache::semanticEnabled() ||
+			GraphReadReview::configuredContract( MediaWikiServices::getInstance()->getContentLanguage()->getCode() ) !== $contract ) ) ||
+			$db->getType() !== 'mysql' ||
 			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
 			throw new InvalidArgumentException( 'Expected reviewed private dependency seal' );
 		}
@@ -45,6 +51,110 @@ final class ArgumentGraphDependencySeal {
 				throw new InvalidArgumentException( 'Unsupported dependency seal table mapping' );
 			}
 		}
+	}
+
+	/**
+	 * Complete literal-only reconciliation after a committed ordinary save.
+	 * Reuse the already audited dependency index and its atomic writer;
+	 * do not install anything, parse arbitrary sources, publish a transient
+	 * scope or run a campaign. The deferred-update owner commits/rolls back.
+	 */
+	public static function reconcileLiteralEdit( int $page, int $revision ): bool {
+		return self::reconcileLiteralObservations( $page, $revision ) !== null;
+	}
+
+	/**
+	 * Ordinary model edit whose relation definition and consumers are unchanged.
+	 * Observe the already verified dependency index in the native save's
+	 * transaction; no graph lock, write, reconstruction or publication.
+	 */
+	public static function classifyNeutralTemplate( int $page, string $title, int $revision,
+		string $contract, bool $sameDefinition = false ): bool {
+		if ( !GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+			return false;
+		}
+		$db = GraphStore::database();
+		if ( $db->getType() !== 'mysql' || !$db->trxLevel() ) {
+			return false;
+		}
+		$review = MediaWikiServices::getInstance()->getMainConfig()->get( GraphReadReview::CONFIG );
+		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
+		$seal = new self( $db, $review['campaign_id'], $contract, true );
+		$epoch = Journal::epoch( $db );
+		return $seal->verifiedPlanRow( $db, $epoch ) !== null &&
+			ArgumentGraphDependencyIndex::templateChangeIsNeutral( $db, $page, $title, $sameDefinition ) &&
+			Journal::markNeutralTemplate( $db, $page, $title, $revision, $epoch, $contract );
+	}
+
+	/** Same reviewed rebind for the worker, only with a live neutral journal. */
+	public static function reconcileNeutralWorker(): ?array {
+		return PHP_SAPI === 'cli' ? self::reconcileLiteralObservations( null, null ) : null;
+	}
+
+	private static function reconcileLiteralObservations( ?int $page, ?int $revision ): ?array {
+		$worker = $page === null;
+		$services = MediaWikiServices::getInstance();
+		$language = $services->getContentLanguage()->getCode();
+		$contract = GraphReadReview::configuredContract( $language );
+		if ( !GraphRenderCache::semanticEnabled() || $contract === null ||
+			!GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+			return null;
+		}
+		$review = $services->getMainConfig()->get( GraphReadReview::CONFIG );
+		$db = GraphStore::database();
+		if ( $db->getType() !== 'mysql' ) {
+			return null;
+		}
+		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
+		require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
+		return $db->doAtomicSection( __METHOD__, static function () use (
+			$db, $review, $contract, $language, $page, $revision, $worker
+		): ?array {
+			// A native template observation may survive a stopped web request.
+			// Consume it with the same exact-token writer, without a graph plan.
+			if ( $worker ) {
+				$unused = Journal::acknowledgeNeutralTemplates( $db, $contract );
+				if ( $unused > 0 ) {
+					return [ 'status' => 'reconciled-candidates', 'processed_sources' => 0,
+						'acknowledged' => $unused, 'committed_chunks' => 1,
+						'coverage_certified' => false, 'equivalent_checkpoint' => true ];
+				}
+			}
+			// A worker may use this observational path only if every
+			// pending capture is already proven neutral by the live fence.
+			if ( !Journal::matchesFence( $db, $contract, time() ) ) {
+				return null;
+			}
+			$seal = new self( $db, $review['campaign_id'], $contract, true );
+			$prepared = GraphRepairBatch::prepareCompleteReference( $worker ? 100 : 10,
+				static fn ( IDatabase $connection, int $epoch, array $changes ): ?array =>
+					$seal->plan( $connection, $epoch, $changes, true ), true );
+			if ( $prepared['status'] !== 'prepared' ||
+				( !$worker && !in_array( $page, array_column( $prepared['changes'], 'page' ), true ) ) ) {
+				return null;
+			}
+			$matched = $worker;
+			foreach ( $prepared['prepared'] as $source ) {
+				$candidate = $source['candidate'];
+				if ( !$candidate instanceof GraphCandidate || !$candidate->reused ) {
+					return null;
+				}
+				$matched = $matched || ( $source['id'] === $page &&
+					$candidate->identity['revisionId'] === $revision );
+			}
+			if ( !$matched || !ArgumentGraphNavigationImpact::equivalentTopology( $db, $prepared['prepared'] ) ) {
+				return null;
+			}
+			$result = $prepared['batch']->applyEditorialLiteral( $contract, $language,
+				$seal->lockPlanned( ... ), static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( $seal ): void {
+					ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids );
+					$seal->finish( $connection, $before, $after, true );
+				} );
+			return $result['status'] === 'reconciled-candidates' &&
+				$result['renewal'] === 'carried-forward' ?
+				$result + [ 'processed_sources' => $result['sources'], 'committed_chunks' => 1,
+					'equivalent_checkpoint' => true ] : null;
+		}, IDatabase::ATOMIC_CANCELABLE );
 	}
 
 	private function tables(): array {
@@ -793,8 +903,7 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/** Actual maintenance planner; null means use the ordinary scan. */
-	public function plan( IDatabase $db, int $epoch, array $changes ): ?array {
-		$this->resetPlan();
+	private function verifiedPlanRow( IDatabase $db, int $epoch, ?array &$scopeMetadata = null ): ?array {
 		if ( !$this->sameConnection( $db ) ) {
 			return null;
 		}
@@ -803,10 +912,33 @@ final class ArgumentGraphDependencySeal {
 			return null;
 		}
 		$row = $this->row( false );
-		if ( !self::matches( $row, $binding, $epoch, $this->generation( $epoch, false ) ) ) {
+		return self::matches( $row, $binding, $epoch, $this->generation( $epoch, false ) ) ? $row : null;
+	}
+
+	public function plan( IDatabase $db, int $epoch, array $changes, bool $neutral = false ): ?array {
+		$this->resetPlan();
+		$row = $this->verifiedPlanRow( $db, $epoch, $scopeMetadata );
+		if ( $row === null ) {
 			return null;
 		}
-		$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
+		if ( $neutral ) {
+			// The native capture already proves identical outgoing relations and
+			// kind. A still-live graph fence proves all pending changes neutral.
+			// There is no reason to visit their incoming relations.
+			if ( !Journal::matchesFence( $db, $this->contract, time() ) ) {
+				return null;
+			}
+			$sources = [];
+			foreach ( $changes as $entry ) {
+				if ( $entry['namespace'] !== NS_MAIN || $entry['page'] < 1 ) {
+					return null;
+				}
+				$sources[$entry['page']] = [ 'changed-identity' ];
+			}
+			$indexed = [ 'status' => 'candidate', 'sources' => $sources, 'matched_rows' => 0 ];
+		} else {
+			$indexed = ArgumentGraphDependencyIndex::lookupUnverified( $db, $changes );
+		}
 		if ( $indexed['status'] !== 'candidate' || !$indexed['sources'] ) {
 			return null;
 		}
@@ -845,14 +977,21 @@ final class ArgumentGraphDependencySeal {
 			return;
 		}
 		if ( !$this->sameConnection( $db ) || $planned === null ||
-			$planned['epoch'] !== $before || $after <= $before || Journal::epoch( $db, true ) !== $after ) {
+			$planned['epoch'] !== $before || $after < $before || Journal::epoch( $db, true ) !== $after ) {
 			throw new RuntimeException( 'Dependency seal writer boundary mismatch' );
 		}
 		$row = $this->row( true );
 		$count = $this->generation( $after, true );
+		// An editorial rebind can now leave every dependency key and edge
+		// untouched. The exact locked seal is still valid; no new stamp.
+		if ( $after === $before && $row === $planned && $count === $planned['rows'] ) {
+			$this->planned = $row;
+			return;
+		}
 		if ( $row === null || $count === null || $row['revision'] <= $planned['revision'] ||
 			$row['verified_revision'] !== $planned['verified_revision'] || $row['epoch'] !== $before ||
-			$row['rows'] !== $planned['rows'] || $row['binding'] !== $planned['binding'] ) {
+			$row['rows'] !== $planned['rows'] || $row['binding'] !== $planned['binding'] ||
+			( $after === $before && $count !== $planned['rows'] ) ) {
 			throw new RuntimeException( 'Dependency seal writer revision mismatch' );
 		}
 		$this->planned = $this->stamp( $row, $planned['binding'], $after, $count );
