@@ -27,10 +27,88 @@ const move = fr ? 'Déplacement de « WD summary Move » de la section « Argume
 	'Moved “WD summary Move” from the “Pro arguments” section to the “Con arguments” section';
 const changedReference = fr ? 'Modification de la référence « Summary book »' : 'Modified reference “Summary book”';
 
+// Exercise the real warning parser, ResourceLoader and native login on the
+// existing disposable form fixture. No production requests or mock links.
+async function checkFormAuthNavigation( browser, skin ) {
+	const flag = path.join( root, 'generic-form-auth-navigation' );
+	const name = skin === 'minerva' ? 'WD summary form alias' : debate;
+	const target = 'WD net summary debate ' + skin;
+	const url = origin + '/index.php?' + new URLSearchParams( {
+		title: 'Special:FormEdit', form: name, target, useskin: skin
+	} );
+	const createContext = async javaScriptEnabled => {
+		const context = await browser.newContext( { javaScriptEnabled,
+			viewport: skin === 'minerva' ? { width: 390, height: 844 } : { width: 1280, height: 900 } } );
+		await context.route( '**/*', route => new URL( route.request().url() ).origin === origin ? route.continue() : route.abort() );
+		return context;
+	};
+	const load = async page => {
+		assert.equal( ( await page.goto( url ) ).status(), 200 );
+		assert.equal( await page.locator( '#pfForm' ).count(), 1 );
+	};
+	const warningLinks = page => page.locator( '.mw-anon-edit-warning a[href]' );
+	const hrefs = async page => warningLinks( page ).evaluateAll( links => links.map( link => link.getAttribute( 'href' ) ) );
+	assert.ok( !fs.existsSync( flag ) );
+	const context = await createContext( true );
+	try {
+		const page = await context.newPage();
+		await load( page );
+		const native = await hrefs( page );
+		assert.equal( native.length, 2, 'Native warning must contain two links' );
+		assert.ok( native.every( href => new URL( href, origin ).searchParams.has( 'returnto' ) ) );
+		fs.writeFileSync( flag, '1', { flag: 'wx', mode: 0o600 } );
+		try {
+			await load( page );
+			await page.waitForFunction( () => window.mw?.loader?.getState( 'ext.wikidebates.authNavigation' ) === 'ready' );
+			const targets = await page.evaluate( () => mw.config.get( 'wgWikidebatesAuthNavigationTargets' ) );
+			assert.ok( targets?.login && targets?.signup );
+			const links = await hrefs( page );
+			assert.deepEqual( links, [ targets.login.href, targets.signup.href ] );
+			assert.ok( links.every( href => !new URL( href, origin ).searchParams.has( 'returnto' ) ) );
+			// A browser without JS still reaches the generic native login.
+			const noJs = await createContext( false );
+			try {
+				const fallback = await noJs.newPage();
+				await load( fallback );
+				assert.deepEqual( await hrefs( fallback ), links );
+				await warningLinks( fallback ).first().click();
+				assert.ok( !new URL( fallback.url() ).searchParams.has( 'returnto' ) );
+				await fallback.locator( 'input[name="wpName"]' ).waitFor( { state: 'visible' } );
+			} finally {
+				await noJs.close();
+			}
+			const loginUrl = new URL( targets.login.path + '?' + targets.login.query, origin );
+			const params = new URLSearchParams( loginUrl.searchParams.get( 'returntoquery' ) );
+			assert.equal( params.get( 'form' ), name );
+			assert.equal( params.get( 'target' ), target );
+			const [ navigation ] = await Promise.all( [
+				page.waitForRequest( request => request.isNavigationRequest() && request.frame() === page.mainFrame() ),
+				warningLinks( page ).first().click()
+			] );
+			assert.equal( navigation.url(), loginUrl.href );
+			await page.locator( 'input[name="wpName"]' ).fill( 'ArgumentHttpBrowserEditor' );
+			await page.locator( 'input[name="wpPassword"]' ).fill( 'Disposable-argument-http-2026!' );
+			await page.locator( 'button[name="wploginattempt"], input[name="wploginattempt"], #wpLoginAttempt' ).first().click();
+			await page.waitForURL( returned => returned.searchParams.get( 'form' ) === name &&
+				returned.searchParams.get( 'target' ) === target );
+			await page.locator( '#pfForm' ).waitFor( { state: 'visible' } );
+			assert.equal( await warningLinks( page ).count(), 0, 'Authenticated form has no anonymous warning' );
+			console.log( 'PASS real form warning navigation and login return', lang, skin );
+		} finally {
+			fs.unlinkSync( flag );
+		}
+	} finally {
+		await context.close();
+	}
+}
+
 async function main() {
 	const browser = await chromium.launch( { headless: true, args: [ '--no-sandbox' ] } );
 	try {
 		for ( const skin of [ 'vector-2022', 'minerva' ] ) {
+			if ( process.env.WD_FORM_AUTH_BROWSER === '1' ) {
+				await checkFormAuthNavigation( browser, skin );
+			}
 			const context = await browser.newContext( {
 				viewport: skin === 'minerva' ? { width: 390, height: 844 } : { width: 1280, height: 900 },
 				isMobile: skin === 'minerva', hasTouch: skin === 'minerva'
