@@ -1873,8 +1873,19 @@ try {
 		'Explicit transclusion contributes its exact model dependency' );
 	same( null, GraphLiteralEvidence::staticModels( '{{Argument|summary={{Template:Argument}}}}', $language ),
 		'A nested relation model is not editorial text' );
-	same( null, GraphLiteralEvidence::staticModels( '{{Argument|summary={{Template:WD editorial summary text|x=y}}}}', $language ),
-		'Unverified template parameters do not enter the literal proof' );
+	same( [ 'Argument', 'WD editorial summary text' ], GraphLiteralEvidence::staticModels(
+		'{{Argument|summary={{WD editorial summary text|text=Words|source=[[Ordinary link]]}}}}', $language ),
+		'Literal editorial parameters contribute only their exact model dependency' );
+	same( null, GraphLiteralEvidence::staticModels(
+		'{{Argument|summary={{WD editorial summary text|text={{Argument}}}}}}', $language ),
+		'Dynamic editorial parameters do not enter the literal proof' );
+	same( null, GraphLiteralEvidence::staticModels(
+		'{{Argument|summary={{#if:1|x|y}}}}', $language ), 'Parser functions remain unknown' );
+	check( GraphLiteralEvidence::verifyStaticDefinition( $language, 'WD editorial summary text',
+		'<noinclude>Documentation</noinclude><includeonly>{{{text|}}} ({{{source|}}})</includeonly>' ),
+		'Editorial serializer with literal parameters is understood' );
+	check( !GraphLiteralEvidence::verifyStaticDefinition( $language, 'WD editorial summary text',
+		'{{#if:{{{text|}}}|{{Argument}}}}' ), 'A dynamic editorial definition cannot attest relations' );
 	$previousLease = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
 		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )->caller( __METHOD__ )->fetchField();
 	$commit();
@@ -2249,6 +2260,25 @@ try {
 		$commit();
 		same( $parsed['candidate']->edges, $reused['candidate']->edges,
 			'Editorial transclusion matches separate native projection' );
+		// Ordinary quote/reference models have literal parameters. Reuse
+		// the same dependency proof for edits within the quoted text.
+		$save( $summaryModelTitle, '<noinclude>Documentation</noinclude><includeonly>{{{text|}}} ({{{source|}}})</includeonly>' );
+		$save( $independentTitle, '{{Argument|summary={{WD editorial summary text|text=Before|source=[[WD ordinary link]]}}}}' );
+		$refresh();
+		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
+			'{{Argument|summary={{WD editorial summary text|text=After|source=[[WD ordinary link]]}}}}',
+			$independentParentTitle->getPrefixedText(), $editor );
+		$assertImmediate();
+		$reused = $db->doAtomicSection( __METHOD__, static fn () =>
+			GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true, true ),
+			IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		same( 'reviewed-reuse', $reused['origin'], 'Parameterized editorial model is independently reusable' );
+		$parsed = GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true );
+		$commit();
+		same( $parsed['candidate']->edges, $reused['candidate']->edges,
+			'Parameterized editorial transclusion matches separate native projection' );
+		echo "WD_GRAPH_IMMEDIATE_EDITORIAL_SERIALIZER=PASS $language\n";
 		// An actual change to a transcluded model can introduce native
 		// calls. The fast path must not attest an unverified definition.
 		$save( $summaryModelTitle, '{{Argument|summary=Unexpected nested argument}}' );

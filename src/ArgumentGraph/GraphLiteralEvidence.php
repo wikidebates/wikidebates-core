@@ -47,6 +47,13 @@ final class GraphLiteralEvidence {
 		return $specs;
 	}
 
+	private static function includedBody( string $source ): ?string {
+		return preg_match(
+			'~\A[ \t\r\n]*<noinclude>[^<>]*</noinclude>[ \t\r\n]*<includeonly>([^<>]*)</includeonly>[ \t\r\n]*\z~uD',
+			$source, $match
+		) ? trim( $match[1] ) : null;
+	}
+
 	/**
 	 * Recognize the six reviewed template structures, not their revision IDs
 	 * or whole-file hashes. Documentation and whitespace can change without
@@ -56,13 +63,10 @@ final class GraphLiteralEvidence {
 	 */
 	public static function verifyDefinition( string $language, string $name, string $source ): bool {
 		$spec = self::specs( $language )[$name] ?? null;
-		if ( $spec === null || !preg_match(
-			'~\A[ \t\r\n]*<noinclude>[^<>]*</noinclude>[ \t\r\n]*<includeonly>([^<>]*)</includeonly>[ \t\r\n]*\z~uD',
-			$source, $match
-		) ) {
+		$body = self::includedBody( $source );
+		if ( $spec === null || $body === null ) {
 			return false;
 		}
-		$body = trim( $match[1] );
 		if ( $spec['kind'] === 'serializer' ) {
 			return $body === implode( '⟬', array_map( static fn ( string $field ): string =>
 				'{{{' . $field . '|}}}', $spec['fields'] ) ) . '⟭';
@@ -248,21 +252,26 @@ final class GraphLiteralEvidence {
 	}
 
 	/**
-	 * Additional explicit template transclusions are admissible only when
-	 * their actual old and current definitions contain literal text. Never
-	 * accept an argument/debate/serializer invocation as an editorial model.
+	 * An editorial template may serialize literal parameters, for example
+	 * a quote or a reference. Only plain text and empty-default parameter
+	 * slots are understood here, not nested calls, parser functions or tags.
+	 * The caller separately verifies all actual old/current model bytes.
 	 */
 	public static function verifyStaticDefinition( string $language, string $name, string $source ): bool {
-		return isset( self::specs( $language )[$name] ) ?
-			self::verifyDefinition( $language, $name, $source ) : self::plainText( $source );
+		if ( isset( self::specs( $language )[$name] ) ) {
+			return self::verifyDefinition( $language, $name, $source );
+		}
+		$body = self::includedBody( $source ) ?? $source;
+		$text = preg_replace( '~\{\{\{[\pL\pM\pN-]+\|\}\}\}~u', '', $body );
+		return $text !== null && self::plainText( $text );
 	}
 
 	/**
 	 * Narrow whole-source witness for reusing a previously reviewed literal
-	 * projection. Non-relation fields may contain literal links and explicit
-	 * parameterless template transclusions; their definitions and the exact
-	 * dependency list must be verified by the caller. Arbitrary expressions,
-	 * magic words, parser functions and nested transclusions remain unknown.
+	 * projection. Non-relation fields may contain literal links and simple
+	 * editorial template calls with literal arguments; their definitions and
+	 * exact dependency list must be verified by the caller. Arbitrary
+	 * expressions, magic words, parser functions and nested calls stay unknown.
 	 */
 	public static function staticModels( string $source, string $language ): ?array {
 		if ( self::project( $source, $language ) === null ) {
@@ -276,6 +285,7 @@ final class GraphLiteralEvidence {
 			$type['parentTemplate'] === $name );
 		$relations = array_column( $types, 'template', 'parameter' );
 		$models = [ $name => true ];
+		$editorialNames = [];
 		foreach ( self::namedFields( $root ) as $key => $value ) {
 			if ( isset( $relations[$key] ) ) {
 				foreach ( TemplateSyntax::templates( $value ) as $child ) {
@@ -284,19 +294,32 @@ final class GraphLiteralEvidence {
 			} elseif ( !self::plainText( $value ) ) {
 				$offset = 0;
 				foreach ( TemplateSyntax::templates( $value ) as $template ) {
-					// An explicit template namespace excludes magic words,
-					// parser functions, substitutions and page transclusions.
-					$title = Title::newFromText( $template['name'] );
-					if ( count( $template['parts'] ) !== 1 || !self::plainText( $template['name'] ) ||
+					// MW recognizes variables only without arguments, and
+					// parser functions use a colon. An unqualified literal
+					// name with arguments is therefore a template title.
+					$call = $template['name'];
+					$qualified = str_contains( $call, ':' );
+					$args = array_slice( $template['parts'], 1 );
+					$title = Title::newFromText( $call, $qualified || !$args ? NS_MAIN : NS_TEMPLATE );
+					if ( !self::plainText( $call ) || str_contains( $call, '/' ) || ( $qualified && $args ) ||
 						!self::plainText( substr( $value, $offset, $template['start'] - $offset ) ) ||
 						!$title || !$title->inNamespace( NS_TEMPLATE ) || $title->isExternal() ||
 						$title->getFragment() !== '' || !$title->canExist() ) {
 						return null;
 					}
+					foreach ( $args as $arg ) {
+						if ( !self::plainText( $arg ) ) {
+							return null;
+						}
+					}
 					$model = str_replace( '_', ' ', $title->getDBkey() );
-					if ( isset( self::specs( $language )[$model] ) ) {
+					// Do not let a second spelling hide an unobserved call
+					// behind a dependency introduced by the first spelling.
+					if ( isset( self::specs( $language )[$model] ) ||
+						( isset( $editorialNames[$model] ) && $editorialNames[$model] !== $call ) ) {
 						return null;
 					}
+					$editorialNames[$model] = $call;
 					$models[$model] = true;
 					$offset = $template['end'];
 				}
