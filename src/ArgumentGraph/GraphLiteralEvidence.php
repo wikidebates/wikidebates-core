@@ -242,11 +242,27 @@ final class GraphLiteralEvidence {
 		return ArgumentMapProjection::compact( $argument ? 'argument' : 'debate', $language, $lists[0], $lists[1] );
 	}
 
+	private static function plainText( string $text ): bool {
+		return strpbrk( $text, '{}<>' ) === false && !str_contains( $text, '__' ) &&
+			!str_contains( $text, '&' );
+	}
+
+	/**
+	 * Additional explicit template transclusions are admissible only when
+	 * their actual old and current definitions contain literal text. Never
+	 * accept an argument/debate/serializer invocation as an editorial model.
+	 */
+	public static function verifyStaticDefinition( string $language, string $name, string $source ): bool {
+		return isset( self::specs( $language )[$name] ) ?
+			self::verifyDefinition( $language, $name, $source ) : self::plainText( $source );
+	}
+
 	/**
 	 * Narrow whole-source witness for reusing a previously reviewed literal
-	 * projection. Unlike project(), reject dynamic unrelated fields; literal
-	 * wiki/external links cannot transclude extra relation templates.
-	 * Return exactly the model names that this literal source can transclude.
+	 * projection. Non-relation fields may contain literal links and explicit
+	 * parameterless template transclusions; their definitions and the exact
+	 * dependency list must be verified by the caller. Arbitrary expressions,
+	 * magic words, parser functions and nested transclusions remain unknown.
 	 */
 	public static function staticModels( string $source, string $language ): ?array {
 		if ( self::project( $source, $language ) === null ) {
@@ -265,9 +281,28 @@ final class GraphLiteralEvidence {
 				foreach ( TemplateSyntax::templates( $value ) as $child ) {
 					$models[str_replace( '_', ' ', $child['name'] )] = true;
 				}
-			} elseif ( strpbrk( $value, '{}<>' ) !== false || str_contains( $value, '__' ) ||
-				str_contains( $value, '&' ) ) {
-				return null;
+			} elseif ( !self::plainText( $value ) ) {
+				$offset = 0;
+				foreach ( TemplateSyntax::templates( $value ) as $template ) {
+					// An explicit template namespace excludes magic words,
+					// parser functions, substitutions and page transclusions.
+					$title = Title::newFromText( $template['name'] );
+					if ( count( $template['parts'] ) !== 1 || !self::plainText( $template['name'] ) ||
+						!self::plainText( substr( $value, $offset, $template['start'] - $offset ) ) ||
+						!$title || !$title->inNamespace( NS_TEMPLATE ) || $title->isExternal() ||
+						$title->getFragment() !== '' || !$title->canExist() ) {
+						return null;
+					}
+					$model = str_replace( '_', ' ', $title->getDBkey() );
+					if ( isset( self::specs( $language )[$model] ) ) {
+						return null;
+					}
+					$models[$model] = true;
+					$offset = $template['end'];
+				}
+				if ( !self::plainText( substr( $value, $offset ) ) ) {
+					return null;
+				}
 			}
 		}
 		return array_keys( $models );

@@ -153,7 +153,7 @@ final class GraphCandidate {
 			unset( $remaining[$name] );
 			$model = self::publicContent( $dep['page'], $dep['revision'] );
 			if ( !$model || $model->isRedirect() ||
-				!GraphLiteralEvidence::verifyDefinition( $language, $name, $model->getText() ) ) {
+				!GraphLiteralEvidence::verifyStaticDefinition( $language, $name, $model->getText() ) ) {
 				return null;
 			}
 			// Model documentation or a touch can change its ordinary
@@ -165,7 +165,7 @@ final class GraphCandidate {
 				( $current['pageId'] === $dep['page'] && $current['revisionId'] === $dep['revision'] ?
 					$model : self::publicContent( $current['pageId'], $current['revisionId'] ) );
 			if ( !$currentModel || $currentModel->isRedirect() ||
-				!GraphLiteralEvidence::verifyDefinition( $language, $name, $currentModel->getText() ) ) {
+				!GraphLiteralEvidence::verifyStaticDefinition( $language, $name, $currentModel->getText() ) ) {
 				return null;
 			}
 			$dep['page'] = $current['pageId'];

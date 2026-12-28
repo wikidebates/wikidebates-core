@@ -137,7 +137,7 @@ if ( getenv( 'WD_TEST_HISTORICAL_SMW_HTTP' ) === '1' ) {
 $wrap = static fn ( string $body ): string => '<noinclude>Fixture documentation</noinclude><includeonly>' .
 	$body . '</includeonly>';
 $save( Title::makeTitle( NS_TEMPLATE, $config['argumentTemplate'] ),
-	$wrap( '{{#argument:render|justifications={{{justifications|}}}|objections={{{objections|}}}}}' ) );
+	$wrap( '{{#argument:render|justifications={{{justifications|}}}|objections={{{objections|}}}|summary={{{summary|}}}}}' ) );
 $pro = $language === 'fr' ? 'arguments-pour' : 'pro-arguments';
 $con = $language === 'fr' ? 'arguments-contre' : 'con-arguments';
 $save( Title::makeTitle( NS_TEMPLATE, $config['debateTemplate'] ),
@@ -1868,6 +1868,13 @@ try {
 		'Dynamic unrelated field cannot use whole-source shortcut' );
 	same( [ 'Argument' ], GraphLiteralEvidence::staticModels( '{{Argument|summary=Text with [[Ordinary link]]}}', $language ),
 		'Literal link in an unrelated field does not add a relation model' );
+	same( [ 'Argument', 'WD editorial summary text' ], GraphLiteralEvidence::staticModels(
+		'{{Argument|summary=Text {{Template:WD editorial summary text}}}}', $language ),
+		'Explicit transclusion contributes its exact model dependency' );
+	same( null, GraphLiteralEvidence::staticModels( '{{Argument|summary={{Template:Argument}}}}', $language ),
+		'A nested relation model is not editorial text' );
+	same( null, GraphLiteralEvidence::staticModels( '{{Argument|summary={{Template:WD editorial summary text|x=y}}}}', $language ),
+		'Unverified template parameters do not enter the literal proof' );
 	$previousLease = (int)$db->newSelectQueryBuilder()->select( 'wagc_valid_until' )->from( Journal::TABLE )
 		->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )->caller( __METHOD__ )->fetchField();
 	$commit();
@@ -2223,6 +2230,37 @@ try {
 		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
 			'{{Argument|summary=Immediate literal summary with [[WD ordinary link]]}}', $independentParentTitle->getPrefixedText(), $editor );
 		$assertImmediate();
+		// A summary can transclude a text-only template. Seed the real
+		// parser observation once, then a word change is still immediate.
+		$summaryModelTitle = Title::makeTitle( NS_TEMPLATE, 'WD editorial summary text' );
+		$save( $summaryModelTitle, 'Editorial transclusion text' );
+		$save( $independentTitle, '{{Argument|summary=Before {{Template:WD editorial summary text}}}}' );
+		$refresh();
+		$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
+			'{{Argument|summary=After {{Template:WD editorial summary text}}}}',
+			$independentParentTitle->getPrefixedText(), $editor );
+		$assertImmediate();
+		$reused = $db->doAtomicSection( __METHOD__, static fn () =>
+			GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true, true ),
+			IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		same( 'reviewed-reuse', $reused['origin'], 'Explicit text template is independently reusable' );
+		$parsed = GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true );
+		$commit();
+		same( $parsed['candidate']->edges, $reused['candidate']->edges,
+			'Editorial transclusion matches separate native projection' );
+		// An actual change to a transcluded model can introduce native
+		// calls. The fast path must not attest an unverified definition.
+		$save( $summaryModelTitle, '{{Argument|summary=Unexpected nested argument}}' );
+		$unsafe = $db->doAtomicSection( __METHOD__, static fn () =>
+			GraphStore::preparePage( $independentTitle->getArticleID(), true, true, true, true ),
+			IDatabase::ATOMIC_CANCELABLE );
+		$commit();
+		check( $unsafe['origin'] !== 'reviewed-reuse', 'Dynamic template change cannot reuse old graph evidence' );
+		$save( $summaryModelTitle, 'Editorial transclusion text' );
+		$save( $independentTitle, '{{Argument|summary=Literal summary again}}' );
+		$refresh();
+		echo "WD_GRAPH_IMMEDIATE_TEXT_TRANSCLUSION=PASS $language\n";
 		$httpLab->pageFormsSaveViews( $independentTitle->getPrefixedText(), $readerName, $password,
 			$config, static function ( string $summary ) use ( $assertImmediate, $services, $independentTitle, $commit ): void {
 				$commit();
