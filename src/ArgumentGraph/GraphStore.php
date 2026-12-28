@@ -25,6 +25,46 @@ final class GraphStore {
 			$db->tableExists( self::EDGES, __METHOD__ );
 	}
 
+	/**
+	 * Called inside the native revision transaction after actual page_latest
+	 * capture. Reuse the independently verified relation projection of just
+	 * the edited parent. No reverse fanout or new graph/index generation:
+	 * the current journal token becomes metadata-only if the graph agrees.
+	 */
+	public static function markNeutralEditorialRevision( Title $title, int $id, int $revision, string $contract ): bool {
+		$db = self::database();
+		if ( !$db->trxLevel() || !self::available( $db ) ||
+			!$db->tableExists( GraphChangeJournal::TABLE, __METHOD__ ) ) {
+			return false;
+		}
+		$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
+			->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
+		if ( !$state || (int)$state->wagp_valid_until <= time() ) {
+			return false;
+		}
+		$oldEdges = self::storedEdges( $db, $id );
+		$observed = GraphCandidate::reuseReviewed( $title, $state, $oldEdges );
+		$candidate = $observed['candidate'] ?? null;
+		if ( !$candidate instanceof GraphCandidate || !$candidate->reused ||
+			$candidate->identity['revisionId'] !== $revision ||
+			$candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ) {
+			return false;
+		}
+		// Different resolution/typed edges are never neutral. A target's
+		// observation revision alone is not part of the relation.
+		$delta = self::edgeDelta( $oldEdges, $candidate->edges );
+		if ( $delta['insert'] || $delta['delete'] ) {
+			return false;
+		}
+		foreach ( $delta['update'] as $edge ) {
+			if ( array_diff( array_keys( $edge ), [ 'wage_type', 'wage_position', 'wage_target_revision' ] ) ) {
+				return false;
+			}
+		}
+		return GraphChangeJournal::markNeutralRevision( $db, $id, $title->getDBkey(), $revision,
+			(int)$state->wagp_revision, $state->wagp_edges_hash, $contract );
+	}
+
 	/** Explicit internal staging only; no automatic reads or writes on a web request. */
 	public static function stage( Title $title ): string {
 		$db = self::database();

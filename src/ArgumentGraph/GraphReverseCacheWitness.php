@@ -64,8 +64,8 @@ final class GraphReverseCacheWitness {
 		}
 		$observed = $scope['directional']['current'] ?? [];
 		$exceptions = $observed ? ' AND p.page_id NOT IN (' . implode( ',', array_column( $observed, 'id' ) ) . ')' : '';
-		$identities = [ '(p.page_latest=g.wagp_revision AND p.page_title=g.wagp_title AND p.page_touched=g.wagp_touched' .
-			$exceptions . ')' ];
+		$identities = [ '(' . GraphChangeJournal::sourceIdentityPredicate( $db, $contract,
+			$semantic && $scope === null ) . $exceptions . ')' ];
 		foreach ( $observed as $node ) {
 			$identities[] = '(' . $db->makeList( [
 				'p.page_id' => $node['id'], 'p.page_latest' => $node['revision'],

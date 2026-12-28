@@ -66,6 +66,50 @@ final class GraphEditorialMutation {
 	}
 
 	/**
+	 * MediaWiki 1.43 calls RevisionFromEditComplete after updateRevisionOn,
+	 * still inside the native page transaction. Classify the exact saved
+	 * source before its capture token becomes visible to other readers.
+	 * A refusal leaves the existing conservative journal path unchanged.
+	 */
+	public static function onRevisionFromEditComplete( $wikiPage, $revisionRecord ): void {
+		try {
+			if ( PHP_SAPI === 'cli' || !GraphRenderCache::semanticEnabled() ) {
+				return;
+			}
+			$title = $wikiPage->getTitle();
+			if ( !$title->inNamespace( NS_MAIN ) || $title->isExternal() ||
+				$revisionRecord->getVisibility() !== 0 || $revisionRecord->getParentId() < 1 ) {
+				return;
+			}
+			$services = MediaWikiServices::getInstance();
+			$language = $services->getContentLanguage()->getCode();
+			$contract = GraphReadReview::configuredContract( $language );
+			$content = $revisionRecord->getContent( SlotRecord::MAIN );
+			$previous = $services->getRevisionLookup()->getRevisionById(
+				$revisionRecord->getParentId(), IDBAccessObject::READ_LATEST
+			);
+			$old = $previous && $previous->getPageId() === $revisionRecord->getPageId() &&
+				$previous->getVisibility() === 0 ? $previous->getContent( SlotRecord::MAIN ) : null;
+			if ( $contract === null || !$content instanceof WikitextContent ||
+				!$old instanceof WikitextContent || $content->isRedirect() || $old->isRedirect() ) {
+				return;
+			}
+			$projection = GraphLiteralEvidence::project( $content->getText(), $language );
+			if ( $projection === null || $projection !== GraphLiteralEvidence::project( $old->getText(), $language ) ) {
+				return;
+			}
+			$db = GraphStore::database();
+			if ( $db->getType() === 'mysql' && $db->trxLevel() ) {
+				$db->doAtomicSection( __METHOD__, static fn () =>
+					GraphStore::markNeutralEditorialRevision( $title, (int)$revisionRecord->getPageId(),
+						(int)$revisionRecord->getId(), $contract ), \Wikimedia\Rdbms\IDatabase::ATOMIC_CANCELABLE );
+			}
+		} catch ( \Throwable $error ) {
+			self::logFailure( $error );
+		}
+	}
+
+	/**
 	 * Native article and PageForms saves, undo and rollback share PageSaveComplete.
 	 * The exact committed public argument and directly affected existing
 	 * children get the first-view continuation. A debate itself never

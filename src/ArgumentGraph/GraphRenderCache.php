@@ -300,7 +300,8 @@ final class GraphRenderCache {
 			}
 			foreach ( array_chunk( $nodes, 250, true ) as $chunk ) {
 				$seen = [];
-				$rows = $db->newSelectQueryBuilder()->select( [ 'g.wagp_page', 'g.wagp_title', 'g.wagp_revision' ] )
+				$rows = $db->newSelectQueryBuilder()->select( [ 'g.wagp_page', 'g.wagp_title',
+					'wagp_revision' => $semantic ? 'p.page_latest' : 'g.wagp_revision' ] )
 					->from( GraphStore::PAGES, 'g' )
 					->join( 'page', 'p', 'p.page_id=g.wagp_page' )
 					->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
@@ -309,7 +310,7 @@ final class GraphRenderCache {
 						'g.wagp_format' => ArgumentMapProjection::DATA_KEY, 'g.wagp_status' => 'candidate',
 						'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0,
 						'p.page_content_model' => 'wikitext', 'r.rev_deleted' => 0,
-						'p.page_latest=g.wagp_revision', 'p.page_title=g.wagp_title', 'p.page_touched=g.wagp_touched',
+						GraphChangeJournal::sourceIdentityPredicate( $db, $contract, $semantic ),
 						'g.wagp_valid_until>' . $db->addQuotes( time() ),
 						GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch ),
 					] )->caller( __METHOD__ )->fetchResultSet();
@@ -317,6 +318,12 @@ final class GraphRenderCache {
 					$nodeId = (int)$row->wagp_page;
 					$node = $chunk[$nodeId] ?? null;
 					$nodeTitle = Title::makeTitleSafe( NS_MAIN, $row->wagp_title );
+					if ( $semantic && $node && $node['revision'] !== (int)$row->wagp_revision ) {
+						// Another node's body revision can advance while its
+						// certified relation adjacency and the epoch stay fixed.
+						return self::admitsChangedSemantic( $db, $stamp, $nodes, $id,
+							$touched, $language, $contract );
+					}
 					if ( !$node || $node['title'] !== $row->wagp_title ||
 						$node['revision'] !== (int)$row->wagp_revision || !$nodeTitle ||
 						$nodeTitle->getDBkey() !== $row->wagp_title ||

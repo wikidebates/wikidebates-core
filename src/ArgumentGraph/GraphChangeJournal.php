@@ -342,6 +342,61 @@ final class GraphChangeJournal {
 	}
 
 	/**
+	 * The ordinary capture token is still needed for observation-metadata
+	 * maintenance. A neutral source revision does not dirty the relation
+	 * graph. On a non-control journal row the two otherwise unused
+	 * checkpoint fields bind that exact token, actual revision, reviewed
+	 * graph row and contract. The next capture replaces the token and
+	 * automatically cancels this proof, without changing SQL triggers.
+	 * No control-row lock or graph write in the editor's transaction.
+	 */
+	public static function markNeutralRevision( IDatabase $db, int $page, string $title,
+		int $revision, int $graphRevision, string $edgeHash, string $contract ): bool {
+		self::requireTransaction( $db );
+		if ( $revision < 1 || $graphRevision < 1 || !preg_match( '/^[0-9a-f]{64}$/D', $edgeHash ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
+			return false;
+		}
+		$key = self::identity( [ 'namespace' => NS_MAIN, 'title' => $title, 'page' => $page ] ) +
+			[ 'wagc_generation' => 0 ];
+		$row = $db->newSelectQueryBuilder()->select( 'wagc_token' )->from( self::TABLE )
+			->where( $key )->caller( __METHOD__ )->fetchRow();
+		$token = $row && $row->wagc_token !== null ? $db->decodeBlob( $row->wagc_token ) : null;
+		if ( !is_string( $token ) || strlen( $token ) !== 16 ) {
+			return false;
+		}
+		$db->update( self::TABLE, [
+			'wagc_checkpoint' => $revision,
+			'wagc_contract' => hash( 'sha256', $contract . ':' . bin2hex( $token ) . ':' . $graphRevision . ':' . $edgeHash ),
+		], $key + [ 'wagc_token' => $db->encodeBlob( $token ) ], __METHOD__ );
+		return $db->affectedRows() === 1;
+	}
+
+	/** Fixed aliases from the two SQL consumers below, never caller input. */
+	private static function neutralCondition( IDatabase $db, string $contract, string $j, string $p, string $g ): string {
+		$quoted = $db->addQuotes( $contract );
+		return "$j.wagc_namespace=0 AND $j.wagc_generation=0 AND $j.wagc_page=$p.page_id
+			AND $j.wagc_title=$p.page_title AND $p.page_namespace=0 AND $p.page_is_redirect=0
+			AND $p.page_content_model='wikitext' AND $j.wagc_checkpoint=$p.page_latest
+			AND $g.wagp_page=$p.page_id AND $g.wagp_title=$p.page_title AND $g.wagp_status='candidate'
+			AND $j.wagc_contract=SHA2(CONCAT($quoted,':',LOWER(HEX($j.wagc_token)),':',
+				$g.wagp_revision,':',$g.wagp_edges_hash),256)";
+	}
+
+	/** Current semantic identity (fixed aliases p=page and g=graph state).
+	 * The article body still requires MediaWiki's exact current revision.
+	 */
+	public static function sourceIdentityPredicate( IDatabase $db, string $contract, bool $semantic ): string {
+		$exact = 'p.page_latest=g.wagp_revision AND p.page_title=g.wagp_title AND p.page_touched=g.wagp_touched';
+		if ( !$semantic || $db->getType() !== 'mysql' ) {
+			return "($exact)";
+		}
+		$table = $db->tableName( self::TABLE );
+		$neutral = self::neutralCondition( $db, $contract, 'j_neutral', 'p', 'g' );
+		return "($exact OR EXISTS (SELECT 1 FROM $table AS j_neutral WHERE $neutral))";
+	}
+
+	/**
 	 * SQL predicate for an experimental read fence. Both the gate and the
 	 * graph rows must be observed by the same nonlocking SELECT statement.
 	 * The only interpolated values are the validated clock/contract and
@@ -355,12 +410,20 @@ final class GraphChangeJournal {
 		$table = $db->tableName( self::TABLE );
 		$quoted = $db->addQuotes( $contract );
 		$expectedEpoch = $epoch === null ? '' : " AND graph_control.wagc_generation=$epoch";
+		$dirty = 'graph_pending.wagc_namespace<>-1';
+		if ( $db->getType() === 'mysql' && GraphRenderCache::semanticEnabled() ) {
+			$pages = $db->tableName( 'page' );
+			$graph = $db->tableName( GraphStore::PAGES );
+			$neutral = self::neutralCondition( $db, $contract, 'graph_pending', 'p_neutral', 'g_neutral' );
+			$dirty .= " AND NOT EXISTS (SELECT 1 FROM $pages AS p_neutral
+				JOIN $graph AS g_neutral ON g_neutral.wagp_page=p_neutral.page_id WHERE $neutral)";
+		}
 		return "EXISTS (SELECT 1 FROM $table AS graph_control
 			WHERE graph_control.wagc_namespace=-1 AND graph_control.wagc_title=''
 				AND graph_control.wagc_page=0 AND graph_control.wagc_generation>0
 				AND graph_control.wagc_checkpoint=graph_control.wagc_generation
 				AND graph_control.wagc_contract=$quoted AND graph_control.wagc_valid_until>$now$expectedEpoch
-				AND NOT EXISTS (SELECT 1 FROM $table AS graph_pending WHERE graph_pending.wagc_namespace<>-1))";
+				AND NOT EXISTS (SELECT 1 FROM $table AS graph_pending WHERE $dirty))";
 	}
 
 	/** Standalone diagnostic only. Do not preflight a later graph read with this method. */

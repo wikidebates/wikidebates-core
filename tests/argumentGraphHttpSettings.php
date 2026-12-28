@@ -183,6 +183,28 @@ function wdGraphHttpSettings( $settings ): void {
 			// fixture publishes its scope. These hooks are disposable only.
 			...( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' ? [
 				'PageSaveComplete' => [ static function ( $page, $user, $summary, $flags, $revision ) use ( $state ): void {
+					$neutralTarget = $state . '/observe-neutral-commit';
+					if ( is_file( $neutralTarget ) && $page->getTitle()->getDBkey() === file_get_contents( $neutralTarget ) ) {
+						$services = \MediaWiki\MediaWikiServices::getInstance();
+						$language = $services->getContentLanguage()->getCode();
+						$contract = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview::configuredContract( $language );
+						$db = $services->getDBLoadBalancer()->getConnection(
+							\Wikimedia\Rdbms\ILoadBalancer::DB_PRIMARY, [], false,
+							\Wikimedia\Rdbms\ILoadBalancer::CONN_TRX_AUTOCOMMIT );
+						$id = (int)$revision->getPageId();
+						$graphRevision = (int)$db->newSelectQueryBuilder()->select( 'wagp_revision' )
+							->from( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore::PAGES )
+							->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchField();
+						$pending = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::pending( $db );
+						$navigation = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation::observeCurrentOnPrimary(
+							$db, $id, $page->getTitle()->getDBkey(), (int)$revision->getId(), $language, $contract );
+						file_put_contents( $state . '/neutral-commit.json', json_encode( [
+							'revision' => (int)$revision->getId(), 'graph_revision' => $graphRevision,
+							'pending' => in_array( $id, array_column( $pending, 'page' ), true ),
+							'fence' => \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal::matchesFence( $db, $contract, time() ),
+							'navigation' => $navigation['status'],
+						], JSON_THROW_ON_ERROR ), LOCK_EX );
+					}
 					$target = $state . '/observe-committed-projection';
 					if ( !is_file( $target ) || $page->getTitle()->getDBkey() !== file_get_contents( $target ) ) {
 						return;

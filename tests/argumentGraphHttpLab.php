@@ -4907,7 +4907,22 @@ PHP;
 
 	/** Real neutral API save, then the first editor GET without any private callback. */
 	public function immediateEditorialSave( string $title, string $source, string $parent, array $cookies ): void {
-		$this->commitEditorialSave( $title, $source, $cookies );
+		$observe = $this->state . '/observe-neutral-commit';
+		$log = $this->state . '/neutral-commit.json';
+		if ( is_file( $log ) ) { unlink( $log ); }
+		file_put_contents( $observe, str_replace( ' ', '_', $title ) );
+		$edit = $this->commitEditorialSave( $title, $source, $cookies );
+		// A second request is only a loopback barrier; the observer ran
+		// in PageSaveComplete, before the deferred metadata repair.
+		$this->editorialRequest( '/api.php?action=query&meta=tokens&format=json', $cookies );
+		unlink( $observe );
+		check( is_file( $log ), 'Observe exact committed neutral revision before deferred repair' );
+		$fact = json_decode( file_get_contents( $log ), true, 16, JSON_THROW_ON_ERROR );
+		same( (int)$edit['newrevid'], $fact['revision'], 'Observed actual committed revision' );
+		same( (int)$edit['oldrevid'], $fact['graph_revision'], 'Graph observation still belongs to old body revision' );
+		same( true, $fact['pending'], 'Only observation metadata remains to reconcile' );
+		same( true, $fact['fence'], 'Neutral edit never invalidates committed graph certification' );
+		same( 'candidate', $fact['navigation'], 'Actual navigation available before graph metadata repair' );
 		$started = hrtime( true );
 		foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
 			$view = $this->editorialRequest( '/index.php?' . http_build_query( [
