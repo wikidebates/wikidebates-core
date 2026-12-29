@@ -252,7 +252,7 @@ final class GraphSqlCapture {
 	 * identifier is returned. Metadata visibility, privileges, schema
 	 * columns, DDL exclusion and all mutation paths are separate obligations.
 	 */
-	public static function inspect( IDatabase $db ): array {
+	public static function inspect( IDatabase $db, ?string $legacyServerVersion = null ): array {
 		$unavailable = [ 'status' => 'unsupported-database', 'capture_certified' => false ];
 		if ( $db->getType() !== 'mysql' ) {
 			return $unavailable;
@@ -363,6 +363,40 @@ final class GraphSqlCapture {
 			$previous['wd_graph_lab_page_update']['action_statement'] = self::body( $previousPageUpdate );
 			$previousDigest = hash( 'sha256', json_encode( [ $server, $engines, $previous ], JSON_THROW_ON_ERROR ) );
 		}
+		// This is an observation, not an accepted migration or certificate. The
+		// live capture must first pass the same strict inspection as before.
+		$binding = [];
+		if ( $match && $legacyServerVersion !== null ) {
+			$legacyServer = $server;
+			// fetchRow may contain numeric as well as named keys. Preserve the
+			// exact row shape and substitute every copy of the version only.
+			$legacyServer['server_version'] = $legacyServerVersion;
+			if ( array_key_exists( 0, $legacyServer ) ) {
+				if ( $server[0] !== $server['server_version'] ) {
+					throw new \RuntimeException( 'Ambiguous historical server observation' );
+				}
+				$legacyServer[0] = $legacyServerVersion;
+			}
+			$binding['legacy_server_metadata_sha256'] = hash( 'sha256', json_encode( [
+				$legacyServer, $engines, $observed,
+			], JSON_THROW_ON_ERROR ) );
+			$binding['legacy_server_previous_touch_capture_sha256'] = $touchAware ?
+				hash( 'sha256', json_encode( [ $legacyServer, $engines, $previous ], JSON_THROW_ON_ERROR ) ) : null;
+			// Object schema was checked against the selected database above.
+			// Execution context, order, exact validated bodies and engines are
+			// still meaningful. Physical name and server version are not.
+			$relations = $observed;
+			foreach ( $relations as &$entry ) {
+				unset( $entry['object_schema'] );
+				$modes = explode( ',', $entry['sql_mode'] );
+				sort( $modes, SORT_STRING );
+				$entry['sql_mode'] = $modes;
+			}
+			unset( $entry );
+			$binding['relation_metadata_sha256'] = hash( 'sha256', json_encode( [
+				'wikidebates-relation-capture-v1', $engines, $relations,
+			], JSON_THROW_ON_ERROR ) );
+		}
 		return [
 			'status' => $match ? 'metadata-match' : 'metadata-different',
 			'expected_triggers' => count( $expected ), 'matched_triggers' => $matched,
@@ -373,6 +407,6 @@ final class GraphSqlCapture {
 			], JSON_THROW_ON_ERROR ) ),
 			'previous_touch_capture_sha256' => $previousDigest,
 			'touch_aware' => $touchAware, 'capture_certified' => false,
-		];
+		] + $binding;
 	}
 }

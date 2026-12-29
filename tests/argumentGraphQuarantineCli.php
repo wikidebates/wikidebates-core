@@ -337,6 +337,30 @@ if ( !$launcherFixture ) {
 		check( $upgraded['metadata_sha256'] !== $review['capture_sha256'] &&
 			!GraphSqlCapture::matchesBinding( $upgraded, str_repeat( '0', 64 ) ),
 			'Unexpected binding is not accepted' );
+		// The migration observation is not a new approval. Replaying a
+		// different MariaDB version cannot replace the actual or reviewed
+		// hash, and the stable capture/schema observations do not depend on
+		// that historical version argument.
+		$version = $db->query( 'SELECT VERSION() AS version', __METHOD__ )->fetchObject()->version;
+		$commit();
+		$observe = [ '--mode=preflight', '--observe-review-installation', '--relation-only-maintenance' ];
+		$exact = $run( [ ...$observe, '--observe-legacy-sql-version=' . $version ], 'preflight' );
+		$different = $run( [ ...$observe, '--observe-legacy-sql-version=0.0.0-MariaDB' ], 'preflight' );
+		same( $review['database_sha256'], $exact['legacy_server_database_sha256'], 'Exact historical database replay' );
+		same( $review['capture_sha256'], $exact['capture']['legacy_server_previous_touch_capture_sha256'],
+			'Exact historical touch predecessor replay' );
+		check( $different['legacy_server_database_sha256'] !== $review['database_sha256'] &&
+			$different['capture']['legacy_server_previous_touch_capture_sha256'] !== $review['capture_sha256'],
+			'Wrong historical version cannot reproduce reviewed bindings' );
+		same( $exact['database_sha256'], $different['database_sha256'], 'Actual selected database never replaced' );
+		same( $upgraded['metadata_sha256'], $different['capture']['metadata_sha256'], 'Actual capture never replaced' );
+		same( $exact['capture']['relation_metadata_sha256'], $different['capture']['relation_metadata_sha256'],
+			'Relation capture observation independent of historical version' );
+		same( $exact['relation_schema_sha256'], $different['relation_schema_sha256'], 'Structured relation schema stable' );
+		same( $exact['relation_owner_sha256'], $different['relation_owner_sha256'], 'Logical owned campaign stable' );
+		same( 3, count( $exact['relation_schema_sha256'] ), 'All three graph table observations' );
+		same( $originalState, file_get_contents( $statePath ), 'Binding observation does not rewrite provenance' );
+
 		$run( [ ...$maintain, '--maintain-dependency-observation',
 			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
 		$commit();

@@ -43,6 +43,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, upgrade-touch-capture, rollback', false, true );
 		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight: validate actual relations, not the historical runtime digest (automatic for ordinary positive reviewed reader maintenance)' );
 		$this->addOption( 'observe-review-installation', 'Preflight only: observe exact graph schema, capture and seal presence without writes' );
+		$this->addOption( 'observe-legacy-sql-version', 'Preflight only: replay the historical version in memory to compare legacy SQL bindings; grants no authority', false, true );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
@@ -168,6 +169,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode !== 'dependency-observation' && ( $this->hasOption( 'dependency-observation-action' ) ||
 				$this->hasOption( 'dependency-observation-limit' ) ) ) ||
 			( $mode !== 'preflight' && $this->hasOption( 'observe-review-installation' ) ) ||
+			( $this->hasOption( 'observe-legacy-sql-version' ) &&
+				( $mode !== 'preflight' || !$this->hasOption( 'observe-review-installation' ) ) ) ||
 			( $this->hasOption( 'relation-only-maintenance' ) &&
 				( !in_array( $mode, [ 'preflight', 'maintain-reviewed' ], true ) ||
 					$this->hasOption( 'previous-reviewed-maintenance-file' ) || $this->hasOption( 'recover-quarantine' ) ||
@@ -252,12 +255,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 		}
 		if ( $mode === 'preflight' ) {
 			if ( $this->hasOption( 'relation-only-maintenance' ) && GraphReadReview::configuredContract( $language ) !== null ) {
-				$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ) ) +
+				$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ),
+					$this->getOption( 'observe-legacy-sql-version', null ) ) +
 					[ 'relation_only_maintenance' => true ] + ArgumentGraphReviewedMaintenance::configuredReviewObservation( $language ) );
 				return;
 			}
 			$runtime = $this->runtimePreflight( $language );
-			$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ) ) + [
+			$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ),
+					$this->getOption( 'observe-legacy-sql-version', null ) ) + [
 				'runtime_sha256' => $runtime['runtime_sha256'],
 				'maintenance_compatibility_sha256' => $runtime['maintenance_compatibility_sha256'],
 				'runtime_parts' => $runtime['parts'],
