@@ -5336,14 +5336,19 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'minerva',
 			] ), $cookies );
-			$this->pendingEditorView( $pending );
+			// The late mutation only advances page_touched on the existing
+			// parent revision. Its independently verified relation is unchanged.
+			same( 200, $pending['status'], 'Neutral SQL touch does not block the article' );
+			$this->content( $pending, $required,
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 			$next = $this->moveHintStamp();
-			check( $hint !== $next, 'Previously unannounced late SQL mutation is re-notified' );
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'vector-2022',
 			] ), $cookies );
-			$this->pendingEditorView( $pending );
-			same( $next, $this->moveHintStamp(), 'Second distinct token is also de-duplicated' );
+			same( 200, $pending['status'], 'Neutral SQL touch preserves both registered views' );
+			$this->content( $pending, $required,
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			same( $next, $this->moveHintStamp(), 'Neutral read does not churn the maintenance hint' );
 			$repairAfterMove();
 			foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
 				$ready = $this->editorialRequest( '/index.php?' . http_build_query( [
