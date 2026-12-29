@@ -5126,7 +5126,7 @@ PHP;
 	 * closed/scoped cases must never consume or publish a shared entry.
 	 */
 	public function scopedViews( string $title, string $parent, string $mode, array $registered,
-		?callable $refresh = null ): void {
+		?callable $refresh = null, bool $currentOnly = false ): void {
 		check( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' &&
 			in_array( $mode, [ 'global', 'scoped', 'closed', 'removed' ], true ), 'Explicit scoped view case' );
 		$available = $mode === 'global' || $mode === 'scoped';
@@ -5139,7 +5139,10 @@ PHP;
 		$views = $apis = 0;
 		$samples = [];
 		foreach ( [ [], $registered ] as $cookies ) {
-			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			// Under the explicit historical anonymous-file policy the canonical
+			// anonymous page may be retained. The current API is still tested
+			// anonymously, and both registered skins must use fresh relations.
+			foreach ( $currentOnly && !$cookies ? [] : [ 'vector', 'minerva' ] as $skin ) {
 				if ( $refresh !== null ) { $refresh(); }
 				$log = $this->state . '/proof-debug.log';
 				$before = is_file( $log ) ? count( file( $log ) ) : 0;

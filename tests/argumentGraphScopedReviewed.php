@@ -2484,8 +2484,17 @@ try {
 					same( $beforeEdges, $sourceEdges(), 'Old outgoing rows remain until worker' );
 				} );
 			$refresh();
+			// The production profile deliberately retains historical anonymous
+			// HTML. Test the actual current graph, both registered skins,
+			// and saved-page API for registered and anonymous requests.
+			$updatedEdges = $sourceEdges();
+			same( $present ? 1 : 0, count( $updatedEdges ), 'Worker writes exact new outgoing relation count' );
+			if ( $present ) {
+				same( $independent->getPageId(), (int)$updatedEdges[0]['wage_child'],
+					'Worker resolves the exact added child' );
+			}
 			$httpLab->scopedViews( $independentTitle->getPrefixedText(),
-				$independentParentTitle->getPrefixedText(), $present ? 'global' : 'removed', $editor );
+				$independentParentTitle->getPrefixedText(), $present ? 'global' : 'removed', $editor, null, true );
 		}
 		$httpLab->setFlag( 'production-relation-profile', false );
 		// More parents than the old web reconciliation budget, two actual
