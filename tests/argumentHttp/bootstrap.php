@@ -52,6 +52,8 @@ function wdArgumentHttpSettings( $settings ): void {
 		],
 		'WikidebatesReadingFragments' => $nativeFull,
 		'WikidebatesNetEditSummaries' => getenv( 'WD_NET_SUMMARY_BROWSER' ) === '1',
+		'WikidebatesGenericFormAuthNavigation' => getenv( 'WD_FORM_AUTH_BROWSER' ) === '1'
+			&& is_file( $root . '/generic-form-auth-navigation' ),
 		'WikidebatesReadingCacheDirectory' => $root . '/reading-cache',
 		'WikidebatesCachePreparationDirectory' => false,
 	] );

@@ -43,6 +43,7 @@
 			"MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onBeforePageDisplay"
 		],
 		"SkinTemplateNavigation::Universal": "MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onSkinTemplateNavigation",
+		"PageForms::AnonEditWarning": "MediaWiki\\Extension\\Wikidebates\\GenericAuthNavigation::onPageFormsAnonEditWarning",
 		"PageForms::NormalizeSubmittedTemplate": "MediaWiki\\Extension\\Wikidebates\\ArgumentDisplayedTitleHooks::onNormalizeSubmittedTemplate",
 		"ParserFirstCallInit": "MediaWiki\\Extension\\Wikidebates\\Hooks::onParserFirstCallInit",
 		"RevisionFromEditComplete": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::onRevisionFromEditComplete",
@@ -1365,6 +1366,10 @@
 		"WikidebatesGenericAuthNavigation": {
 			"value": false,
 			"description": "Opt-in stable anonymous navigation links for login, signup and mobile options on ordinary public article views. Restore the native return URL on activation. No cache invalidation or authentication policy change."
+		},
+		"WikidebatesGenericFormAuthNavigation": {
+			"value": false,
+			"description": "Opt-in generic login and signup links in anonymous FormEdit warnings. Restore the native local continuation on activation."
 		},
 		"WikidebatesNativeGraphStandardVectorProfile": {
 			"value": false,

@@ -60,6 +60,72 @@ final class GenericAuthNavigation {
 		return [ 'href' => $generic, 'path' => $parts[0], 'query' => $parts[1], 'original' => $original ];
 	}
 
+	/** Preserve the simple FormEdit GET continuation without copying unrelated query data. */
+	public static function formReturnParams( string $title, array $values ): ?array {
+		if ( $title === '' ) {
+			return null;
+		}
+		$query = [];
+		foreach ( $values as $key => $value ) {
+			if ( !is_string( $value ) ) {
+				return null;
+			}
+			if ( $key === 'title' ) {
+				continue;
+			}
+			if ( $key === 'action' && ( $value === '' || $value === 'view' ) ) {
+				continue;
+			}
+			if ( !in_array( $key, [ 'form', 'target', 'useskin', 'useformat' ], true ) ) {
+				return null;
+			}
+			if ( in_array( $key, [ 'useskin', 'useformat' ], true )
+				&& !self::allowsQuery( [ $key => $value ] )
+			) {
+				return null;
+			}
+			$query[$key] = $value;
+		}
+		$params = [ 'returnto' => $title ];
+		if ( $query !== [] ) {
+			$params['returntoquery'] = http_build_query( $query, '', '&', PHP_QUERY_RFC3986 );
+		}
+		return $params;
+	}
+
+	/** Optional Page Forms warning hook; the original message remains responsible for its text. */
+	public static function onPageFormsAnonEditWarning( OutputPage $out, array &$links, string &$class ): void {
+		$config = $out->getContext()->getConfig();
+		$title = $out->getTitle();
+		if ( !$config->get( 'WikidebatesGenericFormAuthNavigation' )
+			|| !$out->getUser()->isAnon() || $out->getRequest()->getMethod() !== 'GET'
+			|| !$title || !$title->isSpecial( 'FormEdit' )
+		) {
+			return;
+		}
+		$params = self::formReturnParams( $title->getPrefixedText(), $out->getRequest()->getValues() );
+		if ( $params === null ) {
+			return;
+		}
+		$targets = [];
+		$genericLinks = [];
+		foreach ( [ 'login' => null, 'signup' => 'signup' ] as $id => $subpage ) {
+			$destination = SpecialPage::getTitleFor( 'Userlogin', $subpage );
+			$target = self::target( $destination->getLocalURL(), $destination->getLocalURL( $params ) );
+			if ( $target === null ) {
+				return;
+			}
+			// The message uses external-link syntax, so retain a full URL in
+			// the rendered href. The restored continuation is still local.
+			$target['href'] = $destination->getFullURL();
+			$genericLinks[] = $target['href'];
+			$targets[$id] = $target;
+		}
+		$links = $genericLinks;
+		$class .= ' ' . self::CLASS_PREFIX . 'login ' . self::CLASS_PREFIX . 'signup';
+		self::registerTargets( $out, $targets );
+	}
+
 	private static function targets( Skin $skin ): array {
 		if ( !$skin->getConfig()->get( 'WikidebatesGenericAuthNavigation' )
 			|| !in_array( $skin->getSkinName(), [ 'vector', 'vector-2022', 'minerva' ], true )
@@ -104,6 +170,10 @@ final class GenericAuthNavigation {
 
 	public static function onBeforePageDisplay( OutputPage $out, Skin $skin ): void {
 		$targets = self::targets( $skin );
+		self::registerTargets( $out, $targets );
+	}
+
+	private static function registerTargets( OutputPage $out, array $targets ): void {
 		if ( $targets === [] ) {
 			return;
 		}
