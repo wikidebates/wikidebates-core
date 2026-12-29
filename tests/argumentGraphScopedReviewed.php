@@ -1493,6 +1493,50 @@ try {
 	check( Journal::matchesFence( $db, $contract, time() ), 'Already published global checkpoint remains live' );
 	$commit();
 	echo "WD_GRAPH_ACTIVE_INDEX_RECERTIFICATION=PASS $language mysql\n";
+	// Parked index recovery must remain exceptional: normal maintenance
+	// refuses >256 differences, and the explicit path keeps finite bounds.
+	$extraIndexRows = static function ( int $count, int $sources ) use ( $db, $commit ): void {
+		$rows = [];
+		for ( $i = 0; $i < $count; $i++ ) {
+			$rows[] = [
+				'wdi_source' => 4000000000 + $i % $sources, 'wdi_namespace' => NS_MAIN,
+				'wdi_title' => 'Fixture_extra_' . $i, 'wdi_page' => 0, 'wdi_reason' => 'target',
+			];
+		}
+		foreach ( array_chunk( $rows, 100 ) as $chunk ) {
+			$db->insert( ArgumentGraphDependencyIndex::TABLE, $chunk, __METHOD__ );
+		}
+		$commit();
+	};
+	$extraIndexRows( 1025, 1025 );
+	$normalRefusal = $observation->runLocked( 'seal-audit', 50, false, true, true );
+	same( 'seal-recovery-budget-or-shape', $normalRefusal['detail']['reason'],
+		'Ordinary audit keeps the tight recovery limit' );
+	$explicitRefusal = $observation->runLocked( 'seal-recover' );
+	same( 'seal-recovery-budget-or-shape', $explicitRefusal['detail']['reason'],
+		'Explicit recovery refuses beyond its source budget' );
+	check( $explicitRefusal['seal']['audit_parked'], 'Beyond-budget rows are still parked' );
+	$db->delete( ArgumentGraphDependencyIndex::TABLE, [ $db->expr( 'wdi_source', '>=', 4000000000 ) ], __METHOD__ );
+	same( 1025, $db->affectedRows(), 'No partial explicit recovery on refusal' );
+	$commit();
+	$extraIndexRows( 257, 40 );
+	$normalRefusal = $observation->runLocked( 'seal-audit', 50, false, true, true );
+	same( 'seal-recovery-budget-or-shape', $normalRefusal['detail']['reason'],
+		'Normal recovery still refuses the wider exact delta' );
+	check( $normalRefusal['seal']['audit_parked'], 'Wide recovery is parked until explicitly selected' );
+	$fixed = $observation->runLocked( 'seal-recover' );
+	same( 'sealed', $fixed['detail']['status'], 'Explicit recovery repairs parked exact delta' );
+	same( [ 'sources' => 40, 'inserted' => 0, 'deleted' => 257 ], $fixed['detail']['recovery'],
+		'Only exact differing rows repaired across bounded source batches' );
+	check( $fixed['generation_matches_observed'] && $fixed['seal']['planner_current'],
+		'Explicit recovery establishes exact current generation and seal' );
+	$verified = $observation->runLocked( 'audit' );
+	same( 'matching', $verified['detail']['status'], 'Full independent follow-up row audit' );
+	same( $epochBeforeAudit, Journal::epoch( $db ), 'Explicit index repair never advances graph epoch' );
+	same( [], Journal::pending( $db ), 'Explicit repair does not acknowledge or create journal entries' );
+	check( Journal::matchesFence( $db, $contract, time() ), 'Global reader fence remains valid' );
+	$commit();
+	echo "WD_GRAPH_EXPLICIT_INDEX_RECOVERY=PASS $language mysql\n";
 	// Actual partial history merge, then an editorial relation change
 	// while the exceptional global marker is still pending. No synthetic
 	// Journal::invalidateAll call is used to establish this quarantine.
