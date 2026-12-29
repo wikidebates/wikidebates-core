@@ -37,7 +37,7 @@ def write_private(path, data):
 	path.chmod(0o600)
 
 
-def main():
+def main(ordinary=False):
 	assert os.environ.get("GITHUB_ACTIONS") == os.environ.get("CI") == "true"
 	assert os.environ.get("WD_TEST_DISPOSABLE_MARIADB") == "1"
 	assert re.fullmatch(r"/tmp/wikidebates-lab-[A-Za-z0-9]{8}/mariadb\.sock",
@@ -65,7 +65,7 @@ def main():
 					log = work / (lang + ".log")
 					with log.open("wb") as stream:
 						process = subprocess.Popen([php, str(ROOT / "tests/argumentGraphQuarantineCli.php"),
-							lang, "--launcher-fixture"], stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
+							lang, "--ordinary-launcher-fixture" if ordinary else "--launcher-fixture"], stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
 							text=True)
 					processes[lang] = process, log
 				for lang, (process, log) in processes.items():
@@ -94,6 +94,40 @@ def main():
 					"--quarantine-time-limit", "90", "--reviewed-checkpoint-seconds", "300"]
 				for lang, row in fixtures.items():
 					command += ["--" + lang + "-config", row["settings"], "--" + lang + "-review", row["review"]]
+
+				if ordinary:
+					# Same command/fixture as the scheduled bilingual companion,
+					# excluding exceptional quarantine flags.
+					command = command[:command.index("--recover-quarantine")] + [
+						"--confirm", "maintain-reviewed-graph-observation", "--reviewed-checkpoint-seconds", "300"]
+					for lang, row in fixtures.items():
+						command += ["--" + lang + "-config", row["settings"], "--" + lang + "-review", row["review"]]
+					for _ in range(2):
+						before = set((state / "maintenance-runs").glob("report-*.zip"))
+						result = subprocess.run(command, capture_output=True, text=True, timeout=180)
+						assert result.returncode == 0, (result.stdout, result.stderr)
+						new = set((state / "maintenance-runs").glob("report-*.zip")) - before
+						assert len(new) == 1
+						with zipfile.ZipFile(new.pop()) as archive:
+							summary = json.loads(archive.read("summary.json"))
+							assert summary["status"] == "complete", summary
+							for lang in LANGUAGES:
+								assert summary["wikis"][lang]["reviewed_maintenance_checkpoint_status"] == "checkpoint-written", summary
+								rows = [json.loads(line) for line in archive.read(lang + "-preflight.jsonl").splitlines()]
+								assert any(row.get("ready") is True and
+									row["capture"]["previous_touch_capture_sha256"] ==
+									json.loads(originals[Path(fixtures[lang]["review"])])["capture_sha256"]
+									for row in rows), rows
+						for path, content in originals.items():
+							assert path.read_bytes() == content, path
+					for lang, (process, log) in processes.items():
+						process.stdin.write("finish\n")
+						process.stdin.flush()
+						process.stdin.close()
+						assert process.wait(timeout=30) == 0, log.read_text()[-5000:]
+						assert "WD_GRAPH_ORDINARY_LAUNCHER_NATIVE=PASS " + lang in log.read_text()
+					print("WD_GRAPH_ORDINARY_BILINGUAL_LAUNCHER=PASS mysql")
+					return
 
 				def action(lang, value):
 					process, log = processes[lang]
@@ -185,4 +219,5 @@ def main():
 
 
 if __name__ == "__main__":
+	main(ordinary=True)
 	main()

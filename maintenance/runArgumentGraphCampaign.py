@@ -240,9 +240,22 @@ def shared_review_matches(path, review, observation):
 
 def reviewed_installation_matches(review, observation):
 	installed = observation.get("reviewed_installation")
-	return (isinstance(installed, dict) and installed.get("schema_sha256") == review["schema_sha256"] and
-		installed.get("capture_sha256") == review["capture_sha256"] and
-		installed.get("checkpoint_state") in ("unsealed", "published"))
+	if (not isinstance(installed, dict) or installed.get("schema_sha256") != review["schema_sha256"] or
+		installed.get("checkpoint_state") not in ("unsealed", "published")):
+		return False
+	if installed.get("capture_sha256") == review["capture_sha256"]:
+		return True
+	# Same forward binding as GraphSqlCapture::matchesBinding: PHP independently
+	# compares all 21 installed triggers and derives the one known predecessor
+	# by substituting the original page-update body. Never adopt another digest.
+	capture = observation.get("capture")
+	return (isinstance(capture, dict) and capture.get("status") == "metadata-match" and
+		capture.get("matched_triggers") == capture.get("expected_triggers") == 21 and
+		capture.get("touch_aware") is True and
+		isinstance(installed.get("capture_sha256"), str) and
+		re.fullmatch(r"[0-9a-f]{64}", installed["capture_sha256"]) is not None and
+		capture.get("metadata_sha256") == installed["capture_sha256"] and
+		capture.get("previous_touch_capture_sha256") == review["capture_sha256"])
 
 
 def bootstrap_handoff(state_dir, reviews, targets, plan, observations, intent):

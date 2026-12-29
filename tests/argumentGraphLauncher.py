@@ -12,6 +12,32 @@ import time
 import zipfile
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "maintenance/runArgumentGraphCampaign.py"
+
+# Exercise the exact common guard, including the sole supported capture
+# migration and negative evidence. The MariaDB companion test supplies
+# the actual independently observed trigger proof.
+def capture_binding_regression():
+	f = runpy.run_path(str(LAUNCHER))["reviewed_installation_matches"]
+	review = {"schema_sha256": {"schema": "a" * 64}, "capture_sha256": "b" * 64}
+	installed = {"schema_sha256": review["schema_sha256"], "capture_sha256": "c" * 64,
+		"checkpoint_state": "published"}
+	capture = {"status": "metadata-match", "expected_triggers": 21, "matched_triggers": 21,
+		"touch_aware": True, "metadata_sha256": "c" * 64, "previous_touch_capture_sha256": "b" * 64}
+	row = {"reviewed_installation": installed, "capture": capture}
+	assert f(review, row)
+	assert f(review, {"reviewed_installation": installed | {"capture_sha256": "b" * 64}})
+	assert not f(review, {"reviewed_installation": installed})
+	for key, value in (("status", "metadata-different"), ("expected_triggers", 20),
+		("matched_triggers", 20), ("touch_aware", False), ("metadata_sha256", "d" * 64),
+		("previous_touch_capture_sha256", "d" * 64)):
+		assert not f(review, row | {"capture": capture | {key: value}}), key
+	assert not f(review, row | {"reviewed_installation": installed | {"checkpoint_state": "inconsistent"}})
+	assert not f(review, row | {"reviewed_installation": installed | {"schema_sha256": {}}})
+	print("WD_GRAPH_CAPTURE_BINDING=PASS")
+
+
+capture_binding_regression()
+
 FAKE = """#!{python}
 import hashlib, json, os, sys, time
 from pathlib import Path
