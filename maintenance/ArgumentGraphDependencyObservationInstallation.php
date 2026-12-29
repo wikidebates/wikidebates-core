@@ -358,7 +358,7 @@ final class ArgumentGraphDependencyObservationInstallation {
 	public function runLocked( string $action, int $limit = 50, bool $periodicStep = false,
 		bool $automaticSeal = false, bool $recoverSeal = false ): array {
 		if ( !in_array( $action, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
-			'seal-install', 'seal-audit', 'seal-rollback', 'scope-install', 'scope-rollback' ], true ) ||
+			'seal-install', 'seal-audit', 'seal-recover', 'seal-rollback', 'scope-install', 'scope-rollback' ], true ) ||
 			$limit < 1 || $limit > 100 || $this->db->trxLevel() || ( $periodicStep && $action !== 'step' ) ||
 			( $automaticSeal && $action !== 'seal-audit' ) || ( $recoverSeal && !$automaticSeal ) ) {
 			throw new InvalidArgumentException( 'Invalid dependency observation action or transaction' );
@@ -426,6 +426,10 @@ final class ArgumentGraphDependencyObservationInstallation {
 				break;
 			case 'seal-audit':
 				$detail = $this->seal->auditAndSeal( $automaticSeal, $recoverSeal );
+				break;
+			case 'seal-recover':
+				// An explicit, reviewed recovery of a previously parked index.
+				$detail = $this->seal->auditAndSeal( true, true, true );
 				break;
 			case 'scope-install':
 			case 'scope-rollback':

@@ -121,6 +121,32 @@ def main(ordinary=False):
 						for path, content in originals.items():
 							assert path.read_bytes() == content, path
 
+					# A manual parked-index recovery is explicit and mono-wiki even
+					# though both original reviewed installations are preflighted.
+					explicit = command[:command.index("--mode")] + [
+						"--mode", "dependency-observation", "--confirm", "dependency-observation-seal-recover",
+						"--dependency-observation-action", "seal-recover"]
+					for lang, row in fixtures.items():
+						explicit += ["--" + lang + "-config", row["settings"], "--" + lang + "-review", row["review"]]
+					before = set(state.glob("report-*.zip"))
+					result = subprocess.run(explicit, capture_output=True, text=True, timeout=180)
+					assert result.returncode == 2 and set(state.glob("report-*.zip")) == before
+					result = subprocess.run(explicit + ["--dependency-observation-language", "fr"],
+						capture_output=True, text=True, timeout=180)
+					assert result.returncode == 0, (result.stdout, result.stderr)
+					new = set(state.glob("report-*.zip")) - before
+					assert len(new) == 1
+					with zipfile.ZipFile(new.pop()) as archive:
+						summary = json.loads(archive.read("summary.json"))
+						assert summary["status"] == "complete", summary
+						assert summary["wikis"]["fr"]["dependency_seal_accepted"], summary
+						assert summary["wikis"]["en"]["status"] == "preflight-only", summary
+						assert "en-preflight.jsonl" in archive.namelist()
+						assert "en-dependency-observation.jsonl" not in archive.namelist()
+					for path, content in originals.items():
+						assert path.read_bytes() == content, path
+					print("WD_GRAPH_EXPLICIT_INDEX_SINGLE_WIKI=PASS", flush=True)
+
 					# An independently invalid continuity proof blocks only its own
 					# wiki. This is a private disposable fixture, not a production
 					# rebind. The healthy peer must still publish its real checkpoint.

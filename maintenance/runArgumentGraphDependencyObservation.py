@@ -121,7 +121,9 @@ def main():
 	parser.add_argument("--mode", choices=("dependency-observation", "maintain-reviewed"), required=True)
 	parser.add_argument("--confirm", required=True)
 	parser.add_argument("--dependency-observation-action", choices=("status", "install", "start", "step", "discard", "audit", "compare", "recheck", "rollback",
-		"seal-install", "seal-audit", "seal-rollback", "scope-install", "scope-rollback"))
+		"seal-install", "seal-audit", "seal-recover", "seal-rollback", "scope-install", "scope-rollback"))
+	parser.add_argument("--dependency-observation-language", choices=LANGUAGES,
+		help="One explicitly selected wiki for parked index recovery; the peer is preflight-only")
 	parser.add_argument("--dependency-observation-limit", type=int)
 	parser.add_argument("--maintain-dependency-observation", action="store_true")
 	parser.add_argument("--recover-quarantine", action="store_true",
@@ -142,6 +144,8 @@ def main():
 		selector.add_argument("--" + language + "-server")
 	args = parser.parse_args()
 	action = args.dependency_observation_action
+	if (action == "seal-recover") != (args.dependency_observation_language is not None):
+		parser.error("Explicit parked index recovery requires exactly one selected language")
 	maintain = args.mode == "maintain-reviewed"
 	recover = args.recover_quarantine
 	exceptional_options = (args.quarantine_language, args.quarantine_inventory_limit, args.quarantine_time_limit)
@@ -372,9 +376,10 @@ def launch(args, native, mw, php, state, fds):
 			eligible.add(lang)
 		# Both preflights finish before writers. Only a proven stable ordinary
 		# campaign may maintain its healthy peer independently.
-		order = (args.quarantine_language,) if recover else maintenance_order(maintain, preferred)
-		if recover:
-			peer = next(lang for lang in LANGUAGES if lang != args.quarantine_language)
+		selected = args.quarantine_language if recover else args.dependency_observation_language
+		order = (selected,) if selected else maintenance_order(maintain, preferred)
+		if selected:
+			peer = next(lang for lang in LANGUAGES if lang != selected)
 			summary["wikis"][peer]["status"] = "preflight-only"
 		if maintain:
 			summary["maintenance_order"] = list(order)
@@ -443,7 +448,7 @@ def launch(args, native, mw, php, state, fds):
 					blocked |= not wiki["recheck_accepted"]
 				if args.dependency_observation_action.startswith("seal-"):
 					seal = observation.get("seal")
-					expected = {"seal-install": "installed", "seal-audit": "sealed", "seal-rollback": "removed"}[
+					expected = {"seal-install": "installed", "seal-audit": "sealed", "seal-recover": "sealed", "seal-rollback": "removed"}[
 						args.dependency_observation_action]
 					ok = (isinstance(detail, dict) and detail.get("status") == expected and
 						isinstance(seal, dict) and seal.get("conflict") is False and

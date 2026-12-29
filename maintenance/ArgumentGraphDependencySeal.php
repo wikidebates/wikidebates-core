@@ -581,11 +581,11 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/** Adopt exact retained rows once, in a consistent snapshot. */
-	public function auditAndSeal( bool $automatic = false, bool $recover = false ): array {
-		if ( $recover && !$automatic ) {
+	public function auditAndSeal( bool $automatic = false, bool $recover = false, bool $explicit = false ): array {
+		if ( ( $recover && !$automatic ) || ( $explicit && !$recover ) ) {
 			throw new InvalidArgumentException( 'Recovery is an idle reviewed maintenance operation' );
 		}
-		return $this->db->doAtomicSection( __METHOD__, function () use ( $automatic, $recover ): array {
+		return $this->db->doAtomicSection( __METHOD__, function () use ( $automatic, $recover, $explicit ): array {
 			$binding = $this->binding();
 			if ( $binding === null ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-metadata-unavailable' ];
@@ -601,10 +601,14 @@ final class ArgumentGraphDependencySeal {
 			if ( $automatic && $current && self::matches( $row, $binding, $epoch, $count ) ) {
 				return [ 'status' => 'sealed', 'reason' => null, 'rows' => $count ];
 			}
-			if ( $automatic && self::parked( $row, $binding ) ) {
+			$parked = self::parked( $row, $binding );
+			if ( $automatic && $parked && !$explicit ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-audit-parked' ];
 			}
-			$audit = $recover ? ArgumentGraphDependencyIndex::auditForRecovery( $this->db ) :
+			if ( $explicit && !$parked ) {
+				return [ 'status' => 'unavailable', 'reason' => 'seal-recovery-not-parked' ];
+			}
+			$audit = $recover ? ArgumentGraphDependencyIndex::auditForRecovery( $this->db, $explicit ) :
 				ArgumentGraphDependencyIndex::audit( $this->db );
 			if ( $recover && Journal::lockCleanEpoch( $this->db, $epoch ) !== 'locked' ) {
 				return [ 'status' => 'unavailable', 'reason' => 'seal-recovery-baseline-superseded' ];
@@ -627,7 +631,12 @@ final class ArgumentGraphDependencySeal {
 					$fence->wagc_contract !== $this->contract || (int)$fence->wagc_valid_until <= time() ) {
 					return [ 'status' => 'unavailable', 'reason' => 'seal-recovery-baseline-superseded' ];
 				}
-				$delta = $this->applyRecoveryDelta( $audit, $row );
+				$delta = $this->applyRecoveryDelta( $audit, $row, $explicit );
+				// An exceptional larger write must finish before the already
+				// published lease expires. Roll back the delta on expiry.
+				if ( $explicit && (int)$fence->wagc_valid_until <= time() ) {
+					throw new RuntimeException( 'Dependency recovery fence expired' );
+				}
 				if ( $delta !== null ) {
 					$repaired = $delta['recovery'];
 					$row = $delta['row'];
@@ -653,8 +662,8 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/** Shared bounded delta and exact mutation-counter proof. */
-	private function applyRecoveryDelta( array $audit, array $row ): ?array {
-		$repaired = ArgumentGraphDependencyIndex::applyAuditedDelta( $this->db, $audit );
+	private function applyRecoveryDelta( array $audit, array $row, bool $explicit = false ): ?array {
+		$repaired = ArgumentGraphDependencyIndex::applyAuditedDelta( $this->db, $audit, $explicit );
 		if ( $repaired === null ) {
 			return null;
 		}
