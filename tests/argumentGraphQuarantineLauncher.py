@@ -120,6 +120,40 @@ def main(ordinary=False):
 									for row in rows), rows
 						for path, content in originals.items():
 							assert path.read_bytes() == content, path
+
+					# Same real installed FR/EN fixtures, existing reader descriptors,
+					# migrated capture, and matching private deployment hold.
+					hold = state / "deployment-review-hold.json"
+					hold_id = "1" * 32
+					write_private(hold, json.dumps({"version": 1, "id": hold_id}).encode())
+					native = ["python3", str(extension / "maintenance/runArgumentGraphCampaign.py"),
+						"--mediawiki", str(mw), "--directory", str(state), "--php", php,
+						"--mode", "maintain-reviewed", "--confirm", "maintain-reviewed-graph",
+						"--reviewed-checkpoint-seconds", "300"]
+					for lang, row in fixtures.items():
+						native += ["--" + lang + "-config", row["settings"], "--" + lang + "-review", row["review"]]
+					before = set((state / "maintenance-runs").glob("report-*.zip"))
+					result = subprocess.run(native, capture_output=True, text=True, timeout=180)
+					assert result.returncode == 75 and "MAINTENANCE=DEPLOYMENT_HOLD" in result.stdout, result.stdout
+					assert set((state / "maintenance-runs").glob("report-*.zip")) == before
+					result = subprocess.run(native + ["--deployment-hold-id", hold_id, "--retain-review"],
+						capture_output=True, text=True, timeout=180)
+					assert result.returncode == 0, (result.stdout, result.stderr)
+					new = set((state / "maintenance-runs").glob("report-*.zip")) - before
+					assert len(new) == 1
+					with zipfile.ZipFile(new.pop()) as archive:
+						summary = json.loads(archive.read("summary.json"))
+						assert summary["status"] == "complete" and summary["deployment_hold"] is True, summary
+						for lang in LANGUAGES:
+							assert summary["wikis"][lang]["reviewed_maintenance_checkpoint_status"] == "checkpoint-written"
+							rows = [json.loads(line) for line in archive.read(lang + "-preflight.jsonl").splitlines()]
+							assert len(rows) == 1 and rows[0]["relation_only_maintenance"] is True
+							assert "runtime_sha256" not in rows[0]
+					for path, content in originals.items():
+						assert path.read_bytes() == content, path
+					assert json.loads(hold.read_text()) == {"version": 1, "id": hold_id}
+					hold.unlink()
+					print("WD_GRAPH_RETAINED_BILINGUAL_LAUNCHER=PASS mysql")
 					for lang, (process, log) in processes.items():
 						process.stdin.write("finish\n")
 						process.stdin.flush()
