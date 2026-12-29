@@ -245,6 +245,30 @@ final class GraphSqlCapture {
 		return trim( str_replace( "\r\n", "\n", $sql ) );
 	}
 
+	/** Only normalize runs of existing SQL whitespace, not token boundaries.
+	 * The fixed native definitions use single-quoted literals without escapes.
+	 * Anything with a possible comment, escaped or alternative quoting stays
+	 * exact. In particular whitespace inside a string literal is significant.
+	 */
+	private static function relationBody( string $sql ): string {
+		$sql = self::body( $sql );
+		$parts = preg_split( "/('(?:[^'\\\\]|'')*')/s", $sql, -1, PREG_SPLIT_DELIM_CAPTURE );
+		if ( $parts === false ) {
+			return $sql;
+		}
+		foreach ( $parts as $index => &$part ) {
+			if ( $index % 2 === 0 ) {
+				if ( strpbrk( $part, "'\"`#\\" ) !== false || str_contains( $part, '--' ) ||
+					str_contains( $part, '/*' ) || str_contains( $part, '*/' ) ) {
+					return $sql;
+				}
+				$part = preg_replace( '/[ \t\r\n]+/', ' ', $part );
+			}
+		}
+		unset( $part );
+		return implode( '', $parts );
+	}
+
 	/**
 	 * Compare the actual MariaDB metadata to the exact disposable definitions.
 	 * Includes extra visible triggers on covered tables, storage engines
@@ -339,8 +363,9 @@ final class GraphSqlCapture {
 			if ( $row['object_schema'] !== $database || $row['object_table'] !== $definition['table'] ||
 				$row['event_name'] !== $definition['event'] || $row['action_timing'] !== 'AFTER' ||
 				$row['action_orientation'] !== 'ROW' ||
-				( $row['action_statement'] !== self::body( $definition['body'] ) &&
-					!( $name === 'wd_graph_lab_page_update' && $row['action_statement'] === self::body( $previousPageUpdate ) ) ) ||
+				( self::relationBody( $row['action_statement'] ) !== self::relationBody( $definition['body'] ) &&
+					!( $name === 'wd_graph_lab_page_update' &&
+						self::relationBody( $row['action_statement'] ) === self::relationBody( $previousPageUpdate ) ) ) ||
 				$row['action_order'] < 1 || !$row['definer'] || !$row['client_charset'] ||
 				!$row['connection_collation'] || !$row['database_collation'] || $row['sql_mode'] === null ) {
 				$different[] = $name;
@@ -348,7 +373,7 @@ final class GraphSqlCapture {
 			}
 			$matched++;
 			if ( $name === 'wd_graph_lab_page_update' ) {
-				$touchAware = $row['action_statement'] === self::body( $definition['body'] );
+				$touchAware = self::relationBody( $row['action_statement'] ) === self::relationBody( $definition['body'] );
 			}
 		}
 		$unexpected = count( array_diff_key( $observed, $expected ) );
@@ -382,12 +407,15 @@ final class GraphSqlCapture {
 			], JSON_THROW_ON_ERROR ) );
 			$binding['legacy_server_previous_touch_capture_sha256'] = $touchAware ?
 				hash( 'sha256', json_encode( [ $legacyServer, $engines, $previous ], JSON_THROW_ON_ERROR ) ) : null;
+		}
+		if ( $match ) {
 			// Object schema was checked against the selected database above.
 			// Execution context, order, exact validated bodies and engines are
 			// still meaningful. Physical name and server version are not.
 			$relations = $observed;
 			foreach ( $relations as &$entry ) {
 				unset( $entry['object_schema'] );
+				$entry['action_statement'] = self::relationBody( $entry['action_statement'] );
 				$modes = explode( ',', $entry['sql_mode'] );
 				sort( $modes, SORT_STRING );
 				$entry['sql_mode'] = $modes;

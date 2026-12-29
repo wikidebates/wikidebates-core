@@ -373,6 +373,31 @@ if ( !$launcherFixture ) {
 		same( $edgesBefore, json_encode( $edgesAfter, JSON_THROW_ON_ERROR ), 'Capture upgrade preserves edge bytes' );
 		same( $originalState, file_get_contents( $statePath ), 'Original migration provenance retained' );
 		$commit();
+		// Only the checked migration may add a relation binding. The exact
+		// old review, certificate and producer cursor are not overwritten.
+		$migrationArgs = [ ...$reviewed, '--mode=migrate-relation-binding',
+			'--confirm=migrate-reviewed-relation-binding' ];
+		$run( [ ...$migrationArgs, '--observe-legacy-sql-version=0.0.0-MariaDB' ], 'stopped', false );
+		same( $originalState, file_get_contents( $statePath ), 'Wrong legacy evidence cannot migrate' );
+		$bindingResult = $run( [ ...$migrationArgs, '--observe-legacy-sql-version=' . $version ], 'relation-binding-migrated' );
+		same( 'migrated', $bindingResult['status'], 'Reviewed legacy binding migrated once' );
+		same( false, $bindingResult['checkpoint_written'], 'Migration does not publish a certificate' );
+		$migrationState = json_decode( file_get_contents( $statePath ), true, 32, JSON_THROW_ON_ERROR );
+		same( $bindingResult['relation_binding'], $migrationState['relation_binding'], 'Persisted migration evidence' );
+		unset( $migrationState['relation_binding'] );
+		same( json_decode( $originalState, true, 32, JSON_THROW_ON_ERROR ), $migrationState, 'All original provenance preserved' );
+		$originalState = file_get_contents( $statePath );
+		same( 'already-current', $run( $migrationArgs, 'relation-binding-migrated' )['status'], 'Retry is idempotent' );
+		same( $originalState, file_get_contents( $statePath ), 'Retry does not rewrite cursor' );
+		$commit();
+		same( $beforeUpgrade, Journal::epoch( $db ), 'Migration does not change relation epoch' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Migration preserves the original certificate' );
+		$commit();
+		$run( [ ...$maintain, '--maintain-dependency-observation',
+			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
+		same( $originalState, file_get_contents( $statePath ), 'Stable maintenance leaves migrated cursor unchanged' );
+		$commit();
+		echo "WD_GRAPH_RELATION_BINDING_MIGRATION=PASS $language\n";
 		echo "WD_GRAPH_CAPTURE_UPGRADE=PASS $language\n";
 	} finally {
 		$configure( $review );

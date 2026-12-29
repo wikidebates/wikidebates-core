@@ -15,7 +15,8 @@ final class ArgumentGraphReviewedMaintenance {
 			GraphReadReview::readerContract( $review, $language );
 	}
 
-	public static function assertBinding( array $state, array $installed, array $review,
+	/** Producer provenance stays immutable even after the one-time binding migration. */
+	private static function assertProvenance( array $state, array $installed, array $review,
 		string $language, string $campaignId ): void {
 		if ( self::contract( $review, $language ) === null ||
 			( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
@@ -27,26 +28,94 @@ final class ArgumentGraphReviewedMaintenance {
 			( $state['runtime_sha256'] ?? null ) !== $review['producer_runtime_sha256'] ||
 			( $installed['capture']['status'] ?? null ) !== 'metadata-match' ||
 			( $installed['capture']['matched_triggers'] ?? null ) !== 21 ||
-			( $installed['foreign_tables'] ?? null ) !== [] ) {
+			( $installed['foreign_tables'] ?? null ) !== [] ||
+			( $state['database_sha256'] ?? null ) !== $review['database_sha256'] ||
+			( $state['capture_sha256'] ?? null ) !== $review['capture_sha256'] ||
+			!self::sameSchema( $state['schema_sha256'] ?? null, $review['schema_sha256'] ) ) {
 			throw new RuntimeException( 'Reviewed maintenance requires completed producer and owned capture' );
 		}
-		if ( ( $state['capture_sha256'] ?? null ) !== $review['capture_sha256'] ||
-			!GraphSqlCapture::matchesBinding( $installed['capture'], $review['capture_sha256'] ) ) {
-			throw new RuntimeException( 'Reviewed maintenance installation differs: capture_sha256' );
+	}
+
+	private static function sameSchema( mixed $left, mixed $right ): bool {
+		if ( !is_array( $left ) || !is_array( $right ) ) {
+			return false;
 		}
-		foreach ( [ 'database_sha256' => $installed['database_sha256'] ?? null,
-			'schema_sha256' => $installed['schema_sha256'] ?? null ] as $key => $observed ) {
-			$saved = $state[$key] ?? null;
-			$approved = $review[$key];
-			if ( $key === 'schema_sha256' && is_array( $saved ) && is_array( $observed ) ) {
-				ksort( $saved, SORT_STRING );
-				ksort( $observed, SORT_STRING );
-				ksort( $approved, SORT_STRING );
-			}
-			if ( $saved !== $observed || $approved !== $observed ) {
-				throw new RuntimeException( 'Reviewed maintenance installation differs: ' . $key );
+		ksort( $left, SORT_STRING );
+		ksort( $right, SORT_STRING );
+		return $left === $right;
+	}
+
+	/** The independent relation observation is not a new reader review. */
+	private static function observedBinding( array $installed ): array {
+		$binding = [
+			'format' => 'relation-binding-v1',
+			'owner_sha256' => $installed['relation_owner_sha256'] ?? null,
+			'schema_sha256' => $installed['relation_schema_sha256'] ?? null,
+			'capture_sha256' => $installed['capture']['relation_metadata_sha256'] ?? null,
+			'continuity_sha256' => $installed['relation_continuity_sha256'] ?? null,
+			'epoch_floor' => $installed['relation_epoch'] ?? null,
+		];
+		foreach ( [ 'owner_sha256', 'capture_sha256', 'continuity_sha256' ] as $key ) {
+			if ( !is_string( $binding[$key] ) || !preg_match( '/^[0-9a-f]{64}$/D', $binding[$key] ) ) {
+				throw new RuntimeException( 'Incomplete relation binding observation' );
 			}
 		}
+		if ( !is_array( $binding['schema_sha256'] ) || count( $binding['schema_sha256'] ) !== 3 ||
+			!is_int( $binding['epoch_floor'] ) || $binding['epoch_floor'] < 0 ) {
+			throw new RuntimeException( 'Incomplete relation schema or continuity observation' );
+		}
+		return $binding;
+	}
+
+	public static function assertBinding( array $state, array $installed, array $review,
+		string $language, string $campaignId ): void {
+		self::assertProvenance( $state, $installed, $review, $language, $campaignId );
+		if ( array_key_exists( 'relation_binding', $state ) ) {
+			$saved = $state['relation_binding'];
+			$observed = self::observedBinding( $installed );
+			if ( !is_array( $saved ) || !is_int( $saved['epoch_floor'] ?? null ) ||
+				$saved['epoch_floor'] < 0 || $observed['epoch_floor'] < $saved['epoch_floor'] ) {
+				throw new RuntimeException( 'Relation installation continuity not demonstrated' );
+			}
+			$observed['epoch_floor'] = $saved['epoch_floor'];
+			if ( !self::sameSchema( $saved['schema_sha256'] ?? null, $observed['schema_sha256'] ) ) {
+				throw new RuntimeException( 'Reviewed relation schema differs' );
+			}
+			$saved['schema_sha256'] = $observed['schema_sha256'];
+			ksort( $saved, SORT_STRING );
+			ksort( $observed, SORT_STRING );
+			if ( $saved !== $observed ) {
+				throw new RuntimeException( 'Reviewed relation installation differs' );
+			}
+			return;
+		}
+		if ( !GraphSqlCapture::matchesBinding( $installed['capture'], $review['capture_sha256'] ) ||
+			( $installed['database_sha256'] ?? null ) !== $review['database_sha256'] ||
+			!self::sameSchema( $installed['schema_sha256'] ?? null, $review['schema_sha256'] ) ) {
+			throw new RuntimeException( 'Reviewed legacy maintenance installation differs' );
+		}
+	}
+
+	/** Only the explicitly locked migration CLI calls this; no graph writes. */
+	public static function migrateBinding( array $state, array $installed, array $review,
+		string $language, string $campaignId ): array {
+		self::assertProvenance( $state, $installed, $review, $language, $campaignId );
+		if ( array_key_exists( 'relation_binding', $state ) ) {
+			// Idempotent after interruption; never fall back to a legacy match.
+			self::assertBinding( $state, $installed, $review, $language, $campaignId );
+			return $state;
+		}
+		$capture = $installed['capture'];
+		if ( ( $installed['checkpoint_state'] ?? null ) !== 'published' ||
+			( $installed['legacy_server_database_sha256'] ?? $installed['database_sha256'] ?? null ) !== $review['database_sha256'] ||
+			!self::sameSchema( $installed['schema_sha256'] ?? null, $review['schema_sha256'] ) ||
+			!in_array( $review['capture_sha256'], [ $capture['legacy_server_metadata_sha256'] ?? $capture['metadata_sha256'] ?? null,
+				$capture['legacy_server_previous_touch_capture_sha256'] ?? $capture['previous_touch_capture_sha256'] ?? null ], true ) ) {
+			throw new RuntimeException( 'Exact legacy installation proof required for relation migration' );
+		}
+		$state['relation_binding'] = self::observedBinding( $installed );
+		self::assertBinding( $state, $installed, $review, $language, $campaignId );
+		return $state;
 	}
 
 	/** Both descriptors must already have been independently approved. */

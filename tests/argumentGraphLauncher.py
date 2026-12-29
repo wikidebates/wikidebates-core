@@ -38,6 +38,40 @@ def capture_binding_regression():
 
 capture_binding_regression()
 
+
+def relation_binding_regression():
+	f = runpy.run_path(str(LAUNCHER))
+	schema = {name: "a" * 64 for name in ("wk_argument_graph_change",
+		"wk_argument_graph_edge", "wk_argument_graph_page")}
+	saved = {"format": "relation-binding-v1", "owner_sha256": "b" * 64,
+		"schema_sha256": schema, "capture_sha256": "c" * 64,
+		"continuity_sha256": "d" * 64, "epoch_floor": 12}
+	state = {"relation_binding": saved}
+	capture = {"status": "metadata-match", "expected_triggers": 21,
+		"matched_triggers": 21, "relation_metadata_sha256": "c" * 64,
+		"metadata_sha256": "e" * 64, "legacy_server_previous_touch_capture_sha256": "f" * 64}
+	row = {"ready": True, "foreign_tables": [], "relation_owner_sha256": "b" * 64,
+		"relation_schema_sha256": schema, "relation_continuity_sha256": "d" * 64,
+		"relation_epoch": 13, "capture": capture, "database_sha256": "0" * 64,
+		"legacy_server_database_sha256": "1" * 64,
+		"reviewed_installation": {"checkpoint_state": "published", "schema_sha256": schema}}
+	review = {"database_sha256": "1" * 64, "capture_sha256": "f" * 64, "schema_sha256": schema}
+	assert f["legacy_migration_matches"](review, row)
+	assert not f["legacy_migration_matches"](review, row | {"legacy_server_database_sha256": "2" * 64})
+	assert f["reviewed_installation_matches"](review, row, state)
+	assert f["reviewed_database_matches"](review, row | {"database_sha256": "2" * 64}, state)
+	assert f["relation_binding_matches"](state, row | {"capture": capture | {"metadata_sha256": "3" * 64}})
+	for key, value in (("foreign_tables", ["foreign"]), ("relation_schema_sha256", {}),
+		("relation_owner_sha256", "9" * 64), ("relation_continuity_sha256", "9" * 64),
+		("relation_epoch", 11), ("capture", capture | {"matched_triggers": 20}),
+		("capture", capture | {"relation_metadata_sha256": "9" * 64})):
+		assert not f["relation_binding_matches"](state, row | {key: value}), key
+	assert not f["reviewed_installation_matches"](review, row, {"relation_binding": None})
+	print("WD_GRAPH_RELATION_BINDING=PASS")
+
+
+relation_binding_regression()
+
 FAKE = """#!{python}
 import hashlib, json, os, sys, time
 from pathlib import Path

@@ -207,7 +207,9 @@ def launch(args, native, mw, php, state, fds):
 		"wiki": getattr(args, lang + "_wiki"), "server": getattr(args, lang + "_server"),
 	} for lang in LANGUAGES}
 	plan = native["load"](state / "campaign.json")
-	if (config["en"] == config["fr"] or plan.get("binding") != {"mediawiki": str(mw), "config": config} or
+	states = {lang: native["load"](state / (lang + ".json")) for lang in LANGUAGES}
+	stable = all(native["stable_binding_present"](states[lang]) for lang in LANGUAGES)
+	if (config["en"] == config["fr"] or (not stable and plan.get("binding") != {"mediawiki": str(mw), "config": config}) or
 		not isinstance(plan.get("tokens"), dict) or set(plan["tokens"]) != set(LANGUAGES) or
 		not isinstance(plan.get("databases"), dict) or set(plan["databases"]) != set(LANGUAGES) or
 		plan["databases"]["en"] == plan["databases"]["fr"]):
@@ -215,6 +217,8 @@ def launch(args, native, mw, php, state, fds):
 	reviews = native["reviewed_inputs"](args, HERE, mw, state, plan)
 	maintain = args.mode == "maintain-reviewed"
 	recover = args.recover_quarantine
+	isolated = stable and maintain and not recover
+	observations = {}
 	deadline = time.monotonic() + args.quarantine_time_limit if recover else None
 	if recover and any("reader_review_sha256" not in review for _, review in reviews.values()):
 		raise RuntimeError("Exceptional recovery requires both original reviewed reader descriptors")
@@ -244,7 +248,7 @@ def launch(args, native, mw, php, state, fds):
 		if mode == "preflight":
 			command.append("--observe-review-installation")
 		else:
-			command.extend(["--expected-database", plan["databases"][lang], "--state", str(state / (lang + ".json")),
+			command.extend(["--expected-database", observations[lang]["database_sha256"], "--state", str(state / (lang + ".json")),
 				"--reviewed-maintenance-file", str(reviews[lang][0]), "--confirm", args.confirm])
 			if maintain:
 				command.extend(["--maintain-dependency-observation", "--reviewed-checkpoint-seconds",
@@ -333,23 +337,40 @@ def launch(args, native, mw, php, state, fds):
 		# It cannot choose an exceptional target or trigger this operation.
 		preferred = None if recover else os.environ.get("WD_GRAPH_WAKE_PRIORITY")
 		started = time.monotonic_ns()
-		observations = preflight_pair(invoke, maintain, preferred)
+		def preflight(lang, mode):
+			try:
+				return invoke(lang, mode)
+			except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+				if not isolated:
+					raise
+				return {"error_class": type(error).__name__}
+		observations = preflight_pair(preflight, maintain, preferred)
+		actual = [event.get("database_sha256") for event in observations.values()]
+		if len(actual) == 2 and actual[0] is not None and actual[0] == actual[1]:
+			raise RuntimeError("FR and EN resolved to the same database")
+		blocked = False
+		eligible = set()
 		if maintain:
 			summary["preflight_mode"] = "parallel" if preferred in LANGUAGES else "sequential"
 			summary["preflight_wall_ms"] = round((time.monotonic_ns() - started) / 1000000, 3)
 		for lang in LANGUAGES:
 			path, review = reviews[lang]
 			event = observations[lang]
-			if (event.get("ready") is not True or event.get("database_sha256") != plan["databases"][lang] or
-				not native["reviewed_installation_matches"](review, event) or
-				(not (maintain and not recover and event.get("relation_only_maintenance") is True) and
+			if (event.get("ready") is not True or not native["reviewed_database_matches"](review, event, states[lang]) or
+				not native["reviewed_installation_matches"](review, event, states[lang]) or
+				(not native["stable_binding_present"](states[lang]) and
+					not (maintain and not recover and event.get("relation_only_maintenance") is True) and
 					not native["reviewed_runtime_matches"](review, event)) or
 				not native["shared_review_matches"](path, review, event)):
-				raise RuntimeError("Reviewed observation preflight differs: " + lang)
+				if not isolated:
+					raise RuntimeError("Reviewed observation preflight differs: " + lang)
+				summary["wikis"][lang] = {"preflight": False, "status": "preflight-blocked"}
+				blocked = True
+				continue
 			summary["wikis"][lang] = {"preflight": True}
-		blocked = False
-		# Both reviewed preflights above must still pass before either
-		# maintenance subprocess starts. A stale/absent hint is harmless.
+			eligible.add(lang)
+		# Both preflights finish before writers. Only a proven stable ordinary
+		# campaign may maintain its healthy peer independently.
 		order = (args.quarantine_language,) if recover else maintenance_order(maintain, preferred)
 		if recover:
 			peer = next(lang for lang in LANGUAGES if lang != args.quarantine_language)
@@ -357,6 +378,8 @@ def launch(args, native, mw, php, state, fds):
 		if maintain:
 			summary["maintenance_order"] = list(order)
 		for lang in order:
+			if lang not in eligible:
+				continue
 			try:
 				if recover:
 					if time.monotonic() >= deadline:

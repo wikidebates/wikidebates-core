@@ -82,12 +82,18 @@ final class GraphInstallation {
 		return $this->databaseIdentity();
 	}
 
-	private function databaseIdentity( ?string $legacyServerVersion = null ): string {
+	private function databaseIdentity( ?string $legacyServerVersion = null, bool $continuity = false ): string {
 		$row = $this->db->query( 'SELECT DATABASE() AS db_name, @@hostname AS host_name,
 			@@server_id AS server_id, VERSION() AS server_version', __METHOD__ )->fetchObject();
 		if ( !$row || $row->db_name !== $this->db->getDBname() ||
 			!str_contains( strtolower( $row->server_version ), 'mariadb' ) ) {
 			throw new \RuntimeException( 'Unexpected selected database or server' );
+		}
+		if ( $continuity ) {
+			// A same-site MariaDB upgrade does not change the continuity anchor.
+			// A move is a separate continuity proof, not a relation edit.
+			return hash( 'sha256', serialize( [ 'relation-continuity-v1',
+				(string)$row->db_name, (string)$row->host_name, (string)$row->server_id ] ) );
 		}
 		if ( $legacyServerVersion !== null ) {
 			$row->server_version = $legacyServerVersion;
@@ -184,14 +190,7 @@ final class GraphInstallation {
 				$published = $control && (int)$control->wagc_checkpoint === $epoch &&
 					is_string( $control->wagc_contract ) && preg_match( '/^[0-9a-f]{64}$/D', $control->wagc_contract ) &&
 					(int)$control->wagc_valid_until > 0;
-				if ( $legacyServerVersion !== null ) {
-					$review['legacy_server_database_sha256'] = $this->databaseIdentity( $legacyServerVersion );
-					$review['relation_schema_sha256'] = $this->relationSchemaDigests();
-					$review['relation_owner_sha256'] = hash( 'sha256', json_encode( [
-						'wikidebates-relation-owner-v1', $this->owner,
-						MediaWikiServices::getInstance()->getContentLanguage()->getCode(),
-					], JSON_THROW_ON_ERROR ) );
-				}
+				$review += $this->relationObservation( $epoch, $legacyServerVersion );
 				$review['reviewed_installation'] = [
 					'schema_sha256' => $schemas,
 					'capture_sha256' => $status['capture']['metadata_sha256'],
@@ -201,6 +200,25 @@ final class GraphInstallation {
 		}
 		$this->commit();
 		return $status + [ 'ready' => true ] + $review;
+	}
+
+	/** Only called after ownership, capture and transactional storage checks. */
+	private function relationObservation( int $epoch, ?string $legacyServerVersion = null ): array {
+		$schema = $this->relationSchemaDigests();
+		ksort( $schema, SORT_STRING );
+		$observation = [
+			'relation_schema_sha256' => $schema,
+			'relation_owner_sha256' => hash( 'sha256', json_encode( [
+				'wikidebates-relation-owner-v1', $this->owner,
+				MediaWikiServices::getInstance()->getContentLanguage()->getCode(),
+			], JSON_THROW_ON_ERROR ) ),
+			'relation_continuity_sha256' => $this->databaseIdentity( null, true ),
+			'relation_epoch' => $epoch,
+		];
+		if ( $legacyServerVersion !== null ) {
+			$observation['legacy_server_database_sha256'] = $this->databaseIdentity( $legacyServerVersion );
+		}
+		return $observation;
 	}
 
 	private function schemaDigests(): array {
@@ -332,15 +350,21 @@ final class GraphInstallation {
 		}
 	}
 
-	public function verifyInstalled( ?string $experimentalContract = null, ?string $previousContract = null ): array {
+	public function verifyInstalled( ?string $experimentalContract = null, ?string $previousContract = null,
+		bool $observeRelation = false, ?string $legacyServerVersion = null ): array {
 		if ( ( $experimentalContract !== null && !preg_match( '/^[0-9a-f]{64}$/D', $experimentalContract ) ) ||
 			( $previousContract !== null && ( $experimentalContract === null || $previousContract === $experimentalContract ||
 				!preg_match( '/^[0-9a-f]{64}$/D', $previousContract ) ) ) ) {
 			throw new \InvalidArgumentException( 'Invalid expected checkpoint contract pair' );
 		}
+		if ( $legacyServerVersion !== null && ( !$observeRelation ||
+			!preg_match( '/\A[ -~]{1,255}\z/D', $legacyServerVersion ) ||
+			!str_contains( strtolower( $legacyServerVersion ), 'mariadb' ) ) ) {
+			throw new \InvalidArgumentException( 'Expected the exact historical MariaDB version for observation only' );
+		}
 		$this->assertLock();
 		$this->preflight();
-		$status = $this->status();
+		$status = $this->status( $legacyServerVersion );
 		$this->safeSubset( $status );
 		if ( count( $status['tables'] ) !== count( self::TABLES ) ||
 			$status['capture']['status'] !== 'metadata-match' ) {
@@ -357,8 +381,10 @@ final class GraphInstallation {
 		if ( !$empty && !$owned ) {
 			throw new \RuntimeException( 'Unexpected published checkpoint; experimental campaign refused' );
 		}
+		$relation = $observeRelation ? $this->relationObservation( $epoch, $legacyServerVersion ) : [];
 		$this->commit();
-		return $status + [ 'schema_sha256' => $schemas, 'epoch' => $epoch ];
+		return $status + [ 'schema_sha256' => $schemas, 'epoch' => $epoch,
+			'checkpoint_state' => $empty ? 'unsealed' : 'published' ] + $relation;
 	}
 
 	/** One explicitly reviewed, in-place upgrade. No graph rows are written. */
