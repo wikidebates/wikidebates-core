@@ -12,7 +12,6 @@ if ( !in_array( $language, [ 'fr', 'en' ], true ) ) {
 putenv( 'WD_TEST_LANGUAGE=' . $language );
 require __DIR__ . '/mediawikiEnvironment.php';
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
@@ -38,7 +37,9 @@ $parentsWithEdges = $large ? ( $language === 'fr' ? 8185 : 3032 ) : 80;
 $offset = 100000;
 $now = time();
 $touched = gmdate( 'YmdHis', $now - 60 );
-$format = ArgumentMapProjection::DATA_KEY;
+// Existing persisted data must remain accepted even if the ParserOutput key changes.
+$format = 'wikidebates-argument-map-v3';
+same( $format, GraphStore::RELATION_FORMAT, 'Existing relation storage format stays stable' );
 $title = static fn ( int $id ): string => 'WD_graph_fixture_' . $id . '_' . str_repeat( 'title_', 10 );
 $flush = static function () use ( $services ): void {
 	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );

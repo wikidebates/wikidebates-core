@@ -2,7 +2,6 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use Wikimedia\Rdbms\DBConnRef;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\ILoadBalancer;
@@ -38,7 +37,7 @@ final class GraphTraversal {
 		if ( $id < 1 || !in_array( $kind, [ RelationRows::DEBATE, RelationRows::ARGUMENT ], true ) ||
 			!is_string( $title ) || $title === '' || !in_array( $language, [ 'fr', 'en' ], true ) ||
 			$row->{$prefix . 'node_status'} !== 'candidate' ||
-			$row->{$prefix . 'node_format'} !== ArgumentMapProjection::DATA_KEY ) {
+			$row->{$prefix . 'node_format'} !== GraphStore::RELATION_FORMAT ) {
 			return null;
 		}
 		return [ 'kind' => $kind, 'title' => $title, 'language' => $language ];

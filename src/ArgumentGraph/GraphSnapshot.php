@@ -117,7 +117,7 @@ final class GraphSnapshot {
 		$hash = hash_init( 'sha256' );
 		$header = [
 			'event' => 'start', 'format' => self::FORMAT, 'language' => $language,
-			'projection' => ArgumentMapProjection::DATA_KEY, 'start_after' => $after,
+			'projection' => GraphStore::RELATION_FORMAT, 'start_after' => $after,
 			'through' => $through, 'limit' => $limit, 'fresh_projection' => $fresh,
 			'started_at' => time(), 'authoritative' => false,
 		];
@@ -236,7 +236,7 @@ final class GraphSnapshot {
 			$header = $first[0] ?? [];
 			self::requireRecord( ( $header['event'] ?? null ) === 'start' &&
 				( $header['format'] ?? null ) === self::FORMAT &&
-				( $header['projection'] ?? null ) === ArgumentMapProjection::DATA_KEY &&
+				( $header['projection'] ?? null ) === GraphStore::RELATION_FORMAT &&
 				in_array( $header['language'] ?? null, [ 'fr', 'en' ], true ) &&
 				( $header['authoritative'] ?? null ) === false &&
 				is_int( $header['start_after'] ?? null ) && $header['start_after'] >= 0 &&

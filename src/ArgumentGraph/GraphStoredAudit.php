@@ -3,7 +3,6 @@
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Content\WikitextContent;
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
@@ -189,7 +188,7 @@ final class GraphStoredAudit {
 			$expectedStatus = $kind === GraphCandidate::NO_NATIVE_CALL ? GraphCandidate::NO_CALL_STATUS : 'candidate';
 			if ( !in_array( $kind, [ 0, RelationRows::DEBATE, RelationRows::ARGUMENT ], true ) ||
 				$row->wagp_status !== $expectedStatus || $row->wagp_language !== $language ||
-				$row->wagp_format !== ArgumentMapProjection::DATA_KEY ) {
+				$row->wagp_format !== GraphStore::RELATION_FORMAT ) {
 				$mark( $id, 'invalid-state-contract' );
 			}
 			if ( $expiry <= $now ) {
@@ -571,7 +570,7 @@ final class GraphStoredAudit {
 			self::currentLiteralTerminal( $row ) ) &&
 			$row->wagp_title === $entry['title'] && (int)$row->wagp_kind === $entry['kind'] &&
 			$row->wagp_status === 'candidate' && $row->wagp_language === $language &&
-			$row->wagp_format === ArgumentMapProjection::DATA_KEY && (int)$row->wagp_valid_until > $now;
+			$row->wagp_format === GraphStore::RELATION_FORMAT && (int)$row->wagp_valid_until > $now;
 	}
 
 	/**
@@ -642,7 +641,7 @@ final class GraphStoredAudit {
 		// and binary strings. Explicit binary comparison also preserves
 		// byte-exact PHP semantics. A NULL is NEVER a positive proof.
 		$lang = $db->addQuotes( $language );
-		$format = $db->addQuotes( ArgumentMapProjection::DATA_KEY );
+		$format = $db->addQuotes( GraphStore::RELATION_FORMAT );
 		$direct = "e.wage_trace IS NULL
 			AND e.wage_target_title IS NOT NULL AND OCTET_LENGTH(e.wage_target_title)>0
 			AND e.wage_target_page>0 AND e.wage_target_revision>0

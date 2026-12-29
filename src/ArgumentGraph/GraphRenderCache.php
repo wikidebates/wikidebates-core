@@ -2,7 +2,6 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\Reading\GraphFileRetention;
 use MediaWiki\Extension\Wikidebates\RecentDebatePortal;
@@ -307,7 +306,7 @@ final class GraphRenderCache {
 					->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
 					->where( [
 						'g.wagp_page' => array_keys( $chunk ), 'g.wagp_language' => $language,
-						'g.wagp_format' => ArgumentMapProjection::DATA_KEY, 'g.wagp_status' => 'candidate',
+						'g.wagp_format' => GraphStore::RELATION_FORMAT, 'g.wagp_status' => 'candidate',
 						'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0,
 						'p.page_content_model' => 'wikitext', 'r.rev_deleted' => 0,
 						GraphChangeJournal::sourceIdentityPredicate( $db, $contract, $semantic ),

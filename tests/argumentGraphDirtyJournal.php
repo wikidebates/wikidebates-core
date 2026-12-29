@@ -10,7 +10,6 @@ if ( getenv( 'WD_TEST_DISPOSABLE_MARIADB' ) !== '1' || !getenv( 'WD_TEST_MARIADB
 require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/argumentGraphSqlComplement.php';
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
@@ -232,7 +231,7 @@ $state = [
 	'wagp_revision' => 2, 'wagp_touched' => '20010101000000',
 	'wagp_fingerprint' => str_repeat( 'a', 64 ), 'wagp_kind' => 2,
 	'wagp_language' => 'en', 'wagp_status' => 'candidate',
-	'wagp_format' => ArgumentMapProjection::DATA_KEY, 'wagp_valid_until' => $until,
+	'wagp_format' => GraphStore::RELATION_FORMAT, 'wagp_valid_until' => $until,
 	'wagp_edges_hash' => hash( 'sha256', '[]' ),
 ];
 $db->insert( GraphStore::PAGES, [

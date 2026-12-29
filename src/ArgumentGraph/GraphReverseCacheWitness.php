@@ -2,7 +2,6 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\ILoadBalancer;
 
@@ -86,7 +85,7 @@ final class GraphReverseCacheWitness {
 				AND original.rev_deleted=0";
 		}
 		$lang = $db->addQuotes( $language );
-		$format = $db->addQuotes( ArgumentMapProjection::DATA_KEY );
+		$format = $db->addQuotes( GraphStore::RELATION_FORMAT );
 		$subjectPredicate = $final ? " AND (g.wagp_page<>$subject OR (p.page_latest=" .
 			$nodes[$subject]['revision'] . ' AND p.page_touched=' . $db->addQuotes( $subjectTouched ) . '))' : '';
 		$controlJoin = $final ? 'JOIN ' . $db->tableName( GraphChangeJournal::TABLE ) .

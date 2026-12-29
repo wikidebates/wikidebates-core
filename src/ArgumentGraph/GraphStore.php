@@ -2,7 +2,6 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Revision\RevisionRecord;
@@ -18,6 +17,9 @@ use Wikimedia\Rdbms\IDatabase;
 final class GraphStore {
 	public const PAGES = 'wk_argument_graph_page';
 	public const EDGES = 'wk_argument_graph_edge';
+	// Persisted relation format, not a ParserOutput cache key. Keep the
+	// original on-disk value: no row or certificate migration is needed.
+	public const RELATION_FORMAT = 'wikidebates-argument-map-v3';
 
 	public static function database(): IDatabase {
 		return MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
@@ -362,7 +364,7 @@ final class GraphStore {
 			'wagp_kind' => $candidate->kind,
 			'wagp_language' => $candidate->language,
 			'wagp_status' => $candidate->kind === GraphCandidate::NO_NATIVE_CALL ? GraphCandidate::NO_CALL_STATUS : 'candidate',
-			'wagp_format' => ArgumentMapProjection::DATA_KEY,
+			'wagp_format' => self::RELATION_FORMAT,
 			'wagp_valid_until' => $candidate->validUntil,
 			'wagp_dependencies' => json_encode( $candidate->dependencies, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ),
 			'wagp_edges_hash' => self::edgeHash( $candidate->edges ),
