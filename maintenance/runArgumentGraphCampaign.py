@@ -258,6 +258,22 @@ def reviewed_installation_matches(review, observation):
 		capture.get("previous_touch_capture_sha256") == review["capture_sha256"])
 
 
+RETAINED_REVIEW_PROTOCOL = 1
+
+
+def reviewed_relation_matches(path, review, observation):
+	"""Relation-only is not an alternative to the reviewed installation."""
+	return (observation.get("relation_only_maintenance") is True and observation.get("ready") is True and
+		observation.get("database_sha256") == review["database_sha256"] and
+		reviewed_installation_matches(review, observation) and shared_review_matches(path, review, observation))
+
+
+def relation_maintenance_matches(preflight, event):
+	return (event.get("relation_only_maintenance") is True and event.get("reviewed_maintenance") is True and
+		event.get("previous_scan_complete") is True and
+		event.get("metadata_sha256") == preflight["reviewed_installation"]["capture_sha256"])
+
+
 def bootstrap_handoff(state_dir, reviews, targets, plan, observations, intent):
 	"""Recover a one-time upgrade without requiring the obsolete runtime."""
 	for language, (path, active) in reviews.items():
@@ -361,6 +377,7 @@ def main():
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
 	parser.add_argument("--deployment-hold-id", help="Resume positive reviewed maintenance under a matching private deployment hold")
+	parser.add_argument("--retain-review", action="store_true", help="Require the unchanged reviewed relation contract under the exact deployment hold")
 	parser.add_argument("--stage-review-handoff", action="store_true")
 	parser.add_argument("--bootstrap-review-handoff", action="store_true")
 	parser.add_argument("--complete-review-handoff", action="store_true")
@@ -390,6 +407,9 @@ def main():
 	completing = args.complete_review_handoff
 	selecting = args.select_review_handoff is not None
 	next_reviews = args.fr_next_review is not None or args.en_next_review is not None
+	if args.retain_review and (args.deployment_hold_id is None or handoff or staging or bootstrapping or
+		completing or selecting or next_reviews):
+		parser.error("Retained review requires a positive deployment hold without any handoff")
 	if (staging or bootstrapping) != next_reviews or sum((staging, bootstrapping, completing, selecting, handoff)) > 1:
 		parser.error("Stage, bootstrap, select, complete and explicit predecessor operations are separate")
 	if (handoff or staging or bootstrapping or completing or selecting) and (args.mode != "maintain-reviewed" or not args.reviewed_checkpoint_seconds):
@@ -509,6 +529,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			raise RuntimeError("Original bilingual installation plan required")
 		reviews = reviewed_inputs(args, root, mw, state_dir, plan)
 		intent = pending_handoff(state_dir)
+		if args.retain_review and intent is not None:
+			raise RuntimeError("Retained review cannot run with a pending handoff")
 		if intent is not None and mw == PRODUCTION_MW and os.environ.get("WD_FARM_DEPLOY_LOCK_MODE") != "exclusive":
 			# An intent may have been staged while this launcher was waiting
 			# for a shared lock. Retry on the next ordinary cron invocation.
@@ -539,11 +561,13 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				raise RuntimeError("Cannot complete a handoff before all active reviews match the selected direction")
 	relation_only = (args.mode == "maintain-reviewed" and args.reviewed_checkpoint_seconds > 0 and
 		intent is None and not previous_reviews and not (args.stage_review_handoff or args.bootstrap_review_handoff or
-			args.select_review_handoff or args.complete_review_handoff or args.deployment_hold_id))
+			args.select_review_handoff or args.complete_review_handoff or (args.deployment_hold_id and not args.retain_review)))
 	stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 	reports_root = private_dir(state_dir / "maintenance-runs") if args.mode in ("maintain", "maintain-reviewed") else state_dir
 	reports = private_dir(reports_root / stamp)
 	summary = {"mode": args.mode, "coverage_certified": False, "readers_enabled": False, "wikis": {}}
+	if args.deployment_hold_id is not None:
+		summary["deployment_hold"] = True
 
 	def invoke(language, mode, expected=None, phase=""):
 		settings = config[language]
@@ -560,7 +584,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			command.extend(["--expected-database", expected])
 		if relation_only and mode in ("preflight", "maintain-reviewed"):
 			command.append("--relation-only-maintenance")
-		if mode == "preflight" and (intent is not None or args.stage_review_handoff or args.bootstrap_review_handoff):
+		if mode == "preflight" and (relation_only or intent is not None or args.stage_review_handoff or args.bootstrap_review_handoff):
 			command.append("--observe-review-installation")
 		if mode == "run":
 			command.extend(["--confirm", "install-experiment", "--state", str(state_dir / (language + ".json"))])
@@ -611,6 +635,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		elif mode == "rollback":
 			command.extend(["--confirm", "rollback-experiment"])
 		last = None
+		relation_starts = []
 		print("=== " + language + " / " + mode + " ===", flush=True)
 		with (reports / (language + "-" + mode + phase + ".log")).open("x", encoding="utf-8") as raw, \
 			(reports / (language + "-" + mode + phase + ".jsonl")).open("x", encoding="utf-8") as structured:
@@ -632,6 +657,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 					structured.write(json.dumps(event, ensure_ascii=False) + "\n")
 					structured.flush()
 					last = event
+					if args.retain_review and mode == "maintain-reviewed" and event["event"] == "reconciliation-start":
+						relation_starts.append(event)
 					print(json.dumps(event, ensure_ascii=False), flush=True)
 				code = process.wait()
 			except BaseException:
@@ -641,6 +668,9 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "maintain-reviewed": "maintained", "assess": "assessed", "transition": "transition-probed", "rollback": "rolled-back"}[mode]
 		if code or not last or last.get("event") != expected_event:
 			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
+		if args.retain_review and mode == "maintain-reviewed" and (len(relation_starts) != 1 or
+			not relation_maintenance_matches(observations[language], relation_starts[0])):
+			raise RuntimeError("Retained relation maintenance not attested: " + language)
 		if mode == "run" and last.get("status") != "experimental-observations-match":
 			raise RuntimeError(language + " did not complete experimental validation")
 		return last
@@ -662,6 +692,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				review = reviews[language][1]
 				if result.get("database_sha256") != review["database_sha256"]:
 					raise RuntimeError("Reviewed installation preflight differs for " + language)
+				if args.retain_review and not reviewed_relation_matches(reviews[language][0], review, result):
+					raise RuntimeError("Retained relation preflight differs for " + language)
 				if preflight_mode == "preflight" and not (relation_only and result.get("relation_only_maintenance") is True) and \
 						not reviewed_runtime_matches(review, result):
 					runtime_mismatches.add(language)

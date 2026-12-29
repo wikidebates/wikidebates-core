@@ -178,6 +178,10 @@ if mode == 'preflight':
 		event['configured_review_source_sha256'] = hashlib.sha256(os.fsencode(str(path))).hexdigest()
 		event['configured_review_descriptor_sha256'] = hashlib.sha256(
 			json.dumps(review,sort_keys=True,separators=(',',':')).encode('ascii')).hexdigest()
+if mode == 'maintain-reviewed' and '--relation-only-maintenance' in sys.argv and os.environ.get('FAKE_RELATION_ONLY'):
+	print(json.dumps(dict(event='reconciliation-start', coverage_certified=False, readers_enabled=False,
+		relation_only_maintenance=os.environ.get('FAKE_MISSING_RELATION_START') != language,
+		reviewed_maintenance=True, previous_scan_complete=True, metadata_sha256='b' * 64)))
 if mode == 'maintain-reviewed':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'idle'
 	event['reviewed_maintenance_checkpoint'] = {{'status': 'revoked' if os.environ.get('FAKE_REVIEWED_SECONDS') == '0' else
@@ -813,6 +817,29 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert hold_path.read_bytes() == hold_bytes
 	invoke(directory, *reviewed, *hold_args, launcher=reviewed_launcher, extra={"FAKE_DRIFT":"en", "FAKE_RELATION_ONLY":"1"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "fr maintain-reviewed"]
+
+	# An explicit retained release requires the same hold, both real shared
+	# descriptors and observed installation, not merely a relation marker.
+	retained = (*hold_args, "--retain-review")
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		payload = json.loads(path.read_text())
+		path.write_text(json.dumps(payload | {"web_deployment_sha256": "8" * 64, "reader_review_sha256": "9" * 64}))
+	retained_extra = {"FAKE_RELATION_ONLY": "1", "FAKE_SHARED_REVIEW_DIR": str(directory), "FAKE_DRIFT": "en"}
+	invoke(directory, *reviewed, "--retain-review", launcher=reviewed_launcher, extra=retained_extra, ok=False)
+	assert calls() == []
+	invoke(directory, *reviewed, *retained, launcher=reviewed_launcher, extra=retained_extra)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	assert hold_path.read_bytes() == hold_bytes
+	for bad in ({"FAKE_SCHEMA_DRIFT": "fr"}, {"FAKE_WRONG_SOURCE": "fr"}, {"FAKE_RELATION_ONLY": ""}):
+		invoke(directory, *reviewed, *retained, launcher=reviewed_launcher, extra=retained_extra | bad, ok=False)
+		assert all(call.endswith("preflight") for call in calls())
+	invoke(directory, *reviewed, *retained, launcher=reviewed_launcher,
+		extra=retained_extra | {"FAKE_MISSING_RELATION_START": "en"}, ok=False)
+	assert calls() == ["en preflight", "fr preflight", "en maintain-reviewed", "fr maintain-reviewed"]
+	for language in ("en", "fr"):
+		path = directory / (language + "-review.json")
+		path.write_bytes(originals[path])
 	# Revocation remains possible even for a malformed hold; positive
 	# maintenance cannot bypass it by interpreting invalid state as absent.
 	hold_path.write_text("{}")
