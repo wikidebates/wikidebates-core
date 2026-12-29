@@ -5500,17 +5500,18 @@ PHP;
 		same( $next, $this->moveHintStamp(), 'Related views share the new confirmation budget' );
 		$repair();
 
-		// Reproduce the report exactly: the child is already complete,
-		// then a real dependent SQL mutation occurs before a parent visit.
+		// The child is already complete. The late SQL touch changes no
+		// source revision or relation, so both parents remain readable.
 		$ready( $to, 'minerva', [ ...$parents, $root ] );
 		$lateTouch();
 		same( $next, $this->moveHintStamp(), 'Late native touch has no editorial hint of its own' );
 		$savedParent = $view( $parents[0], 'vector-2022' );
 		same( 200, $savedParent['status'], 'Rewritten parent still shows its body after a late touch' );
 		$this->content( $savedParent, [ $to ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
-		$pending( $parents[1], 'minerva' );
+		$ready( $parents[1], 'minerva', [ $root, $customLabel ] );
 		$lateHint = $this->moveHintStamp();
-		check( $lateHint !== $next, 'Unchanged parent retains its incoming continuation' );
+		$ready( $parents[1], 'vector-2022', [ $root, $customLabel ] );
+		same( $lateHint, $this->moveHintStamp(), 'Neutral read does not churn the maintenance hint' );
 		$repair();
 		$ready( $parents[0], 'vector-2022', [ $root, $to ] );
 		$ready( $parents[1], 'minerva', [ $root, $customLabel ] );
