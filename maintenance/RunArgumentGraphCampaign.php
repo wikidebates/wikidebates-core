@@ -1000,15 +1000,16 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$db, $verifyInstallation, $runtime, $language, $previousContract, $review, $observation, $relationOnly
 			): void {
 				$verifyInstallation();
+				// Reader authority loss may revoke the reader certificate, but
+				// it cannot by itself invalidate every stored argument relation.
+				if ( $relationOnly || $previousContract !== null || $observation !== null ) {
+					ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
+				}
+				if ( $relationOnly ) {
+					return;
+				}
 				try {
-					if ( $relationOnly ) {
-						ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
-						return;
-					}
 					$current = $this->runtimePreflight( $language );
-					if ( $previousContract !== null || $observation !== null ) {
-						ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
-					}
 					if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
 						throw new RuntimeException( 'Maintenance runtime changed' );
 					}

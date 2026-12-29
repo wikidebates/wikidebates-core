@@ -178,7 +178,7 @@ final class ArgumentGraphReviewedMaintenance {
 		$reader = GraphReadReview::readerContract( $review, $language );
 		if ( ( $reader !== null && GraphReadReview::configuredContract( $language ) !== $reader ) ||
 			( $reader === null && GraphReadReview::enabled() ) ) {
-			throw new RuntimeException( 'Handoff target does not match configured reader authority' );
+			throw new ArgumentGraphReaderAuthorityChanged( 'Handoff target does not match configured reader authority' );
 		}
 	}
 
@@ -211,4 +211,8 @@ final class ArgumentGraphReviewedMaintenance {
 			throw new RuntimeException( 'Reviewed maintenance runtime differs' );
 		}
 	}
+}
+
+/** A reader approval is not evidence that stored relation rows are wrong. */
+final class ArgumentGraphReaderAuthorityChanged extends RuntimeException {
 }

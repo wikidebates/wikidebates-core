@@ -266,6 +266,11 @@ if ( $ordinaryLauncher ) {
 		'--confirm=upgrade-reviewed-touch-capture' ], 'touch-capture-upgraded' );
 	same( 'upgraded', $upgrade['status'], 'Actual migration before ordinary scheduled maintenance' );
 	same( $review['capture_sha256'], $upgrade['capture']['previous_touch_capture_sha256'], 'Verified predecessor' );
+	$binding = $run( [ ...$reviewed, '--mode=migrate-relation-binding', '--confirm=migrate-reviewed-relation-binding' ],
+		'relation-binding-migrated' );
+	same( 'migrated', $binding['status'], 'Actual migration before bilingual launcher' );
+	$originalState = file_get_contents( $statePath );
+
 	echo 'WD_GRAPH_QUARANTINE_LAUNCHER_FIXTURE ' . json_encode( [
 		'language' => $language, 'settings' => $settingsPath, 'state' => $statePath,
 		'review' => $reviewPath, 'token' => $token, 'database_sha256' => $state['database_sha256'],
@@ -430,6 +435,19 @@ if ( !$launcherFixture ) {
 			$replaceBody( $definition );
 		}
 		same( $originalState, file_get_contents( $statePath ), 'Capture tests never rewrite migration state' );
+		$foreignReview = $review;
+		$foreignReview['reader_review_sha256'] = str_repeat( '8', 64 );
+		$foreignReviewPath = $directory . '/foreign-review.json';
+		$write( $foreignReviewPath, $foreignReview );
+		$readerRefusal = $run( [ ...$base, '--mode=migrate-relation-binding',
+			'--reviewed-maintenance-file=' . $foreignReviewPath, '--confirm=migrate-reviewed-relation-binding' ],
+			'stopped', false );
+		same( 'ArgumentGraphReaderAuthorityChanged', $readerRefusal['error_class'], 'Reader authority failure is distinct' );
+		same( $originalState, file_get_contents( $statePath ), 'Reader refusal does not rebind the graph' );
+		$commit();
+		same( [], Journal::pending( $db ), 'Reader refusal does not introduce global quarantine' );
+		$commit();
+
 		// A physical relocation is never accepted just because its owner and
 		// schema match. Simulate the old anchor in the isolated cursor and
 		// require the complete fresh audit before another observation binds.

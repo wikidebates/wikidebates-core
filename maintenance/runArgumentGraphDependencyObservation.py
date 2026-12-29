@@ -358,6 +358,7 @@ def launch(args, native, mw, php, state, fds):
 			event = observations[lang]
 			if (event.get("ready") is not True or not native["reviewed_database_matches"](review, event, states[lang]) or
 				not native["reviewed_installation_matches"](review, event, states[lang]) or
+				(isolated and event.get("relation_only_maintenance") is not True) or
 				(not native["stable_binding_present"](states[lang]) and
 					not (maintain and not recover and event.get("relation_only_maintenance") is True) and
 					not native["reviewed_runtime_matches"](review, event)) or
