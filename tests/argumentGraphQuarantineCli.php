@@ -343,9 +343,9 @@ if ( !$launcherFixture ) {
 		// that historical version argument.
 		$version = $db->query( 'SELECT VERSION() AS version', __METHOD__ )->fetchObject()->version;
 		$commit();
-		$observe = [ '--mode=preflight', '--observe-review-installation', '--relation-only-maintenance' ];
-		$exact = $run( [ ...$observe, '--observe-legacy-sql-version=' . $version ], 'preflight' );
-		$different = $run( [ ...$observe, '--observe-legacy-sql-version=0.0.0-MariaDB' ], 'preflight' );
+		$bindingObservationArgs = [ '--mode=preflight', '--observe-review-installation', '--relation-only-maintenance' ];
+		$exact = $run( [ ...$bindingObservationArgs, '--observe-legacy-sql-version=' . $version ], 'preflight' );
+		$different = $run( [ ...$bindingObservationArgs, '--observe-legacy-sql-version=0.0.0-MariaDB' ], 'preflight' );
 		same( $review['database_sha256'], $exact['legacy_server_database_sha256'], 'Exact historical database replay' );
 		same( $review['capture_sha256'], $exact['capture']['legacy_server_previous_touch_capture_sha256'],
 			'Exact historical touch predecessor replay' );

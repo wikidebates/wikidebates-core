@@ -221,6 +221,12 @@ final class GraphInstallation {
 		$quoted = implode( ',', array_map( fn ( string $name ): string => $this->db->addQuotes( $name ),
 			array_values( self::TABLES ) ) );
 		$tables = array_fill_keys( array_values( self::TABLES ), [] );
+		// Same fail-closed partition policy as the existing dependency
+		// observation and seal storage checks.
+		if ( $this->db->query( "SELECT 1 FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=DATABASE()
+			AND TABLE_NAME IN ($quoted) AND PARTITION_NAME IS NOT NULL LIMIT 1", __METHOD__ )->fetchRow() ) {
+			throw new \RuntimeException( 'Unexpected graph table partitioning' );
+		}
 		$queries = [
 			'columns' => "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name,
 				ORDINAL_POSITION AS position, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type,
