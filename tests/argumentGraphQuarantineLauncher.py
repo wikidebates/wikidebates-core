@@ -121,6 +121,31 @@ def main(ordinary=False):
 						for path, content in originals.items():
 							assert path.read_bytes() == content, path
 
+					# An independently invalid continuity proof blocks only its own
+					# wiki. This is a private disposable fixture, not a production
+					# rebind. The healthy peer must still publish its real checkpoint.
+					for blocked_lang in LANGUAGES:
+						path = state / (blocked_lang + ".json")
+						payload = json.loads(originals[path])
+						assert payload["relation_binding"]["format"] == "relation-binding-v1"
+						payload["relation_binding"]["continuity_sha256"] = "0" * 64
+						write_private(path, json.dumps(payload).encode())
+						try:
+							before = set((state / "maintenance-runs").glob("report-*.zip"))
+							result = subprocess.run(command, capture_output=True, text=True, timeout=180)
+							assert result.returncode == 1, (result.stdout, result.stderr)
+							new = set((state / "maintenance-runs").glob("report-*.zip")) - before
+							assert len(new) == 1
+							with zipfile.ZipFile(new.pop()) as archive:
+								summary = json.loads(archive.read("summary.json"))
+								peer = next(lang for lang in LANGUAGES if lang != blocked_lang)
+								assert summary["status"] == "blocked" and summary["wikis"][blocked_lang]["preflight"] is False
+								assert summary["wikis"][peer]["reviewed_maintenance_checkpoint_status"] == "checkpoint-written"
+								assert blocked_lang + "-maintain-reviewed.jsonl" not in archive.namelist()
+						finally:
+							write_private(path, originals[path])
+					print("WD_GRAPH_RELATION_BILINGUAL_ISOLATION=PASS", flush=True)
+
 					# Same real installed FR/EN fixtures, existing reader descriptors,
 					# migrated capture, and matching private deployment hold.
 					hold = state / "deployment-review-hold.json"

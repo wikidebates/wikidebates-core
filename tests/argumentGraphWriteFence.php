@@ -12,7 +12,6 @@ require __DIR__ . '/mediawikiEnvironment.php';
 require __DIR__ . '/argumentGraphSqlComplement.php';
 require __DIR__ . '/argumentGraphSqlQuarantine.php';
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphTraversal;
@@ -55,7 +54,7 @@ $state = static fn ( int $id, int $revision ): array => [
 	'wagp_page' => $id, 'wagp_revision' => $revision, 'wagp_title' => 'Fixture_' . $id,
 	'wagp_touched' => '20010101000000', 'wagp_fingerprint' => str_repeat( 'a', 64 ),
 	'wagp_kind' => RelationRows::ARGUMENT, 'wagp_language' => 'en', 'wagp_status' => 'candidate',
-	'wagp_format' => ArgumentMapProjection::DATA_KEY, 'wagp_valid_until' => $until,
+	'wagp_format' => GraphStore::RELATION_FORMAT, 'wagp_valid_until' => $until,
 	'wagp_dependencies' => '[]', 'wagp_edges_hash' => GraphStore::edgeHash( [] ),
 ];
 foreach ( [ 1, 2, 3 ] as $id ) {

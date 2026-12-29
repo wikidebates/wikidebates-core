@@ -4,7 +4,6 @@ namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\IContextSource;
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -110,7 +109,7 @@ final class GraphCycleProof {
 			->from( GraphStore::PAGES )->where( [
 				'wagp_page' => [ $source['id'], $target['id'] ],
 				'wagp_kind' => RelationRows::ARGUMENT, 'wagp_status' => 'candidate',
-				'wagp_language' => $approval['language'], 'wagp_format' => ArgumentMapProjection::DATA_KEY,
+				'wagp_language' => $approval['language'], 'wagp_format' => GraphStore::RELATION_FORMAT,
 				$db->expr( 'wagp_valid_until', '>', $now ),
 				GraphChangeJournal::fencePredicate( $db, $contract, $now, $epoch ),
 			] )->caller( __METHOD__ )->fetchResultSet() as $row ) {

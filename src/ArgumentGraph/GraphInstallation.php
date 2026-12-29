@@ -79,11 +79,24 @@ final class GraphInstallation {
 	}
 
 	public function identity(): string {
+		return $this->databaseIdentity();
+	}
+
+	private function databaseIdentity( ?string $legacyServerVersion = null, bool $continuity = false ): string {
 		$row = $this->db->query( 'SELECT DATABASE() AS db_name, @@hostname AS host_name,
 			@@server_id AS server_id, VERSION() AS server_version', __METHOD__ )->fetchObject();
 		if ( !$row || $row->db_name !== $this->db->getDBname() ||
 			!str_contains( strtolower( $row->server_version ), 'mariadb' ) ) {
 			throw new \RuntimeException( 'Unexpected selected database or server' );
+		}
+		if ( $continuity ) {
+			// A same-site MariaDB upgrade does not change the continuity anchor.
+			// A move is a separate continuity proof, not a relation edit.
+			return hash( 'sha256', serialize( [ 'relation-continuity-v1',
+				(string)$row->db_name, (string)$row->host_name, (string)$row->server_id ] ) );
+		}
+		if ( $legacyServerVersion !== null ) {
+			$row->server_version = $legacyServerVersion;
 		}
 		return hash( 'sha256', serialize( (array)$row ) );
 	}
@@ -101,7 +114,7 @@ final class GraphInstallation {
 	}
 
 	/** Metadata only; do not print database name, user, raw DDL or titles. */
-	public function status(): array {
+	public function status( ?string $legacyServerVersion = null ): array {
 		$tables = $this->tableRows();
 		$foreign = [];
 		foreach ( $tables as $name => $row ) {
@@ -110,7 +123,7 @@ final class GraphInstallation {
 				$foreign[] = $name;
 			}
 		}
-		$capture = GraphSqlCapture::inspect( $this->db );
+		$capture = GraphSqlCapture::inspect( $this->db, $legacyServerVersion );
 		return [
 			'tables' => array_keys( $tables ), 'foreign_tables' => $foreign,
 			'capture' => $capture, 'database_sha256' => $this->identity(),
@@ -150,9 +163,14 @@ final class GraphInstallation {
 	}
 
 	/** Check both wikis before the first production DDL, without taking a write lock. */
-	public function readiness( bool $observeReview = false ): array {
+	public function readiness( bool $observeReview = false, ?string $legacyServerVersion = null ): array {
+		if ( $legacyServerVersion !== null && ( !$observeReview ||
+			!preg_match( '/\A[ -~]{1,255}\z/D', $legacyServerVersion ) ||
+			!str_contains( strtolower( $legacyServerVersion ), 'mariadb' ) ) ) {
+			throw new \InvalidArgumentException( 'Expected the exact historical MariaDB version for observation only' );
+		}
 		$this->preflight();
-		$status = $this->status();
+		$status = $this->status( $legacyServerVersion );
 		$this->safeSubset( $status );
 		if ( ( $status['tables'] || $status['capture']['matched_triggers'] ) &&
 			( count( $status['tables'] ) !== count( self::TABLES ) ||
@@ -172,6 +190,7 @@ final class GraphInstallation {
 				$published = $control && (int)$control->wagc_checkpoint === $epoch &&
 					is_string( $control->wagc_contract ) && preg_match( '/^[0-9a-f]{64}$/D', $control->wagc_contract ) &&
 					(int)$control->wagc_valid_until > 0;
+				$review += $this->relationObservation( $epoch, $legacyServerVersion );
 				$review['reviewed_installation'] = [
 					'schema_sha256' => $schemas,
 					'capture_sha256' => $status['capture']['metadata_sha256'],
@@ -183,6 +202,25 @@ final class GraphInstallation {
 		return $status + [ 'ready' => true ] + $review;
 	}
 
+	/** Only called after ownership, capture and transactional storage checks. */
+	private function relationObservation( int $epoch, ?string $legacyServerVersion = null ): array {
+		$schema = $this->relationSchemaDigests();
+		ksort( $schema, SORT_STRING );
+		$observation = [
+			'relation_schema_sha256' => $schema,
+			'relation_owner_sha256' => hash( 'sha256', json_encode( [
+				'wikidebates-relation-owner-v1', $this->owner,
+				MediaWikiServices::getInstance()->getContentLanguage()->getCode(),
+			], JSON_THROW_ON_ERROR ) ),
+			'relation_continuity_sha256' => $this->databaseIdentity( null, true ),
+			'relation_epoch' => $epoch,
+		];
+		if ( $legacyServerVersion !== null ) {
+			$observation['legacy_server_database_sha256'] = $this->databaseIdentity( $legacyServerVersion );
+		}
+		return $observation;
+	}
+
 	private function schemaDigests(): array {
 		$schemas = [];
 		foreach ( self::TABLES as $name ) {
@@ -190,6 +228,75 @@ final class GraphInstallation {
 			$schemas[$name] = hash( 'sha256', serialize( $row ) );
 		}
 		return $schemas;
+	}
+
+	/** Structured observation for the one-time binding migration; no authority.
+	 * Ownership and InnoDB are independently checked by readiness(). Preserve
+	 * column semantics and actual index/constraint definitions, not DDL text,
+	 * display widths of ordinary integers, row format or physical table paths.
+	 */
+	private function relationSchemaDigests(): array {
+		$quoted = implode( ',', array_map( fn ( string $name ): string => $this->db->addQuotes( $name ),
+			array_values( self::TABLES ) ) );
+		$tables = array_fill_keys( array_values( self::TABLES ), [] );
+		// Same fail-closed partition policy as the existing dependency
+		// observation and seal storage checks.
+		if ( $this->db->query( "SELECT 1 FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=DATABASE()
+			AND TABLE_NAME IN ($quoted) AND PARTITION_NAME IS NOT NULL LIMIT 1", __METHOD__ )->fetchRow() ) {
+			throw new \RuntimeException( 'Unexpected graph table partitioning' );
+		}
+		$queries = [
+			'columns' => "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name,
+				ORDINAL_POSITION AS position, COLUMN_TYPE AS column_type, DATA_TYPE AS data_type,
+				IS_NULLABLE AS nullable, COLUMN_DEFAULT AS default_value, EXTRA AS extra,
+				CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation,
+				CHARACTER_MAXIMUM_LENGTH AS char_length, CHARACTER_OCTET_LENGTH AS byte_length,
+				NUMERIC_PRECISION AS numeric_precision, NUMERIC_SCALE AS numeric_scale,
+				DATETIME_PRECISION AS datetime_precision, IS_GENERATED AS generated,
+				GENERATION_EXPRESSION AS expression FROM information_schema.COLUMNS
+				WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($quoted) ORDER BY TABLE_NAME, ORDINAL_POSITION",
+			'indexes' => "SELECT TABLE_NAME AS table_name, INDEX_NAME AS index_name, NON_UNIQUE AS non_unique,
+				SEQ_IN_INDEX AS position, COLUMN_NAME AS column_name, COLLATION AS collation,
+				SUB_PART AS sub_part, INDEX_TYPE AS index_type, IGNORED AS ignored
+				FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($quoted)
+				ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX",
+			'constraints' => "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS constraint_name,
+				CONSTRAINT_TYPE AS constraint_type FROM information_schema.TABLE_CONSTRAINTS
+				WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($quoted) ORDER BY TABLE_NAME, CONSTRAINT_NAME",
+		];
+		foreach ( $queries as $kind => $query ) {
+			foreach ( $this->db->query( $query, __METHOD__ ) as $row ) {
+				$entry = (array)$row;
+				$name = $entry['table_name'];
+				unset( $entry['table_name'] );
+				if ( !isset( $tables[$name] ) || ( $kind === 'constraints' &&
+					!in_array( $entry['constraint_type'], [ 'PRIMARY KEY', 'UNIQUE' ], true ) ) ) {
+					throw new \RuntimeException( 'Unexpected graph schema constraint' );
+				}
+				if ( $kind === 'columns' ) {
+					$entry['column_type'] = preg_replace(
+						'/\A(tinyint|smallint|mediumint|int|bigint)\([0-9]+\)( unsigned)?\z/D',
+						'$1$2', $entry['column_type'] );
+					if ( $entry['default_value'] === 'NULL' && $entry['nullable'] === 'YES' ) {
+						$entry['default_value'] = null;
+					}
+				}
+				// Rdbms/driver versions need not agree on the PHP scalar type
+				// returned for a numeric information_schema column.
+				$entry = array_map( static fn ( $value ) => $value === null ? null : (string)$value, $entry );
+				$tables[$name][$kind][] = $entry;
+			}
+		}
+		foreach ( $tables as $name => &$schema ) {
+			if ( empty( $schema['columns'] ) || empty( $schema['indexes'] ) || empty( $schema['constraints'] ) ) {
+				throw new \RuntimeException( 'Incomplete graph schema observation' );
+			}
+			$schema = hash( 'sha256', json_encode( [
+				'wikidebates-relation-schema-v1', $name, $schema,
+			], JSON_THROW_ON_ERROR ) );
+		}
+		unset( $schema );
+		return $tables;
 	}
 
 	private function controlRow(): object|false {
@@ -243,15 +350,21 @@ final class GraphInstallation {
 		}
 	}
 
-	public function verifyInstalled( ?string $experimentalContract = null, ?string $previousContract = null ): array {
+	public function verifyInstalled( ?string $experimentalContract = null, ?string $previousContract = null,
+		bool $observeRelation = false, ?string $legacyServerVersion = null ): array {
 		if ( ( $experimentalContract !== null && !preg_match( '/^[0-9a-f]{64}$/D', $experimentalContract ) ) ||
 			( $previousContract !== null && ( $experimentalContract === null || $previousContract === $experimentalContract ||
 				!preg_match( '/^[0-9a-f]{64}$/D', $previousContract ) ) ) ) {
 			throw new \InvalidArgumentException( 'Invalid expected checkpoint contract pair' );
 		}
+		if ( $legacyServerVersion !== null && ( !$observeRelation ||
+			!preg_match( '/\A[ -~]{1,255}\z/D', $legacyServerVersion ) ||
+			!str_contains( strtolower( $legacyServerVersion ), 'mariadb' ) ) ) {
+			throw new \InvalidArgumentException( 'Expected the exact historical MariaDB version for observation only' );
+		}
 		$this->assertLock();
 		$this->preflight();
-		$status = $this->status();
+		$status = $this->status( $legacyServerVersion );
 		$this->safeSubset( $status );
 		if ( count( $status['tables'] ) !== count( self::TABLES ) ||
 			$status['capture']['status'] !== 'metadata-match' ) {
@@ -268,8 +381,10 @@ final class GraphInstallation {
 		if ( !$empty && !$owned ) {
 			throw new \RuntimeException( 'Unexpected published checkpoint; experimental campaign refused' );
 		}
+		$relation = $observeRelation ? $this->relationObservation( $epoch, $legacyServerVersion ) : [];
 		$this->commit();
-		return $status + [ 'schema_sha256' => $schemas, 'epoch' => $epoch ];
+		return $status + [ 'schema_sha256' => $schemas, 'epoch' => $epoch,
+			'checkpoint_state' => $empty ? 'unsealed' : 'published' ] + $relation;
 	}
 
 	/** One explicitly reviewed, in-place upgrade. No graph rows are written. */

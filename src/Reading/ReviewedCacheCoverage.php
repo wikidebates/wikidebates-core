@@ -29,8 +29,12 @@ final class ReviewedCacheCoverage {
 		// Neutral revision tokens are bound to actual source/graph identity;
 		// a changed ancestor revision uses the complete semantic witness.
 		// This diagnostic pin is not authority to enable the candidate.
-		GraphRenderCache::class => '9f4f9a00875a87bedb56cf2ef051871631117db2',
-		GraphReverseCacheWitness::class => '1d372cf0fc0b18c68681e6419ea54a08a38a0031',
+		// Task 3: the exact two candidate diffs only use GraphStore's
+		// persisted format instead of the ParserOutput key (same v3 value).
+		// No fence, visibility, witness or admission predicate is removed.
+		// These are diagnostic source pins, not release/reader approval.
+		GraphRenderCache::class => 'ddb56f6b8dd0cf4f9eafb6c1f5ecc6d700b3ba13',
+		GraphReverseCacheWitness::class => '35d8862019293a7ad03cca9e20d61b6729607de3',
 		// Compact directional shape remains exact and requires the independently
 		// reviewed scope; it no longer depends on the v4 cache format. This
 		// pin covers the diagnostic validator bytes, not release approval.

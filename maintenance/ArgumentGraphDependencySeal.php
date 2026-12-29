@@ -854,13 +854,18 @@ final class ArgumentGraphDependencySeal {
 						throw $error;
 					}
 				}
-				$db->doAtomicSection( __METHOD__, static function () use ( $db ): void {
-					$pending = Journal::pending( $db, 1 );
-					if ( ( $pending[0]['namespace'] ?? null ) !== -2 ) {
-						Journal::invalidateAll( $db );
-					}
-				}, IDatabase::ATOMIC_CANCELABLE );
-				$commit();
+				// Losing reader authority cannot invalidate the fresh, exact
+				// audited relation inventory. Revoke the reader seal only.
+				// Any other unlocalized failure still restores quarantine.
+				if ( !( $error instanceof ArgumentGraphReaderAuthorityChanged ) ) {
+					$db->doAtomicSection( __METHOD__, static function () use ( $db ): void {
+						$pending = Journal::pending( $db, 1 );
+						if ( ( $pending[0]['namespace'] ?? null ) !== -2 ) {
+							Journal::invalidateAll( $db );
+						}
+					}, IDatabase::ATOMIC_CANCELABLE );
+					$commit();
+				}
 				ArgumentGraphCheckpointCycle::revoke( $db, $this->contract );
 				$commit();
 				throw $error;

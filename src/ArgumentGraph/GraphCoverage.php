@@ -2,7 +2,6 @@
 
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -41,7 +40,7 @@ final class GraphCoverage {
 			'g.wagp_touched <> p.page_touched',
 			"NOT ($positive OR $negative)",
 			'g.wagp_language <> ' . $db->addQuotes( $language ),
-			'g.wagp_format <> ' . $db->addQuotes( ArgumentMapProjection::DATA_KEY ),
+			'g.wagp_format <> ' . $db->addQuotes( GraphStore::RELATION_FORMAT ),
 			'g.wagp_valid_until <= ' . $db->addQuotes( $now ),
 		] );
 		$value = $db->newSelectQueryBuilder()->select( 'p.page_id' )

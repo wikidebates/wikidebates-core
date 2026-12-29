@@ -40,9 +40,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, upgrade-touch-capture, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, upgrade-touch-capture, migrate-relation-binding, rollback', false, true );
 		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight: validate actual relations, not the historical runtime digest (automatic for ordinary positive reviewed reader maintenance)' );
 		$this->addOption( 'observe-review-installation', 'Preflight only: observe exact graph schema, capture and seal presence without writes' );
+		$this->addOption( 'observe-legacy-sql-version', 'Preflight only: replay the historical version in memory to compare legacy SQL bindings; grants no authority', false, true );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
 		$this->addOption( 'expected-database', 'Expected selected database SHA-256 from the same campaign preflight', false, true );
@@ -157,7 +158,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
 		$observationAction = $this->getOption( 'dependency-observation-action' );
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'transition', 'navigation-checkpoint', 'dependency-observation', 'upgrade-touch-capture', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'transition', 'navigation-checkpoint', 'dependency-observation', 'upgrade-touch-capture', 'migrate-relation-binding', 'rollback' ], true ) ||
 			( $mode === 'dependency-observation' && (
 				!in_array( $observationAction, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
 					'seal-install', 'seal-audit', 'seal-rollback', 'scope-install', 'scope-rollback' ], true ) ||
@@ -167,7 +168,10 @@ class RunArgumentGraphCampaign extends Maintenance {
 				( $observationAction !== 'step' && $this->hasOption( 'dependency-observation-limit' ) ) ) ) ||
 			( $mode !== 'dependency-observation' && ( $this->hasOption( 'dependency-observation-action' ) ||
 				$this->hasOption( 'dependency-observation-limit' ) ) ) ||
-			( $mode !== 'preflight' && $this->hasOption( 'observe-review-installation' ) ) ||
+			( !in_array( $mode, [ 'preflight', 'status' ], true ) && $this->hasOption( 'observe-review-installation' ) ) ||
+			( $this->hasOption( 'observe-legacy-sql-version' ) &&
+				( $mode !== 'migrate-relation-binding' && ( $mode !== 'preflight' ||
+					!$this->hasOption( 'observe-review-installation' ) ) ) ) ||
 			( $this->hasOption( 'relation-only-maintenance' ) &&
 				( !in_array( $mode, [ 'preflight', 'maintain-reviewed' ], true ) ||
 					$this->hasOption( 'previous-reviewed-maintenance-file' ) || $this->hasOption( 'recover-quarantine' ) ||
@@ -194,13 +198,19 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'maintain-reviewed' && ( !$this->hasOption( 'expected-database' ) ||
 				!$this->hasOption( 'reviewed-maintenance-file' ) || !$this->hasOption( 'reviewed-checkpoint-seconds' ) ||
 				$this->hasOption( 'pause-ms' ) ) ) ||
-			( !in_array( $mode, [ 'maintain-reviewed', 'dependency-observation', 'upgrade-touch-capture' ], true ) &&
+			( !in_array( $mode, [ 'maintain-reviewed', 'dependency-observation', 'upgrade-touch-capture', 'migrate-relation-binding' ], true ) &&
 				$this->hasOption( 'reviewed-maintenance-file' ) ) ||
 			( $mode !== 'maintain-reviewed' && $this->hasOption( 'reviewed-checkpoint-seconds' ) ) ||
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
 			( $this->hasOption( 'resume-initialized-runtime' ) &&
 				( $mode !== 'migrate' || $this->hasOption( 'restart-scan' ) ) ) ||
 			( $mode !== 'reconcile' && ( $this->hasOption( 'refresh-pages' ) || $this->hasOption( 'verified-repair' ) ) ) ||
+			( $mode === 'migrate-relation-binding' && ( !$this->hasOption( 'expected-database' ) ||
+				!$this->hasOption( 'reviewed-maintenance-file' ) ||
+				!in_array( $this->getOption( 'confirm' ), [ 'migrate-reviewed-relation-binding', 'verify-relocated-relation-binding' ], true ) ||
+				( $this->getOption( 'confirm' ) === 'verify-relocated-relation-binding' && $this->hasOption( 'observe-legacy-sql-version' ) ) ||
+				$this->hasOption( 'repair-rounds' ) || $this->hasOption( 'pause-ms' ) ||
+				$this->hasOption( 'previous-reviewed-maintenance-file' ) ) ) ||
 			( $mode === 'upgrade-touch-capture' && ( !$this->hasOption( 'expected-database' ) ||
 				!$this->hasOption( 'reviewed-maintenance-file' ) ||
 				$this->getOption( 'confirm' ) !== 'upgrade-reviewed-touch-capture' ) ) ||
@@ -240,24 +250,28 @@ class RunArgumentGraphCampaign extends Maintenance {
 					( $maintainObservation ? 'maintain-reviewed-graph-observation' : 'maintain-reviewed-graph' ) ) ) ) {
 			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
 		}
-		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'dependency-observation', 'upgrade-touch-capture' ], true ) ||
+		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'dependency-observation', 'upgrade-touch-capture', 'migrate-relation-binding' ], true ) ||
 			( $reviewedSeconds !== null && $reviewedSeconds > 0 ) ||
 			( $navigationSeconds !== null && $navigationSeconds > 0 ) );
 		$db = GraphStore::database();
 		$this->installation = new GraphInstallation( $db, $token );
 		if ( $mode === 'status' ) {
-			$this->emit( 'status', $this->installation->status() );
+			$this->emit( 'status', $this->hasOption( 'observe-review-installation' ) ?
+				$this->installation->readiness( true ) + ArgumentGraphReviewedMaintenance::configuredReviewObservation( $language ) :
+				$this->installation->status() );
 			$this->commit();
 			return;
 		}
 		if ( $mode === 'preflight' ) {
 			if ( $this->hasOption( 'relation-only-maintenance' ) && GraphReadReview::configuredContract( $language ) !== null ) {
-				$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ) ) +
+				$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ),
+					$this->getOption( 'observe-legacy-sql-version', null ) ) +
 					[ 'relation_only_maintenance' => true ] + ArgumentGraphReviewedMaintenance::configuredReviewObservation( $language ) );
 				return;
 			}
 			$runtime = $this->runtimePreflight( $language );
-			$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ) ) + [
+			$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ),
+					$this->getOption( 'observe-legacy-sql-version', null ) ) + [
 				'runtime_sha256' => $runtime['runtime_sha256'],
 				'maintenance_compatibility_sha256' => $runtime['maintenance_compatibility_sha256'],
 				'runtime_parts' => $runtime['parts'],
@@ -284,14 +298,22 @@ class RunArgumentGraphCampaign extends Maintenance {
 				return;
 			}
 			$this->stateFile();
+			if ( $mode === 'migrate-relation-binding' ) {
+				$this->migrateRelationBinding( $language, $token );
+				return;
+			}
 			if ( $mode === 'upgrade-touch-capture' ) {
 				$review = $this->readMaintenanceReview( 'reviewed-maintenance-file', $language );
 				$contract = ArgumentGraphReviewedMaintenance::contract( $review, $language );
 				ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
 				$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
-				$installed = $this->installation->verifyInstalled( $contract );
+				$installed = $this->installation->verifyInstalled( $contract, null, array_key_exists( 'relation_binding', $state ) );
 				ArgumentGraphReviewedMaintenance::assertBinding( $state, $installed, $review, $language, $token );
-				$this->emit( 'touch-capture-upgraded', $this->installation->upgradeTouchCapture( $contract, $review['capture_sha256'] ) );
+				if ( array_key_exists( 'relation_binding', $state ) && $installed['capture']['touch_aware'] ) {
+					$this->emit( 'touch-capture-upgraded', [ 'status' => 'already-current', 'capture' => $installed['capture'] ] );
+				} else {
+					$this->emit( 'touch-capture-upgraded', $this->installation->upgradeTouchCapture( $contract, $review['capture_sha256'] ) );
+				}
 				return;
 			}
 			if ( $mode === 'dependency-observation' ) {
@@ -332,6 +354,72 @@ class RunArgumentGraphCampaign extends Maintenance {
 	 * rewrite is performed. A new deployment needs a new reviewed binding.
 	 * One invocation executes at most one explicit action/build step.
 	 */
+	/** One durable cursor addition; never rewrite a reader descriptor or SQL seal. */
+	private function migrateRelationBinding( string $language, string $token ): void {
+		$review = $this->readMaintenanceReview( 'reviewed-maintenance-file', $language );
+		$contract = ArgumentGraphReviewedMaintenance::contract( $review, $language );
+		ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
+		if ( GraphReadReview::configuredContract( $language ) !== $contract || !is_file( $this->statePath ) ) {
+			throw new RuntimeException( 'Configured reviewed reader and completed cursor required for migration' );
+		}
+		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
+		$installed = $this->installation->verifyInstalled( $contract, null, true,
+			$this->getOption( 'observe-legacy-sql-version', null ) );
+		if ( $this->getOption( 'confirm' ) === 'verify-relocated-relation-binding' ) {
+			$this->verifyRelocatedBinding( $state, $installed, $review, $language, $token, $contract );
+			return;
+		}
+		$next = ArgumentGraphReviewedMaintenance::migrateBinding( $state, $installed, $review, $language, $token );
+		$this->installation->assertLock();
+		if ( $state !== $next ) {
+			$this->saveState( $next );
+		}
+		$this->emit( 'relation-binding-migrated', [ 'status' => $state === $next ? 'already-current' : 'migrated',
+			'relation_binding' => $next['relation_binding'], 'checkpoint_written' => false ] );
+	}
+
+	/** Only a genuine move requires this bounded, fresh, complete audit.
+	 * No acknowledgement, graph repair, scope seal or certificate is written.
+	 */
+	private function verifyRelocatedBinding( array $state, array $installed, array $review,
+		string $language, string $token, string $contract ): void {
+		$next = ArgumentGraphReviewedMaintenance::relocationCandidate( $state, $installed, $review, $language, $token );
+		if ( $next === $state ) {
+			$this->emit( 'relation-continuity-verified', [ 'status' => 'already-current', 'checkpoint_written' => false ] );
+			return;
+		}
+		$db = GraphStore::database();
+		$report = GraphStoredAudit::run( $language, 100000, 10, function (): void {
+			$this->installation->assertLock();
+		}, true, true, true );
+		$this->emit( 'relocation-audit', $report );
+		if ( $report['status'] !== 'observations-match' ||
+			(int)( $report['literal_unwitnessed_by_kind']['nonargument'] ?? 0 ) !== $report['literal_sources_without_agreement'] ||
+			$report['epoch_start'] !== $installed['relation_epoch'] || $report['epoch_end'] !== $installed['relation_epoch'] ) {
+			throw new RuntimeException( 'Fresh complete relocation proof did not match' );
+		}
+		$current = $this->installation->verifyInstalled( $contract, null, true );
+		ArgumentGraphReviewedMaintenance::assertBinding( $next, $current, $review, $language, $token );
+		if ( $current['relation_epoch'] !== $installed['relation_epoch'] ||
+			$current['database_sha256'] !== $installed['database_sha256'] ||
+			$current['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ||
+			$current['schema_sha256'] !== $installed['schema_sha256'] ) {
+			throw new RuntimeException( 'Relocation installation changed during audit' );
+		}
+		$next['relation_binding']['epoch_floor'] = $current['relation_epoch'];
+		$this->installation->assertLock();
+		$this->commit();
+		$db->doAtomicSection( __METHOD__, function () use ( $db, $current, $next ): void {
+			if ( GraphChangeJournal::lockCleanEpoch( $db, $current['relation_epoch'] ) !== 'locked' ) {
+				throw new RuntimeException( 'Relation changes appeared after relocation proof' );
+			}
+			$this->saveState( $next );
+		}, IDatabase::ATOMIC_CANCELABLE );
+		$this->commit();
+		$this->emit( 'relation-continuity-verified', [ 'status' => 'verified',
+			'relation_binding' => $next['relation_binding'], 'checkpoint_written' => false ] );
+	}
+
 	private function dependencyObservation( string $language, string $token, string $action ): void {
 		require_once __DIR__ . '/ArgumentGraphDependencyObservationInstallation.php';
 		$review = $this->readMaintenanceReview( 'reviewed-maintenance-file', $language );
@@ -341,10 +429,18 @@ class RunArgumentGraphCampaign extends Maintenance {
 			throw new RuntimeException( 'Completed reconstruction state required for observation' );
 		}
 		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
-		$guard = function () use ( $state, $review, $language, $token, $contract ): array {
-			$installed = $this->installation->verifyInstalled( $contract );
+		$runtime = null;
+		$guard = function () use ( $state, $review, $language, $token, $contract, &$runtime ): array {
+			$installed = $this->installation->verifyInstalled( $contract, null, array_key_exists( 'relation_binding', $state ) );
 			ArgumentGraphReviewedMaintenance::assertBinding( $state, $installed, $review, $language, $token );
-			ArgumentGraphReviewedMaintenance::assertRuntime( $review, $this->runtimePreflight( $language ), $language );
+			$current = $this->runtimePreflight( $language );
+			if ( !array_key_exists( 'relation_binding', $state ) ) {
+				ArgumentGraphReviewedMaintenance::assertRuntime( $review, $current, $language );
+			}
+			if ( $runtime !== null && $runtime !== $current['runtime_sha256'] ) {
+				throw new RuntimeException( 'Observation runtime changed during operation' );
+			}
+			$runtime = $current['runtime_sha256'];
 			ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
 			$this->commit();
 			return $installed;
@@ -813,13 +909,14 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
 		$contract = $review !== null ? ArgumentGraphReviewedMaintenance::contract( $review, $language ) :
 			( $seconds !== null && is_array( $state ) ? ArgumentGraphCheckpointCycle::contract( $state ) : null );
-		$installed = $this->installation->verifyInstalled( $contract, $previousContract );
+		$stableBinding = $review !== null && is_array( $state ) && array_key_exists( 'relation_binding', $state );
+		$installed = $this->installation->verifyInstalled( $contract, $previousContract, $stableBinding );
 		if ( !is_array( $state ) || ( $state['scan_complete'] ?? false ) !== true ||
 			( $state['campaign_id'] ?? null ) !== $token || ( $state['language'] ?? null ) !== $language ||
-			( $state['database_sha256'] ?? null ) !== $installed['database_sha256'] ||
-			!( $review !== null ? GraphSqlCapture::matchesBinding( $installed['capture'], $state['capture_sha256'] ?? null ) :
-				( $state['capture_sha256'] ?? null ) === $installed['capture']['metadata_sha256'] ) ||
-			( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ) {
+			( $review === null && (
+				( $state['database_sha256'] ?? null ) !== $installed['database_sha256'] ||
+				( $state['capture_sha256'] ?? null ) !== $installed['capture']['metadata_sha256'] ||
+				( $state['schema_sha256'] ?? null ) !== $installed['schema_sha256'] ) ) ) {
 			throw new RuntimeException( 'Completed reconstruction does not match installed database and capture' );
 		}
 		if ( $review !== null ) {
@@ -830,8 +927,12 @@ class RunArgumentGraphCampaign extends Maintenance {
 		}
 		// Revocation can remove our own old checkpoint even if the current
 		// projection runtime no longer matches. It cannot acknowledge tokens.
-		$verifyInstallation = function () use ( $installed, $contract, $previousContract ): void {
-			$current = $this->installation->verifyInstalled( $contract, $previousContract );
+		$verifyInstallation = function () use ( $installed, $contract, $previousContract, $stableBinding,
+			$state, $review, $language, $token ): void {
+			$current = $this->installation->verifyInstalled( $contract, $previousContract, $stableBinding );
+			if ( $stableBinding ) {
+				ArgumentGraphReviewedMaintenance::assertBinding( $state, $current, $review, $language, $token );
+			}
 			if ( $current['database_sha256'] !== $installed['database_sha256'] ||
 				$current['schema_sha256'] !== $installed['schema_sha256'] ||
 				$current['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ) {
@@ -864,7 +965,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 			} else {
 				$runtime = $this->runtimePreflight( $language );
 				if ( $review !== null ) {
-					ArgumentGraphReviewedMaintenance::assertRuntime( $review, $runtime, $language );
+					if ( !$stableBinding || $previousContract !== null ) {
+						ArgumentGraphReviewedMaintenance::assertRuntime( $review, $runtime, $language );
+					}
 				} elseif ( $verify && ( ( $state['migration'] ?? null ) !== 'verified-refresh-v1' ||
 					( $state['runtime_sha256'] ?? null ) !== $runtime['runtime_sha256'] ) ) {
 					throw new RuntimeException( 'Verified refresh runtime changed before reconciliation' );
@@ -897,15 +1000,16 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$db, $verifyInstallation, $runtime, $language, $previousContract, $review, $observation, $relationOnly
 			): void {
 				$verifyInstallation();
+				// Reader authority loss may revoke the reader certificate, but
+				// it cannot by itself invalidate every stored argument relation.
+				if ( $relationOnly || $previousContract !== null || $observation !== null ) {
+					ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
+				}
+				if ( $relationOnly ) {
+					return;
+				}
 				try {
-					if ( $relationOnly ) {
-						ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
-						return;
-					}
 					$current = $this->runtimePreflight( $language );
-					if ( $previousContract !== null || $observation !== null ) {
-						ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
-					}
 					if ( $current['runtime_sha256'] !== $runtime['runtime_sha256'] ) {
 						throw new RuntimeException( 'Maintenance runtime changed' );
 					}

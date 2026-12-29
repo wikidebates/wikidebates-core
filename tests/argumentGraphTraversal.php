@@ -3,7 +3,6 @@
 /** Read staged synthetic graphs using the real MediaWiki database adapter. */
 require __DIR__ . '/mediawikiEnvironment.php';
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\MediaWikiServices;
@@ -25,7 +24,7 @@ $addNode = static function ( int $id, int $kind = RelationRows::ARGUMENT, ?strin
 		'wagp_page' => $id, 'wagp_revision' => $id, 'wagp_title' => $title,
 		'wagp_touched' => '20010101000000', 'wagp_fingerprint' => str_repeat( 'a', 64 ),
 		'wagp_kind' => $kind, 'wagp_language' => 'fr', 'wagp_status' => 'candidate',
-		'wagp_format' => ArgumentMapProjection::DATA_KEY, 'wagp_valid_until' => time() + 600,
+		'wagp_format' => GraphStore::RELATION_FORMAT, 'wagp_valid_until' => time() + 600,
 		'wagp_dependencies' => '[]', 'wagp_edges_hash' => str_repeat( 'b', 64 ),
 	], __METHOD__ );
 };

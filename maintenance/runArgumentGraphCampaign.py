@@ -238,7 +238,58 @@ def shared_review_matches(path, review, observation):
 		observation.get("configured_review_descriptor_sha256") == digest)
 
 
-def reviewed_installation_matches(review, observation):
+def stable_binding_present(state):
+	return isinstance(state, dict) and "relation_binding" in state
+
+
+def relation_binding_matches(state, observation):
+	"""Compare only a previously persisted, independently checked binding."""
+	saved = state.get("relation_binding") if isinstance(state, dict) else None
+	capture = observation.get("capture")
+	installed = observation.get("reviewed_installation")
+	if (not isinstance(saved, dict) or set(saved) != {"format", "owner_sha256", "schema_sha256",
+			"capture_sha256", "continuity_sha256", "epoch_floor"} or saved.get("format") != "relation-binding-v1" or
+			not isinstance(capture, dict) or capture.get("status") != "metadata-match" or
+			capture.get("matched_triggers") != 21 or capture.get("expected_triggers") != 21 or
+			observation.get("foreign_tables") != [] or not isinstance(installed, dict) or
+			installed.get("checkpoint_state") not in ("unsealed", "published") or
+			type(saved.get("epoch_floor")) is not int or saved["epoch_floor"] < 0 or
+			type(observation.get("relation_epoch")) is not int or observation["relation_epoch"] < saved["epoch_floor"]):
+		return False
+	for name, actual in (("owner_sha256", observation.get("relation_owner_sha256")),
+			("capture_sha256", capture.get("relation_metadata_sha256")),
+			("continuity_sha256", observation.get("relation_continuity_sha256"))):
+		if not isinstance(actual, str) or not re.fullmatch(r"[0-9a-f]{64}", actual) or saved[name] != actual:
+			return False
+	schema = saved.get("schema_sha256")
+	return (isinstance(schema, dict) and set(schema) == {"wk_argument_graph_change", "wk_argument_graph_edge",
+		"wk_argument_graph_page"} and all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+		for v in schema.values()) and schema == observation.get("relation_schema_sha256"))
+
+
+def reviewed_database_matches(review, observation, state=None):
+	if stable_binding_present(state):
+		return relation_binding_matches(state, observation)
+	return observation.get("database_sha256") == review["database_sha256"]
+
+
+def legacy_migration_matches(review, observation):
+	"""Read-only candidate preflight: exact original proof, no new authority."""
+	capture = observation.get("capture")
+	installed = observation.get("reviewed_installation")
+	return (observation.get("ready") is True and observation.get("foreign_tables") == [] and
+		isinstance(installed, dict) and installed.get("checkpoint_state") == "published" and
+		installed.get("schema_sha256") == review["schema_sha256"] and
+		observation.get("legacy_server_database_sha256", observation.get("database_sha256")) == review["database_sha256"] and
+		isinstance(capture, dict) and capture.get("status") == "metadata-match" and
+		capture.get("matched_triggers") == capture.get("expected_triggers") == 21 and
+		review["capture_sha256"] in (capture.get("legacy_server_metadata_sha256", capture.get("metadata_sha256")),
+			capture.get("legacy_server_previous_touch_capture_sha256", capture.get("previous_touch_capture_sha256"))))
+
+
+def reviewed_installation_matches(review, observation, state=None):
+	if stable_binding_present(state):
+		return relation_binding_matches(state, observation)
 	installed = observation.get("reviewed_installation")
 	if (not isinstance(installed, dict) or installed.get("schema_sha256") != review["schema_sha256"] or
 		installed.get("checkpoint_state") not in ("unsealed", "published")):
@@ -261,11 +312,11 @@ def reviewed_installation_matches(review, observation):
 RETAINED_REVIEW_PROTOCOL = 1
 
 
-def reviewed_relation_matches(path, review, observation):
+def reviewed_relation_matches(path, review, observation, state=None):
 	"""Relation-only is not an alternative to the reviewed installation."""
 	return (observation.get("relation_only_maintenance") is True and observation.get("ready") is True and
-		observation.get("database_sha256") == review["database_sha256"] and
-		reviewed_installation_matches(review, observation) and shared_review_matches(path, review, observation))
+		reviewed_database_matches(review, observation, state) and
+		reviewed_installation_matches(review, observation, state) and shared_review_matches(path, review, observation))
 
 
 def relation_maintenance_matches(preflight, event):
@@ -278,7 +329,7 @@ def bootstrap_handoff(state_dir, reviews, targets, plan, observations, intent):
 	"""Recover a one-time upgrade without requiring the obsolete runtime."""
 	for language, (path, active) in reviews.items():
 		target = targets.get(language, (path, active))[1]
-		if not reviewed_installation_matches(target, observations[language]) or not reviewed_runtime_matches(target, observations[language]):
+		if not reviewed_installation_matches(target, observations[language], load(state_dir / (language + ".json"))) or not reviewed_runtime_matches(target, observations[language]):
 			raise RuntimeError("Bootstrap target runtime or installation differs for " + language)
 		if language in targets:
 			if not shared_review_matches(path, active, observations[language]):
@@ -301,7 +352,7 @@ def select_handoff(state_dir, reviews, intent, observations, direction, explicit
 			raise RuntimeError("Active review is outside the pending handoff for " + language)
 		selected[language] = (path, entry[key])
 	for language, (path, target) in selected.items():
-		if not reviewed_installation_matches(target, observations[language]) or not reviewed_runtime_matches(target, observations[language]):
+		if not reviewed_installation_matches(target, observations[language], load(state_dir / (language + ".json"))) or not reviewed_runtime_matches(target, observations[language]):
 			if explicit:
 				raise RuntimeError("Selected review does not match deployed runtime for " + language)
 			return None
@@ -510,7 +561,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 	plan_path = state_dir / "campaign.json"
 	if plan_path.exists():
 		plan = load(plan_path)
-		if plan.get("binding") != binding:
+		if plan.get("binding") != binding and not (args.mode == "maintain-reviewed" and
+			all(stable_binding_present(load(state_dir / (lang + ".json"))) for lang in languages)):
 			raise RuntimeError("Campaign settings differ; use the original selectors")
 	elif args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
 		raise RuntimeError("Original campaign.json is required for migration, reconciliation or rollback")
@@ -519,6 +571,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			"databases": None}
 		save(plan_path, plan)
 	reviews = {}
+	states = {}
 	previous_reviews = {}
 	targets = {}
 	directions = {}
@@ -528,6 +581,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			not isinstance(plan.get("tokens"), dict) or set(plan["tokens"]) != set(languages):
 			raise RuntimeError("Original bilingual installation plan required")
 		reviews = reviewed_inputs(args, root, mw, state_dir, plan)
+		states = {lang: load(state_dir / (lang + ".json")) for lang in languages}
 		intent = pending_handoff(state_dir)
 		if args.retain_review and intent is not None:
 			raise RuntimeError("Retained review cannot run with a pending handoff")
@@ -584,7 +638,8 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			command.extend(["--expected-database", expected])
 		if relation_only and mode in ("preflight", "maintain-reviewed"):
 			command.append("--relation-only-maintenance")
-		if mode == "preflight" and (relation_only or intent is not None or args.stage_review_handoff or args.bootstrap_review_handoff):
+		if ((mode == "preflight" and (relation_only or intent is not None or args.stage_review_handoff or args.bootstrap_review_handoff)) or
+			(mode in ("preflight", "status") and stable_binding_present(states.get(language)))):
 			command.append("--observe-review-installation")
 		if mode == "run":
 			command.extend(["--confirm", "install-experiment", "--state", str(state_dir / (language + ".json"))])
@@ -681,29 +736,37 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		databases = {}
 		observations = {}
 		runtime_mismatches = set()
+		isolated = (relation_only and args.deployment_hold_id is None and
+			all(stable_binding_present(states.get(lang)) for lang in languages))
 		for language in languages:
-			result = invoke(language, preflight_mode)
-			observations[language] = result
-			databases[language] = result["database_sha256"]
-			summary["wikis"][language] = {"preflight": True}
-			if preflight_mode == "preflight" and result.get("ready") is not True:
-				raise RuntimeError("Preflight not ready")
-			if args.mode == "maintain-reviewed":
-				review = reviews[language][1]
-				if result.get("database_sha256") != review["database_sha256"]:
-					raise RuntimeError("Reviewed installation preflight differs for " + language)
-				if args.retain_review and not reviewed_relation_matches(reviews[language][0], review, result):
-					raise RuntimeError("Retained relation preflight differs for " + language)
-				if preflight_mode == "preflight" and not (relation_only and result.get("relation_only_maintenance") is True) and \
-						not reviewed_runtime_matches(review, result):
-					runtime_mismatches.add(language)
-					summary["wikis"][language]["maintenance_status"] = "runtime-mismatch"
-					# Only runtime compatibility is independent. A database or
-					# readiness mismatch still stops the entire bilingual run.
-					continue
-		if databases["fr"] == databases["en"]:
+			try:
+				result = invoke(language, preflight_mode)
+				observations[language] = result
+				databases[language] = result["database_sha256"]
+				summary["wikis"][language] = {"preflight": True}
+				if preflight_mode == "preflight" and result.get("ready") is not True:
+					raise RuntimeError("Preflight not ready")
+				if args.mode == "maintain-reviewed":
+					review = reviews[language][1]
+					if not reviewed_database_matches(review, result, states[language]):
+						raise RuntimeError("Reviewed installation preflight differs for " + language)
+					if (args.retain_review or isolated) and not reviewed_relation_matches(
+							reviews[language][0], review, result, states[language]):
+						raise RuntimeError("Retained relation preflight differs for " + language)
+					if preflight_mode == "preflight" and not (relation_only and result.get("relation_only_maintenance") is True) and \
+							not reviewed_runtime_matches(review, result):
+						runtime_mismatches.add(language)
+						summary["wikis"][language]["maintenance_status"] = "runtime-mismatch"
+			except (RuntimeError, OSError, subprocess.SubprocessError, KeyError) as error:
+				if not isolated:
+					raise
+				runtime_mismatches.add(language)
+				summary["wikis"][language] = {"preflight": False, "maintenance_status": "preflight-blocked",
+					"error_class": type(error).__name__}
+		if len(databases) == 2 and databases["fr"] == databases["en"]:
 			raise RuntimeError("FR and EN resolved to the same database")
-		if plan["databases"] is not None and plan["databases"] != databases:
+		if plan["databases"] is not None and (args.mode != "maintain-reviewed" or
+			not any(stable_binding_present(value) for value in states.values())) and plan["databases"] != databases:
 			raise RuntimeError("Selected databases differ from original campaign")
 		if args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback") and plan["databases"] is None:
 			raise RuntimeError("No previous installation preflight recorded")
@@ -728,7 +791,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 						result = invoke(language, "preflight", phase="-selected")
 						path, review = reviews[language]
 						if (result.get("ready") is not True or result.get("database_sha256") != databases[language] or
-							not reviewed_runtime_matches(review, result) or not reviewed_installation_matches(review, result) or
+							not reviewed_runtime_matches(review, result) or not reviewed_installation_matches(review, result, states[language]) or
 							(language in intent["wikis"] and not shared_review_matches(path, review, result))):
 							raise RuntimeError("Selected review verification failed for " + language)
 				for language in runtime_mismatches:
@@ -739,7 +802,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				summary["handoff_selection"] = "deferred"
 		blocked = bool(runtime_mismatches)
 		if args.stage_review_handoff:
-			if blocked or any(not reviewed_installation_matches(review, observations[language])
+			if blocked or any(not reviewed_installation_matches(review, observations[language], states[language])
 				for language, (path, review) in reviews.items()):
 				raise RuntimeError("Cannot stage a handoff from an incompatible active runtime or installation")
 			prepare_handoff(state_dir, reviews, targets, plan)

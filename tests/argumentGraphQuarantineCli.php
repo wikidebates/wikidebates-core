@@ -266,6 +266,11 @@ if ( $ordinaryLauncher ) {
 		'--confirm=upgrade-reviewed-touch-capture' ], 'touch-capture-upgraded' );
 	same( 'upgraded', $upgrade['status'], 'Actual migration before ordinary scheduled maintenance' );
 	same( $review['capture_sha256'], $upgrade['capture']['previous_touch_capture_sha256'], 'Verified predecessor' );
+	$binding = $run( [ ...$reviewed, '--mode=migrate-relation-binding', '--confirm=migrate-reviewed-relation-binding' ],
+		'relation-binding-migrated' );
+	same( 'migrated', $binding['status'], 'Actual migration before bilingual launcher' );
+	$originalState = file_get_contents( $statePath );
+
 	echo 'WD_GRAPH_QUARANTINE_LAUNCHER_FIXTURE ' . json_encode( [
 		'language' => $language, 'settings' => $settingsPath, 'state' => $statePath,
 		'review' => $reviewPath, 'token' => $token, 'database_sha256' => $state['database_sha256'],
@@ -337,6 +342,30 @@ if ( !$launcherFixture ) {
 		check( $upgraded['metadata_sha256'] !== $review['capture_sha256'] &&
 			!GraphSqlCapture::matchesBinding( $upgraded, str_repeat( '0', 64 ) ),
 			'Unexpected binding is not accepted' );
+		// The migration observation is not a new approval. Replaying a
+		// different MariaDB version cannot replace the actual or reviewed
+		// hash, and the stable capture/schema observations do not depend on
+		// that historical version argument.
+		$version = $db->query( 'SELECT VERSION() AS version', __METHOD__ )->fetchObject()->version;
+		$commit();
+		$bindingObservationArgs = [ '--mode=preflight', '--observe-review-installation', '--relation-only-maintenance' ];
+		$exact = $run( [ ...$bindingObservationArgs, '--observe-legacy-sql-version=' . $version ], 'preflight' );
+		$different = $run( [ ...$bindingObservationArgs, '--observe-legacy-sql-version=0.0.0-MariaDB' ], 'preflight' );
+		same( $review['database_sha256'], $exact['legacy_server_database_sha256'], 'Exact historical database replay' );
+		same( $review['capture_sha256'], $exact['capture']['legacy_server_previous_touch_capture_sha256'],
+			'Exact historical touch predecessor replay' );
+		check( $different['legacy_server_database_sha256'] !== $review['database_sha256'] &&
+			$different['capture']['legacy_server_previous_touch_capture_sha256'] !== $review['capture_sha256'],
+			'Wrong historical version cannot reproduce reviewed bindings' );
+		same( $exact['database_sha256'], $different['database_sha256'], 'Actual selected database never replaced' );
+		same( $upgraded['metadata_sha256'], $different['capture']['metadata_sha256'], 'Actual capture never replaced' );
+		same( $exact['capture']['relation_metadata_sha256'], $different['capture']['relation_metadata_sha256'],
+			'Relation capture observation independent of historical version' );
+		same( $exact['relation_schema_sha256'], $different['relation_schema_sha256'], 'Structured relation schema stable' );
+		same( $exact['relation_owner_sha256'], $different['relation_owner_sha256'], 'Logical owned campaign stable' );
+		same( 3, count( $exact['relation_schema_sha256'] ), 'All three graph table observations' );
+		same( $originalState, file_get_contents( $statePath ), 'Binding observation does not rewrite provenance' );
+
 		$run( [ ...$maintain, '--maintain-dependency-observation',
 			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
 		$commit();
@@ -349,6 +378,97 @@ if ( !$launcherFixture ) {
 		same( $edgesBefore, json_encode( $edgesAfter, JSON_THROW_ON_ERROR ), 'Capture upgrade preserves edge bytes' );
 		same( $originalState, file_get_contents( $statePath ), 'Original migration provenance retained' );
 		$commit();
+		// Only the checked migration may add a relation binding. The exact
+		// old review, certificate and producer cursor are not overwritten.
+		$migrationArgs = [ ...$reviewed, '--mode=migrate-relation-binding',
+			'--confirm=migrate-reviewed-relation-binding' ];
+		$run( [ ...$migrationArgs, '--observe-legacy-sql-version=0.0.0-MariaDB' ], 'stopped', false );
+		same( $originalState, file_get_contents( $statePath ), 'Wrong legacy evidence cannot migrate' );
+		$bindingResult = $run( [ ...$migrationArgs, '--observe-legacy-sql-version=' . $version ], 'relation-binding-migrated' );
+		same( 'migrated', $bindingResult['status'], 'Reviewed legacy binding migrated once' );
+		same( false, $bindingResult['checkpoint_written'], 'Migration does not publish a certificate' );
+		$migrationState = json_decode( file_get_contents( $statePath ), true, 32, JSON_THROW_ON_ERROR );
+		same( $bindingResult['relation_binding'], $migrationState['relation_binding'], 'Persisted migration evidence' );
+		unset( $migrationState['relation_binding'] );
+		same( json_decode( $originalState, true, 32, JSON_THROW_ON_ERROR ), $migrationState, 'All original provenance preserved' );
+		$originalState = file_get_contents( $statePath );
+		same( 'already-current', $run( $migrationArgs, 'relation-binding-migrated' )['status'], 'Retry is idempotent' );
+		same( $originalState, file_get_contents( $statePath ), 'Retry does not rewrite cursor' );
+		$commit();
+		same( $beforeUpgrade, Journal::epoch( $db ), 'Migration does not change relation epoch' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Migration preserves the original certificate' );
+		$commit();
+		$run( [ ...$maintain, '--maintain-dependency-observation',
+			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
+		same( $originalState, file_get_contents( $statePath ), 'Stable maintenance leaves migrated cursor unchanged' );
+		$commit();
+		// SQL formatting is not new capture semantics; string literals are.
+		$name = 'wd_graph_lab_page_update';
+		$definition = GraphSqlCapture::complement( true, true )[$name];
+		$formatted = $definition;
+		$formatted['body'] = str_replace( 'DECLARE next_generation', 'DECLARE  next_generation', $definition['body'] );
+		$replaceBody = static function ( array $definition ) use ( $db, $commit, $name ): void {
+			$commit();
+			$db->query( preg_replace( '/^CREATE TRIGGER /', 'CREATE OR REPLACE TRIGGER ',
+				GraphSqlCapture::statement( $name, $definition ) ), __METHOD__,
+				IDatabase::QUERY_CHANGE_SCHEMA | IDatabase::QUERY_NO_RETRY );
+			$commit();
+		};
+		try {
+			$replaceBody( $formatted );
+			$formatCapture = GraphSqlCapture::inspect( $db );
+			$commit();
+			same( 'metadata-match', $formatCapture['status'], 'SQL whitespace does not alter capture semantics' );
+			same( $exact['capture']['relation_metadata_sha256'], $formatCapture['relation_metadata_sha256'],
+				'Relation capture binding is formatting independent' );
+			$run( [ ...$maintain, '--maintain-dependency-observation',
+				'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
+			$semanticChange = $definition;
+			$semanticChange['body'] = str_replace( 'wd-touch-v1:', 'wd-touch-v1: ', $definition['body'] );
+			$replaceBody( $semanticChange );
+			$changedCapture = GraphSqlCapture::inspect( $db );
+			$commit();
+			same( 'metadata-different', $changedCapture['status'], 'Literal changes cannot pass as SQL formatting' );
+			$run( [ ...$maintain, '--maintain-dependency-observation',
+				'--confirm=maintain-reviewed-graph-observation' ], 'stopped', false );
+		} finally {
+			$replaceBody( $definition );
+		}
+		same( $originalState, file_get_contents( $statePath ), 'Capture tests never rewrite migration state' );
+		$foreignReview = $review;
+		$foreignReview['reader_review_sha256'] = str_repeat( '8', 64 );
+		$foreignReviewPath = $directory . '/foreign-review.json';
+		$write( $foreignReviewPath, $foreignReview );
+		$readerRefusal = $run( [ ...$base, '--mode=migrate-relation-binding',
+			'--reviewed-maintenance-file=' . $foreignReviewPath, '--confirm=migrate-reviewed-relation-binding' ],
+			'stopped', false );
+		same( 'ArgumentGraphReaderAuthorityChanged', $readerRefusal['error_class'], 'Reader authority failure is distinct' );
+		same( $originalState, file_get_contents( $statePath ), 'Reader refusal does not rebind the graph' );
+		$commit();
+		same( [], Journal::pending( $db ), 'Reader refusal does not introduce global quarantine' );
+		$commit();
+
+		// A physical relocation is never accepted just because its owner and
+		// schema match. Simulate the old anchor in the isolated cursor and
+		// require the complete fresh audit before another observation binds.
+		$relocated = json_decode( $originalState, true, 32, JSON_THROW_ON_ERROR );
+		$relocated['relation_binding']['continuity_sha256'] = str_repeat( '0', 64 );
+		$write( $statePath, $relocated );
+		$run( $migrationArgs, 'stopped', false );
+		$run( [ ...$maintain, '--maintain-dependency-observation',
+			'--confirm=maintain-reviewed-graph-observation' ], 'stopped', false );
+		$relocation = $run( [ ...$reviewed, '--mode=migrate-relation-binding',
+			'--confirm=verify-relocated-relation-binding' ], 'relation-continuity-verified' );
+		same( 'verified', $relocation['status'], 'Fresh full relation audit proves continuity' );
+		same( false, $relocation['checkpoint_written'], 'Relocation does not publish a certificate' );
+		same( $relocation['relation_binding']['continuity_sha256'],
+			$exact['relation_continuity_sha256'], 'Observed physical anchor follows verified continuity' );
+		$originalState = file_get_contents( $statePath );
+		$commit();
+		same( $beforeUpgrade, Journal::epoch( $db ), 'Relocation proof preserves graph epoch' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Relocation proof preserves certificate' );
+		$commit();
+		echo "WD_GRAPH_RELATION_BINDING_MIGRATION=PASS $language\n";
 		echo "WD_GRAPH_CAPTURE_UPGRADE=PASS $language\n";
 	} finally {
 		$configure( $review );

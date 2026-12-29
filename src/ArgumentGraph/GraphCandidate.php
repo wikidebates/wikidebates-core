@@ -145,7 +145,7 @@ final class GraphCandidate {
 	 */
 	public static function literalRelationsUnchanged( Title $title, object $state, array $edges,
 		string $source, string $language ): bool {
-		if ( $state->wagp_status !== 'candidate' || $state->wagp_format !== ArgumentMapProjection::DATA_KEY ||
+		if ( $state->wagp_status !== 'candidate' || $state->wagp_format !== GraphStore::RELATION_FORMAT ||
 			$state->wagp_language !== $language || $state->wagp_title !== $title->getDBkey() ||
 			$state->wagp_edges_hash !== GraphStore::edgeHash( $edges ) ) {
 			return false;
@@ -176,7 +176,7 @@ final class GraphCandidate {
 		$config = AutoParentLink::supportedConfig( $language );
 		$identity = AnonymousCacheSafety::forTitle( $title );
 		if ( !$config || !$identity || $state->wagp_status !== 'candidate' ||
-			$state->wagp_format !== ArgumentMapProjection::DATA_KEY || $state->wagp_language !== $language ||
+			$state->wagp_format !== GraphStore::RELATION_FORMAT || $state->wagp_language !== $language ||
 			(int)$state->wagp_page !== $identity['pageId'] ||
 			$state->wagp_title !== $title->getDBkey() ||
 			(int)$state->wagp_valid_until < 1 ||

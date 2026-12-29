@@ -4,7 +4,6 @@
 require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphDependencyIndex.php';
 
-use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairScope;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\MediaWikiServices;
@@ -21,7 +20,7 @@ $sourceRow = static function ( int $id, string $title, array $dependencies ): ar
 		'wagp_page' => $id, 'wagp_revision' => $id * 3, 'wagp_title' => $title,
 		'wagp_touched' => '20010101000000', 'wagp_fingerprint' => str_repeat( 'a', 64 ),
 		'wagp_kind' => 2, 'wagp_language' => 'en', 'wagp_status' => 'candidate',
-		'wagp_format' => ArgumentMapProjection::DATA_KEY, 'wagp_valid_until' => time() + 600,
+		'wagp_format' => GraphStore::RELATION_FORMAT, 'wagp_valid_until' => time() + 600,
 		'wagp_dependencies' => json_encode( $dependencies, JSON_THROW_ON_ERROR ),
 		'wagp_edges_hash' => str_repeat( 'b', 64 ),
 	];
