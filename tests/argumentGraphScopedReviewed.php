@@ -1166,31 +1166,27 @@ try {
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 			'global', $registered );
-		// Same real API + same sealed producer, first for unchanged topology.
-		$httpLab->directionalEditorialSave( $childTitle->getPrefixedText(),
+		// With the non-v4 reader, a neutral API save is now immediately
+		// certified. No private producer or worker is needed for either view.
+		$neutralEpoch = Journal::epoch( $db );
+		$commit();
+		$httpLab->immediateEditorialSave( $childTitle->getPrefixedText(),
 			'{{Argument|text=Measured actual body-only edit}}', $parentTitle->getPrefixedText(),
-			$httpLab->scopedLogin( $readerName, $password ),
-			static function () use ( $commit, $cold, $child, $parent, $prepare, $db, $contract ): void {
-				$commit();
-				$cold( $child->getPageId() );
-				$cold( $parent->getPageId() );
-				$prepare();
-				$witness = Publication::load( $db, $contract, time() );
-				check( $witness !== null && Publication::incomingImpact( $witness ) === [] &&
-					Journal::pending( $db ) !== [] && !Journal::matchesFence( $db, $contract, time() ),
-					'Actual body-only scope publishes before repair, with no incoming impact' );
-				$commit();
-			}, null, null, 'body-only' );
+			$httpLab->scopedLogin( $readerName, $password ) );
+		$commit();
+		same( $neutralEpoch, Journal::epoch( $db ), 'Neutral API edit keeps original graph generation' );
+		same( [], Journal::pending( $db ), 'Neutral API observation acknowledged without a private worker' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Neutral API edit keeps live fence' );
+		$commit();
 		$bodyPass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
 			static fn () => $owner->verifyInstalled( $contract ),
 			static function ( string $event, array $data ): void {},
 			[ 'language' => $language, 'contract' => $contract ], $observation );
-		same( 'processed', $bodyPass['status'], 'Actual measured body-only edit repaired' );
-		same( 1, $bodyPass['dependency_observation']['equivalent_checkpoints'], 'Body-only edit retains baseline' );
-		$checkpoint();
-		// The earlier measurement deliberately publishes independently. Now
-		// exercise the actual pass from a fresh API edit, with no prior private
-		// preparation/publication and no artificial prepublication HTTP probe.
+		same( 'idle', $bodyPass['status'], 'Ordinary worker has no graph changes after neutral save' );
+		same( 0, $bodyPass['dependency_observation']['scope_published'], 'No scope needed for editorial content' );
+		$commit();
+		// Measure the actual pass from a fresh relation-changing API edit,
+		// without prior private preparation/publication or an HTTP probe.
 		$measureWorker = static function ( bool $equivalent, array $pages ) use (
 			$commit, $cold, $db, $contract, $language, $lifecycleGuard, $observation
 		): array {
@@ -1234,10 +1230,6 @@ try {
 				'pass_elapsed_ms' => $pass['elapsed_ms'], 'checkpoint_cycle_ms' => $checkpointMs,
 			];
 		};
-		$httpLab->directionalEditorialSave( $childTitle->getPrefixedText(),
-			'{{Argument|text=Measured actual worker body-only edit}}', $parentTitle->getPrefixedText(),
-			$httpLab->scopedLogin( $readerName, $password ),
-			static fn (): array => $measureWorker( true, [ $child, $parent ] ), null, null, 'worker-body-only' );
 		// Actual edge removal must change the first complete view; do not
 		// accept a formerly cached parent or an unavailable placeholder.
 		$httpLab->directionalEditorialSave( $parentTitle->getPrefixedText(), '{{Argument}}',
@@ -2213,6 +2205,33 @@ try {
 		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $expiryChild ] )
 		->caller( __METHOD__ )->fetchField(), 'Renewal did not touch expired terminal' );
 	$commit();
+	// Reproduce a finite historical parser observation with one extra
+	// presentation dependency. Seed the exact index in this disposable
+	// fixture, and independently seal it before the ordinary maintenance.
+	$extraModel = Title::makeTitle( NS_TEMPLATE, $config['debateTemplate'] );
+	$extraIdentity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $extraModel );
+	check( $extraIdentity !== null, 'Historical extra model identity exists' );
+	$legacyDependencies = json_decode( $db->newSelectQueryBuilder()->select( 'wagp_dependencies' )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $expiryChild ] )
+		->caller( __METHOD__ )->fetchField(), true, 512, JSON_THROW_ON_ERROR );
+	check( !in_array( $extraModel->getDBkey(), array_column( $legacyDependencies, 'title' ), true ),
+		'Historical presentation dependency is not a canonical relation model' );
+	$legacyDependencies[] = [
+		'namespace' => NS_TEMPLATE, 'title' => $extraModel->getDBkey(),
+		'page' => $extraIdentity['pageId'], 'revision' => $extraIdentity['revisionId'],
+		'fingerprint' => $extraIdentity['fingerprint'],
+	];
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $expiryChild, $oldEpoch, $legacyDependencies ): void {
+		same( $oldEpoch, Journal::epoch( $db, true ), 'Seed finite observation at original epoch' );
+		$before = ArgumentGraphDependencyIndex::expected( $db, [ $expiryChild ], true );
+		same( 'candidate', $before['status'], 'Old exact index keys' );
+		$db->update( GraphStore::PAGES, [ 'wagp_dependencies' => json_encode( $legacyDependencies, JSON_THROW_ON_ERROR ) ],
+			[ 'wagp_page' => $expiryChild ], __METHOD__ );
+		ArgumentGraphDependencyIndex::synchronize( $db, $oldEpoch, $oldEpoch, [ $expiryChild ], $before['rows'] );
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	same( 'sealed', $observation->runLocked( 'seal-audit' )['detail']['status'],
+		'Actual finite historical dependencies independently sealed' );
 	// The production maintenance entry point must be able to finish the
 	// same expiry recovery without queueing or reparsing unrelated pages.
 	$renewal = ArgumentGraphMaintenancePass::run( $db, 1, 1, 0, $commit, $lifecycleGuard,
@@ -2220,6 +2239,16 @@ try {
 		[ 'language' => $language, 'contract' => $contract ], $observation );
 	same( 1, $renewal['renewal_identical'], 'Existing maintenance renews remaining expired target' );
 	same( 0, $renewal['renewal_queued'], 'No synthetic repair requested' );
+	$converted = json_decode( $db->newSelectQueryBuilder()->select( 'wagp_dependencies' )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $expiryChild ] )
+		->caller( __METHOD__ )->fetchField(), true, 512, JSON_THROW_ON_ERROR );
+	check( !in_array( $extraModel->getDBkey(), array_column( $converted, 'title' ), true ),
+		'Renewal removes the extra presentation dependency only' );
+	same( 'matching', ArgumentGraphDependencyIndex::audit( $db )['status'], 'Migrated index matches actual stored graph' );
+	$commit();
+	check( $observation->runLocked( 'status' )['seal']['planner_current'],
+		'Migrated dependency index remains sealed at unchanged epoch' );
+	echo "WD_GRAPH_FINITE_RELATION_MIGRATION=PASS $language\n";
 	$permanent = $db->newSelectQueryBuilder()->select( 'wagp_valid_until' )->from( GraphStore::PAGES )
 		->where( [ 'wagp_page' => [ $expiryParent, $expiryChild ] ] )->caller( __METHOD__ )->fetchFieldValues();
 	same( [ GraphCandidate::LITERAL_VALID_UNTIL, GraphCandidate::LITERAL_VALID_UNTIL ],

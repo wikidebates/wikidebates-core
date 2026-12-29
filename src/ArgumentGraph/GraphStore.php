@@ -261,7 +261,8 @@ final class GraphStore {
 					}
 				}
 				$seen = [];
-				$indexed = false;
+				$indexed = $lockIndex !== null && $syncIndex !== null &&
+					$lockIndex( $db, $epoch, array_column( $sources, 'id' ) );
 				foreach ( $sources as $source ) {
 					$candidate = $source['candidate'] ?? null;
 					$id = $source['id'] ?? null;
@@ -291,24 +292,19 @@ final class GraphStore {
 					}
 					// A finite historical parser observation can become literal
 					// evidence under the existing clean-epoch and index locks.
-					if ( $candidate->reused && (int)$row->wagp_revision === $candidate->identity['revisionId'] &&
-						self::equivalentLiteral( $row, self::storedEdges( $db, $id, true ), $candidate ) &&
-						$lockIndex !== null && $syncIndex !== null ) {
-						if ( !$indexed ) {
-							$indexed = $lockIndex( $db, $epoch, array_column( $sources, 'id' ) );
+					if ( $indexed && $candidate->reused &&
+						(int)$row->wagp_revision === $candidate->identity['revisionId'] &&
+						self::equivalentLiteral( $row, self::storedEdges( $db, $id, true ), $candidate ) ) {
+						$expected['wagp_edges_hash'] = $row->wagp_edges_hash;
+						if ( self::sameLiteralDependencies( $row->wagp_dependencies, $expected['wagp_dependencies'] ) ) {
+							$expected['wagp_dependencies'] = $row->wagp_dependencies;
 						}
-						if ( $indexed ) {
-							$expected['wagp_edges_hash'] = $row->wagp_edges_hash;
-							if ( self::sameLiteralDependencies( $row->wagp_dependencies, $expected['wagp_dependencies'] ) ) {
-								$expected['wagp_dependencies'] = $row->wagp_dependencies;
-							}
-							$db->update( self::PAGES, array_diff_assoc( $expected, $stored ),
-								[ 'wagp_page' => $id, 'wagp_valid_until' => $oldUntil ], __METHOD__ );
-							if ( $db->affectedRows() !== 1 ) {
-								throw new GraphIdenticalRenewalAbort( 'changed-expiry' );
-							}
-							continue;
+						$db->update( self::PAGES, array_diff_assoc( $expected, $stored ),
+							[ 'wagp_page' => $id, 'wagp_valid_until' => $oldUntil ], __METHOD__ );
+						if ( $db->affectedRows() !== 1 ) {
+							throw new GraphIdenticalRenewalAbort( 'changed-expiry' );
 						}
+						continue;
 					}
 					unset( $stored['wagp_valid_until'], $expected['wagp_valid_until'] );
 					foreach ( $expected as $field => $value ) {

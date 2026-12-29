@@ -453,17 +453,12 @@ final class ArgumentRename {
 				if ( $title ) {
 					$parents = $proposal['viewParents'] ?? [];
 					foreach ( $sources as $source ) {
-						if ( isset( $parents[$source['id']] ) ) {
-							// Record only the revision that actually committed,
-							// not a proposal revision or a skipped edit.
-							$parents[$source['id']] = [
-								'title' => $source['title']->getPrefixedText(), 'id' => $source['id'],
-								'revision' => $source['revision'],
-							];
-						}
+						// A rewritten parent has its own new local article.
+						// Its old continuation is superseded by the new revision.
+						unset( $parents[$source['id']] );
 					}
-					// Even a parent viewed after the move needs a new
-					// continuation when confirmation makes the graph dirty.
+					// Keep the incoming navigation continuation for the moved
+					// child and related sources whose own wikitext did not change.
 					self::rememberMovedArgument( $context, $title, $proposal['child'], $parents );
 				}
 				ArgumentRelationRefresh::afterRename(

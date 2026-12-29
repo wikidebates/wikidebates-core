@@ -139,7 +139,7 @@ function wdGraphHttpSettings( $settings ): void {
 			'WikidebatesGraphMove' => $state . '/move-readiness.log',
 		],
 		'WikidebatesNativeGraphReadReview' => $cfg['review'],
-		'WikidebatesNativeGraphScopedReadContract' => $scoped ?? false,
+		'WikidebatesNativeGraphScopedReadContract' => is_file( $state . '/production-relation-profile' ) ? false : ( $scoped ?? false ),
 		'WikidebatesNativeGraphDependencyIdentityReview' => $identityReview === false ? false : $identityReview,
 		'WikidebatesNativeGraphFileReplayReview' => $cfg['fixture_file_replay'] ?? false,
 		'WikidebatesNativeGraphLiteralFileClassReview' => $cfg['fixture_literal_class'] ?? false,

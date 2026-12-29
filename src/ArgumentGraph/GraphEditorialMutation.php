@@ -139,7 +139,7 @@ final class GraphEditorialMutation {
 				return;
 			}
 			$title = $wikiPage->getTitle();
-			if ( $title->inNamespace( NS_TEMPLATE ) && !$title->isExternal() && GraphReadReview::enabled() ) {
+			if ( $title->inNamespace( NS_TEMPLATE ) && !$title->isExternal() ) {
 				$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
 				$contract = GraphReadReview::configuredContract( $language );
 				if ( $contract !== null ) {
@@ -216,7 +216,7 @@ final class GraphEditorialMutation {
 					// A literal text edit does not need a private publication
 					// or a waiting article. The existing verified writer can
 					// reconcile only this bounded equivalent graph scope.
-					if ( GraphReadReview::enabled() && $kind !== null && $kind === $oldKind ) {
+					if ( $kind !== null && $kind === $oldKind ) {
 						$language = $services->getContentLanguage()->getCode();
 						$projection = GraphLiteralEvidence::project( $content->getText(), $language );
 						if ( GraphLiteralEvidence::sameRelations( $projection,
@@ -235,8 +235,7 @@ final class GraphEditorialMutation {
 					// on the SQL graph. The native renderer already withholds an
 					// unproved panel and marks that output uncacheable; do not
 					// gate the entire saved article on a graph publication.
-					$localArticle = GraphReadReview::enabled() &&
-						$kind === $config['argumentTemplate'] && $oldKind === $kind;
+					$localArticle = $kind === $config['argumentTemplate'] && $oldKind === $kind;
 					if ( $kind === $config['argumentTemplate'] && !$localArticle ) {
 						$subjects[$id] = [
 							'title' => $title, 'id' => $id, 'revision' => $revision, 'parent' => false,

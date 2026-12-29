@@ -31,8 +31,10 @@ final class ReviewedCacheCoverage {
 		// This diagnostic pin is not authority to enable the candidate.
 		GraphRenderCache::class => '9f4f9a00875a87bedb56cf2ef051871631117db2',
 		GraphReverseCacheWitness::class => '1d372cf0fc0b18c68681e6419ea54a08a38a0031',
-		// Compact directional shape is opt-in, exact and never a continuation.
-		GraphScopedNavigationProof::class => 'dbcdaab430f26179ded806ce763a733f43e1c32c',
+		// Compact directional shape remains exact and requires the independently
+		// reviewed scope; it no longer depends on the v4 cache format. This
+		// pin covers the diagnostic validator bytes, not release approval.
+		GraphScopedNavigationProof::class => 'c412078da38738e412719f918ce02cb615d2d27c',
 		// Only explicitly reviewed Store/Hooks pairs. The last two
 		// Stores add isolated interlanguage candidate and handoff APIs.
 		// Ordinary validators remain exact; pair admission has its own pins.

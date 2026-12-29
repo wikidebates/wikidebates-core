@@ -98,7 +98,7 @@ final class GraphCandidate {
 	 * The full native parser remains the fallback for unknown relations.
 	 */
 	private static function relationInput( string $source, string $language ): ?array {
-		if ( !GraphReadReview::enabled() ) {
+		if ( GraphReadReview::configuredContract( $language ) === null ) {
 			return null;
 		}
 		$relations = GraphLiteralEvidence::relationSource( $source, $language );
