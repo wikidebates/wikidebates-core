@@ -28,11 +28,13 @@ final class ArgumentGraphReviewedMaintenance {
 			( $state['runtime_sha256'] ?? null ) !== $review['producer_runtime_sha256'] ||
 			( $installed['capture']['status'] ?? null ) !== 'metadata-match' ||
 			( $installed['capture']['matched_triggers'] ?? null ) !== 21 ||
-			( $installed['foreign_tables'] ?? null ) !== [] ||
-			( $state['database_sha256'] ?? null ) !== $review['database_sha256'] ||
+			( $installed['foreign_tables'] ?? null ) !== [] ) {
+			throw new RuntimeException( 'Reviewed maintenance requires completed producer and owned capture' );
+		}
+		if ( ( $state['database_sha256'] ?? null ) !== $review['database_sha256'] ||
 			( $state['capture_sha256'] ?? null ) !== $review['capture_sha256'] ||
 			!self::sameSchema( $state['schema_sha256'] ?? null, $review['schema_sha256'] ) ) {
-			throw new RuntimeException( 'Reviewed maintenance requires completed producer and owned capture' );
+			throw new RuntimeException( 'Reviewed maintenance installation differs: producer provenance' );
 		}
 	}
 
@@ -61,8 +63,15 @@ final class ArgumentGraphReviewedMaintenance {
 			}
 		}
 		if ( !is_array( $binding['schema_sha256'] ) || count( $binding['schema_sha256'] ) !== 3 ||
+			array_diff( [ 'wk_argument_graph_change', 'wk_argument_graph_edge', 'wk_argument_graph_page' ],
+				array_keys( $binding['schema_sha256'] ) ) ||
 			!is_int( $binding['epoch_floor'] ) || $binding['epoch_floor'] < 0 ) {
 			throw new RuntimeException( 'Incomplete relation schema or continuity observation' );
+		}
+		foreach ( $binding['schema_sha256'] as $digest ) {
+			if ( !is_string( $digest ) || !preg_match( '/^[0-9a-f]{64}$/D', $digest ) ) {
+				throw new RuntimeException( 'Incomplete relation schema digest' );
+			}
 		}
 		return $binding;
 	}
@@ -116,6 +125,23 @@ final class ArgumentGraphReviewedMaintenance {
 		$state['relation_binding'] = self::observedBinding( $installed );
 		self::assertBinding( $state, $installed, $review, $language, $campaignId );
 		return $state;
+	}
+
+	/** Propose only a physical continuity change; the caller must prove
+	 * current complete relation equivalence before persisting this value.
+	 */
+	public static function relocationCandidate( array $state, array $installed, array $review,
+		string $language, string $campaignId ): array {
+		if ( !is_array( $state['relation_binding'] ?? null ) ||
+			!is_string( $state['relation_binding']['continuity_sha256'] ?? null ) ||
+			!preg_match( '/^[0-9a-f]{64}$/D', $state['relation_binding']['continuity_sha256'] ) ) {
+			throw new RuntimeException( 'Migrate the original relation binding before relocation' );
+		}
+		$observed = self::observedBinding( $installed );
+		$next = $state;
+		$next['relation_binding']['continuity_sha256'] = $observed['continuity_sha256'];
+		self::assertBinding( $next, $installed, $review, $language, $campaignId );
+		return $next;
 	}
 
 	/** Both descriptors must already have been independently approved. */

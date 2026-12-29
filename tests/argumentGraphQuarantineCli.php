@@ -397,6 +397,59 @@ if ( !$launcherFixture ) {
 			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
 		same( $originalState, file_get_contents( $statePath ), 'Stable maintenance leaves migrated cursor unchanged' );
 		$commit();
+		// SQL formatting is not new capture semantics; string literals are.
+		$name = 'wd_graph_lab_page_update';
+		$definition = GraphSqlCapture::complement( true, true )[$name];
+		$formatted = $definition;
+		$formatted['body'] = str_replace( 'DECLARE next_generation', 'DECLARE  next_generation', $definition['body'] );
+		$replaceBody = static function ( array $definition ) use ( $db, $commit, $name ): void {
+			$commit();
+			$db->query( preg_replace( '/^CREATE TRIGGER /', 'CREATE OR REPLACE TRIGGER ',
+				GraphSqlCapture::statement( $name, $definition ) ), __METHOD__,
+				IDatabase::QUERY_CHANGE_SCHEMA | IDatabase::QUERY_NO_RETRY );
+			$commit();
+		};
+		try {
+			$replaceBody( $formatted );
+			$formatCapture = GraphSqlCapture::inspect( $db );
+			$commit();
+			same( 'metadata-match', $formatCapture['status'], 'SQL whitespace does not alter capture semantics' );
+			same( $exact['capture']['relation_metadata_sha256'], $formatCapture['relation_metadata_sha256'],
+				'Relation capture binding is formatting independent' );
+			$run( [ ...$maintain, '--maintain-dependency-observation',
+				'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
+			$semanticChange = $definition;
+			$semanticChange['body'] = str_replace( 'wd-touch-v1:', 'wd-touch-v1: ', $definition['body'] );
+			$replaceBody( $semanticChange );
+			$changedCapture = GraphSqlCapture::inspect( $db );
+			$commit();
+			same( 'metadata-different', $changedCapture['status'], 'Literal changes cannot pass as SQL formatting' );
+			$run( [ ...$maintain, '--maintain-dependency-observation',
+				'--confirm=maintain-reviewed-graph-observation' ], 'stopped', false );
+		} finally {
+			$replaceBody( $definition );
+		}
+		same( $originalState, file_get_contents( $statePath ), 'Capture tests never rewrite migration state' );
+		// A physical relocation is never accepted just because its owner and
+		// schema match. Simulate the old anchor in the isolated cursor and
+		// require the complete fresh audit before another observation binds.
+		$relocated = json_decode( $originalState, true, 32, JSON_THROW_ON_ERROR );
+		$relocated['relation_binding']['continuity_sha256'] = str_repeat( '0', 64 );
+		$write( $statePath, $relocated );
+		$run( $migrationArgs, 'stopped', false );
+		$run( [ ...$maintain, '--maintain-dependency-observation',
+			'--confirm=maintain-reviewed-graph-observation' ], 'stopped', false );
+		$relocation = $run( [ ...$reviewed, '--mode=migrate-relation-binding',
+			'--confirm=verify-relocated-relation-binding' ], 'relation-continuity-verified' );
+		same( 'verified', $relocation['status'], 'Fresh full relation audit proves continuity' );
+		same( false, $relocation['checkpoint_written'], 'Relocation does not publish a certificate' );
+		same( $relocation['relation_binding']['continuity_sha256'],
+			$exact['relation_continuity_sha256'], 'Observed physical anchor follows verified continuity' );
+		$originalState = file_get_contents( $statePath );
+		$commit();
+		same( $beforeUpgrade, Journal::epoch( $db ), 'Relocation proof preserves graph epoch' );
+		check( Journal::matchesFence( $db, $contract, time() ), 'Relocation proof preserves certificate' );
+		$commit();
 		echo "WD_GRAPH_RELATION_BINDING_MIGRATION=PASS $language\n";
 		echo "WD_GRAPH_CAPTURE_UPGRADE=PASS $language\n";
 	} finally {

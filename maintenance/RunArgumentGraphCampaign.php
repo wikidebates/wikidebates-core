@@ -207,7 +207,8 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode !== 'reconcile' && ( $this->hasOption( 'refresh-pages' ) || $this->hasOption( 'verified-repair' ) ) ) ||
 			( $mode === 'migrate-relation-binding' && ( !$this->hasOption( 'expected-database' ) ||
 				!$this->hasOption( 'reviewed-maintenance-file' ) ||
-				$this->getOption( 'confirm' ) !== 'migrate-reviewed-relation-binding' ||
+				!in_array( $this->getOption( 'confirm' ), [ 'migrate-reviewed-relation-binding', 'verify-relocated-relation-binding' ], true ) ||
+				( $this->getOption( 'confirm' ) === 'verify-relocated-relation-binding' && $this->hasOption( 'observe-legacy-sql-version' ) ) ||
 				$this->hasOption( 'repair-rounds' ) || $this->hasOption( 'pause-ms' ) ||
 				$this->hasOption( 'previous-reviewed-maintenance-file' ) ) ) ||
 			( $mode === 'upgrade-touch-capture' && ( !$this->hasOption( 'expected-database' ) ||
@@ -364,12 +365,58 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
 		$installed = $this->installation->verifyInstalled( $contract, null, true,
 			$this->getOption( 'observe-legacy-sql-version', null ) );
+		if ( $this->getOption( 'confirm' ) === 'verify-relocated-relation-binding' ) {
+			$this->verifyRelocatedBinding( $state, $installed, $review, $language, $token, $contract );
+			return;
+		}
 		$next = ArgumentGraphReviewedMaintenance::migrateBinding( $state, $installed, $review, $language, $token );
 		$this->installation->assertLock();
 		if ( $state !== $next ) {
 			$this->saveState( $next );
 		}
 		$this->emit( 'relation-binding-migrated', [ 'status' => $state === $next ? 'already-current' : 'migrated',
+			'relation_binding' => $next['relation_binding'], 'checkpoint_written' => false ] );
+	}
+
+	/** Only a genuine move requires this bounded, fresh, complete audit.
+	 * No acknowledgement, graph repair, scope seal or certificate is written.
+	 */
+	private function verifyRelocatedBinding( array $state, array $installed, array $review,
+		string $language, string $token, string $contract ): void {
+		$next = ArgumentGraphReviewedMaintenance::relocationCandidate( $state, $installed, $review, $language, $token );
+		if ( $next === $state ) {
+			$this->emit( 'relation-continuity-verified', [ 'status' => 'already-current', 'checkpoint_written' => false ] );
+			return;
+		}
+		$db = GraphStore::database();
+		$report = GraphStoredAudit::run( $language, 100000, 10, function (): void {
+			$this->installation->assertLock();
+		}, true, true, true );
+		$this->emit( 'relocation-audit', $report );
+		if ( $report['status'] !== 'observations-match' ||
+			(int)( $report['literal_unwitnessed_by_kind']['nonargument'] ?? 0 ) !== $report['literal_sources_without_agreement'] ||
+			$report['epoch_start'] !== $installed['relation_epoch'] || $report['epoch_end'] !== $installed['relation_epoch'] ) {
+			throw new RuntimeException( 'Fresh complete relocation proof did not match' );
+		}
+		$current = $this->installation->verifyInstalled( $contract, null, true );
+		ArgumentGraphReviewedMaintenance::assertBinding( $next, $current, $review, $language, $token );
+		if ( $current['relation_epoch'] !== $installed['relation_epoch'] ||
+			$current['database_sha256'] !== $installed['database_sha256'] ||
+			$current['capture']['metadata_sha256'] !== $installed['capture']['metadata_sha256'] ||
+			$current['schema_sha256'] !== $installed['schema_sha256'] ) {
+			throw new RuntimeException( 'Relocation installation changed during audit' );
+		}
+		$next['relation_binding']['epoch_floor'] = $current['relation_epoch'];
+		$this->installation->assertLock();
+		$this->commit();
+		$db->doAtomicSection( __METHOD__, function () use ( $db, $current, $next ): void {
+			if ( GraphChangeJournal::lockCleanEpoch( $db, $current['relation_epoch'] ) !== 'locked' ) {
+				throw new RuntimeException( 'Relation changes appeared after relocation proof' );
+			}
+			$this->saveState( $next );
+		}, IDatabase::ATOMIC_CANCELABLE );
+		$this->commit();
+		$this->emit( 'relation-continuity-verified', [ 'status' => 'verified',
 			'relation_binding' => $next['relation_binding'], 'checkpoint_written' => false ] );
 	}
 
