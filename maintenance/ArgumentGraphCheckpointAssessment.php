@@ -1,9 +1,9 @@
 <?php
 
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use Wikimedia\Rdbms\IDatabase;
@@ -71,7 +71,7 @@ final class ArgumentGraphCheckpointAssessment {
 		}
 		// Only the existing persistent reviewed scope may use the actual
 		// evidence lifetime instead of a scheduled maintenance lease.
-		if ( $relationOnly && ( $previousContract !== null || !GraphRenderCache::semanticEnabled() ||
+		if ( $relationOnly && ( $previousContract !== null || !GraphReadReview::enabled() ||
 			!GraphScopedNavigationProof::enabledForContract( $contract ) ) ) {
 			throw new InvalidArgumentException( 'Persistent checkpoint requires the installed semantic scope' );
 		}

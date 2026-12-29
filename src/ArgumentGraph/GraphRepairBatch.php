@@ -179,7 +179,7 @@ final class GraphRepairBatch {
 		$db = GraphStore::database();
 		$editorial = PHP_SAPI !== 'cli';
 		if ( !$db->trxLevel() || ( $editorial && ( !$reuseReviewed || $verifiedPlanner === null ||
-			$limit > 10 || !GraphRenderCache::semanticEnabled() ) ) ) {
+			$limit > 10 || !GraphReadReview::enabled() ) ) ) {
 			return [ 'status' => 'fresh-reviewed-reference-required' ];
 		}
 		self::validateBounds( $limit, $limit );
@@ -256,7 +256,7 @@ final class GraphRepairBatch {
 	public function applyEditorialLiteral( string $contract, string $language,
 		callable $guard, callable $synchronize ): array {
 		$limit = PHP_SAPI === 'cli' ? 100 : 10;
-		if ( !GraphRenderCache::semanticEnabled() || !$this->localOnly ||
+		if ( !GraphReadReview::enabled() || !$this->localOnly ||
 			!$this->prepared || count( $this->prepared ) > $limit ) {
 			return [ 'status' => 'unsupported-editorial-scope' ];
 		}

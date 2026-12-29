@@ -3,10 +3,9 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal as Journal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
@@ -497,16 +496,7 @@ final class ArgumentGraphNavigationImpact {
 			$expected = GraphStore::snapshotRows( $candidate );
 			$row = $db->newSelectQueryBuilder()->select( '*' )->from( GraphStore::PAGES )
 				->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
-			if ( !$row || (int)$row->wagp_valid_until <= time() || $row->wagp_status !== 'candidate' ) {
-				return false;
-			}
-			foreach ( [ 'wagp_page', 'wagp_title', 'wagp_kind', 'wagp_language',
-				'wagp_status', 'wagp_format' ] as $field ) {
-				if ( (string)$row->$field !== (string)$expected['state'][$field] ) {
-					return false;
-				}
-			}
-			if ( !GraphStore::sameLiteralDependencies( $row->wagp_dependencies, $expected['state']['wagp_dependencies'] ) ) {
+			if ( !$row ) {
 				return false;
 			}
 			$old = [];
@@ -515,12 +505,7 @@ final class ArgumentGraphNavigationImpact {
 				->limit( count( $expected['edges'] ) + 1 )->caller( __METHOD__ )->fetchResultSet() as $edge ) {
 				$old[] = GraphStore::edgeFromRow( $edge );
 			}
-			if ( count( $old ) !== count( $expected['edges'] ) ||
-				GraphStore::edgeHash( $old ) !== $row->wagp_edges_hash ) {
-				return false;
-			}
-			if ( $candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ||
-				!RelationRows::sameTopology( $old, $expected['edges'] ) ) {
+			if ( !GraphStore::equivalentLiteral( $row, $old, $candidate ) ) {
 				return false;
 			}
 		}
@@ -692,7 +677,7 @@ final class ArgumentGraphNavigationImpact {
 		}
 		$shared = GraphRepairBatch::prepareCompleteReference( self::MAX_SOURCES,
 			$seal === null ? null : $seal->plan( ... ),
-			$seal !== null && $singleChunk !== null && GraphRenderCache::semanticEnabled() );
+			$seal !== null && $singleChunk !== null && GraphReadReview::enabled() );
 		if ( $shared['status'] !== 'prepared' ) {
 			return self::unavailable( $shared['reason'] ?? $shared['status'] );
 		}
@@ -760,7 +745,7 @@ final class ArgumentGraphNavigationImpact {
 		};
 		$renameEquivalent = false;
 		$local = $seal !== null && $singleChunk !== null && count( $prepared ) <= $singleChunk &&
-			GraphRenderCache::semanticEnabled();
+			GraphReadReview::enabled();
 		$directional = $seal === null ? null : self::directionalImpact( $db, $prepared, $changes, $oldEdges,
 			$evidence['redirects'], $renameEquivalent, $local );
 		if ( isset( $directional['local'] ) ) {

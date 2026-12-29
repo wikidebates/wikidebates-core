@@ -651,7 +651,8 @@ final class ArgumentGraphDependencyIndex {
 	 * Throw on refusal: the enclosing transaction must roll back ALL
 	 * graph changes, acknowledgements, index rows and generation.
 	 */
-	public static function synchronize( IDatabase $db, int $before, int $after, array $sources ): void {
+	public static function synchronize( IDatabase $db, int $before, int $after, array $sources,
+		?array $previous = null ): void {
 		if ( !$db->trxLevel() || $before < 1 || $after < $before ||
 			Journal::epoch( $db, true ) !== $after ) {
 			throw new RuntimeException( 'fixture-index-invalid-boundary' );
@@ -682,12 +683,20 @@ final class ArgumentGraphDependencyIndex {
 			throw new ArgumentGraphDependencyObservationRefusal( 'fixture-index-projection-unavailable' );
 		}
 		if ( $after === $before ) {
-			// Observation-only writer: the generation and every dependency
-			// row must already match. Do not repair anything at this epoch.
-			if ( !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
-				throw new RuntimeException( 'fixture-index-observation-changed-keys' );
+			if ( $previous === null ) {
+				if ( !self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
+					throw new RuntimeException( 'fixture-index-observation-changed-keys' );
+				}
+				return;
 			}
-			return;
+			// A finite-to-literal conversion may discard parser-only
+			// keys. Prove the exact old index and the exact new rows.
+			if ( !self::matchesSourceRows( $db, $sources, $previous ) ) {
+				throw new RuntimeException( 'fixture-index-observation-old-keys-mismatch' );
+			}
+			if ( self::matchesSourceRows( $db, $sources, $expected['rows'] ) ) {
+				return;
+			}
 		}
 		// Lock the exact old keys, not just their number. A neutral source
 		// revision has the same dependency keys; preserve every such row.
@@ -712,7 +721,7 @@ final class ArgumentGraphDependencyIndex {
 		}
 		$db->update( self::GENERATION, [ 'wdg_epoch' => $after, 'wdg_rows' => $count ],
 			[ 'wdg_id' => 1, 'wdg_epoch' => $before ], __METHOD__ );
-		if ( $db->affectedRows() !== 1 ) {
+		if ( $db->affectedRows() !== 1 && !( $after === $before && $count === (int)$control->wdg_rows ) ) {
 			throw new RuntimeException( 'fixture-index-generation-mismatch' );
 		}
 	}

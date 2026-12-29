@@ -3,7 +3,6 @@
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use Wikimedia\Rdbms\IDatabase;
@@ -228,7 +227,7 @@ final class ArgumentGraphMaintenancePass {
 					$epoch = GraphChangeJournal::epoch( $db );
 					$live = GraphChangeJournal::matchesFence( $db, $reviewedRenewal['contract'], time() );
 					$commit();
-					if ( !$live && !GraphRenderCache::semanticEnabled() ) {
+					if ( !$live && !GraphReadReview::enabled() ) {
 						$remaining = array_merge( $remaining, $chunk );
 						continue;
 					}
@@ -241,13 +240,22 @@ final class ArgumentGraphMaintenancePass {
 						$sources = [];
 						foreach ( $chunk as $id ) {
 							$sources[] = GraphStore::preparePage( $id, false, true, true,
-								GraphRenderCache::semanticEnabled() );
+								GraphReadReview::enabled() );
 						}
 						return $sources;
 					}, IDatabase::ATOMIC_CANCELABLE );
 					$commit();
+					$previous = null;
 					$result = GraphStore::renewIdentical( $sources, $reviewedRenewal['language'],
-						$reviewedRenewal['contract'], $epoch );
+						$reviewedRenewal['contract'], $epoch,
+						$seal === null ? null : static function ( IDatabase $connection, int $generation, array $ids ) use ( $seal, &$previous ): bool {
+							$previous = $seal->lockObservation( $connection, $generation, $ids );
+							return $previous !== null;
+						},
+						$seal === null ? null : static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( $seal, &$previous ): void {
+							ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids, $previous );
+							$seal->finish( $connection, $before, $after, true );
+						} );
 					$commit();
 					$guard( $result['renewed'] > 0 );
 					$commit();
@@ -298,7 +306,7 @@ final class ArgumentGraphMaintenancePass {
 			$repairStart = hrtime( true );
 			$seal?->resetPlan();
 			$repair = null;
-			if ( $scopeEnabled ) {
+			if ( $seal !== null && $reviewedRenewal !== null ) {
 				// Entirely neutral captures are already readable, including
 				// a scope larger than the request's ten-source budget. Consume
 				// their observations with the same unchanged-generation writer.

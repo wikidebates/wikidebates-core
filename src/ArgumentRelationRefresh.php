@@ -7,7 +7,6 @@ use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveReadiness;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Revision\SlotRecord;
@@ -82,10 +81,6 @@ final class ArgumentRelationRefresh {
 				$revision = self::current( $child, $childId );
 				if ( $revision ) {
 					self::invalidate( $child, !GraphReadReview::enabled() );
-					// The move is already committed and its queue hint published.
-					// Complete the ordinary move response with fresh native
-					// parents if the optional reviewed worker is active.
-					GraphMoveReadiness::awaitAfterCommit( $child, $childId, $revision->getId() );
 				}
 			}, DeferredUpdates::PRESEND, $db );
 			return;

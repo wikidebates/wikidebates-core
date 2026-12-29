@@ -390,7 +390,7 @@ final class GraphStoredAudit {
 				// A canonical model may have new documentation or a new
 				// presentation fingerprint. Verify its actual current stable
 				// relation definition, not the historical observation revision.
-				if ( GraphRenderCache::semanticEnabled() &&
+				if ( GraphReadReview::enabled() &&
 					(int)$states[$id]->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
 					$dep['namespace'] === NS_TEMPLATE && $dep['page'] > 0 &&
 					$actual['status'] === 'public' && $actual['identity']['pageId'] === $dep['page'] &&
@@ -561,7 +561,7 @@ final class GraphStoredAudit {
 	}
 
 	private static function currentLiteralTerminal( ?object $row ): bool {
-		return GraphRenderCache::semanticEnabled() && $row !== null &&
+		return GraphReadReview::enabled() && $row !== null &&
 			(int)$row->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
 			(int)$row->wagp_revision > 0 && (int)( $row->actual_revision ?? 0 ) === (int)$row->wagp_revision;
 	}

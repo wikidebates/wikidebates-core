@@ -140,7 +140,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'elapsed-parser-deadline', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention', 'semantic-cache' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'elapsed-parser-deadline', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention', 'semantic-cache', 'production-relation-profile' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -5126,7 +5126,7 @@ PHP;
 	 * closed/scoped cases must never consume or publish a shared entry.
 	 */
 	public function scopedViews( string $title, string $parent, string $mode, array $registered,
-		?callable $refresh = null ): void {
+		?callable $refresh = null, bool $currentOnly = false ): void {
 		check( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' &&
 			in_array( $mode, [ 'global', 'scoped', 'closed', 'removed' ], true ), 'Explicit scoped view case' );
 		$available = $mode === 'global' || $mode === 'scoped';
@@ -5139,7 +5139,10 @@ PHP;
 		$views = $apis = 0;
 		$samples = [];
 		foreach ( [ [], $registered ] as $cookies ) {
-			foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			// Under the explicit historical anonymous-file policy the canonical
+			// anonymous page may be retained. The current API is still tested
+			// anonymously, and both registered skins must use fresh relations.
+			foreach ( $currentOnly && !$cookies ? [] : [ 'vector', 'minerva' ] as $skin ) {
 				if ( $refresh !== null ) { $refresh(); }
 				$log = $this->state . '/proof-debug.log';
 				$before = is_file( $log ) ? count( file( $log ) ) : 0;
@@ -5333,14 +5336,19 @@ PHP;
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'minerva',
 			] ), $cookies );
-			$this->pendingEditorView( $pending );
+			// The late mutation only advances page_touched on the existing
+			// parent revision. Its independently verified relation is unchanged.
+			same( 200, $pending['status'], 'Neutral SQL touch does not block the article' );
+			$this->content( $pending, $required,
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 			$next = $this->moveHintStamp();
-			check( $hint !== $next, 'Previously unannounced late SQL mutation is re-notified' );
 			$pending = $this->editorialRequest( '/index.php?' . http_build_query( [
 				'title' => $to, 'useskin' => 'vector-2022',
 			] ), $cookies );
-			$this->pendingEditorView( $pending );
-			same( $next, $this->moveHintStamp(), 'Second distinct token is also de-duplicated' );
+			same( 200, $pending['status'], 'Neutral SQL touch preserves both registered views' );
+			$this->content( $pending, $required,
+				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
+			same( $next, $this->moveHintStamp(), 'Neutral read does not churn the maintenance hint' );
 			$repairAfterMove();
 			foreach ( [ 'minerva', 'vector-2022' ] as $skin ) {
 				$ready = $this->editorialRequest( '/index.php?' . http_build_query( [
@@ -5482,24 +5490,28 @@ PHP;
 		same( 303, $saved['status'], 'Actual selected parent confirmation commits once' );
 		$inspectSaved();
 		$hint = $this->moveHintStamp();
-		$pending( $parents[0], 'minerva' );
-		$next = $this->moveHintStamp();
-		check( $next !== $hint, 'Confirmed parent has a fresh view target for its committed revision' );
+		$savedParent = $view( $parents[0], 'minerva' );
+		same( 200, $savedParent['status'], 'Rewritten parent available before graph repair' );
+		$this->content( $savedParent, [ $to ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		$pending( $parents[1], 'vector-2022' );
+		$next = $this->moveHintStamp();
+		check( $next !== $hint, 'Unchanged related parent re-notifies existing worker' );
 		$pending( $to, 'minerva' );
-		same( $next, $this->moveHintStamp(), 'All related views share the new confirmation budget' );
+		same( $next, $this->moveHintStamp(), 'Related views share the new confirmation budget' );
 		$repair();
 
-		// Reproduce the report exactly: the child is already complete,
-		// then a real dependent SQL mutation occurs before a parent visit.
+		// The child is already complete. The late SQL touch changes no
+		// source revision or relation, so both parents remain readable.
 		$ready( $to, 'minerva', [ ...$parents, $root ] );
 		$lateTouch();
 		same( $next, $this->moveHintStamp(), 'Late native touch has no editorial hint of its own' );
-		$pending( $parents[0], 'vector-2022' );
+		$savedParent = $view( $parents[0], 'vector-2022' );
+		same( 200, $savedParent['status'], 'Rewritten parent still shows its body after a late touch' );
+		$this->content( $savedParent, [ $to ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
+		$ready( $parents[1], 'minerva', [ $root, $customLabel ] );
 		$lateHint = $this->moveHintStamp();
-		check( $lateHint !== $next, 'Parent still owns its continuation after the child is shown' );
-		$pending( $parents[1], 'minerva' );
-		same( $lateHint, $this->moveHintStamp(), 'Same late token does not churn across parents' );
+		$ready( $parents[1], 'vector-2022', [ $root, $customLabel ] );
+		same( $lateHint, $this->moveHintStamp(), 'Neutral read does not churn the maintenance hint' );
 		$repair();
 		$ready( $parents[0], 'vector-2022', [ $root, $to ] );
 		$ready( $parents[1], 'minerva', [ $root, $customLabel ] );
@@ -5535,8 +5547,8 @@ PHP;
 		};
 		$pending = function ( string $skin ) use ( $view ): void {
 			$result = $view( $skin );
-			$this->pendingEditorView( $result );
-			check( str_contains( $result['cache_control'], 'no-store' ), 'Editorial continuation is private' );
+			same( 200, $result['status'], 'Saved article body is available before graph repair' );
+			$this->content( $result, [], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		};
 		$ready = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
@@ -5748,13 +5760,12 @@ PHP;
 			$inspectSaved( $summary );
 			check( $hint !== $this->moveHintStamp(), 'Ordinary form save signals the observer after commit' );
 			$viewPath = $saved['location'] . ( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) );
-			// Legacy continuation fixtures still exercise their old worker
-			// path. The current neutral argument save must be ready on the
-			// actual first GET, without any repair callback after the POST.
+			// Even when other inputs still require the worker, the saved
+			// body is not gated by graph publication.
 			if ( !$immediate ) {
 				$pending = $this->editorialRequest( $viewPath, $cookies );
-				$this->pendingEditorView( $pending );
-				check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
+				same( 200, $pending['status'], 'Saved form body available before repair' );
+				$this->content( $pending, [ $summary ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 				$repair();
 			}
 			$ready = $this->editorialRequest( $viewPath, $cookies );
@@ -5905,14 +5916,15 @@ PHP;
 				$trace = is_file( $log ) ? file_get_contents( $log ) : '';
 				check( !str_contains( $trace, 'Move readiness wait started' ),
 					'Absent or stalled observer never delays the committed response' );
-				// Follow the real redirect before allowing repair. Reuse lands
-				// on the parent, which needs its own continuation if it is an
-				// argument. Debates have no argument-navigation stamp.
+				// Reuse lands on the edited parent. Its local child link is
+				// already saved; only the child needs incoming navigation.
 				$pendingPaths = [];
-				if ( $selection === null || $config['types'][$role]['parentTemplate'] === $config['argumentTemplate'] ) {
+				if ( $selection === null ) {
 					$pendingPaths[] = $saved['location'] . '&useskin=' . urlencode( $postSkin );
-				}
-				if ( $selection !== null ) {
+				} else {
+					$view = $this->editorialRequest( $saved['location'] . '&useskin=' . urlencode( $postSkin ), $cookies );
+					same( 200, $view['status'], 'Edited parent available before link repair' );
+					$this->content( $view, [ $child ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 					$pendingPaths[] = '/index.php?' . http_build_query( [ 'title' => $child, 'useskin' => $postSkin ] );
 				}
 				foreach ( $pendingPaths as $pendingPath ) {
