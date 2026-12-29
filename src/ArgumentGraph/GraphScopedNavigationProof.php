@@ -299,7 +299,7 @@ final class GraphScopedNavigationProof {
 		if ( ( PHP_SAPI !== 'cli' && ( !$requirePublication ||
 				!isset( $witness['index_seal'] ) || !self::enabledForContract( $contract ) ) ) ||
 			$now < 1 || $payload === null ||
-			( isset( $witness['directional']['local'] ) && !GraphRenderCache::semanticEnabled() ) ||
+			( isset( $witness['directional']['local'] ) && !GraphReadReview::enabled() ) ||
 			$witness['contract'] !== $contract || $witness['valid_until'] <= $now ||
 			$witness['valid_until'] > $now + self::MAX_AGE ||
 			( isset( $witness['continuation'] ) && !$requirePublication ) ||

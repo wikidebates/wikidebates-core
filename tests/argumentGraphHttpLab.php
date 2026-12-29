@@ -140,7 +140,7 @@ final class WDGraphHttpLab {
 	}
 
 	public function setFlag( string $flag, bool $enabled ): void {
-		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'elapsed-parser-deadline', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention', 'semantic-cache' ], true ) ) {
+		if ( !in_array( $flag, [ 'deny-parent', 'disable-html', 'rotate-domain', 'veto-output', 'veto-eligibility', 'veto-messages', 'elapsed-parser-deadline', 'allow-reading-cookies', 'shared-reading', 'reading-private-transform', 'vary-reading-cookie', 'vary-chronology-cookie', 'chronology-cold', 'chronology-extra-cookie', 'chronology-fake-cookie', 'chronology-body-marker', 'chronology-external-cluster', 'late-profile-hint', 'editorial-links', 'editorial-links-retention', 'semantic-cache', 'production-relation-profile' ], true ) ) {
 			throw new InvalidArgumentException( 'Unknown HTTP fixture flag' );
 		}
 		$path = $this->state . '/' . $flag;
@@ -5535,8 +5535,8 @@ PHP;
 		};
 		$pending = function ( string $skin ) use ( $view ): void {
 			$result = $view( $skin );
-			$this->pendingEditorView( $result );
-			check( str_contains( $result['cache_control'], 'no-store' ), 'Editorial continuation is private' );
+			same( 200, $result['status'], 'Saved article body is available before graph repair' );
+			$this->content( $result, [], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 		};
 		$ready = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
@@ -5748,13 +5748,12 @@ PHP;
 			$inspectSaved( $summary );
 			check( $hint !== $this->moveHintStamp(), 'Ordinary form save signals the observer after commit' );
 			$viewPath = $saved['location'] . ( isset( $query['useskin'] ) ? '' : '&useskin=' . urlencode( $skin ) );
-			// Legacy continuation fixtures still exercise their old worker
-			// path. The current neutral argument save must be ready on the
-			// actual first GET, without any repair callback after the POST.
+			// Even when other inputs still require the worker, the saved
+			// body is not gated by graph publication.
 			if ( !$immediate ) {
 				$pending = $this->editorialRequest( $viewPath, $cookies );
-				$this->pendingEditorView( $pending );
-				check( str_contains( $pending['cache_control'], 'no-store' ), 'Form continuation is private' );
+				same( 200, $pending['status'], 'Saved form body available before repair' );
+				$this->content( $pending, [ $summary ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 				$repair();
 			}
 			$ready = $this->editorialRequest( $viewPath, $cookies );
@@ -5905,14 +5904,15 @@ PHP;
 				$trace = is_file( $log ) ? file_get_contents( $log ) : '';
 				check( !str_contains( $trace, 'Move readiness wait started' ),
 					'Absent or stalled observer never delays the committed response' );
-				// Follow the real redirect before allowing repair. Reuse lands
-				// on the parent, which needs its own continuation if it is an
-				// argument. Debates have no argument-navigation stamp.
+				// Reuse lands on the edited parent. Its local child link is
+				// already saved; only the child needs incoming navigation.
 				$pendingPaths = [];
-				if ( $selection === null || $config['types'][$role]['parentTemplate'] === $config['argumentTemplate'] ) {
+				if ( $selection === null ) {
 					$pendingPaths[] = $saved['location'] . '&useskin=' . urlencode( $postSkin );
-				}
-				if ( $selection !== null ) {
+				} else {
+					$view = $this->editorialRequest( $saved['location'] . '&useskin=' . urlencode( $postSkin ), $cookies );
+					same( 200, $view['status'], 'Edited parent available before link repair' );
+					$this->content( $view, [ $child ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
 					$pendingPaths[] = '/index.php?' . http_build_query( [ 'title' => $child, 'useskin' => $postSkin ] );
 				}
 				foreach ( $pendingPaths as $pendingPath ) {

@@ -12,7 +12,6 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSnapshot;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
@@ -42,7 +41,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
 		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, upgrade-touch-capture, rollback', false, true );
-		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight: validate actual relations, not the historical runtime digest (automatic for positive semantic maintenance)' );
+		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight: validate actual relations, not the historical runtime digest (automatic for ordinary positive reviewed reader maintenance)' );
 		$this->addOption( 'observe-review-installation', 'Preflight only: observe exact graph schema, capture and seal presence without writes' );
 		$this->addOption( 'language', 'Expected wiki language (fr/en)', true, true );
 		$this->addOption( 'campaign-id', 'Private 32-hex identifier, retained for rollback', true, true );
@@ -252,7 +251,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			return;
 		}
 		if ( $mode === 'preflight' ) {
-			if ( $this->hasOption( 'relation-only-maintenance' ) && GraphRenderCache::semanticEnabled() ) {
+			if ( $this->hasOption( 'relation-only-maintenance' ) && GraphReadReview::configuredContract( $language ) !== null ) {
 				$this->emit( 'preflight', $this->installation->readiness( $this->hasOption( 'observe-review-installation' ) ) +
 					[ 'relation_only_maintenance' => true ] + ArgumentGraphReviewedMaintenance::configuredReviewObservation( $language ) );
 				return;
@@ -853,11 +852,11 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$sealKey => [ 'status' => $revoke() ], 'revocation_only' => true ] );
 			return;
 		}
-		// In persistent semantic mode the review binds this installation, not
+		// The ordinary reader review binds this installation, not
 		// the lifetime of unrelated parser or deployment settings. The existing
 		// repair/audit path verifies actual source, model and target evidence.
 		$relationOnly = $review !== null && $maintain && $seconds > 0 && $previousContract === null &&
-			!$this->hasOption( 'recover-quarantine' ) && GraphRenderCache::semanticEnabled();
+			!$this->hasOption( 'recover-quarantine' ) && GraphReadReview::configuredContract( $language ) !== null;
 		$runtime = null;
 		try {
 			if ( $relationOnly ) {

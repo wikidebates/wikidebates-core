@@ -415,7 +415,7 @@ final class GraphChangeJournal {
 	/** Consume only exact neutral-template observations, not graph repairs. */
 	public static function acknowledgeNeutralTemplates( IDatabase $db, string $contract ): int {
 		self::requireTransaction( $db );
-		if ( !GraphRenderCache::semanticEnabled() || $db->getType() !== 'mysql' ) {
+		if ( !GraphReadReview::enabled() || $db->getType() !== 'mysql' ) {
 			return 0;
 		}
 		$epoch = self::epoch( $db );
@@ -482,7 +482,7 @@ final class GraphChangeJournal {
 		$quoted = $db->addQuotes( $contract );
 		$expectedEpoch = $epoch === null ? '' : " AND graph_control.wagc_generation=$epoch";
 		$dirty = 'graph_pending.wagc_namespace<>-1';
-		if ( $db->getType() === 'mysql' && GraphRenderCache::semanticEnabled() ) {
+		if ( $db->getType() === 'mysql' && GraphReadReview::enabled() ) {
 			$pages = $db->tableName( 'page' );
 			$graph = $db->tableName( GraphStore::PAGES );
 			$neutral = self::neutralCondition( $db, $contract, 'graph_pending', 'p_neutral', 'g_neutral' );

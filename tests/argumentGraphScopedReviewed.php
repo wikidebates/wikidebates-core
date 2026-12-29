@@ -2267,6 +2267,7 @@ try {
 			'{{Argument|summary=Revision {{REVISIONID}}|citation=[[WD ordinary link]]|keywords=New keyword}}',
 			$independentParentTitle->getPrefixedText(), $editor );
 		$assertImmediate();
+		$httpLab->setFlag( 'production-relation-profile', true );
 		// Actual FR/EN editorial fields, independently changed, not the
 		// fallback English aliases on a French fixture.
 		[ $summaryField, $quoteField, $sectionField, $keywordField ] = $language === 'fr' ?
@@ -2386,6 +2387,7 @@ try {
 				$beforeNeutralSave();
 			}, [ $independentParentTitle->getPrefixedText() ], true );
 		echo "WD_GRAPH_NEUTRAL_GENERATION=PASS $language\n";
+		$httpLab->setFlag( 'production-relation-profile', false );
 		$editorialScope = null;
 		$beforeNeutralSave();
 		$httpLab->directionalEditorialSave( $independentTitle->getPrefixedText(),
@@ -2421,6 +2423,7 @@ try {
 		// The source article must render its new local child list before
 		// even a private scope has been prepared. Check the real pending
 		// tokens and outgoing rows on both sides of each registered GET.
+		$httpLab->setFlag( 'production-relation-profile', true );
 		$sourceId = $independentParent->getPageId();
 		$sourceEdges = static function () use ( $db, $sourceId, $commit ): array {
 			$rows = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
@@ -2455,6 +2458,7 @@ try {
 			$httpLab->scopedViews( $independentTitle->getPrefixedText(),
 				$independentParentTitle->getPrefixedText(), $present ? 'global' : 'removed', $editor );
 		}
+		$httpLab->setFlag( 'production-relation-profile', false );
 		// More parents than the old web reconciliation budget, two actual
 		// consecutive API edits, both first views, then the actual worker.
 		// Only the saved article observation is rebound, never its parents.

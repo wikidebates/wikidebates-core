@@ -108,7 +108,7 @@ final class GraphParentNavigation {
 			$current = $scope['directional']['current'] ?? [];
 			$except = $current ? ' AND p.page_id NOT IN (' . implode( ',', array_column( $current, 'id' ) ) . ')' : '';
 			$identity = [ '(' . GraphChangeJournal::sourceIdentityPredicate( $db, $contract,
-				$scope === null && GraphRenderCache::semanticEnabled() ) . $except . ')' ];
+				$scope === null && GraphReadReview::enabled() ) . $except . ')' ];
 			foreach ( $current as $entry ) {
 				$identity[] = '(' . $db->makeList( [
 					'p.page_id' => $entry['id'], 'p.page_latest' => $entry['revision'],

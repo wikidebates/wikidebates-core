@@ -9,9 +9,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
@@ -39,7 +37,7 @@ final class ArgumentGraphDependencySeal {
 
 	public function __construct( private readonly IDatabase $db, private readonly string $token,
 		private readonly string $contract, bool $editorial = false ) {
-		if ( ( PHP_SAPI !== 'cli' && ( !$editorial || !GraphRenderCache::semanticEnabled() ||
+		if ( ( PHP_SAPI !== 'cli' && ( !$editorial || !GraphReadReview::enabled() ||
 			GraphReadReview::configuredContract( MediaWikiServices::getInstance()->getContentLanguage()->getCode() ) !== $contract ) ) ||
 			$db->getType() !== 'mysql' ||
 			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) ) {
@@ -70,7 +68,7 @@ final class ArgumentGraphDependencySeal {
 	 */
 	public static function classifyNeutralTemplate( int $page, string $title, int $revision,
 		string $contract, bool $sameDefinition = false ): bool {
-		if ( !GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+		if ( GraphReadReview::configuredContract( MediaWikiServices::getInstance()->getContentLanguage()->getCode() ) !== $contract ) {
 			return false;
 		}
 		$db = GraphStore::database();
@@ -96,8 +94,7 @@ final class ArgumentGraphDependencySeal {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
-		if ( !GraphRenderCache::semanticEnabled() || $contract === null ||
-			!GraphScopedNavigationProof::enabledForContract( $contract ) ) {
+		if ( $contract === null ) {
 			return null;
 		}
 		$review = $services->getMainConfig()->get( GraphReadReview::CONFIG );
@@ -145,9 +142,14 @@ final class ArgumentGraphDependencySeal {
 			if ( !$matched || !ArgumentGraphNavigationImpact::equivalentTopology( $db, $prepared['prepared'] ) ) {
 				return null;
 			}
+			$previous = null;
+			$ids = array_column( $prepared['prepared'], 'id' );
 			$result = $prepared['batch']->applyEditorialLiteral( $contract, $language,
-				$seal->lockPlanned( ... ), static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( $seal ): void {
-					ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids );
+				static function ( IDatabase $connection, int $epoch ) use ( $seal, $ids, &$previous ): bool {
+					$previous = $seal->lockObservation( $connection, $epoch, $ids, true );
+					return $previous !== null;
+				}, static function ( IDatabase $connection, int $before, int $after, array $ids ) use ( $seal, &$previous ): void {
+					ArgumentGraphDependencyIndex::synchronize( $connection, $before, $after, $ids, $previous );
 					$seal->finish( $connection, $before, $after, true );
 				} );
 			return $result['status'] === 'reconciled-candidates' &&
@@ -966,6 +968,21 @@ final class ArgumentGraphDependencySeal {
 		return $this->locked;
 	}
 
+	/** Snapshot the old, verified dependency keys before an observation-only
+	 * write. A clean expiry renewal has no dirty planner reference.
+	 */
+	public function lockObservation( IDatabase $db, int $epoch, array $ids, bool $alreadyPlanned = false ): ?array {
+		if ( !$alreadyPlanned ) {
+			$this->resetPlan();
+			$this->planned = $this->verifiedPlanRow( $db, $epoch );
+		}
+		if ( !$this->lockPlanned( $db, $epoch ) ) {
+			return null;
+		}
+		$expected = ArgumentGraphDependencyIndex::expected( $db, $ids, true );
+		return $expected['status'] === 'candidate' ? $expected['rows'] : null;
+	}
+
 	/** Carry trust only through actual independently verified indexed writes. */
 	public function finish( IDatabase $db, int $before, int $after, bool $synchronized ): void {
 		$planned = $this->planned;
@@ -990,8 +1007,7 @@ final class ArgumentGraphDependencySeal {
 		}
 		if ( $row === null || $count === null || $row['revision'] <= $planned['revision'] ||
 			$row['verified_revision'] !== $planned['verified_revision'] || $row['epoch'] !== $before ||
-			$row['rows'] !== $planned['rows'] || $row['binding'] !== $planned['binding'] ||
-			( $after === $before && $count !== $planned['rows'] ) ) {
+			$row['rows'] !== $planned['rows'] || $row['binding'] !== $planned['binding'] ) {
 			throw new RuntimeException( 'Dependency seal writer revision mismatch' );
 		}
 		$this->planned = $this->stamp( $row, $planned['binding'], $after, $count );

@@ -118,18 +118,13 @@ final class GraphStore {
 				// Retain the original edge bytes, including historical terminal
 				// revision metadata. A neutral source never writes any edge.
 				if ( !$repair || !$candidate->reused || !$oldState ||
-					$oldState->wagp_status !== 'candidate' || $oldHash !== self::edgeHash( $stored ) ||
-					$candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ||
-					array_diff_key( array_diff_assoc( $state, (array)$oldState ), array_fill_keys( [
-						'wagp_revision', 'wagp_touched', 'wagp_fingerprint', 'wagp_valid_until', 'wagp_edges_hash',
-						'wagp_dependencies',
-					], true ) ) ||
-					!RelationRows::sameTopology( $stored, $candidate->edges ) ||
-					!self::sameLiteralDependencies( $oldState->wagp_dependencies, $state['wagp_dependencies'] ) ) {
+					!self::equivalentLiteral( $oldState, $stored, $candidate ) ) {
 					return 'changed-topology';
 				}
 				$state['wagp_edges_hash'] = $oldHash;
-				$state['wagp_dependencies'] = $oldState->wagp_dependencies;
+				if ( self::sameLiteralDependencies( $oldState->wagp_dependencies, $state['wagp_dependencies'] ) ) {
+					$state['wagp_dependencies'] = $oldState->wagp_dependencies;
+				}
 				$delta = null;
 				$rewrite = false;
 			}
@@ -226,7 +221,8 @@ final class GraphStore {
 	 * Any refusal rolls back the ENTIRE chunk; use the ordinary durable
 	 * repair path instead. The caller must commit before starting a new chunk.
 	 */
-	public static function renewIdentical( array $sources, string $language, string $contract, int $epoch ): array {
+	public static function renewIdentical( array $sources, string $language, string $contract, int $epoch,
+		?callable $lockIndex = null, ?callable $syncIndex = null ): array {
 		if ( !$sources || count( $sources ) > 10 || !in_array( $language, [ 'fr', 'en' ], true ) ||
 			!preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $epoch < 1 ) {
 			throw new \InvalidArgumentException( 'Expected bounded reviewed expiry batch' );
@@ -236,7 +232,7 @@ final class GraphStore {
 			throw new \LogicException( 'Expiry renewal requires a fresh maintenance transaction' );
 		}
 		try {
-			return $db->doAtomicSection( __METHOD__, static function () use ( $db, $sources, $language, $contract, $epoch ): array {
+			return $db->doAtomicSection( __METHOD__, static function () use ( $db, $sources, $language, $contract, $epoch, $lockIndex, $syncIndex ): array {
 				if ( GraphChangeJournal::lockCleanEpoch( $db, $epoch ) !== 'locked' ) {
 					throw new GraphIdenticalRenewalAbort( 'not-clean' );
 				}
@@ -247,7 +243,7 @@ final class GraphStore {
 					// existing clean-epoch locks, permit exact renewal without
 					// writing or resurrecting the reader checkpoint. Foreign or
 					// inconsistent control rows are never adopted.
-					if ( PHP_SAPI !== 'cli' || !GraphRenderCache::semanticEnabled() ||
+					if ( PHP_SAPI !== 'cli' || !GraphReadReview::enabled() ||
 						GraphReadReview::configuredContract( $language ) !== $contract ) {
 						throw new GraphIdenticalRenewalAbort( 'no-live-baseline' );
 					}
@@ -265,6 +261,7 @@ final class GraphStore {
 					}
 				}
 				$seen = [];
+				$indexed = false;
 				foreach ( $sources as $source ) {
 					$candidate = $source['candidate'] ?? null;
 					$id = $source['id'] ?? null;
@@ -292,6 +289,27 @@ final class GraphStore {
 						$candidate->validUntil <= $oldUntil ) {
 						throw new GraphIdenticalRenewalAbort( 'not-live-extension' );
 					}
+					// A finite historical parser observation can become literal
+					// evidence under the existing clean-epoch and index locks.
+					if ( $candidate->reused && (int)$row->wagp_revision === $candidate->identity['revisionId'] &&
+						self::equivalentLiteral( $row, self::storedEdges( $db, $id, true ), $candidate ) &&
+						$lockIndex !== null && $syncIndex !== null ) {
+						if ( !$indexed ) {
+							$indexed = $lockIndex( $db, $epoch, array_column( $sources, 'id' ) );
+						}
+						if ( $indexed ) {
+							$expected['wagp_edges_hash'] = $row->wagp_edges_hash;
+							if ( self::sameLiteralDependencies( $row->wagp_dependencies, $expected['wagp_dependencies'] ) ) {
+								$expected['wagp_dependencies'] = $row->wagp_dependencies;
+							}
+							$db->update( self::PAGES, array_diff_assoc( $expected, $stored ),
+								[ 'wagp_page' => $id, 'wagp_valid_until' => $oldUntil ], __METHOD__ );
+							if ( $db->affectedRows() !== 1 ) {
+								throw new GraphIdenticalRenewalAbort( 'changed-expiry' );
+							}
+							continue;
+						}
+					}
 					unset( $stored['wagp_valid_until'], $expected['wagp_valid_until'] );
 					foreach ( $expected as $field => $value ) {
 						// DB adapters return integral fields as ints or strings.
@@ -311,6 +329,9 @@ final class GraphStore {
 					if ( $db->affectedRows() !== 1 ) {
 						throw new GraphIdenticalRenewalAbort( 'changed-expiry' );
 					}
+				}
+				if ( $indexed ) {
+					$syncIndex( $db, $epoch, $epoch, array_keys( $seen ) );
 				}
 				// An inactive checkpoint cannot serve reads. As in verified
 				// repair chunks, permit terminal state checks to be deferred
@@ -488,6 +509,44 @@ final class GraphStore {
 		return $before !== null && $before === $keys( $right );
 	}
 
+	/** A verified literal projection may replace finite parser evidence without
+	 * changing any edge. Only discard presentation dependencies; never adopt
+	 * a different canonical model identity. The owning writer must verify
+	 * and synchronize the old index rows in the same transaction.
+	 */
+	public static function equivalentLiteral( object $old, array $edges, GraphCandidate $candidate ): bool {
+		$state = self::candidateState( $candidate );
+		if ( $old->wagp_status !== 'candidate' || (int)$old->wagp_valid_until < 1 ||
+			$candidate->validUntil !== GraphCandidate::LITERAL_VALID_UNTIL ||
+			$old->wagp_edges_hash !== self::edgeHash( $edges ) ||
+			!RelationRows::sameTopology( $edges, $candidate->edges ) ||
+			array_diff_key( array_diff_assoc( $state, (array)$old ), array_fill_keys( [
+				'wagp_revision', 'wagp_touched', 'wagp_fingerprint', 'wagp_valid_until',
+				'wagp_edges_hash', 'wagp_dependencies',
+			], true ) ) ) {
+			return false;
+		}
+		if ( self::sameLiteralDependencies( $old->wagp_dependencies, $state['wagp_dependencies'] ) ) {
+			return true;
+		}
+		if ( !$candidate->reused || (int)$old->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL ) {
+			return false;
+		}
+		$previous = json_decode( $old->wagp_dependencies, true );
+		if ( !is_array( $previous ) || !array_is_list( $previous ) ) {
+			return false;
+		}
+		foreach ( $candidate->dependencies as $dep ) {
+			$matches = array_filter( $previous, static fn ( $row ): bool =>
+				is_array( $row ) && ( $row['namespace'] ?? null ) === $dep['namespace'] &&
+				( $row['title'] ?? null ) === $dep['title'] );
+			if ( count( $matches ) !== 1 || ( reset( $matches )['page'] ?? null ) !== $dep['page'] ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/**
 	 * Shared diagnostic comparison of an observed state and the actual
 	 * ordered edge rows, not just the saved digest. The caller must own
@@ -503,7 +562,7 @@ final class GraphStore {
 			}
 			$actual = is_int( $value ) ? (int)$state->$field : $state->$field;
 			$matchesSource = $matchesSource && ( $actual === $value ||
-				( $field === 'wagp_dependencies' && GraphRenderCache::semanticEnabled() &&
+				( $field === 'wagp_dependencies' && GraphReadReview::enabled() &&
 					$candidate->validUntil === GraphCandidate::LITERAL_VALID_UNTIL &&
 					(int)$state->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
 					self::sameLiteralDependencies( $actual, $value ) ) );
@@ -513,7 +572,7 @@ final class GraphStore {
 			$state->wagp_edges_hash !== $storedHash => 'corrupt-edges',
 			!$matchesSource || (int)$state->wagp_valid_until <= $now || $candidate->validUntil <= $now => 'stale-state',
 			$storedHash !== $expected['wagp_edges_hash'] &&
-				!( GraphRenderCache::semanticEnabled() && $candidate->validUntil === GraphCandidate::LITERAL_VALID_UNTIL &&
+				!( GraphReadReview::enabled() && $candidate->validUntil === GraphCandidate::LITERAL_VALID_UNTIL &&
 					(int)$state->wagp_valid_until === GraphCandidate::LITERAL_VALID_UNTIL &&
 					RelationRows::sameTopology( $storedEdges, $candidate->edges ) ) => 'changed-edges',
 			default => 'matching-candidate',

@@ -1,7 +1,7 @@
 <?php
 
+use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof;
 use Wikimedia\Rdbms\IDatabase;
 
@@ -78,7 +78,7 @@ final class ArgumentGraphCheckpointCycle {
 	 */
 	private static function deferLocalPending( IDatabase $db, string $contract,
 		?string $previousContract ): bool {
-		if ( PHP_SAPI !== 'cli' || $previousContract !== null || !GraphRenderCache::semanticEnabled() ||
+		if ( PHP_SAPI !== 'cli' || $previousContract !== null || !GraphReadReview::enabled() ||
 			!GraphScopedNavigationProof::enabledForContract( $contract ) ) {
 			return false;
 		}

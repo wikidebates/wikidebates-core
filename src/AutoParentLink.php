@@ -8,7 +8,6 @@ use MediaWiki\Content\TextContent;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveReadiness;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveViewGate;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
@@ -417,23 +416,12 @@ class AutoParentLink {
 			if ( !$semantic && PHP_SAPI !== 'cli' ) {
 				// The normal save continuation intentionally excludes AddArgument.
 				// Remember the exact committed child after checking the parent link.
-				// Reuse redirects to the edited parent, not the existing child.
-				// Only argument parents produce the navigation stamp required by
-				// the continuation; a debate must not enter this gate.
+				// The edited parent displays its own saved wikitext immediately.
 				try {
 					$subjects = [ [
 						'title' => $child, 'id' => $childRevision->getPageId(),
 						'revision' => $childRevisionId, 'parent' => $savedParentRevisionId !== null,
 					] ];
-					if ( $savedParentRevisionId !== null &&
-						$parentRevision->getId() === $savedParentRevisionId &&
-						$parentRevision->getVisibility() === 0 &&
-						$config['types'][$type]['parentTemplate'] === $config['argumentTemplate'] ) {
-						$subjects[] = [
-							'title' => $parent, 'id' => $parentRevision->getPageId(),
-							'revision' => $savedParentRevisionId, 'parent' => false,
-						];
-					}
 					GraphMoveViewGate::rememberMany( RequestContext::getMain(), $subjects );
 				} catch ( \Throwable $error ) {
 					// The already-saved parent link must not fail with the session.
@@ -456,12 +444,6 @@ class AutoParentLink {
 					}
 				} finally {
 					ArgumentRelationRefresh::invalidateParentNavigation( $child );
-				}
-				if ( !$semantic ) {
-					// The parent edit is committed. As for a rename, allow the
-					// existing reviewed worker to publish before the editor follows
-					// the response. Never repair or certify in the web request.
-					GraphMoveReadiness::awaitAfterCommit( $child, $revision->getPageId(), $childRevisionId );
 				}
 				// SQL readers derive inherited relations from current edges.
 				// Never queue descendant semantic writes when SMW is absent.

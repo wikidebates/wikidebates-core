@@ -147,9 +147,11 @@ function wdGraphHttpSettings( $settings ): void {
 		'WikidebatesNativeGraphIndependentFileDeadline' => getenv('WD_TEST_INDEPENDENT_FILE_DEADLINE') === '1' ?
 			($cfg['fixture_independent_file_deadline'] ?? false) : false,
 		'WikidebatesNativeGraphCacheReuse' => true,
-		'WikidebatesNativeGraphSemanticCacheReuse' => is_file( $state . '/semantic-cache' ),
-		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/editorial-links' ) ?
-			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1',
+		'WikidebatesNativeGraphSemanticCacheReuse' => is_file( $state . '/semantic-cache' ) &&
+			!is_file( $state . '/production-relation-profile' ),
+		'WikidebatesNativeGraphParentFileRetention' => is_file( $state . '/production-relation-profile' ) ||
+			( is_file( $state . '/editorial-links' ) ?
+			is_file( $state . '/editorial-links-retention' ) : getenv( 'WD_TEST_PARENT_FILE_RETENTION' ) === '1' ),
 		'WikidebatesNativeGraphHtmlCacheReuse' => !is_file( $state . '/disable-html' ),
 		'WikidebatesNativeGraphReviewedReplacement' => getenv('WD_TEST_REVIEWED_REPLACEMENT') === '1' &&
 			is_file($state . '/reviewed-replacement-enabled'),
