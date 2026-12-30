@@ -695,7 +695,7 @@ final class WDGraphHttpLab {
 			[$closedExit, $closedLog] = $collect($children['closed'], 12);
 			check($closedExit === 0 && str_contains($closedLog, '"state":"graph-deferred"') &&
 				$journal->snapshot() === $paused, 'Dirty graph refuses new session without changing checkpoint');
-			$this->closed($argument, [$remainingParent, $removedParent], 'wk-graph-navigation-unavailable');
+			$this->uncachedSnapshot($argument, [$remainingParent, $removedParent]);
 
 			$newEpoch = $repair();
 			check(is_int($newEpoch) && $newEpoch > $epoch, 'Real edited graph has a new sealed generation');

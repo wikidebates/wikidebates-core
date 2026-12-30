@@ -104,7 +104,7 @@ $robotEdit( $argument( '|summary=Unrelated actual edit one' ) );
 check( !$hit( $b ) && !$admit( $proof ), 'Dirty graph vetoes original proof' );
 $commit();
 if ( $httpLab ) {
-	$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+	$httpLab->uncachedSnapshot( $b, [ $alpha, $beta ] );
 	$httpLab->readApi( $b, 'vector', 'parser', 'targeted-dirty' );
 	$commit();
 }
