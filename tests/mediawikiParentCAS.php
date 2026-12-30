@@ -31,6 +31,9 @@ $parentPage = $services->getWikiPageFactory()->newFromTitle( $parentTitle );
 $parentText = $parentPage->getContent( SlotRecord::MAIN )->getText();
 check( str_contains( $parentText, 'Wikidebates First fixture child' ), 'First child linked automatically' );
 check( str_contains( $parentText, 'Wikidebates Second fixture child' ), 'Second child linked automatically' );
+same( "{{Debate\n|topic=Fixture\n|pro-arguments={{Pro argument\n|page=Wikidebates First fixture child\n}}"
+	. "{{Pro argument\n|page=Wikidebates Second fixture child\n}}\n}}", $parentText,
+	'Automatic creation uses canonical parent and adjacent child template boundaries' );
 
 // Reproduce a stale edit without affecting a production page. The CAS guard
 // must reject a write based on an older revision rather than lose new content.
@@ -79,7 +82,7 @@ $labelledUpdater->saveRevision( CommentStoreComment::newUnsavedComment( 'Create 
 check( $labelledUpdater->wasSuccessful(), 'Labelled child created' );
 $linkedText = $services->getWikiPageFactory()->newFromTitle( $protectedTitle )->getContent( SlotRecord::MAIN )->getText();
 $expectedBlock = "{{Pro argument\n|page=Wikidebates labelled child\n}}";
-same( str_replace( "\n|unrelated=", "\n" . $expectedBlock . "\n|unrelated=", $protectedText ), $linkedText,
+same( str_replace( "\n|unrelated=", $expectedBlock . "\n|unrelated=", $protectedText ), $linkedText,
 	'Real save hook adds the missing target without altering comments, literals, unrelated fields or suffix' );
 echo "OK: real MediaWiki parent save with comments, nowiki and an unrelated displayed title\n";
 

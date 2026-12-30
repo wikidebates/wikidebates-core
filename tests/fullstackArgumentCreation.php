@@ -73,7 +73,7 @@ $config = AutoParentLink::supportedConfig( $language );
 			$plan = AutoParentLink::planLink( $source, 'Another child', $role, $config );
 			same( 'insert', $plan['status'], 'Plan attachment after table' );
 			$block = '{{' . $map['template'] . "\n|page=Another child\n}}";
-			same( $prefix . '|' . $summary . '|' . $map['parameter'] . '=' . $child . "\n" . $block . "\n}}",
+			same( $prefix . '|' . $summary . '|' . $map['parameter'] . '=' . $child . $block . "\n}}",
 				$plan['text'], 'Only the relation list changes, preserving the table byte for byte' );
 		}
 		$invalid = '{{' . $map['parentTemplate'] . '|' . $map['parameter'] . '=' .

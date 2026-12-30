@@ -494,7 +494,7 @@ class AutoParentLink {
 		}
 		$updatedParts = self::upsertParameterInParts(
 			$parentTemplate['parts'], $parameterName,
-			self::buildChildBlock( $templateName, $childPageName, $config ), $order
+			self::buildChildBlock( $templateName, $childPageName, $config ), $order, true
 		);
 		if ( $updatedParts === null ) {
 			return [ 'status' => 'invalid-parent' ];
@@ -680,7 +680,8 @@ class AutoParentLink {
 		array $parts,
 		string $parameterName,
 		string $childBlock,
-		array $order
+		array $order,
+		bool $relationList = false
 	): ?array {
 		if ( count( $parts ) === 0 ) {
 			return null;
@@ -715,16 +716,39 @@ class AutoParentLink {
 			$currentRawValue = substr( $part, $eqPos + 1 );
 			$insertAt = strlen( rtrim( $part ) );
 			$separator = trim( $currentRawValue ) === '' ? '' : "\n";
+			if ( $relationList && $separator !== '' ) {
+				// Juxtapose literal child templates, but keep the conservative
+				// separator if the old value ends with a comment or other text.
+				$trimmed = rtrim( $currentRawValue );
+				$templates = TemplateSyntax::literalTemplates( $trimmed );
+				if ( $templates && end( $templates )['end'] === strlen( $trimmed ) ) {
+					$separator = '';
+				}
+			}
 			$parts[$targetIndex] = substr( $part, 0, $insertAt ) . $separator . $childBlock . substr( $part, $insertAt );
-
-			return $parts;
+		} else {
+			$newPart = $parameterName . '=' . $childBlock . "\n";
+			$targetIndex = self::findInsertionIndex( $parts, $order, $parameterName );
+			array_splice( $parts, $targetIndex, 0, [ $newPart ] );
 		}
 
-		$newPart = $parameterName . '=' . $childBlock . "\n";
-		$insertAt = self::findInsertionIndex( $parts, $order, $parameterName );
-		array_splice( $parts, $insertAt, 0, [ $newPart ] );
+		if ( $relationList ) {
+			// Keep the opening template, the edited named relation and the
+			// following pipe (or closing braces) on their own lines.
+			$parts[0] = self::endLine( $parts[0] );
+			if ( $targetIndex > 1 && self::findTopLevelEquals( $parts[$targetIndex - 1] ) !== null ) {
+				// Named parameter values ignore trailing whitespace; positional
+				// values do not, so do not change their boundary.
+				$parts[$targetIndex - 1] = self::endLine( $parts[$targetIndex - 1] );
+			}
+			$parts[$targetIndex] = self::endLine( $parts[$targetIndex] );
+		}
 
 		return $parts;
+	}
+
+	private static function endLine( string $part ): string {
+		return preg_match( '/\n[ \t]*$/D', $part ) ? $part : $part . "\n";
 	}
 
 	private static function findInsertionIndex( array $parts, array $order, string $parameterName ): int {
