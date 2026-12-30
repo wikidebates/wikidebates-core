@@ -478,14 +478,17 @@ final class WDGraphHttpLab {
 				if ( $refresh !== null ) { $refresh(); }
 				$before = $this->renderCount();
 				$response = $this->request( $title, $skin );
-				$this->content( $response, $expected ? [ $parent ] : [],
-					$expected ? [ 'wk-graph-navigation-unavailable' ] : [ $parent ] );
+				// The last committed parent may still be visible during repair,
+				// but it must come from a fresh private render, not old HTML.
+				$this->content( $response, [ $parent ], [ 'wk-graph-navigation-unavailable' ] );
 				if ( $expected ) {
 					same( 'HIT', $response['cache'], 'Unchanged relation uses actual existing HTML' );
 					same( $before, $this->renderCount(), 'No full skin render for unchanged relation' );
 					$this->transport( $response );
-				} elseif ( $i === 0 ) {
-					check( $response['cache'] !== 'HIT', 'Changed relation cannot hit original HTML' );
+				} else {
+					check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
+						'Last committed graph is never shared HTML during repair' );
+					check( $this->renderCount() > $before, 'Changed relation is rendered afresh' );
 				}
 				$samples[] = end( $this->measurements );
 			}
