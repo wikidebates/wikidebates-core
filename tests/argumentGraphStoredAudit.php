@@ -1222,7 +1222,7 @@ if ( $db->getType() === 'mysql' ) {
 	$lockedCases = [];
 	foreach ( [
 		'global-replacement' => "INSERT INTO page_restrictions (pr_page,pr_type,pr_level,pr_cascade,pr_expiry)
-			VALUES ($parentId,'edit','sysop',0,'infinity')",
+			VALUES ($parentId,'read','sysop',0,'infinity')",
 		'local-replacement' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=$parentId",
 		'local-insertion' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=$childId",
 	] as $kind => $sql ) {
@@ -1280,7 +1280,7 @@ if ( $db->getType() === 'mysql' ) {
 			foreach ( [
 				'ordinary' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=$parentId",
 				'global' => "INSERT INTO page_restrictions (pr_page,pr_type,pr_level,pr_cascade,pr_expiry)
-					VALUES ($parentId,'edit','sysop',0,'infinity')",
+					VALUES ($parentId,'read','sysop',0,'infinity')",
 			] as $kind => $sql ) {
 				$epoch = Journal::epoch( $db );
 				$commit();

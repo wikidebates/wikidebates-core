@@ -1175,14 +1175,17 @@ try {
 			$httpLab->scopedLogin( $readerName, $password ) );
 		$commit();
 		same( $neutralEpoch, Journal::epoch( $db ), 'Neutral API edit keeps original graph generation' );
-		same( [], Journal::pending( $db ), 'Neutral API observation acknowledged without a private worker' );
+		same( [ $child->getPageId() ], array_column( Journal::pending( $db ), 'page' ),
+			'Neutral API save leaves only its own observation to the worker' );
 		check( Journal::matchesFence( $db, $contract, time() ), 'Neutral API edit keeps live fence' );
 		$commit();
 		$bodyPass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
 			static fn () => $owner->verifyInstalled( $contract ),
 			static function ( string $event, array $data ): void {},
 			[ 'language' => $language, 'contract' => $contract ], $observation );
-		same( 'idle', $bodyPass['status'], 'Ordinary worker has no graph changes after neutral save' );
+		same( 'processed', $bodyPass['status'], 'Worker consumes the observation after immediate GET' );
+		same( [], Journal::pending( $db ), 'Worker acknowledges exact observation' );
+		same( $neutralEpoch, Journal::epoch( $db ), 'Worker leaves relationship generation unchanged' );
 		same( 0, $bodyPass['dependency_observation']['scope_published'], 'No scope needed for editorial content' );
 		$commit();
 		// Measure the actual pass from a fresh relation-changing API edit,
@@ -2326,9 +2329,17 @@ try {
 		};
 		$assertImmediate = static function () use ( $db, $contract, $commit, &$expectedObservationEpoch ): void {
 			$commit();
-			same( [], Journal::pending( $db ), 'Neutral web save requires no private repair' );
 			same( $expectedObservationEpoch, Journal::epoch( $db ), 'Neutral web save does not advance the relationship generation' );
 			check( Journal::matchesFence( $db, $contract, time() ), 'Neutral web save retains current graph baseline' );
+			$commit();
+			if ( Journal::pending( $db ) ) {
+				$commit();
+				$report = ArgumentGraphDependencySeal::reconcileNeutralWorker();
+				$commit();
+				check( $report && $report['equivalent_checkpoint'], 'Only maintenance consumes neutral tokens' );
+				same( [], Journal::pending( $db ), 'Neutral journal drained' );
+				same( $expectedObservationEpoch, Journal::epoch( $db ), 'Maintenance preserves generation' );
+			}
 			$commit();
 		};
 		$beforeNeutralSave();
@@ -2585,11 +2596,18 @@ try {
 		};
 		$commit();
 		$oldParentStates = $parentStates();
+		// Neither web save may advance the stored observation. The second
+		// save replaces the token while keeping the same graph revision.
+		$observedRevision = static fn (): int => (int)$db->newSelectQueryBuilder()
+			->select( 'wagp_revision' )->from( GraphStore::PAGES )->where( [ 'wagp_page' => $fanoutId ] )
+			->caller( __METHOD__ )->fetchField();
+		$beforeSaves = $observedRevision();
+		$commit();
 		foreach ( [ 'First neutral high-fanout summary', 'Second neutral high-fanout summary' ] as $summary ) {
 			$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
-				'{{Argument|summary=' . $summary . '}}', $independentParentTitle->getPrefixedText(), $editor );
+				'{{Argument|summary=' . $summary . '}}', $independentParentTitle->getPrefixedText(), $editor, $beforeSaves );
 			$commit();
-			same( [], Journal::pending( $db ), 'Neutral source is complete without any parent repair' );
+			same( [ $fanoutId ], array_column( Journal::pending( $db ), 'page' ), 'Only the latest source observation remains' );
 			same( $fanoutEpoch, Journal::epoch( $db ), 'High-fanout neutral save leaves relationship generation' );
 			check( Journal::matchesFence( $db, $contract, time() ), 'High-fanout neutral save leaves live certification' );
 			$commit();
@@ -2600,7 +2618,13 @@ try {
 			static fn () => $owner->verifyInstalled( $contract ),
 			static function ( string $event, array $data ): void {},
 			[ 'language' => $language, 'contract' => $contract ], $observation );
-		same( 'idle', $idle['status'], 'Actual worker has no neutral parent work' );
+		same( 'processed', $idle['status'], 'Worker coalesces consecutive neutral saves' );
+		same( [], Journal::pending( $db ), 'One worker pass drains both saves' );
+		same( 0, $idle['dependency_observation']['scope_published'], 'No scope for a neutral batch' );
+		$latest = (int)$db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
+			->where( [ 'page_id' => $fanoutId ] )->caller( __METHOD__ )->fetchField();
+		check( $latest > $beforeSaves, 'Both edits committed against the previous graph observation' );
+		same( $latest, $observedRevision(), 'Worker records the latest revision only' );
 		same( $fanoutEpoch, Journal::epoch( $db ), 'Worker leaves relation generation' );
 		check( Journal::matchesFence( $db, $contract, time() ), 'Worker retains live certification' );
 		$commit();

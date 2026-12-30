@@ -210,29 +210,9 @@ final class GraphEditorialMutation {
 					$oldContent = $previous && $previous->getPageId() === $id && $previous->getVisibility() === 0 ?
 						$previous->getContent( SlotRecord::MAIN ) : null;
 					$oldKind = self::literalKind( $oldContent, $config );
-					if ( $kind === null && $oldKind === null ) {
-						return;
-					}
-					// A literal text edit does not need a private publication
-					// or a waiting article. The existing verified writer can
-					// reconcile only this bounded equivalent graph scope.
-					if ( $kind !== null && $kind === $oldKind ) {
-						$language = $services->getContentLanguage()->getCode();
-						$projection = GraphLiteralEvidence::project( $content->getText(), $language );
-						if ( GraphLiteralEvidence::sameRelations( $projection,
-							GraphLiteralEvidence::project( $oldContent->getText(), $language ) ) ) {
-							try {
-								require_once dirname( __DIR__, 2 ) . '/maintenance/ArgumentGraphDependencySeal.php';
-								\ArgumentGraphDependencySeal::reconcileLiteralEdit( $id, $revision );
-							} catch ( \Throwable $error ) {
-								self::logFailure( $error );
-							}
-						}
-					}
-					// Existing arguments and debates read their last committed
-					// relations while the ordinary worker repairs a changed edge.
-					// Do not queue a waiting article for their existing children.
-					if ( $kind !== null && $kind === $oldKind ) {
+					// The transaction already classified neutral edits. Leave their
+					// exact tokens to the same worker as other existing-page edits.
+					if ( $kind === $oldKind ) {
 						return;
 					}
 					$subjects = [];
@@ -244,7 +224,7 @@ final class GraphEditorialMutation {
 					// Compare literal, public old/new source relations. These
 					// are only candidate continuation targets, never a proof
 					// of completeness or permission to serve stale edges.
-					$names = self::changedTargets( $oldContent, $content, $config );
+					$names = self::changedTargets( $oldContent, $content, $oldKind, $kind, $config );
 					foreach ( $names as $candidate ) {
 						$trace = [];
 						$resolved = ArgumentCandidates::resolveArgument(
@@ -307,9 +287,8 @@ final class GraphEditorialMutation {
 	}
 
 	/** @return Title[] Bounded, deduplicated hints from both public revisions. */
-	private static function changedTargets( $oldContent, $newContent, array $config ): array {
-		$oldKind = self::literalKind( $oldContent, $config );
-		$newKind = self::literalKind( $newContent, $config );
+	private static function changedTargets( $oldContent, $newContent, ?string $oldKind,
+		?string $newKind, array $config ): array {
 		$result = [];
 		foreach ( $config['types'] as $role => $map ) {
 			$old = self::roleTargets( $oldContent, $oldKind, $role, $map, $config );

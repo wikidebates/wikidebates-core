@@ -181,7 +181,7 @@ try {
 		foreach ( [
 			'ordinary' => "UPDATE page SET page_touched='20010102000000' WHERE page_id=3",
 			'global' => "INSERT INTO page_restrictions (pr_page,pr_type,pr_level,pr_cascade,pr_expiry)
-				VALUES (3,'edit','sysop',0,'infinity')",
+				VALUES (3,'read','sysop',0,'infinity')",
 		] as $kind => $sql ) {
 			check( $writer->begin_transaction(), 'Start proof holder' );
 			same( 'locked', $lock( $writer, $read( $writer, 1, 2 ) ), 'Lock clean checkpoint and empty ranges' );

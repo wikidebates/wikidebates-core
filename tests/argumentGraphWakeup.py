@@ -301,7 +301,7 @@ class WakeupTest(unittest.TestCase):
 			result = M["serve_queue_hints"](5, 250, directories, root / "web", probe,
 				lambda: self.fail("Idle probe cannot wake"), None, saved.append,
 				lambda: "ready", clock.clock, clock.sleep)
-			self.assertEqual(result, ("no-dirty-hint", 2, 0))
+			self.assertEqual(result, ("no-dirty-hint", 3, 0))
 			self.assertEqual(saved, [before, stamp()])
 
 			# A successful runner without actual clean SQL is not proof.
@@ -310,8 +310,40 @@ class WakeupTest(unittest.TestCase):
 			result = M["serve_queue_hints"](5, 250, directories, root / "web",
 				lambda *args, **kwargs: "dirty", lambda: "runner-returned-zero",
 				None, saved.append, lambda: "ready", clock.clock, clock.sleep)
-			self.assertEqual(result, ("service-budget", 4, 4))
+			self.assertEqual(result, ("hint-deferred", 6, 6))
 			self.assertEqual(saved, [])
+
+	def test_bursts_keep_waking_with_an_unhealthy_peer(self):
+		for spacing in (3, 10):
+			for edited, failure in (("fr", "unavailable"), ("en", "quarantined")):
+				clock = Clock()
+				wakes, saved = [], []
+				events = [1 + n * spacing for n in range(6)]
+				zero = (0,) * 4
+				def stamp(lang, web):
+					n = sum(t <= clock.now for t in events) if lang == edited else 1
+					return (1, lang), (0, 0, n, 0)
+				def probe(*args, language, **kwargs):
+					if language != edited:
+						return failure
+					return "dirty" if len(wakes) < stamp(edited, None)[1][2] else "idle"
+				def wake():
+					wakes.append(clock.now)
+					clock.sleep(1.5)
+					return "runner-returned-zero"
+				with mock.patch.dict(M["serve_queue_hints"].__globals__, {
+					"mutation_stamp": stamp, "directory_stamp": lambda lang, web: (1, lang),
+				}):
+					status, probes, starts = M["serve_queue_hints"](60, 250, ("fr", "en"), None,
+						probe, wake, (zero, zero), saved.append, lambda: "ready",
+						clock.clock, clock.sleep, mutation_only=True, settle_seconds=4)
+				self.assertEqual(status, "hint-deferred")
+				self.assertEqual(starts, 6)
+				self.assertTrue(all(0 <= wake - t <= 1 for wake, t in zip(wakes, events)), wakes)
+				self.assertLessEqual(probes, 32)
+				index = ("fr", "en").index(edited)
+				self.assertEqual(saved[-1][index], (0, 0, 6, 0))
+				self.assertTrue(all(row[1 - index] == zero for row in saved))
 
 	def test_editorial_hints_ignore_cache_preparation_churn(self):
 		with tempfile.TemporaryDirectory() as directory:
@@ -626,6 +658,8 @@ class WakeupTest(unittest.TestCase):
 			for states, result, priority in (
 				({"fr": "dirty", "en": "idle"}, "dirty", ["fr"]),
 				({"fr": "idle", "en": "dirty"}, "dirty", ["en"]),
+				({"fr": "dirty", "en": "unavailable"}, "dirty", ["fr"]),
+				({"fr": "quarantined", "en": "dirty"}, "dirty", ["en"]),
 				({"fr": "idle", "en": "idle"}, "idle", []),
 				({"fr": "idle", "en": "quarantined"}, "quarantined", []),
 				({"fr": "idle", "en": "unavailable"}, "unavailable", [])):

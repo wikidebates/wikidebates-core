@@ -1414,7 +1414,9 @@ try {
 			$groups->removeUserFromGroup( $editor, 'sysop' );
 			$commit();
 		}
-
+		// Finish the final rollback's refreshLinksDynamic jobs while their
+		// target still exists, just as between the API and web scenarios.
+		fsFlush();
 	}
 
 	// Destructive operations must not turn a closed or quarantined graph
