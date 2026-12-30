@@ -478,14 +478,17 @@ final class WDGraphHttpLab {
 				if ( $refresh !== null ) { $refresh(); }
 				$before = $this->renderCount();
 				$response = $this->request( $title, $skin );
-				$this->content( $response, $expected ? [ $parent ] : [],
-					$expected ? [ 'wk-graph-navigation-unavailable' ] : [ $parent ] );
+				// The last committed parent may still be visible during repair,
+				// but it must come from a fresh private render, not old HTML.
+				$this->content( $response, [ $parent ], [ 'wk-graph-navigation-unavailable' ] );
 				if ( $expected ) {
 					same( 'HIT', $response['cache'], 'Unchanged relation uses actual existing HTML' );
 					same( $before, $this->renderCount(), 'No full skin render for unchanged relation' );
 					$this->transport( $response );
-				} elseif ( $i === 0 ) {
-					check( $response['cache'] !== 'HIT', 'Changed relation cannot hit original HTML' );
+				} else {
+					check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
+						'Last committed graph is never shared HTML during repair' );
+					check( $this->renderCount() > $before, 'Changed relation is rendered afresh' );
 				}
 				$samples[] = end( $this->measurements );
 			}
@@ -692,7 +695,7 @@ final class WDGraphHttpLab {
 			[$closedExit, $closedLog] = $collect($children['closed'], 12);
 			check($closedExit === 0 && str_contains($closedLog, '"state":"graph-deferred"') &&
 				$journal->snapshot() === $paused, 'Dirty graph refuses new session without changing checkpoint');
-			$this->closed($argument, [$remainingParent, $removedParent], 'wk-graph-navigation-unavailable');
+			$this->uncachedSnapshot($argument, [$remainingParent, $removedParent]);
 
 			$newEpoch = $repair();
 			check(is_int($newEpoch) && $newEpoch > $epoch, 'Real edited graph has a new sealed generation');
@@ -4703,6 +4706,14 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	public function uncachedSnapshot( string $title, array $present ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$response = $this->request( $title, $skin, [ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
+			check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ), 'Snapshot cannot publish or replay ' . $title );
+			$this->content( $response, $present, [ 'wk-graph-navigation-unavailable' ] );
+		}
+	}
+
 	public function closed( string $title, array $absent, string $marker ): void {
 		foreach ( [ 'vector', 'minerva' ] as $skin ) {
 			$response = $this->request( $title, $skin, [ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
@@ -4951,7 +4962,7 @@ PHP;
 			] ), $cookies );
 			same( 200, $view['status'], 'Changed source body first GET before graph repair: ' . $skin );
 			$this->content( $view, $required, [ ...$absent,
-				'wk-graph-post-move-wait', 'http-equiv="refresh"',
+				'wk-graph-post-move-wait', 'http-equiv="refresh"', 'wk-graph-navigation-unavailable',
 			] );
 			$assertPending();
 		}
@@ -5027,7 +5038,7 @@ PHP;
 			$requestStarted = hrtime( true );
 			$closed = $this->request( $title, 'vector' );
 			$beforePublishViewMs = round( ( hrtime( true ) - $requestStarted ) / 1e6, 3 );
-			$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [ $parent ] );
+			$this->content( $closed, [ $parent ], [ 'wk-graph-navigation-unavailable' ] );
 		}
 		$publicationStarted = hrtime( true );
 		$maintenanceReport = $publish();
@@ -5105,7 +5116,7 @@ PHP;
 		} elseif ( $scopeMeasurement !== null ) {
 			echo 'WD_GRAPH_SAVE_SCOPE_TIMING=' . json_encode( [
 				'language' => $this->language, 'case' => $scopeMeasurement,
-				'prepublication_unavailable' => true, 'postpublication_complete' => true,
+				'prepublication_available' => true, 'postpublication_complete' => true,
 				'prepublication_probe_ms' => $beforePublishViewMs,
 				'fixture_prepare_publish_ms' => round( ( $published - $publicationStarted ) / 1e6, 3 ),
 				'save_response_to_published_ms' => round( ( $published - $saveReturned ) / 1e6, 3 ),
@@ -5128,11 +5139,11 @@ PHP;
 	public function scopedViews( string $title, string $parent, string $mode, array $registered,
 		?callable $refresh = null, bool $currentOnly = false ): void {
 		check( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' &&
-			in_array( $mode, [ 'global', 'scoped', 'closed', 'removed' ], true ), 'Explicit scoped view case' );
+			in_array( $mode, [ 'global', 'scoped', 'closed', 'removed', 'snapshot-removed' ], true ), 'Explicit scoped view case' );
 		$available = $mode === 'global' || $mode === 'scoped';
 		$required = $available ? [ $parent ] : ( $mode === 'closed' ? [ 'wk-graph-navigation-unavailable' ] : [] );
 		$absent = $available ? [ 'wk-graph-navigation-unavailable' ] : [ $parent ];
-		if ( $mode === 'removed' ) {
+		if ( in_array( $mode, [ 'removed', 'snapshot-removed' ], true ) ) {
 			$absent[] = 'wk-graph-navigation-unavailable';
 		}
 		$started = hrtime( true );
@@ -5155,7 +5166,7 @@ PHP;
 				$sample = end( $this->measurements );
 				$samples[] = [ 'kind' => 'view', 'audience' => $cookies ? 'registered' : 'anonymous',
 					'skin' => $skin, 'cache' => $sample['cache'], 'elapsed_ms' => $sample['milliseconds'] ];
-				if ( $mode === 'scoped' || $mode === 'closed' ) {
+				if ( in_array( $mode, [ 'scoped', 'closed', 'snapshot-removed' ], true ) ) {
 					check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
 						'Transient local or refused graph cannot replay or publish shared HTML' );
 					$control = implode( ', ', $response['headers']['cache-control'] ?? [] );
@@ -5172,18 +5183,18 @@ PHP;
 					check( !in_array( $conditional['cache'], [ 'HIT', 'MISS' ], true ),
 						'Conditional request cannot replay or publish transient HTML' );
 				}
-				if ( $mode === 'scoped' ) {
+				if ( in_array( $mode, [ 'scoped', 'snapshot-removed' ], true ) ) {
 					$seen = false;
 					foreach ( array_slice( file( $log, FILE_IGNORE_NEW_LINES ), $before ) as $line ) {
 						$fact = json_decode( $line, true, 32, JSON_THROW_ON_ERROR );
-						if ( ( $fact['scope_marker'] ?? null ) === 'scoped-uncacheable' ) {
+						if ( in_array( $fact['scope_marker'] ?? null, [ 'scoped-uncacheable', 'snapshot-uncacheable' ], true ) ) {
 							$seen = true;
 							same( 0, $fact['expiry'], 'Actual scoped HTTP ParserOutput expires immediately' );
 							same( false, $fact['cacheable'], 'Actual scoped HTTP ParserOutput is not cacheable' );
 							same( [ 'status' => 'blocked' ], $fact['proof'], 'Scoped output has no shared graph proof' );
 						}
 					}
-					check( $seen, 'Actual web parser used the sealed scoped reader' );
+					check( $seen, 'Actual web parser used a private transient graph read' );
 				}
 				$views++;
 			}
@@ -5545,10 +5556,12 @@ PHP;
 				'title' => $title, 'useskin' => $skin,
 			] ), $cookies );
 		};
-		$pending = function ( string $skin ) use ( $view ): void {
+		$pending = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
 			same( 200, $result['status'], 'Saved article body is available before graph repair' );
-			$this->content( $result, [], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
+			$this->content( $result, $required, [
+				'wk-graph-post-move-wait', 'http-equiv="refresh"', 'wk-graph-navigation-unavailable',
+			] );
 		};
 		$ready = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
@@ -5557,17 +5570,16 @@ PHP;
 				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 		};
 
-		$relatedViews = function ( bool $undone, bool $waiting, string $skin ) use ( $related, &$cookies ): void {
-			foreach ( $related[(int)$undone] ?? [] as $name => $expected ) {
+		$relatedViews = function ( bool $undone, bool $pending, string $skin ) use ( $related, &$cookies ): void {
+			// Until the worker commits, affected children see the preceding
+			// committed graph. The real repair then changes the same assertions.
+			$committed = $pending ? !$undone : $undone;
+			foreach ( $related[(int)$committed] ?? [] as $name => $expected ) {
 				$result = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $name, 'useskin' => $skin,
 				] ), $cookies );
-				if ( $waiting ) {
-					$this->pendingEditorView( $result );
-					continue;
-				}
-				same( 200, $result['status'], 'Direct old/new child continuation: ' . $name );
-				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
+				same( 200, $result['status'], 'Direct old/new child view: ' . $name );
+				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'http-equiv="refresh"' ] );
 				$dom = new DOMDocument();
 				check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $result['body'], LIBXML_NONET ),
 					'Parse current direct child navigation' );
@@ -5765,7 +5777,9 @@ PHP;
 			if ( !$immediate ) {
 				$pending = $this->editorialRequest( $viewPath, $cookies );
 				same( 200, $pending['status'], 'Saved form body available before repair' );
-				$this->content( $pending, [ $summary ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
+				$this->content( $pending, [ $summary, ...$parents ], [
+					'wk-graph-post-move-wait', 'http-equiv="refresh"', 'wk-graph-navigation-unavailable',
+				] );
 				$repair();
 			}
 			$ready = $this->editorialRequest( $viewPath, $cookies );

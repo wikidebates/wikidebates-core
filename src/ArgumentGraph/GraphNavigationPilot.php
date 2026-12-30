@@ -150,11 +150,23 @@ final class GraphNavigationPilot {
 				return null;
 			}
 			$result = GraphParentNavigation::observeCurrent( $id, $page->getDBkey(), $revision, $language, $contract,
-				viewer: $reviewed ? $context->getAuthority() : null );
+				viewer: $reviewed ? $context->getAuthority() : null,
+				allowSnapshot: $reviewed && ( $api || !GraphMoveViewGate::requiresVerifiedView( $context->getOutput() ) ) );
 		} catch ( DBError | \RuntimeException $error ) {
 			return null;
 		}
-		if ( $result['status'] !== 'candidate' || !isset( $result['navigation'], $result['cache_stamp'] ) ) {
+		if ( $result['status'] !== 'candidate' || !isset( $result['navigation'] ) ) {
+			return null;
+		}
+		if ( ( $result['snapshot'] ?? false ) === true ) {
+			// A last-committed result may be briefly stale. Render it now, but
+			// never let that temporary version outlive the background repair.
+			$output->setExtensionData( GraphNavigationCache::DATA_KEY, [ 'status' => 'snapshot-uncacheable' ] );
+			GraphRenderCache::block( $parser );
+			$frame->setVolatile();
+			return $result['navigation'];
+		}
+		if ( !isset( $result['cache_stamp'] ) ) {
 			return null;
 		}
 		if ( ( $result['scoped'] ?? false ) === true ) {

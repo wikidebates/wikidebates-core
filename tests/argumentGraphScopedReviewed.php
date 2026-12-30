@@ -719,7 +719,7 @@ try {
 	same( 'unavailable', $read()['status'], 'No local publication yet' );
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
-			'closed', $registered );
+			'scoped', $registered );
 	}
 	$prepare = static function () use ( $observation ): ArgumentGraphNavigationImpact {
 		$result = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
@@ -804,7 +804,7 @@ try {
 	same( 'unavailable', $read()['status'], 'Actual reader refuses same-epoch mutation' );
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
-			'closed', $registered );
+			'scoped', $registered );
 	}
 	$db->update( $index, $stored, array_replace( $stored, [ 'wdi_reason' => 'altered-reason' ] ), __METHOD__ );
 	$commit();
@@ -822,7 +822,7 @@ try {
 	same( false, $changedSource['binding_available'], 'Planner refuses changed reviewed identity view' );
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
-			'closed', $registered );
+			'scoped', $registered );
 	}
 	$identityAdmin->query( $replaceView );
 	same( true, $observation->runLocked( 'status' )['seal']['binding_available'], 'Exact reviewed definition restored' );
@@ -838,7 +838,7 @@ try {
 	same( false, $refusedAudit['seal']['planner_current'], 'Revoked view grants no planner authority' );
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
-			'closed', $registered );
+			'scoped', $registered );
 	}
 	$identityAdmin->query( "GRANT SELECT ON $identityView TO '$identityUser'@'localhost'" );
 	$identityAdmin->close();
@@ -972,9 +972,9 @@ try {
 			$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
 				'scoped', $registered, $prepare );
 			$httpLab->scopedViews( $lifecycleChildTitle->getPrefixedText(), $lifecycleSourceTitle->getPrefixedText(),
-				'closed', $registered, $prepare );
+				$operation === 'delete' ? 'closed' : 'snapshot-removed', $registered, $prepare );
 			$httpLab->scopedViews( $lifecycleLeafTitle->getPrefixedText(), $lifecycleRootTitle->getPrefixedText(),
-				'closed', $registered, $prepare );
+				$operation === 'delete' ? 'closed' : 'snapshot-removed', $registered, $prepare );
 		}
 		$began = hrtime( true );
 		$pass = ArgumentGraphMaintenancePass::run( $db, 3, 0, 0, $commit, $lifecycleGuard,
@@ -1254,7 +1254,7 @@ try {
 		$httpLab->scopedViews( $parentTitle->getPrefixedText(), $rootTitle->getPrefixedText(),
 			'scoped', $registered, $prepare );
 		$httpLab->scopedViews( $childTitle->getPrefixedText(), $parentTitle->getPrefixedText(),
-			'closed', $registered, $prepare );
+			'scoped', $registered, $prepare );
 		$began = hrtime( true );
 		$pass = ArgumentGraphMaintenancePass::run( $db, 1, 0, 0, $commit,
 			static fn () => $owner->verifyInstalled( $contract ),
@@ -2497,6 +2497,15 @@ try {
 		// even a private scope has been prepared. Check the real pending
 		// tokens and outgoing rows on both sides of each registered GET.
 		$httpLab->setFlag( 'production-relation-profile', true );
+		$immediateParentTitle = Title::newFromText( 'WD immediate existing parent' );
+		$unrelatedParentTitle = Title::newFromText( 'WD immediate unrelated parent' );
+		$unrelatedChildTitle = Title::newFromText( 'WD immediate unrelated child' );
+		$save( $unrelatedChildTitle, '{{Argument}}' );
+		$save( $unrelatedParentTitle, '{{Argument|justifications={{Justification|page=' .
+			$unrelatedChildTitle->getText() . '}}}}' );
+		$save( $immediateParentTitle, '{{Argument|justifications={{Justification|page=' .
+			$independentParentTitle->getText() . '}}}}' );
+		$refresh();
 		$sourceId = $independentParent->getPageId();
 		$sourceEdges = static function () use ( $db, $sourceId, $commit ): array {
 			$rows = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
@@ -2515,7 +2524,7 @@ try {
 			$beforeEpoch = Journal::epoch( $db );
 			$commit();
 			$httpLab->savedBodyBeforeGraphRepair( $independentParentTitle->getPrefixedText(),
-				$sourceText, $required, $absent, $editor,
+				$sourceText, [ ...$required, $immediateParentTitle->getText() ], $absent, $editor,
 				static function () use ( $db, $commit, $contract, $sourceId, $sourceEdges, $beforeEdges, $beforeEpoch ): void {
 					$commit();
 					$pending = Journal::pending( $db );
@@ -2527,6 +2536,12 @@ try {
 					$commit();
 					same( $beforeEdges, $sourceEdges(), 'Old outgoing rows remain until worker' );
 				} );
+			$httpLab->scopedViews( $unrelatedChildTitle->getPrefixedText(),
+				$unrelatedParentTitle->getPrefixedText(), 'scoped', $editor, null, true );
+			$httpLab->scopedViews( $independentTitle->getPrefixedText(),
+				$independentParentTitle->getPrefixedText(), $present ? 'snapshot-removed' : 'scoped', $editor, null, true );
+			check( Journal::pending( $db ) !== [], 'Views never repair pending graph' );
+			$commit();
 			$refresh();
 			// The production profile deliberately retains historical anonymous
 			// HTML. Test the actual current graph, both registered skins,
