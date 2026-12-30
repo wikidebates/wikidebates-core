@@ -276,6 +276,33 @@ if ( $ordinaryLauncher ) {
 		'review' => $reviewPath, 'token' => $token, 'database_sha256' => $state['database_sha256'],
 	], JSON_THROW_ON_ERROR ) . "\n";
 	flush();
+	same( 'prepare-retained', trim( (string)fgets( STDIN ) ), 'Prepare neutral deployment fixture' );
+	// Reproduce the actual residual: a finite historical parser proof has
+	// an additional presentation dependency, with an exact sealed index.
+	$childId = $child->getPageId();
+	$extra = Title::makeTitle( NS_TEMPLATE, $config['debateTemplate'] );
+	$identity = \MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety::forTitle( $extra );
+	check( $identity !== null, 'Historical extra model identity' );
+	$dependencies = json_decode( $db->newSelectQueryBuilder()->select( 'wagp_dependencies' )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $childId ] )
+		->caller( __METHOD__ )->fetchField(), true, 512, JSON_THROW_ON_ERROR );
+	check( !in_array( $extra->getDBkey(), array_column( $dependencies, 'title' ), true ),
+		'Extra presentation model is not a canonical relation model' );
+	$dependencies[] = [ 'namespace' => NS_TEMPLATE, 'title' => $extra->getDBkey(),
+		'page' => $identity['pageId'], 'revision' => $identity['revisionId'], 'fingerprint' => $identity['fingerprint'] ];
+	$commit();
+	$db->doAtomicSection( __METHOD__, static function () use ( $db, $childId, $beforeEpoch, $dependencies ): void {
+		same( $beforeEpoch, Journal::epoch( $db, true ), 'Seed at original epoch' );
+		$before = ArgumentGraphDependencyIndex::expected( $db, [ $childId ], true );
+		same( 'candidate', $before['status'], 'Previous exact index keys' );
+		$db->update( GraphStore::PAGES, [ 'wagp_dependencies' => json_encode( $dependencies, JSON_THROW_ON_ERROR ),
+			'wagp_valid_until' => time() + 600 ], [ 'wagp_page' => $childId ], __METHOD__ );
+		ArgumentGraphDependencyIndex::synchronize( $db, $beforeEpoch, $beforeEpoch, [ $childId ], $before['rows'] );
+	}, IDatabase::ATOMIC_CANCELABLE );
+	$commit();
+	same( 'sealed', $observe( 'seal-audit' )['detail']['status'], 'Exact finite observation sealed' );
+	echo "WD_GRAPH_RETAINED_FINITE=PASS $language\n";
+	flush();
 	same( 'suspended', trim( (string)fgets( STDIN ) ), 'Retained deployment suspension' );
 	$commit();
 	same( $beforeEpoch, Journal::epoch( $db ), 'Suspension preserves graph epoch' );
@@ -293,6 +320,14 @@ if ( $ordinaryLauncher ) {
 	$commit();
 	same( $beforeEdges, $edges(), 'All graph edges unchanged' );
 	check( $observe( 'status' )['seal']['planner_current'], 'Retained maintenance preserves sealed index' );
+	$after = $db->newSelectQueryBuilder()->select( [ 'wagp_dependencies', 'wagp_valid_until' ] )
+		->from( GraphStore::PAGES )->where( [ 'wagp_page' => $childId ] )->caller( __METHOD__ )->fetchRow();
+	same( \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate::LITERAL_VALID_UNTIL,
+		(int)$after->wagp_valid_until, 'Finite parser proof converted to literal' );
+	check( !in_array( $extra->getDBkey(), array_column( json_decode( $after->wagp_dependencies, true,
+		512, JSON_THROW_ON_ERROR ), 'title' ), true ), 'Only extra presentation dependency removed' );
+	$commit();
+	same( 'matching', $observe( 'audit' )['detail']['status'], 'Index exactly matches renewed graph' );
 	same( $originalState, file_get_contents( $statePath ), 'Original cursor preserved' );
 	echo "WD_GRAPH_ORDINARY_LAUNCHER_NATIVE=PASS $language\n";
 	return;

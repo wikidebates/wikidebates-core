@@ -195,6 +195,10 @@ def main(ordinary=False):
 					for invalid in (suspend, suspend + ["--deployment-hold-id", "2" * 32]):
 						result = subprocess.run(invalid, capture_output=True, text=True, timeout=180)
 						assert result.returncode != 0, (result.stdout, result.stderr)
+					for lang, (process, log) in processes.items():
+						process.stdin.write("prepare-retained\n")
+						process.stdin.flush()
+						wait_line(process, log, "WD_GRAPH_RETAINED_FINITE=PASS " + lang)
 					result = subprocess.run(suspend + ["--deployment-hold-id", hold_id],
 						capture_output=True, text=True, timeout=180)
 					assert result.returncode == 0, (result.stdout, result.stderr)
