@@ -8,7 +8,6 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInventory;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphLiteralEvidence;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCandidate;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
@@ -52,16 +51,6 @@ final class ArgumentGraphDependencySeal {
 	}
 
 	/**
-	 * Complete literal-only reconciliation after a committed ordinary save.
-	 * Reuse the already audited dependency index and its atomic writer;
-	 * do not install anything, parse arbitrary sources, publish a transient
-	 * scope or run a campaign. The deferred-update owner commits/rolls back.
-	 */
-	public static function reconcileLiteralEdit( int $page, int $revision ): bool {
-		return self::reconcileLiteralObservations( $page, $revision ) !== null;
-	}
-
-	/**
 	 * Ordinary model edit whose relation definition and consumers are unchanged.
 	 * Observe the already verified dependency index in the native save's
 	 * transaction; no graph lock, write, reconstruction or publication.
@@ -86,11 +75,9 @@ final class ArgumentGraphDependencySeal {
 
 	/** Same reviewed rebind for the worker, only with a live neutral journal. */
 	public static function reconcileNeutralWorker(): ?array {
-		return PHP_SAPI === 'cli' ? self::reconcileLiteralObservations( null, null ) : null;
-	}
-
-	private static function reconcileLiteralObservations( ?int $page, ?int $revision ): ?array {
-		$worker = $page === null;
+		if ( PHP_SAPI !== 'cli' ) {
+			return null;
+		}
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
@@ -105,17 +92,15 @@ final class ArgumentGraphDependencySeal {
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		require_once __DIR__ . '/ArgumentGraphNavigationImpact.php';
 		return $db->doAtomicSection( __METHOD__, static function () use (
-			$db, $review, $contract, $language, $page, $revision, $worker
+			$db, $review, $contract, $language
 		): ?array {
 			// A native template observation may survive a stopped web request.
 			// Consume it with the same exact-token writer, without a graph plan.
-			if ( $worker ) {
-				$unused = Journal::acknowledgeNeutralTemplates( $db, $contract );
-				if ( $unused > 0 ) {
-					return [ 'status' => 'reconciled-candidates', 'processed_sources' => 0,
-						'acknowledged' => $unused, 'committed_chunks' => 1,
-						'coverage_certified' => false, 'equivalent_checkpoint' => true ];
-				}
+			$unused = Journal::acknowledgeNeutralTemplates( $db, $contract );
+			if ( $unused > 0 ) {
+				return [ 'status' => 'reconciled-candidates', 'processed_sources' => 0,
+					'acknowledged' => $unused, 'committed_chunks' => 1,
+					'coverage_certified' => false, 'equivalent_checkpoint' => true ];
 			}
 			// A worker may use this observational path only if every
 			// pending capture is already proven neutral by the live fence.
@@ -123,23 +108,11 @@ final class ArgumentGraphDependencySeal {
 				return null;
 			}
 			$seal = new self( $db, $review['campaign_id'], $contract, true );
-			$prepared = GraphRepairBatch::prepareCompleteReference( $worker ? 100 : 10,
+			$prepared = GraphRepairBatch::prepareCompleteReference( 100,
 				static fn ( IDatabase $connection, int $epoch, array $changes ): ?array =>
 					$seal->plan( $connection, $epoch, $changes, true ), true );
 			if ( $prepared['status'] !== 'prepared' ||
-				( !$worker && !in_array( $page, array_column( $prepared['changes'], 'page' ), true ) ) ) {
-				return null;
-			}
-			$matched = $worker;
-			foreach ( $prepared['prepared'] as $source ) {
-				$candidate = $source['candidate'];
-				if ( !$candidate instanceof GraphCandidate || !$candidate->reused ) {
-					return null;
-				}
-				$matched = $matched || ( $source['id'] === $page &&
-					$candidate->identity['revisionId'] === $revision );
-			}
-			if ( !$matched || !ArgumentGraphNavigationImpact::equivalentTopology( $db, $prepared['prepared'] ) ) {
+				!ArgumentGraphNavigationImpact::equivalentTopology( $db, $prepared['prepared'] ) ) {
 				return null;
 			}
 			$previous = null;

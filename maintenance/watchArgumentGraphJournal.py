@@ -66,12 +66,11 @@ def parse_hint(raw, language):
 
 def read_pair(commands, deadline, lock_fd, spawn=subprocess.Popen, clock=time.monotonic, sleep=time.sleep,
 		on_dirty=None):
-	"""Stop the other READ-ONLY probe promptly on a dirty or failed result."""
+	"""A failed peer cannot mask verified work. Only all-idle confirms a cursor."""
 	children = {}
 	files = {}
 	try:
-		for lang in LANGUAGES:
-			command, env = commands[lang]
+		for lang, (command, env) in commands.items():
 			files[lang] = tempfile.TemporaryFile()
 			children[lang] = spawn(command, env=env, stdin=subprocess.DEVNULL,
 				stdout=files[lang], stderr=subprocess.DEVNULL, pass_fds=(lock_fd,))
@@ -86,16 +85,14 @@ def read_pair(commands, deadline, lock_fd, spawn=subprocess.Popen, clock=time.mo
 				files[lang].seek(0)
 				status = parse_hint(files[lang].read(MAX_OUTPUT + 1), lang) if code == 0 else "unavailable"
 				results[lang] = status
-				if status in ("unavailable", "quarantined"):
-					return status
 			if "dirty" in results.values():
 				# An already observed dirty wiki is only a scheduling hint.
 				# If both finished dirty, retain the companion's usual order.
 				if on_dirty is not None:
 					on_dirty(next(lang for lang in ("en", "fr") if results.get(lang) == "dirty"))
 				return "dirty"
-			if len(results) == len(LANGUAGES):
-				return "idle"
+			if len(results) == len(commands):
+				return next((s for s in results.values() if s != "idle"), "idle")
 			sleep(min(0.1, max(0, deadline - clock())))
 		return "unavailable"
 	finally:
@@ -264,76 +261,65 @@ def serve_queue_hints(seconds, interval_ms, directories, webroot, probe, wake,
 		return identity, dirs
 	identity, _ = snapshot()
 	probes = wakes = 0
-	last = "no-dirty-hint"
-	# Keep the durable watermark behind a real changed marker until the
-	# follow-up SQL checks also succeed. If a tail is interrupted or busy,
-	# the next minute window sees the original unconfirmed editorial hint.
-	settling = None
-	settle_started = settle_next = 0
-	settle_checks = 0
+	# Each wiki advances only its own cursor. Bootstrap still needs a clean
+	# observation of both before the first durable pair can be written.
+	confirmed = list(previous or (None, None))
+	due = [0, 0]
+	last_seen = confirmed.copy()
+	retries = [0, 0]
+	settling = [None, None]
 	while clock() < deadline:
 		current_identity, current = snapshot()
 		if current_identity != identity:
 			return "hint-directory-replaced", probes, wakes
-		if current == previous:
-			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
-			continue
-		if settling is not None and current != settling:
-			# New editorial work gets priority over a settling check.
-			settling = None
-		if settling is not None and (clock() < settle_next or probes >= 8):
-			sleep(min(interval_ms / 1000, max(0, deadline - clock())))
-			continue
-		if probes >= 12 or wakes >= 4:
-			return "service-budget", probes, wakes
-		if deadline - clock() < 3:
-			return "hint-deferred", probes, wakes
-		gate = eligible()
-		if gate != "ready":
-			last = gate
-			sleep(min(0.5, max(0, deadline - clock())))
-			continue
-		probes += 1
-		status = probe(min(6, deadline - clock()), interval_ms, single=True)
-		if status == "idle":
-			last = "service-clean" if wakes else "no-dirty-hint"
-			if settle_seconds > 0 and previous is not None:
-				if settling is None:
-					settling = current
-					settle_started = clock()
-					settle_next = clock() + min(1.0, settle_seconds)
-					settle_checks = 0
-					continue
-				settle_checks += 1
-				if settle_checks < 2:
-					settle_next = max(clock() + 0.25, settle_started + settle_seconds)
-					continue
-			save_cursor(current)
-			previous = current
-			settling = None
-			continue
-		if status == "dirty":
-			# A tail found real late SQL work even without a new marker.
-			# Restart settling after its next clean probe; no watermark
-			# advancement on a successful (possibly skipped) shell exit.
-			settling = None
+		for i, stamp in enumerate(current):
+			if stamp == confirmed[i]:
+				continue
+			if stamp != last_seen[i]:
+				last_seen[i] = stamp
+				settling[i] = None
+				# A fresh marker takes priority over a delayed retry. Coalesce
+				# continuous edits instead of exhausting a minute-wide quota.
+				due[i] = min(due[i], clock() + 1)
+				retries[i] = 0
+			if clock() < due[i]:
+				continue
 			if deadline - clock() < 3:
 				return "hint-deferred", probes, wakes
-			status = wake()
-			if status.startswith("runner-returned-"):
-				wakes += 1
-			if status == "runner-returned-zero":
-				last = status
-				sleep(min(interval_ms / 1000, max(0, deadline - clock())))
+			if eligible() != "ready":
+				break
+			probes += 1
+			status = probe(min(6, deadline - clock()), interval_ms, single=True, language=LANGUAGES[i])
+			if status == "idle":
+				retries[i] = 0
+				if settle_seconds and previous is not None:
+					if settling[i] is None:
+						settling[i] = clock() + settle_seconds
+						due[i] = min(clock() + 1, settling[i])
+						continue
+					if clock() < settling[i]:
+						due[i] = settling[i]
+						continue
+				confirmed[i] = stamp
+				if None not in confirmed:
+					save_cursor(tuple(confirmed))
 				continue
-		if status in ("wake-paused", "wake-deferred", "maintenance-busy", "deployment-busy", "deployment-hold"):
-			last = status
-			sleep(min(0.5, max(0, deadline - clock())))
-			continue
-		return status, probes, wakes
-	if settling is not None:
+			settling[i] = None
+			if status == "dirty":
+				if deadline - clock() < 3:
+					return "hint-deferred", probes, wakes
+				status = wake()
+				if status.startswith("runner-returned-"):
+					wakes += 1
+			# Never consume a signal on failure or runner exit. Back off
+			# persistent work independently, keeping the other wiki live.
+			retries[i] = min(5, retries[i] + 1)
+			delay = (0.25, 1, 2, 4, 8)[retries[i] - 1]
+			due[i] = clock() + (delay if status == "runner-returned-zero" else 8)
+		sleep(min(interval_ms / 1000, max(0, deadline - clock())))
+	if tuple(confirmed) != snapshot()[1]:
 		return "hint-deferred", probes, wakes
-	return last, probes, wakes
+	return "service-clean" if wakes else "no-dirty-hint", probes, wakes
 
 
 def observe_window(seconds, interval_ms, probe, wake=None, clock=time.monotonic, sleep=time.sleep):
@@ -438,12 +424,12 @@ def main():
 			L["HANDOFF_FILE"], L["DEPLOYMENT_HOLD_FILE"], I["T"]["PROGRESS"]
 		))
 
-	def settings():
+	def settings(languages):
 		plan = L["load"](state / "campaign.json")
 		binding = plan["binding"]
 		if binding["mediawiki"] != str(mw) or set(binding["config"]) != set(LANGUAGES):
 			raise ValueError("Campaign binding differs")
-		for lang in LANGUAGES:
+		for lang in languages:
 			review = L["load"](active / (lang + "-review.json"))
 			L["validate_review"](review, lang, state, plan)
 		return binding["config"]
@@ -457,7 +443,7 @@ def main():
 		nonlocal preferred
 		preferred = language
 
-	def probe(budget, interval_ms, single=False):
+	def probe(budget, interval_ms, single=False, language=None):
 		nonlocal preferred
 		preferred = None
 		start = time.monotonic()
@@ -470,10 +456,14 @@ def main():
 				return "deployment-hold"
 			if busy(state / "launcher.lock"):
 				return "maintenance-busy"
-			config = settings()
+			languages = (language,) if language else LANGUAGES
+			try:
+				config = settings(languages)
+			except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+				return "unavailable"
 			samples = 1 if single else max(1, min(30, int((budget - 2) * 1000 / interval_ms) + 1))
 			commands = {}
-			for lang in LANGUAGES:
+			for lang in languages:
 				item = config[lang]
 				env = os.environ.copy()
 				env.update(MW_INSTALL_PATH=str(mw), WD_GRAPH_BASE_SETTINGS=item["base"],

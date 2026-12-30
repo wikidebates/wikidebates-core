@@ -203,7 +203,7 @@ $probe = static function ( string $label, string $sql, bool $expect = true )
 	same( 0, $pending( $observer ), "$label: rollback leaves no dirty row" );
 };
 $probe( 'Current slot removal', "DELETE FROM slots WHERE slot_revision_id=$sourceId AND slot_role_id=$role" );
-$probe( 'Revision timestamp rewrite', "UPDATE revision SET rev_timestamp='20010101000000' WHERE rev_id=$sourceId" );
+$probe( 'Revision timestamp rewrite', "UPDATE revision SET rev_timestamp='20010101000000' WHERE rev_id=$sourceId", false );
 $probe( 'Content metadata rewrite', "UPDATE content SET content_sha1='changed' WHERE content_id=$oldContent" );
 $probe( 'Content removal', "DELETE FROM content WHERE content_id=$oldContent" );
 $address = $conn->query( "SELECT content_address FROM content WHERE content_id=$oldContent" )->fetch_assoc()['content_address'];
@@ -211,8 +211,18 @@ check( preg_match( '/^tt:([0-9]+)$/D', $address, $match ) === 1, 'Local SQL blob
 $textId = (int)$match[1];
 $probe( 'Text rewrite', "UPDATE text SET old_text='Different content' WHERE old_id=$textId" );
 $probe( 'Text removal', "DELETE FROM text WHERE old_id=$textId" );
-$probe( 'Restriction insertion', "INSERT INTO page_restrictions (pr_page,pr_type,pr_level,pr_cascade,pr_expiry)
-	VALUES ($pageId,'edit','sysop',0,'infinity')" );
+$probe( 'Revision length corruption', "UPDATE revision SET rev_len=12345678 WHERE rev_id=$sourceId" );
+$restriction = "INSERT INTO page_restrictions (pr_page,pr_type,pr_level,pr_cascade,pr_expiry)";
+$probe( 'Unknown read restriction', "$restriction VALUES ($pageId,'read','sysop',0,'infinity')" );
+$conn->begin_transaction();
+$conn->query( "$restriction VALUES ($pageId,'edit','sysop',0,'infinity')" );
+$conn->query( "UPDATE page_restrictions SET pr_type='move' WHERE pr_page=$pageId AND pr_type='edit'" );
+$conn->query( "DELETE FROM page_restrictions WHERE pr_page=$pageId AND pr_type='move'" );
+same( 0, $pending( $conn ), 'Editing protections never dirty the graph' );
+$conn->query( "$restriction VALUES ($pageId,'edit','sysop',0,'infinity')" );
+$conn->query( "UPDATE page_restrictions SET pr_type='read' WHERE pr_page=$pageId AND pr_type='edit'" );
+check( $global( $conn ) !== null, 'Changing to an unknown restriction still quarantines' );
+$conn->rollback();
 
 // Test the unusual reappearance of a missing current slot/revision.
 // Isolate the insert's token from the original delete in the same rolled-
@@ -245,7 +255,7 @@ $clearFixture();
 $probe( 'Historical immutable slot update', "UPDATE slots SET slot_content_id=$otherContent
 	WHERE slot_revision_id=$history AND slot_role_id=$role" );
 $probe( 'Historical immutable slot deletion', "DELETE FROM slots WHERE slot_revision_id=$history AND slot_role_id=$role" );
-$probe( 'Historical immutable revision metadata update', "UPDATE revision SET rev_timestamp='20010101000000' WHERE rev_id=$history" );
+$probe( 'Historical immutable revision metadata update', "UPDATE revision SET rev_timestamp='20010101000000' WHERE rev_id=$history", false );
 
 // Old repeatable-read writer observes a historical revision. A different
 // connection publishes that revision and clears the fixture's dirty

@@ -396,18 +396,51 @@ final class GraphInstallation {
 		if ( $before['capture']['touch_aware'] ) {
 			return [ 'status' => 'already-current', 'capture' => $before['capture'] ];
 		}
+		$this->replaceCaptureTrigger( 'wd_graph_lab_page_update' );
+		$after = $this->verifyInstalled( $contract );
+		if ( !$after['capture']['touch_aware'] ||
+			$after['capture']['previous_touch_capture_sha256'] !== $before['capture']['metadata_sha256'] ||
+			$after['schema_sha256'] !== $before['schema_sha256'] ) {
+			throw new \RuntimeException( 'Capture upgrade metadata differs; no further writes authorized' );
+		}
+		return [ 'status' => 'upgraded', 'capture' => $after['capture'] ];
+	}
+
+	/** Replace only recognized predecessors, resuming after any completed atomic DDL. */
+	public function upgradeRelationCapture( string $contract, string $relationDigest ): array {
+		$before = $this->verifyInstalled( $contract );
+		$after = $before;
+		$pending = $before['capture']['quarantine_upgrades'];
+		if ( $before['capture']['relation_metadata_sha256'] !== $relationDigest ) {
+			throw new \RuntimeException( 'Reviewed relation capture differs' );
+		}
+		foreach ( $pending as $name ) {
+			$this->replaceCaptureTrigger( $name );
+			$after = $this->verifyInstalled( $contract );
+			if ( $after['capture']['relation_metadata_sha256'] !== $relationDigest ||
+				$after['schema_sha256'] !== $before['schema_sha256'] ||
+				in_array( $name, $after['capture']['quarantine_upgrades'], true ) ) {
+				throw new \RuntimeException( 'Unexpected capture after upgrade' );
+			}
+		}
+		return [ 'status' => $pending ? 'upgraded' : 'already-current', 'capture' => $after['capture'] ];
+	}
+
+	private function replaceCaptureTrigger( string $name ): void {
 		// Inherit the exact reviewed SQL execution context, not the current
 		// CLI defaults. The definer, database collation and order may not
 		// change. MariaDB 10.6.2+ provides atomic trigger DDL.
+		// Revision quarantine follows the ordinary revision capture.
+		$order = $name === 'wd_graph_quarantine_revision_update' ? 2 : 1;
 		$row = $this->db->query( "SELECT VERSION() AS version,
 			DEFINER=CURRENT_USER() AS same_definer,
 			DATABASE_COLLATION=(SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=DATABASE()) AS same_collation,
-			ACTION_ORDER=1 AS same_order, SQL_MODE AS trigger_mode,
+			ACTION_ORDER=$order AS same_order, SQL_MODE AS trigger_mode,
 			CHARACTER_SET_CLIENT AS trigger_charset, COLLATION_CONNECTION AS trigger_collation,
 			@@session.sql_mode AS session_mode, @@session.character_set_client AS session_charset,
 			@@session.collation_connection AS session_collation
 			FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
-			AND TRIGGER_NAME='wd_graph_lab_page_update'", __METHOD__ )->fetchObject();
+			AND TRIGGER_NAME=" . $this->db->addQuotes( $name ), __METHOD__ )->fetchObject();
 		$atomic = $row && preg_match( '/^(?:5\.5\.5-)?([0-9]+\.[0-9]+\.[0-9]+).*MariaDB/i', $row->version, $version ) &&
 			version_compare( $version[1], '10.6.2', '>=' );
 		if ( !$row || !(int)$row->same_definer || !(int)$row->same_collation || !(int)$row->same_order || !$atomic ) {
@@ -423,7 +456,6 @@ final class GraphInstallation {
 				', SESSION collation_connection=' . $this->db->addQuotes( $collation ), __METHOD__ );
 			$this->commit();
 		};
-		$name = 'wd_graph_lab_page_update';
 		$sql = GraphSqlCapture::statement( $name, GraphSqlCapture::expected()[$name] );
 		try {
 			$setContext( $row->trigger_mode, $row->trigger_charset, $row->trigger_collation );
@@ -431,13 +463,6 @@ final class GraphInstallation {
 		} finally {
 			$setContext( $row->session_mode, $row->session_charset, $row->session_collation );
 		}
-		$after = $this->verifyInstalled( $contract );
-		if ( !$after['capture']['touch_aware'] ||
-			$after['capture']['previous_touch_capture_sha256'] !== $before['capture']['metadata_sha256'] ||
-			$after['schema_sha256'] !== $before['schema_sha256'] ) {
-			throw new \RuntimeException( 'Capture upgrade metadata differs; no further writes authorized' );
-		}
-		return [ 'status' => 'upgraded', 'capture' => $after['capture'] ];
 	}
 
 	/** Remove only exact matching triggers and our owned tables, in that order. */

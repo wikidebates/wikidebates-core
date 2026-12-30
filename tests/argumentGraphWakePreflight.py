@@ -160,11 +160,11 @@ def probe_handoff(work, fixtures, php):
 					os.replace(temp, marker)
 					trace["signal"] = time.monotonic_ns()
 				time.sleep(seconds)
-			def probe(budget, interval_ms, single=False):
-				assert single
+			def probe(budget, interval_ms, single=False, language=None):
+				assert single and language == "fr"
 				trace["probe"] = time.monotonic_ns()
 				with tempfile.TemporaryFile() as lock:
-					return W["read_pair"](commands, time.monotonic() + budget, lock.fileno(),
+					return W["read_pair"]({language: commands[language]}, time.monotonic() + budget, lock.fileno(),
 						on_dirty=priority.append)
 			def wake():
 				trace["handoff"] = time.monotonic_ns()

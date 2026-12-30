@@ -141,10 +141,11 @@ python3 extensions/Wikidebates/maintenance/watchArgumentGraphJournal.py \
 	--seconds 60 --interval-ms 250 --service --wake
 ```
 
-This is one bounded service window, not a cron installer. It makes at
-most 12 SQL probe attempts and four optional runner invocations per
-window. It rechecks dirty work after a runner returns zero; it does not
-infer a clean graph from the shell exit code. The writer is never
+The bounded observer probes only wikis with changed markers. Each wiki
+has a separate retry timer and confirmation in the existing paired cursor.
+Repeated dirty results back off to eight seconds. New edits are coalesced
+and shorten a pending retry to at most one second. A successful runner
+exit always requires SQL confirmation. The writer is never
 interrupted at the end of the observation window. The existing passive
 cron proof lock still excludes optional invocations. Idle observation
 does not keep PHP processes or a shared deployment lock alive.
@@ -251,13 +252,8 @@ journal, during a four-second settling interval. The durable marker watermark is
 advanced until those checks also confirm clean SQL. If settling is interrupted,
 its original marker remains due in the next window. If an ordinary pending
 mutation arrives without replacing the marker, the same authorized runner is
-woken again. The existing per-window twelve-probe/four-wake ceilings, deployment
-and launcher locks, quarantine behavior and confirmed idle watermark remain in
-force. Follow-up checks are skipped once eight probes have been spent, leaving
-capacity for new editorial markers; an entirely idle window still uses no PHP.
-No HTTP request needs to cause this follow-up. This mitigates late indirect
-SQL mutations; it does not guarantee service while the observer is absent,
-blocked by deployment, or after a window has exhausted its budget.
+woken again. No marker is consumed for a failed or quarantined wiki.
+The minute cron remains the fallback for interrupted windows.
 
 ## Direct parent argument continuations
 
@@ -320,12 +316,28 @@ receipts showed a second preflight median of 272 ms in 12 FR-dirty/EN-idle
 passes; these are not browser or commit-to-readiness timings. The candidate
 uses at most two concurrent read-only preflights when the existing reviewed
 wake priority is FR or EN, under the same deployment and launcher locks.
-Each child keeps its own report. Both join and must pass all existing
-installation, database, runtime and shared-review checks before either
-writer starts. The actual repair/publication passes remain sequential,
-including the non-priority wiki. Ordinary cron with no hint and explicit
-observation actions retain their original sequential preflight. There is
-no new wake, worker, retry, deadline, write concurrency or authorization.
+Both preflights finish before writing. With stable distinct installations,
+an ordinary editorial wake maintains only the selected healthy wiki.
+The regular cron still processes both. Recovery, deployment holds and
+explicit observation actions keep their independent selection rules.
+
+## Neutral edits and capture upgrades
+
+An existing article retains its transaction-bound neutral token until
+ordinary maintenance reconciles observation metadata. The current body
+and the committed parents remain readable throughout. A subsequent edit
+replaces that token. Creation and move continuations are unchanged.
+
+The optional CLI mode `upgrade-relation-capture` requires the existing
+review, expected database, stable relation binding, touch-aware capture
+and `--confirm=upgrade-reviewed-relation-capture`. Run separately per wiki
+under the existing deployment and campaign exclusion. Verify the journal,
+epoch, checkpoint, index and both HTTP skins before and after. Only the
+four recognized prior triggers are replaced. Each replacement is atomic
+and independently checked. Resume through the same command after interruption.
+Do not roll back to code unaware of the new trigger bodies while installed.
+Content/slot removal still requires quarantine because the store cannot
+prove that no current or reusable historical revision refers to the bytes.
 
 Private successful preflight receipts include preflight_mode and
 preflight_wall_ms, separately from the individual phase_elapsed_ms values.

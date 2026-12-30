@@ -40,7 +40,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, upgrade-touch-capture, migrate-relation-binding, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, transition, navigation-checkpoint, dependency-observation, upgrade-touch-capture, upgrade-relation-capture, migrate-relation-binding, rollback', false, true );
 		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight: validate actual relations, not the historical runtime digest (automatic for ordinary positive reviewed reader maintenance)' );
 		$this->addOption( 'observe-review-installation', 'Preflight only: observe exact graph schema, capture and seal presence without writes' );
 		$this->addOption( 'observe-legacy-sql-version', 'Preflight only: replay the historical version in memory to compare legacy SQL bindings; grants no authority', false, true );
@@ -158,7 +158,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
 		$observationAction = $this->getOption( 'dependency-observation-action' );
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'transition', 'navigation-checkpoint', 'dependency-observation', 'upgrade-touch-capture', 'migrate-relation-binding', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'transition', 'navigation-checkpoint', 'dependency-observation', 'upgrade-touch-capture', 'upgrade-relation-capture', 'migrate-relation-binding', 'rollback' ], true ) ||
 			( $mode === 'dependency-observation' && (
 				!in_array( $observationAction, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
 					'seal-install', 'seal-audit', 'seal-recover', 'seal-rollback', 'scope-install', 'scope-rollback' ], true ) ||
@@ -198,7 +198,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'maintain-reviewed' && ( !$this->hasOption( 'expected-database' ) ||
 				!$this->hasOption( 'reviewed-maintenance-file' ) || !$this->hasOption( 'reviewed-checkpoint-seconds' ) ||
 				$this->hasOption( 'pause-ms' ) ) ) ||
-			( !in_array( $mode, [ 'maintain-reviewed', 'dependency-observation', 'upgrade-touch-capture', 'migrate-relation-binding' ], true ) &&
+			( !in_array( $mode, [ 'maintain-reviewed', 'dependency-observation', 'upgrade-touch-capture', 'upgrade-relation-capture', 'migrate-relation-binding' ], true ) &&
 				$this->hasOption( 'reviewed-maintenance-file' ) ) ||
 			( $mode !== 'maintain-reviewed' && $this->hasOption( 'reviewed-checkpoint-seconds' ) ) ||
 			( !in_array( $mode, [ 'run', 'migrate' ], true ) && $this->hasOption( 'restart-scan' ) ) ||
@@ -211,9 +211,9 @@ class RunArgumentGraphCampaign extends Maintenance {
 				( $this->getOption( 'confirm' ) === 'verify-relocated-relation-binding' && $this->hasOption( 'observe-legacy-sql-version' ) ) ||
 				$this->hasOption( 'repair-rounds' ) || $this->hasOption( 'pause-ms' ) ||
 				$this->hasOption( 'previous-reviewed-maintenance-file' ) ) ) ||
-			( $mode === 'upgrade-touch-capture' && ( !$this->hasOption( 'expected-database' ) ||
+			( in_array( $mode, [ 'upgrade-touch-capture', 'upgrade-relation-capture' ], true ) && ( !$this->hasOption( 'expected-database' ) ||
 				!$this->hasOption( 'reviewed-maintenance-file' ) ||
-				$this->getOption( 'confirm' ) !== 'upgrade-reviewed-touch-capture' ) ) ||
+				$this->getOption( 'confirm' ) !== str_replace( 'upgrade-', 'upgrade-reviewed-', $mode ) ) ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
 		}
@@ -254,7 +254,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 					( $maintainObservation ? 'maintain-reviewed-graph-observation' : 'maintain-reviewed-graph' ) ) ) ) {
 			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
 		}
-		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'dependency-observation', 'upgrade-touch-capture', 'migrate-relation-binding' ], true ) ||
+		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'transition', 'dependency-observation', 'upgrade-touch-capture', 'upgrade-relation-capture', 'migrate-relation-binding' ], true ) ||
 			( $reviewedSeconds !== null && $reviewedSeconds > 0 ) ||
 			( $navigationSeconds !== null && $navigationSeconds > 0 ) );
 		$db = GraphStore::database();
@@ -306,14 +306,22 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$this->migrateRelationBinding( $language, $token );
 				return;
 			}
-			if ( $mode === 'upgrade-touch-capture' ) {
+			if ( $mode === 'upgrade-touch-capture' || $mode === 'upgrade-relation-capture' ) {
 				$review = $this->readMaintenanceReview( 'reviewed-maintenance-file', $language );
 				$contract = ArgumentGraphReviewedMaintenance::contract( $review, $language );
 				ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
 				$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
 				$installed = $this->installation->verifyInstalled( $contract, null, array_key_exists( 'relation_binding', $state ) );
 				ArgumentGraphReviewedMaintenance::assertBinding( $state, $installed, $review, $language, $token );
-				if ( array_key_exists( 'relation_binding', $state ) && $installed['capture']['touch_aware'] ) {
+				if ( $mode === 'upgrade-relation-capture' ) {
+					if ( !isset( $state['relation_binding'] ) || !$installed['capture']['touch_aware'] ) {
+						throw new RuntimeException( 'Stable relation binding and touch-aware capture required' );
+					}
+					$result = $this->installation->upgradeRelationCapture( $contract, $state['relation_binding']['capture_sha256'] );
+					$after = $this->installation->verifyInstalled( $contract, null, true );
+					ArgumentGraphReviewedMaintenance::assertBinding( $state, $after, $review, $language, $token );
+					$this->emit( 'relation-capture-upgraded', $result );
+				} elseif ( array_key_exists( 'relation_binding', $state ) && $installed['capture']['touch_aware'] ) {
 					$this->emit( 'touch-capture-upgraded', [ 'status' => 'already-current', 'capture' => $installed['capture'] ] );
 				} else {
 					$this->emit( 'touch-capture-upgraded', $this->installation->upgradeTouchCapture( $contract, $review['capture_sha256'] ) );

@@ -149,7 +149,7 @@ final class GraphSqlCapture {
 		return $definitions;
 	}
 
-	public static function quarantine(): array {
+	public static function quarantine( bool $legacy = false ): array {
 		$definitions = [];
 		$dirty = "INSERT INTO wk_argument_graph_change
 			(wagc_namespace,wagc_title,wagc_page,wagc_generation,wagc_token)
@@ -189,15 +189,17 @@ final class GraphSqlCapture {
 			SET current_revision = (SELECT page_latest FROM page WHERE page_id=NEW.rev_page LOCK IN SHARE MODE);
 			' );
 
-		// No current-only predicate for immutable historical metadata either.
+		// Keep the exact former definitions for verified in-place upgrades.
+		// Revision annotations do not change wikitext or visibility.
 		// Normal visibility changes are still captured by the local journal.
-		$create( 'revision', 'UPDATE', 'NOT (OLD.rev_sha1 <=> NEW.rev_sha1)
+		$create( 'revision', 'UPDATE', $legacy ? 'NOT (OLD.rev_sha1 <=> NEW.rev_sha1)
 				OR NOT (OLD.rev_timestamp <=> NEW.rev_timestamp)
 				OR NOT (OLD.rev_actor <=> NEW.rev_actor)
 				OR NOT (OLD.rev_comment_id <=> NEW.rev_comment_id)
 				OR NOT (OLD.rev_parent_id <=> NEW.rev_parent_id)
 				OR NOT (OLD.rev_len <=> NEW.rev_len)
-				OR NOT (OLD.rev_minor_edit <=> NEW.rev_minor_edit)' );
+				OR NOT (OLD.rev_minor_edit <=> NEW.rev_minor_edit)' :
+			'NOT (OLD.rev_sha1 <=> NEW.rev_sha1) OR NOT (OLD.rev_len <=> NEW.rev_len)' );
 
 		// No reverse content-ID index in core. Rare destructive/in-place
 		// operations conservatively quarantine the whole graph. Appending
@@ -207,10 +209,12 @@ final class GraphSqlCapture {
 			$create( $table, 'UPDATE' );
 			$create( $table, 'DELETE' );
 		}
-		// Core restrictions normally affect editing rather than read access.
-		// Custom permission hooks may use them, so treat changes as unknown.
-		foreach ( [ 'INSERT', 'UPDATE', 'DELETE' ] as $event ) {
-			$create( 'page_restrictions', $event );
+		// Editing and moving do not affect reading. Unknown restriction
+		// types retain the veto, including either side of a type change.
+		$old = "OLD.pr_type NOT IN ('edit','move','create','upload')";
+		$new = "NEW.pr_type NOT IN ('edit','move','create','upload')";
+		foreach ( [ 'INSERT' => $new, 'UPDATE' => "$old OR $new", 'DELETE' => $old ] as $event => $condition ) {
+			$create( 'page_restrictions', $event, $legacy ? null : $condition );
 		}
 		return $definitions;
 	}
@@ -354,16 +358,23 @@ final class GraphSqlCapture {
 		// touch-only observations. Any other difference still fails closed.
 		$previousPageUpdate = self::complement( true, false )['wd_graph_lab_page_update']['body'];
 		$touchAware = false;
+		$legacy = self::quarantine( true );
+		$upgrades = [];
 		foreach ( $expected as $name => $definition ) {
 			$row = $observed[$name] ?? null;
 			if ( $row === null ) {
 				$missing[] = $name;
 				continue;
 			}
+			$body = self::relationBody( $row['action_statement'] );
+			$current = $body === self::relationBody( $definition['body'] );
+			if ( !$current && isset( $legacy[$name] ) && $body === self::relationBody( $legacy[$name]['body'] ) ) {
+				$upgrades[] = $name;
+			}
 			if ( $row['object_schema'] !== $database || $row['object_table'] !== $definition['table'] ||
 				$row['event_name'] !== $definition['event'] || $row['action_timing'] !== 'AFTER' ||
 				$row['action_orientation'] !== 'ROW' ||
-				( self::relationBody( $row['action_statement'] ) !== self::relationBody( $definition['body'] ) &&
+				( !$current && !in_array( $name, $upgrades, true ) &&
 					!( $name === 'wd_graph_lab_page_update' &&
 						self::relationBody( $row['action_statement'] ) === self::relationBody( $previousPageUpdate ) ) ) ||
 				$row['action_order'] < 1 || !$row['definer'] || !$row['client_charset'] ||
@@ -373,7 +384,7 @@ final class GraphSqlCapture {
 			}
 			$matched++;
 			if ( $name === 'wd_graph_lab_page_update' ) {
-				$touchAware = self::relationBody( $row['action_statement'] ) === self::relationBody( $definition['body'] );
+				$touchAware = $current;
 			}
 		}
 		$unexpected = count( array_diff_key( $observed, $expected ) );
@@ -413,9 +424,11 @@ final class GraphSqlCapture {
 			// Execution context, order, exact validated bodies and engines are
 			// still meaningful. Physical name and server version are not.
 			$relations = $observed;
-			foreach ( $relations as &$entry ) {
+			// Only after exact validation, bind the two known variants to
+			// the original relation contract. Keep raw metadata distinct.
+			foreach ( $relations as $name => &$entry ) {
 				unset( $entry['object_schema'] );
-				$entry['action_statement'] = self::relationBody( $entry['action_statement'] );
+				$entry['action_statement'] = self::relationBody( $legacy[$name]['body'] ?? $entry['action_statement'] );
 				$modes = explode( ',', $entry['sql_mode'] );
 				sort( $modes, SORT_STRING );
 				$entry['sql_mode'] = $modes;
@@ -434,7 +447,7 @@ final class GraphSqlCapture {
 				$server, $engines, $observed,
 			], JSON_THROW_ON_ERROR ) ),
 			'previous_touch_capture_sha256' => $previousDigest,
-			'touch_aware' => $touchAware, 'capture_certified' => false,
+			'quarantine_upgrades' => $upgrades, 'touch_aware' => $touchAware, 'capture_certified' => false,
 		] + $binding;
 	}
 }

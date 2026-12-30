@@ -362,7 +362,7 @@ def launch(args, native, mw, php, state, fds):
 		return last
 
 	try:
-		# A wake hint may reorder the ordinary bilingual pass only.
+		# A wake hint can narrow only stable ordinary maintenance.
 		# It cannot choose an exceptional target or trigger this operation.
 		preferred = None if recover else os.environ.get("WD_GRAPH_WAKE_PRIORITY")
 		started = time.monotonic_ns()
@@ -403,10 +403,13 @@ def launch(args, native, mw, php, state, fds):
 		# Both preflights finish before writers. Only a proven stable ordinary
 		# campaign may maintain its healthy peer independently.
 		selected = args.quarantine_language if recover else args.dependency_observation_language
+		if isolated and preferred in LANGUAGES:
+			selected = preferred
 		order = (selected,) if selected else maintenance_order(maintain, preferred)
 		if selected:
 			peer = next(lang for lang in LANGUAGES if lang != selected)
-			summary["wikis"][peer]["status"] = "preflight-only"
+			if peer in eligible:
+				summary["wikis"][peer]["status"] = "preflight-only"
 		if maintain:
 			summary["maintenance_order"] = list(order)
 		for lang in order:

@@ -121,6 +121,21 @@ def main(ordinary=False):
 						for path, content in originals.items():
 							assert path.read_bytes() == content, path
 
+					for selected in LANGUAGES:
+						before = set((state / "maintenance-runs").glob("report-*.zip"))
+						result = subprocess.run(command, env=os.environ | {"WD_GRAPH_WAKE_PRIORITY": selected},
+							capture_output=True, text=True, timeout=180)
+						assert result.returncode == 0, (result.stdout, result.stderr)
+						new = set((state / "maintenance-runs").glob("report-*.zip")) - before
+						assert len(new) == 1
+						with zipfile.ZipFile(new.pop()) as archive:
+							summary = json.loads(archive.read("summary.json"))
+							peer = next(lang for lang in LANGUAGES if lang != selected)
+							assert summary["maintenance_order"] == [selected], summary
+							assert summary["wikis"][selected]["reviewed_maintenance_checkpoint_status"] == "checkpoint-written"
+							assert summary["wikis"][peer]["status"] == "preflight-only"
+							assert peer + "-maintain-reviewed.jsonl" not in archive.namelist()
+
 					# A manual parked-index recovery is explicit and mono-wiki even
 					# though both original reviewed installations are preflighted.
 					explicit = command[:command.index("--mode")] + [

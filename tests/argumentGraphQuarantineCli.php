@@ -447,6 +447,31 @@ if ( !$launcherFixture ) {
 			'--confirm=maintain-reviewed-graph-observation' ], 'maintained' );
 		same( $originalState, file_get_contents( $statePath ), 'Stable maintenance leaves migrated cursor unchanged' );
 		$commit();
+		// Reproduce the four formerly conservative bodies under the real
+		// stable binding. A resumed upgrade must use this same contract.
+		foreach ( GraphSqlCapture::quarantine( true ) as $name => $old ) {
+			if ( $old !== GraphSqlCapture::expected()[$name] ) {
+				$db->query( preg_replace( '/^CREATE TRIGGER /', 'CREATE OR REPLACE TRIGGER ',
+					GraphSqlCapture::statement( $name, $old ) ), __METHOD__,
+					IDatabase::QUERY_CHANGE_SCHEMA | IDatabase::QUERY_NO_RETRY );
+				$commit();
+			}
+		}
+		$before = GraphSqlCapture::inspect( $db );
+		$commit();
+		same( 4, count( $before['quarantine_upgrades'] ), 'Four exact older definitions' );
+		$upgradeCapture = [ ...$reviewed, '--mode=upgrade-relation-capture', '--confirm=upgrade-reviewed-relation-capture' ];
+		$newCapture = $run( $upgradeCapture, 'relation-capture-upgraded' );
+		same( 'upgraded', $newCapture['status'], 'Reviewed SQL capture upgrade' );
+		same( [], $newCapture['capture']['quarantine_upgrades'], 'All predecessor bodies upgraded' );
+		same( $before['relation_metadata_sha256'], $newCapture['capture']['relation_metadata_sha256'],
+			'Stable relationship binding across replacement' );
+		check( $before['metadata_sha256'] !== $newCapture['capture']['metadata_sha256'], 'Raw metadata changes' );
+		same( 'already-current', $run( $upgradeCapture, 'relation-capture-upgraded' )['status'], 'No repeated DDL' );
+		same( $beforeUpgrade, Journal::epoch( $db ), 'Capture change leaves graph epoch intact' );
+		same( [], Journal::pending( $db ), 'No synthetic graph mutations' );
+		same( $originalState, file_get_contents( $statePath ), 'No rewritten review or migration state' );
+		$commit();
 		// SQL formatting is not new capture semantics; string literals are.
 		$name = 'wd_graph_lab_page_update';
 		$definition = GraphSqlCapture::complement( true, true )[$name];
