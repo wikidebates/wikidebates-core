@@ -2596,9 +2596,16 @@ try {
 		};
 		$commit();
 		$oldParentStates = $parentStates();
+		// Neither web save may advance the stored observation. The second
+		// save replaces the token while keeping the same graph revision.
+		$observedRevision = static fn (): int => (int)$db->newSelectQueryBuilder()
+			->select( 'wagp_revision' )->from( GraphStore::PAGES )->where( [ 'wagp_page' => $fanoutId ] )
+			->caller( __METHOD__ )->fetchField();
+		$beforeSaves = $observedRevision();
+		$commit();
 		foreach ( [ 'First neutral high-fanout summary', 'Second neutral high-fanout summary' ] as $summary ) {
 			$httpLab->immediateEditorialSave( $independentTitle->getPrefixedText(),
-				'{{Argument|summary=' . $summary . '}}', $independentParentTitle->getPrefixedText(), $editor );
+				'{{Argument|summary=' . $summary . '}}', $independentParentTitle->getPrefixedText(), $editor, $beforeSaves );
 			$commit();
 			same( [ $fanoutId ], array_column( Journal::pending( $db ), 'page' ), 'Only the latest source observation remains' );
 			same( $fanoutEpoch, Journal::epoch( $db ), 'High-fanout neutral save leaves relationship generation' );
@@ -2614,6 +2621,10 @@ try {
 		same( 'processed', $idle['status'], 'Worker coalesces consecutive neutral saves' );
 		same( [], Journal::pending( $db ), 'One worker pass drains both saves' );
 		same( 0, $idle['dependency_observation']['scope_published'], 'No scope for a neutral batch' );
+		$latest = (int)$db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
+			->where( [ 'page_id' => $fanoutId ] )->caller( __METHOD__ )->fetchField();
+		check( $latest > $beforeSaves, 'Both edits committed against the previous graph observation' );
+		same( $latest, $observedRevision(), 'Worker records the latest revision only' );
 		same( $fanoutEpoch, Journal::epoch( $db ), 'Worker leaves relation generation' );
 		check( Journal::matchesFence( $db, $contract, time() ), 'Worker retains live certification' );
 		$commit();
