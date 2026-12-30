@@ -244,9 +244,13 @@ class RunArgumentGraphCampaign extends Maintenance {
 		if ( $recoverQuarantine ) {
 			$this->number( 'quarantine-inventory-limit', 0, 1, 100000 );
 		}
+		$suspendReviewed = $this->getOption( 'confirm' ) === 'suspend-reviewed-graph';
+		if ( $suspendReviewed && ( $reviewedSeconds !== 0 || $recoverQuarantine ) ) {
+			$this->fatalError( 'Suspension requires zero-second reviewed maintenance' );
+		}
 		if ( $reviewedSeconds !== null && $this->getOption( 'confirm' ) !==
 			( $recoverQuarantine ? 'recover-reviewed-graph-quarantine' :
-				( $reviewedSeconds === 0 ? 'revoke-reviewed-graph' :
+				( $reviewedSeconds === 0 ? ( $suspendReviewed ? 'suspend-reviewed-graph' : 'revoke-reviewed-graph' ) :
 					( $maintainObservation ? 'maintain-reviewed-graph-observation' : 'maintain-reviewed-graph' ) ) ) ) {
 			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
 		}
@@ -939,18 +943,25 @@ class RunArgumentGraphCampaign extends Maintenance {
 				throw new RuntimeException( 'Maintenance installation changed' );
 			}
 		};
-		$revoke = function () use ( $db, $contract, $previousContract, $verifyInstallation ): string {
+		$revoke = function ( bool $preserveEpoch = false ) use ( $db, $contract, $previousContract, $verifyInstallation ): string {
 			// Roll back failed operations before checking metadata again.
 			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
 			$verifyInstallation();
 			$this->commit();
-			$result = ArgumentGraphCheckpointCycle::revoke( $db, $contract, $previousContract );
+			$result = ArgumentGraphCheckpointCycle::revoke( $db, $contract, $previousContract, $preserveEpoch );
 			$this->commit();
 			return $result;
 		};
 		if ( $seconds === 0 ) {
+			$suspend = $this->getOption( 'confirm' ) === 'suspend-reviewed-graph';
+			if ( $suspend ) {
+				if ( !$stableBinding || $previousContract !== null ) {
+					throw new RuntimeException( 'Suspension requires a stable unchanged reviewed relation binding' );
+				}
+				ArgumentGraphReviewedMaintenance::assertHandoffConfiguration( $review, $language );
+			}
 			$this->emit( 'maintained', [ 'status' => 'idle', 'checkpoint_written' => false,
-				$sealKey => [ 'status' => $revoke() ], 'revocation_only' => true ] );
+				$sealKey => [ 'status' => $revoke( $suspend ) ], 'revocation_only' => true ] );
 			return;
 		}
 		// The ordinary reader review binds this installation, not

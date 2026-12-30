@@ -40,13 +40,15 @@ final class ArgumentGraphCheckpointCycle {
 	}
 
 	/** Revoke only our checkpoint; preserve every dirty entry and graph row. */
-	public static function revoke( IDatabase $db, string $contract, ?string $previousContract = null ): string {
+	public static function revoke( IDatabase $db, string $contract, ?string $previousContract = null,
+		bool $preserveEpoch = false ): string {
 		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || $db->trxLevel() ||
+			( $preserveEpoch && $previousContract !== null ) ||
 			( $previousContract !== null && ( $previousContract === $contract ||
 				!preg_match( '/^[0-9a-f]{64}$/D', $previousContract ) ) ) ) {
 			throw new InvalidArgumentException( 'Expected fresh primary and exact experimental contract' );
 		}
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, $previousContract ): string {
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $contract, $previousContract, $preserveEpoch ): string {
 			$epoch = GraphChangeJournal::epoch( $db, true );
 			$control = $db->newSelectQueryBuilder()
 				->select( [ 'wagc_checkpoint', 'wagc_contract', 'wagc_valid_until' ] )
@@ -62,7 +64,15 @@ final class ArgumentGraphCheckpointCycle {
 				(int)$control->wagc_valid_until <= 0 ) {
 				throw new RuntimeException( 'Refusing to revoke foreign or inconsistent checkpoint' );
 			}
-			GraphChangeJournal::advance( $db, $epoch );
+			if ( $preserveEpoch ) {
+				// An exact retained-relation deployment suspends authority, not data.
+				$db->newUpdateQueryBuilder()->update( GraphChangeJournal::TABLE )
+					->set( [ 'wagc_checkpoint' => null, 'wagc_contract' => null, 'wagc_valid_until' => 0 ] )
+					->where( [ 'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0 ] )
+					->caller( __METHOD__ )->execute();
+			} else {
+				GraphChangeJournal::advance( $db, $epoch );
+			}
 			return 'revoked';
 		}, IDatabase::ATOMIC_CANCELABLE );
 	}

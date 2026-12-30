@@ -187,6 +187,34 @@ def main(ordinary=False):
 					result = subprocess.run(native, capture_output=True, text=True, timeout=180)
 					assert result.returncode == 75 and "MAINTENANCE=DEPLOYMENT_HOLD" in result.stdout, result.stdout
 					assert set((state / "maintenance-runs").glob("report-*.zip")) == before
+					# Suspension is allowed only under the exact hold; the ordinary indexed
+					# renewal must subsequently preserve the fixture graph generation.
+					suspend = [arg for arg in command if arg != "--maintain-dependency-observation"]
+					suspend[suspend.index("--confirm") + 1] = "suspend-reviewed-graph"
+					suspend[suspend.index("--reviewed-checkpoint-seconds") + 1] = "0"
+					for invalid in (suspend, suspend + ["--deployment-hold-id", "2" * 32]):
+						result = subprocess.run(invalid, capture_output=True, text=True, timeout=180)
+						assert result.returncode != 0, (result.stdout, result.stderr)
+					for lang, (process, log) in processes.items():
+						process.stdin.write("prepare-retained\n")
+						process.stdin.flush()
+						wait_line(process, log, "WD_GRAPH_RETAINED_FINITE=PASS " + lang)
+					result = subprocess.run(suspend + ["--deployment-hold-id", hold_id],
+						capture_output=True, text=True, timeout=180)
+					assert result.returncode == 0, (result.stdout, result.stderr)
+					events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+					rows = [row for row in events if row.get("event") == "maintained"]
+					assert len(rows) == 2, rows
+					for row in rows:
+						assert row["reviewed_maintenance_checkpoint"]["status"] == "revoked", row
+					for lang, (process, log) in processes.items():
+						process.stdin.write("suspended\n")
+						process.stdin.flush()
+						wait_line(process, log, "WD_GRAPH_RETAINED_SUSPENDED=PASS " + lang)
+					result = subprocess.run(command + ["--deployment-hold-id", hold_id],
+						capture_output=True, text=True, timeout=180)
+					assert result.returncode == 0, (result.stdout, result.stderr)
+					before = set((state / "maintenance-runs").glob("report-*.zip"))
 					result = subprocess.run(native + ["--deployment-hold-id", hold_id, "--retain-review"],
 						capture_output=True, text=True, timeout=180)
 					assert result.returncode == 0, (result.stdout, result.stderr)
