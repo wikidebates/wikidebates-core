@@ -286,16 +286,19 @@ try {
 		str_contains( $html, $title ) || str_contains( $html, str_replace( ' ', '_', $title ) );
 	$shows = static fn ( ParserOutput $po, string $title ): bool =>
 		str_contains( $po->getText(), $title ) || str_contains( $po->getText(), str_replace( ' ', '_', $title ) );
-	$unavailable = $childRender();
-	check( str_contains( $unavailable->getText(), 'wk-graph-navigation-unavailable' ),
-		'Unavailable graph is not an orphan classification' );
-	same( 0, $unavailable->getCacheExpiry(), 'Unavailable graph output is not cacheable' );
-	$closedApi = $apiHtml( [ 'page' => $b ] );
-	check( str_contains( $closedApi, 'wk-graph-navigation-unavailable' ) &&
-		!$hasTitle( $closedApi, $alpha ) && !$hasTitle( $closedApi, $beta ),
-		'Closed saved-page API refuses stale navigation' );
-	check( str_contains( FragmentExtractor::canonical( $closedApi ), 'WD graph readable summary' ),
-		'Reading content remains available while graph navigation is closed' );
+	$snapshot = $childRender();
+	check( !str_contains( $snapshot->getText(), 'wk-graph-navigation-unavailable' ) &&
+		$shows( $snapshot, $alpha ) && $shows( $snapshot, $beta ),
+		'Committed navigation is visible without a checkpoint' );
+	same( 0, $snapshot->getCacheExpiry(), 'Uncertified navigation is not cacheable' );
+	same( [ 'status' => 'blocked' ], $snapshot->getExtensionData( GraphRenderCache::DATA_KEY ),
+		'Uncertified navigation cannot enter shared cache' );
+	$snapshotApi = $apiHtml( [ 'page' => $b ] );
+	check( !str_contains( $snapshotApi, 'wk-graph-navigation-unavailable' ) &&
+		$hasTitle( $snapshotApi, $alpha ) && $hasTitle( $snapshotApi, $beta ),
+		'Saved-page API displays committed navigation without a checkpoint' );
+	check( str_contains( FragmentExtractor::canonical( $snapshotApi ), 'WD graph readable summary' ),
+		'Reading content remains available with committed navigation' );
 	check( str_contains( $portal()->getText(), 'class="error"' ), 'Closed portal is an error, not empty ranking' );
 	check( str_contains( $activePortal()->getText(), 'class="error"' ), 'Closed active portal is also an error' );
 	$cold = $render( $argument(), 'wikidebates-argument-map' );
@@ -804,7 +807,7 @@ try {
 		'Dirty graph refuses former membership rather than using a stale cache' );
 	if ( $httpLab ) {
 		$commit();
-		$httpLab->closed( $b, [ $alpha, $beta ], 'wk-graph-navigation-unavailable' );
+		$httpLab->uncachedSnapshot( $b, [ $alpha, $beta ] );
 		$httpLab->assertLocal( $b, false );
 		$httpLab->assertReading( $b, 'deferred-reviewed-html', null );
 		$httpLab->closed( $portalName, [ $alpha, $beta ], 'class="error"' );
@@ -817,13 +820,16 @@ try {
 		same( 'parser', $fragment()['source'], 'Dirty journal refuses old reading-fragment hit' );
 		$commit();
 	}
-	check( str_contains( $childRender()->getText(), 'wk-graph-navigation-unavailable' ),
-		'Dirty graph no longer renders former parent links as current' );
+	$dirtyView = $childRender();
+	check( !str_contains( $dirtyView->getText(), 'wk-graph-navigation-unavailable' ) &&
+		$shows( $dirtyView, $alpha ) && $shows( $dirtyView, $beta ),
+		'Pending repair leaves both committed parent links visible' );
+	same( 0, $dirtyView->getCacheExpiry(), 'Pending repair output is not cacheable' );
 	check( str_contains( $portal()->getText(), 'class="error"' ), 'Dirty graph closes real portal' );
 	$dirtyApi = $apiHtml( [ 'page' => $b ] );
-	check( str_contains( $dirtyApi, 'wk-graph-navigation-unavailable' ) &&
-		!$hasTitle( $dirtyApi, $alpha ) && !$hasTitle( $dirtyApi, $beta ),
-		'Real ApiParse rejects previously read relationships after mutation' );
+	check( !str_contains( $dirtyApi, 'wk-graph-navigation-unavailable' ) &&
+		$hasTitle( $dirtyApi, $alpha ) && $hasTitle( $dirtyApi, $beta ),
+		'Real ApiParse displays committed relationships until repair' );
 	check( str_contains( FragmentExtractor::canonical( $dirtyApi ), 'WD graph readable summary' ),
 		'Dirty graph does not hide the main reading content' );
 	$commit();
@@ -833,6 +839,11 @@ try {
 	$commit();
 	same( 'idle', ArgumentGraphJournalProbe::observe( $probeDb ), 'Repaired journal stops signalling wakeup without certifying readers' );
 	$closed( $read(), 'Repair alone cannot republish authority' );
+	$repairedView = $childRender();
+	check( $shows( $repairedView, $alpha ) && !$shows( $repairedView, $beta ) &&
+		!str_contains( $repairedView->getText(), 'wk-graph-navigation-unavailable' ),
+		'Committed repair is visible even before the next checkpoint' );
+	same( 0, $repairedView->getCacheExpiry(), 'Uncertified repaired output is not cacheable' );
 	same( null, GraphPreparationWindow::open(), 'Repaired but unsealed generation cannot begin a prewarm' );
 	$epoch = $publish();
 	if ( $preparationWindow !== null ) {
@@ -957,8 +968,8 @@ try {
 		$probeDb, $new, $movedId, $moveRevision, $language, $contract );
 	same( 'pending', $moveReady(), 'Committed rename is not ready while its journal is dirty' );
 	$moveApi = $apiHtml( [ 'page' => $renamed ] );
-	check( str_contains( $moveApi, 'wk-graph-navigation-unavailable' ) && !$hasTitle( $moveApi, $alpha ),
-		'Renamed argument cannot render stale parents before verified repair' );
+	check( !str_contains( $moveApi, 'wk-graph-navigation-unavailable' ) && $hasTitle( $moveApi, $alpha ),
+		'Ordinary saved-page API can read committed parents by the renamed page identity' );
 	$commit();
 	$repair = GraphRepairBatch::runCampaign( 100, 10, false, 50, null, true, true, true );
 	same( 'reconciled-candidates', $repair['status'], 'Verified repair covers old and new names and affected source' );

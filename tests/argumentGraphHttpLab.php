@@ -4706,6 +4706,14 @@ final class WDGraphHttpLab {
 		}
 	}
 
+	public function uncachedSnapshot( string $title, array $present ): void {
+		foreach ( [ 'vector', 'minerva' ] as $skin ) {
+			$response = $this->request( $title, $skin, [ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
+			check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ), 'Snapshot cannot publish or replay ' . $title );
+			$this->content( $response, $present, [ 'wk-graph-navigation-unavailable' ] );
+		}
+	}
+
 	public function closed( string $title, array $absent, string $marker ): void {
 		foreach ( [ 'vector', 'minerva' ] as $skin ) {
 			$response = $this->request( $title, $skin, [ 'If-Modified-Since: Tue, 01 Jan 2030 00:00:00 GMT' ] );
