@@ -5556,10 +5556,12 @@ PHP;
 				'title' => $title, 'useskin' => $skin,
 			] ), $cookies );
 		};
-		$pending = function ( string $skin ) use ( $view ): void {
+		$pending = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
 			same( 200, $result['status'], 'Saved article body is available before graph repair' );
-			$this->content( $result, [], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
+			$this->content( $result, $required, [
+				'wk-graph-post-move-wait', 'http-equiv="refresh"', 'wk-graph-navigation-unavailable',
+			] );
 		};
 		$ready = function ( string $skin ) use ( $view, $required ): void {
 			$result = $view( $skin );
@@ -5568,17 +5570,16 @@ PHP;
 				[ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'data-wk-graph-navigation="unavailable"' ] );
 		};
 
-		$relatedViews = function ( bool $undone, bool $waiting, string $skin ) use ( $related, &$cookies ): void {
-			foreach ( $related[(int)$undone] ?? [] as $name => $expected ) {
+		$relatedViews = function ( bool $undone, bool $pending, string $skin ) use ( $related, &$cookies ): void {
+			// Until the worker commits, affected children see the preceding
+			// committed graph. The real repair then changes the same assertions.
+			$committed = $pending ? !$undone : $undone;
+			foreach ( $related[(int)$committed] ?? [] as $name => $expected ) {
 				$result = $this->editorialRequest( '/index.php?' . http_build_query( [
 					'title' => $name, 'useskin' => $skin,
 				] ), $cookies );
-				if ( $waiting ) {
-					$this->pendingEditorView( $result );
-					continue;
-				}
-				same( 200, $result['status'], 'Direct old/new child continuation: ' . $name );
-				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable' ] );
+				same( 200, $result['status'], 'Direct old/new child view: ' . $name );
+				$this->content( $result, [], [ 'wk-graph-post-move-wait', 'wk-graph-navigation-unavailable', 'http-equiv="refresh"' ] );
 				$dom = new DOMDocument();
 				check( @$dom->loadHTML( '<?xml encoding="UTF-8">' . $result['body'], LIBXML_NONET ),
 					'Parse current direct child navigation' );
@@ -5776,7 +5777,9 @@ PHP;
 			if ( !$immediate ) {
 				$pending = $this->editorialRequest( $viewPath, $cookies );
 				same( 200, $pending['status'], 'Saved form body available before repair' );
-				$this->content( $pending, [ $summary ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
+				$this->content( $pending, [ $summary, ...$parents ], [
+					'wk-graph-post-move-wait', 'http-equiv="refresh"', 'wk-graph-navigation-unavailable',
+				] );
 				$repair();
 			}
 			$ready = $this->editorialRequest( $viewPath, $cookies );
