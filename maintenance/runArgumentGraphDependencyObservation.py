@@ -7,6 +7,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import secrets
@@ -126,6 +127,7 @@ def main():
 		help="One explicitly selected wiki for parked index recovery; the peer is preflight-only")
 	parser.add_argument("--dependency-observation-limit", type=int)
 	parser.add_argument("--maintain-dependency-observation", action="store_true")
+	parser.add_argument("--deployment-hold-id", help="Exact retained-relation Farm deployment hold")
 	parser.add_argument("--recover-quarantine", action="store_true",
 		help="One exceptional reviewed recovery attempt; never enable in the periodic worker")
 	parser.add_argument("--quarantine-language", choices=LANGUAGES)
@@ -159,7 +161,16 @@ def main():
 			parser.error("Exceptional recovery requires one wiki, explicit inventory/time budgets and no ordinary repair options")
 	elif any(value is not None for value in exceptional_options):
 		parser.error("Quarantine options require explicit recovery")
-	if maintain:
+	suspend = args.confirm == "suspend-reviewed-graph"
+	if args.deployment_hold_id is not None and (not maintain or recover or
+			not re.fullmatch(r"[0-9a-f]{32}", args.deployment_hold_id)):
+		parser.error("Retained deployment requires exact hold and ordinary reviewed maintenance")
+	if suspend:
+		if (args.deployment_hold_id is None or args.maintain_dependency_observation or
+			args.reviewed_checkpoint_seconds != 0 or action is not None or args.dependency_observation_limit is not None or
+			any(getattr(args, name) is not None for name in ("repair_rounds", "renew_limit", "renew_before"))):
+			parser.error("Suspension requires exact deployment hold and zero seconds only")
+	elif maintain:
 		if (not args.maintain_dependency_observation or args.confirm != (
 				"recover-reviewed-graph-quarantine" if recover else "maintain-reviewed-graph-observation") or
 			args.reviewed_checkpoint_seconds is None or not 1 <= args.reviewed_checkpoint_seconds <= 3600 or
@@ -187,7 +198,8 @@ def main():
 		position = command.index(str(native_path))
 		command[position] = str(Path(__file__).resolve())
 		os.execv(executable, command)
-	fds = native["reviewed_deployment_lock"](mw, HERE, "maintain-reviewed", execute=reload_companion)
+	fds = native["reviewed_deployment_lock"](mw, HERE, "maintain-reviewed",
+		exclusive=args.deployment_hold_id is not None, execute=reload_companion)
 	php = shutil.which(args.php)
 	if not php or not (mw / "maintenance/Maintenance.php").is_file() or not (mw / "vendor/autoload.php").is_file():
 		raise RuntimeError("Expected installed MediaWiki and PHP")
@@ -197,7 +209,7 @@ def main():
 	state = native["private_dir"](args.directory)
 	with (state / "launcher.lock").open("a", encoding="utf-8") as lock:
 		fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-		if not native["deployment_hold_allows"](state, None):
+		if not native["deployment_hold_allows"](state, args.deployment_hold_id):
 			print("MAINTENANCE=DEPLOYMENT_HOLD", flush=True)
 			return 75
 		if native["pending_handoff"](state) is not None:
@@ -221,7 +233,11 @@ def launch(args, native, mw, php, state, fds):
 	reviews = native["reviewed_inputs"](args, HERE, mw, state, plan)
 	maintain = args.mode == "maintain-reviewed"
 	recover = args.recover_quarantine
-	isolated = stable and maintain and not recover
+	retained = args.deployment_hold_id is not None
+	suspend = args.confirm == "suspend-reviewed-graph"
+	if retained and not stable:
+		raise RuntimeError("Retained deployment requires both stable relation bindings")
+	isolated = stable and maintain and not recover and not retained
 	observations = {}
 	deadline = time.monotonic() + args.quarantine_time_limit if recover else None
 	if recover and any("reader_review_sha256" not in review for _, review in reviews.values()):
@@ -247,7 +263,7 @@ def launch(args, native, mw, php, state, fds):
 		for option in ("wiki", "server"):
 			if settings[option]:
 				command.extend(["--" + option, settings[option]])
-		if maintain and not recover:
+		if maintain and not recover and (mode == "preflight" or not suspend):
 			command.append("--relation-only-maintenance")
 		if mode == "preflight":
 			command.append("--observe-review-installation")
@@ -255,8 +271,9 @@ def launch(args, native, mw, php, state, fds):
 			command.extend(["--expected-database", observations[lang]["database_sha256"], "--state", str(state / (lang + ".json")),
 				"--reviewed-maintenance-file", str(reviews[lang][0]), "--confirm", args.confirm])
 			if maintain:
-				command.extend(["--maintain-dependency-observation", "--reviewed-checkpoint-seconds",
-					str(args.reviewed_checkpoint_seconds)])
+				command.extend(["--reviewed-checkpoint-seconds", str(args.reviewed_checkpoint_seconds)])
+				if not suspend:
+					command.append("--maintain-dependency-observation")
 				if recover:
 					if lang != args.quarantine_language:
 						raise RuntimeError("Exceptional writer is not the selected wiki")
@@ -270,6 +287,7 @@ def launch(args, native, mw, php, state, fds):
 				if args.dependency_observation_limit is not None:
 					command.extend(["--dependency-observation-limit", str(args.dependency_observation_limit)])
 		last = None
+		relation_starts = []
 		started = time.monotonic_ns()
 		if deadline is not None and time.monotonic() >= deadline:
 			raise subprocess.TimeoutExpired(command, args.quarantine_time_limit)
@@ -311,6 +329,10 @@ def launch(args, native, mw, php, state, fds):
 							if type(detail.get(key)) is int and detail[key] >= 0})
 					structured.write(json.dumps(event, ensure_ascii=False) + "\n")
 					last = event
+					if retained:
+						if event["event"] == "reconciliation-start":
+							relation_starts.append(event)
+						print(json.dumps(event, ensure_ascii=False), flush=True)
 				code = process.wait()
 			except BaseException:
 				if recover:
@@ -334,6 +356,9 @@ def launch(args, native, mw, php, state, fds):
 				summary.setdefault("phase_elapsed_ms", {})[lang + "-" + mode] = elapsed
 		if code or not last or last.get("event") != expected:
 			raise RuntimeError(lang + " " + mode + " stopped; private report retained")
+		if retained and not suspend and mode == "maintain-reviewed" and (len(relation_starts) != 1 or
+			not native["relation_maintenance_matches"](observations[lang], relation_starts[0])):
+			raise RuntimeError("Retained relation maintenance not attested: " + lang)
 		return last
 
 	try:
@@ -362,7 +387,8 @@ def launch(args, native, mw, php, state, fds):
 			event = observations[lang]
 			if (event.get("ready") is not True or not native["reviewed_database_matches"](review, event, states[lang]) or
 				not native["reviewed_installation_matches"](review, event, states[lang]) or
-				(isolated and event.get("relation_only_maintenance") is not True) or
+				((isolated or retained) and event.get("relation_only_maintenance") is not True) or
+				(retained and not native["reviewed_relation_matches"](path, review, event, states[lang])) or
 				(not native["stable_binding_present"](states[lang]) and
 					not (maintain and not recover and event.get("relation_only_maintenance") is True) and
 					not native["reviewed_runtime_matches"](review, event)) or
@@ -408,6 +434,13 @@ def launch(args, native, mw, php, state, fds):
 				if ok:
 					wiki["acknowledged"] = result["acknowledged"]
 					wiki["processed_sources"] = result["processed_sources"]
+				blocked |= not ok
+				continue
+			if suspend:
+				seal = result.get("reviewed_maintenance_checkpoint", {})
+				ok = (result.get("revocation_only") is True and result.get("checkpoint_written") is False and
+					seal.get("status") in ("absent", "revoked"))
+				summary["wikis"][lang]["reviewed_maintenance_checkpoint_status"] = seal.get("status")
 				blocked |= not ok
 				continue
 			observation = result.get("dependency_observation") if maintain else result
@@ -484,7 +517,6 @@ def launch(args, native, mw, php, state, fds):
 		print("REPORT=" + str(archive), flush=True)
 		if maintain:
 			# Same retention boundary as the native launcher.
-			import re
 			runs = sorted(path for path in reports_root.iterdir() if
 				re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}", path.name) and path.is_dir() and not path.is_symlink())
 			for old in runs[:-48]:

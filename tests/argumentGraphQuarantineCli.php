@@ -276,6 +276,15 @@ if ( $ordinaryLauncher ) {
 		'review' => $reviewPath, 'token' => $token, 'database_sha256' => $state['database_sha256'],
 	], JSON_THROW_ON_ERROR ) . "\n";
 	flush();
+	same( 'suspended', trim( (string)fgets( STDIN ) ), 'Retained deployment suspension' );
+	$commit();
+	same( $beforeEpoch, Journal::epoch( $db ), 'Suspension preserves graph epoch' );
+	same( [], Journal::pending( $db ), 'Suspension creates no dirty tokens' );
+	check( !Journal::matchesFence( $db, $contract, time() ), 'Suspension closes global reader fence' );
+	$commit();
+	check( $observe( 'status' )['seal']['planner_current'], 'Suspension preserves current sealed index' );
+	echo "WD_GRAPH_RETAINED_SUSPENDED=PASS $language\n";
+	flush();
 	same( 'finish', trim( (string)fgets( STDIN ) ), 'Ordinary wrapper completed' );
 	$commit();
 	same( $beforeEpoch, Journal::epoch( $db ), 'Ordinary maintenance preserves graph epoch' );
@@ -283,6 +292,7 @@ if ( $ordinaryLauncher ) {
 	check( Journal::matchesFence( $db, $contract, time() ), 'Original reviewed fence live after ordinary wrapper' );
 	$commit();
 	same( $beforeEdges, $edges(), 'All graph edges unchanged' );
+	check( $observe( 'status' )['seal']['planner_current'], 'Retained maintenance preserves sealed index' );
 	same( $originalState, file_get_contents( $statePath ), 'Original cursor preserved' );
 	echo "WD_GRAPH_ORDINARY_LAUNCHER_NATIVE=PASS $language\n";
 	return;
