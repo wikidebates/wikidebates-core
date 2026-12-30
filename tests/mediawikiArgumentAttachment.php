@@ -224,11 +224,27 @@ use Wikimedia\Rdbms\IDBAccessObject;
 	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 	same( $prepared['text'], $record( $parent )->getContent( SlotRecord::MAIN )->getText(), 'Only expected parent text changes' );
 	same( $childSelection, $selection( $child ), 'Existing child revision remains unchanged' );
+	$firstBlock = '{{' . $config['types'][$pro]['template'] . "\n|page=" . $child->getText() . "\n}}";
+	$prefix = '{{' . $debate . "\n|other= untouched  \n|" . $config['types'][$pro]['parameter'] . '=';
+	$suffix = "\n}}\n<!-- suffix -->";
+	same( $prefix . $firstBlock . $suffix, $record( $parent )->getContent( SlotRecord::MAIN )->getText(),
+		'First actual reuse has canonical parent line boundaries' );
 	$parentRevision = $record( $parent )->getId();
 	same( 'already-linked', ArgumentAttachment::attach(
 		$context, $parentId, $pro, $childSelection, $token
 	)['status'], 'Repeated POST does not create another link' );
 	same( $parentRevision, $record( $parent )->getId(), 'Repeated POST does not create a revision' );
+
+	$secondSelection = $selection( $straight );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	same( 'attached', ArgumentAttachment::attach( $context, $parentId, $pro, $secondSelection, $token )['status'],
+		'Second actual reuse attaches another existing argument' );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+	$secondBlock = '{{' . $config['types'][$pro]['template'] . "\n|page=" . $straight->getText() . "\n}}";
+	same( $prefix . $firstBlock . $secondBlock . $suffix,
+		$record( $parent )->getContent( SlotRecord::MAIN )->getText(),
+		'Second actual reuse juxtaposes child templates without a line break' );
+	same( $secondSelection, $selection( $straight ), 'Second existing child revision remains unchanged' );
 
 	$save( 'WD attachment child', '{{' . $argument . '|name=Changed}}' );
 	same( 'invalid-child', ArgumentAttachment::prepare(

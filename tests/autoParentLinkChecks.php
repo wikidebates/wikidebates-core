@@ -99,6 +99,30 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		$block = '{{' . $relation['template'] . "\n|" . $config['childPageParam'] . "=Existing child\n}}";
 		same( str_replace( '|' . $field . '=', '|' . $field . '=' . $block, $original ),
 			$plan['text'], 'Only the requested parent field changes: ' . $type );
+		$header = '{{' . $relation['parentTemplate'];
+		$first = $header . "\n|" . $field . '=' . $block . "\n}}";
+		$nextBlock = '{{' . $relation['template'] . "\n|page=Second child\n}}";
+		$second = $header . "\n|" . $field . '=' . $block . $nextBlock . "\n}}";
+		foreach ( [ $header . '}}', $header . '|' . $field . '=}}' ] as $compact ) {
+			same( [ 'status' => 'insert', 'text' => $first ],
+				AutoParentLink::planLink( $compact, 'Existing child', $type, $config ),
+				'First relation has canonical line boundaries: ' . $type );
+		}
+		foreach ( [ $first, $header . '|' . $field . '=' . $block . "\n}}" ] as $source ) {
+			$attached = AutoParentLink::planLink( $source, 'Second child', $type, $config );
+			same( [ 'status' => 'insert', 'text' => $second ], $attached,
+				'Adjacent child blocks and canonical parent header: ' . $type );
+			same( [ 'Existing child', 'Second child' ],
+				AutoParentLink::relationTargets( $attached['text'], $type, $config ),
+				'Formatting preserves both literal graph edges: ' . $type );
+		}
+		$withSuffix = str_replace( $block, $block . '<!-- note -->', $first ) . "\n<!-- suffix -->";
+		same( str_replace( '<!-- note -->', "<!-- note -->\n" . $nextBlock, $withSuffix ),
+			AutoParentLink::planLink( $withSuffix, 'Second child', $type, $config )['text'],
+			'Existing comment and page suffix are preserved: ' . $type );
+		same( str_replace( $block, $block . $nextBlock, $plan['text'] ),
+			AutoParentLink::planLink( $plan['text'], 'Second child', $type, $config )['text'],
+			'No changes to other fields or their whitespace: ' . $type );
 		same( [ 'status' => 'already-linked' ],
 			AutoParentLink::planLink( $plan['text'], 'existing_child', $type, $config ),
 			'Idempotent second attachment: ' . $type );
