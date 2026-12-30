@@ -80,8 +80,10 @@ final class ArgumentGraphScopedEvidence {
 	 * physical absence/public redirect exclusions, and literal/redirect/
 	 * missing targets; it is not a full parser evaluator.
 	 */
-	public static function inspect( IDatabase $db, array $prepared, string $language ): array {
-		if ( PHP_SAPI !== 'cli' || !$prepared || count( $prepared ) > 100 ) {
+	public static function inspect( IDatabase $db, array $prepared, string $language,
+		bool $readOnlyScope = false ): array {
+		if ( ( PHP_SAPI !== 'cli' && !$readOnlyScope ) || !$prepared ||
+			count( $prepared ) > ( $readOnlyScope ? 10 : 100 ) ) {
 			return self::unavailable( 'source-budget' );
 		}
 		$models = GraphLiteralEvidence::inspectModels( $language );
@@ -114,13 +116,14 @@ final class ArgumentGraphScopedEvidence {
 			}
 			$seen[$id] = true;
 			$candidate = $source['candidate'] ?? null;
-			if ( array_key_exists( 'candidate', $source ) && $candidate === null &&
+			if ( !$readOnlyScope && array_key_exists( 'candidate', $source ) && $candidate === null &&
 				( $source['origin'] ?? null ) === 'none' &&
 				in_array( $source['status'] ?? null, [ 'missing-source', 'redirect-source' ], true ) ) {
 				$excluded[$id] = $source['status'];
 				continue;
 			}
-			if ( !$candidate instanceof GraphCandidate || $candidate->language !== $language ||
+			if ( !$candidate instanceof GraphCandidate || ( $readOnlyScope && !$candidate->reused ) ||
+				$candidate->language !== $language ||
 				!in_array( $candidate->kind, [ RelationRows::ARGUMENT, RelationRows::DEBATE ], true ) ||
 				!GraphCandidate::preparedProjection( $source ) ||
 				( $source['template_evidence']['status'] ?? null ) !== 'agrees' ||

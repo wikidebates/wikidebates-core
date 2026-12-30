@@ -127,10 +127,12 @@ final class GraphRepairBatch {
 	}
 
 	private static function prepareSources( array $ids, bool $parseMissing, bool $forcePrivate = false,
-		bool $verify = false, bool $reuseReviewed = false ): array {
+		bool $verify = false, bool $reuseReviewed = false, ?IDatabase $connection = null,
+		bool $allowLiteralDelta = false ): array {
 		$prepared = [];
 		foreach ( $ids as $id ) {
-			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate, $verify, $reuseReviewed );
+			$source = GraphStore::preparePage( $id, $parseMissing, $forcePrivate, $verify, $reuseReviewed,
+				$connection, $allowLiteralDelta );
 			if ( !GraphStore::actionable( $source ) ) {
 				return [ 'status' => 'unavailable-source', 'reason' => $source['status'],
 					'source_id' => $id, 'parser_limit_issues' => $source['parser_limit_issues'] ?? [] ];
@@ -175,9 +177,9 @@ final class GraphRepairBatch {
 	 * The caller owns a consistent read snapshot.
 	 */
 	public static function prepareCompleteReference( int $limit = 100, ?callable $verifiedPlanner = null,
-		bool $reuseReviewed = false ): array {
-		$db = GraphStore::database();
-		$editorial = PHP_SAPI !== 'cli';
+		bool $reuseReviewed = false, ?IDatabase $readOnlyConnection = null ): array {
+		$db = $readOnlyConnection ?? GraphStore::database();
+		$editorial = PHP_SAPI !== 'cli' || $readOnlyConnection !== null;
 		if ( !$db->trxLevel() || ( $editorial && ( !$reuseReviewed || $verifiedPlanner === null ||
 			$limit > 10 || !GraphReadReview::enabled() ) ) ) {
 			return [ 'status' => 'fresh-reviewed-reference-required' ];
@@ -194,7 +196,8 @@ final class GraphRepairBatch {
 			return [ 'status' => 'nonlocal-editorial-scope' ];
 		}
 		$source = self::prepareSources( $plan['ids'], true, true, true,
-			$reuseReviewed && $verifiedPlanner !== null && $plan['local_only'] );
+			$reuseReviewed && $verifiedPlanner !== null && $plan['local_only'],
+			$readOnlyConnection, $readOnlyConnection !== null );
 		if ( $source['status'] !== 'prepared' ) {
 			return $source;
 		}
@@ -202,8 +205,9 @@ final class GraphRepairBatch {
 		return [
 			'status' => 'prepared', 'epoch' => $plan['epoch'], 'changes' => $plan['changes'],
 			'source_reasons' => $plan['source_reasons'], 'prepared' => $prepared,
-			'batch' => new self( $plan['epoch'], $plan['changes'], $prepared, $plan['local_only'] ),
-		] + array_intersect_key( $plan, array_flip( [ 'planner_mode', 'planner_elapsed_us', 'planner_matched_rows' ] ) );
+		] + ( $readOnlyConnection === null ?
+			[ 'batch' => new self( $plan['epoch'], $plan['changes'], $prepared, $plan['local_only'] ) ] : [] ) +
+			array_intersect_key( $plan, array_flip( [ 'planner_mode', 'planner_elapsed_us', 'planner_matched_rows' ] ) );
 	}
 
 	/**

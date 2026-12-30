@@ -4951,7 +4951,7 @@ PHP;
 			] ), $cookies );
 			same( 200, $view['status'], 'Changed source body first GET before graph repair: ' . $skin );
 			$this->content( $view, $required, [ ...$absent,
-				'wk-graph-post-move-wait', 'http-equiv="refresh"',
+				'wk-graph-post-move-wait', 'http-equiv="refresh"', 'wk-graph-navigation-unavailable',
 			] );
 			$assertPending();
 		}
@@ -5027,7 +5027,7 @@ PHP;
 			$requestStarted = hrtime( true );
 			$closed = $this->request( $title, 'vector' );
 			$beforePublishViewMs = round( ( hrtime( true ) - $requestStarted ) / 1e6, 3 );
-			$this->content( $closed, [ 'wk-graph-navigation-unavailable' ], [ $parent ] );
+			$this->content( $closed, [ $parent ], [ 'wk-graph-navigation-unavailable' ] );
 		}
 		$publicationStarted = hrtime( true );
 		$maintenanceReport = $publish();

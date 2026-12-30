@@ -415,11 +415,12 @@ final class GraphStore {
 	 * explicit maintenance audit and the experimental bounded repair batch.
 	 */
 	public static function preparePage( int $id, bool $parseMissing = false, bool $forcePrivate = false,
-		bool $traceTemplates = false, bool $reuseReviewed = false ): array {
+		bool $traceTemplates = false, bool $reuseReviewed = false, ?IDatabase $connection = null,
+		bool $allowLiteralDelta = false ): array {
 		if ( $id < 1 ) {
 			throw new \InvalidArgumentException( 'Expected a positive page ID' );
 		}
-		$db = self::database();
+		$db = $connection ?? self::database();
 		$page = $db->newSelectQueryBuilder()
 			->select( [ 'page_title', 'page_namespace', 'page_latest', 'page_is_redirect', 'rev_deleted' ] )
 			->from( 'page' )->leftJoin( 'revision', null, 'rev_id = page_latest AND rev_page = page_id' )
@@ -440,12 +441,12 @@ final class GraphStore {
 				$state = $db->newSelectQueryBuilder()->select( '*' )->from( self::PAGES )
 					->where( [ 'wagp_page' => $id ] )->caller( __METHOD__ )->fetchRow();
 				if ( $state ) {
-					$inspection = GraphCandidate::reuseReviewed( $title, $state, self::storedEdges( $db, $id ) );
+					$inspection = GraphCandidate::reuseReviewed( $title, $state, self::storedEdges( $db, $id ), $allowLiteralDelta );
 				}
 			}
 			// The editorial caller may only reuse a fully checked literal
 			// projection. Never fall back to a private parse on its save path.
-			$inspection ??= PHP_SAPI !== 'cli' && $reuseReviewed ?
+			$inspection ??= $allowLiteralDelta || ( PHP_SAPI !== 'cli' && $reuseReviewed ) ?
 				[ 'status' => 'literal-proof-unavailable' ] :
 				GraphCandidate::inspect( $title, $parseMissing, $forcePrivate, $traceTemplates );
 			$origin = $inspection['origin'] ?? 'none';

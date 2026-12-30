@@ -171,7 +171,8 @@ final class GraphCandidate {
 	 * witness, retain its existing finite observation only while all its
 	 * dependency identities still match. Neither path renews a parser lease.
 	 */
-	public static function reuseReviewed( Title $title, object $state, array $oldEdges ): ?array {
+	public static function reuseReviewed( Title $title, object $state, array $oldEdges,
+		bool $allowLiteralDelta = false ): ?array {
 		$language = MediaWikiServices::getInstance()->getContentLanguage()->getCode();
 		$config = AutoParentLink::supportedConfig( $language );
 		$identity = AnonymousCacheSafety::forTitle( $title );
@@ -196,9 +197,14 @@ final class GraphCandidate {
 		if ( $relation !== null ) {
 			$literal = $relation['projection'];
 			$previous = $sameRevision ? $content : self::publicContent( $identity['pageId'], (int)$state->wagp_revision );
-			if ( !$previous || $previous->isRedirect() ||
-				!GraphLiteralEvidence::sameRelations( GraphLiteralEvidence::project( $previous->getText(), $language ), $literal ) ||
-				!GraphLiteralEvidence::agrees( $literal, (int)$state->wagp_kind, $oldEdges, [ self::class, 'normalize' ] ) ) {
+			$prior = $previous && !$previous->isRedirect() ?
+				GraphLiteralEvidence::project( $previous->getText(), $language ) : null;
+			// A request-local directional observation may compare a real
+			// literal delta. Independently validate the old rows against
+			// their saved source; never authorize a changed source kind.
+			if ( $prior === null || $prior['kind'] !== ( $literal['kind'] ?? null ) ||
+				( !$allowLiteralDelta && !GraphLiteralEvidence::sameRelations( $prior, $literal ) ) ||
+				!GraphLiteralEvidence::agrees( $prior, (int)$state->wagp_kind, $oldEdges, [ self::class, 'normalize' ] ) ) {
 				return null;
 			}
 			$rows = RelationRows::build( $literal, $language, [ self::class, 'normalize' ],
@@ -214,6 +220,10 @@ final class GraphCandidate {
 			return [ 'status' => 'candidate', 'origin' => 'reviewed-reuse', 'candidate' => $candidate,
 				'template_evidence' => [ 'status' => 'agrees', 'calls' => 0, 'hashes' =>
 					$relation['hashes'] + [ NS_MAIN . ':' . $title->getDBkey() => hash( 'sha256', $source ) ] ] ];
+		}
+		// The early reader never reconstructs dynamic inputs or parses a source.
+		if ( $allowLiteralDelta ) {
+			return null;
 		}
 		$models = GraphLiteralEvidence::staticModels( $source, $language );
 		$literal = GraphLiteralEvidence::project( $source, $language );

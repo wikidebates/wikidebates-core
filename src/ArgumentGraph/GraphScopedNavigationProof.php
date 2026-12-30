@@ -3,12 +3,13 @@
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\MediaWikiServices;
+use Wikimedia\Rdbms\DBConnRef;
 use Wikimedia\Rdbms\IDatabase;
 
 /**
  * Short-lived private transport for independently prepared navigation.
- * Only the separately reviewed, sealed publication can be consumed by
- * HTTP. The older unsealed format remains a private CLI fixture.
+ * HTTP consumes a separately reviewed sealed publication or the same
+ * bounded sealed evidence prepared in the current request. The older unsealed format remains a private CLI fixture.
  * Loading is not authority: every consuming statement binds the exact
  * bytes, nonce, deadline, complete dirty set, baseline and generation.
  */
@@ -19,6 +20,34 @@ final class GraphScopedNavigationProof {
 	private const MAX_BYTES = 262144;
 	private const MAX_TOKENS = 100;
 	private const MAX_IMPACT = 10000;
+	private static ?array $requestScope = null;
+
+	/**
+	 * Reuse the same sealed, bounded planner before the worker publishes.
+	 * This never creates a durable publication or grants a write authority.
+	 * Only these exact request-local bytes may omit a publication binding.
+	 */
+	public static function prepareRequestScope( DBConnRef $db, string $contract ): ?array {
+		self::$requestScope = null;
+		if ( !self::enabledForContract( $contract ) ) {
+			return null;
+		}
+		require_once dirname( __DIR__, 2 ) . '/maintenance/ArgumentGraphNavigationImpact.php';
+		try {
+			$scope = \ArgumentGraphNavigationImpact::prepareEditorialRead( $db, $contract );
+		} catch ( \RuntimeException | \Wikimedia\Rdbms\DBError $error ) {
+			return null;
+		}
+		if ( $scope !== null && isset( $scope['index_seal'], $scope['directional']['local'] ) &&
+			!isset( $scope['publication'] ) && !isset( $scope['continuation'] ) && self::payload( $scope ) !== null ) {
+			self::$requestScope = $scope;
+		}
+		return self::$requestScope;
+	}
+
+	public static function isRequestScope( array $scope ): bool {
+		return self::$requestScope !== null && $scope === self::$requestScope;
+	}
 
 	/** Separate opt-in tied to the exact independently reviewed reader. */
 	public static function enabledForContract( string $contract ): bool {
@@ -289,14 +318,14 @@ final class GraphScopedNavigationProof {
 	}
 
 	/**
-	 * Subject-free checks are private producer checks only. The traversal
-	 * always requires a publication and supplies the actual subject ID.
+	 * The traversal binds a published or request-local witness and supplies
+	 * the actual subject ID.
 	 * A bounded sentinel detects extra dirty records, including quarantine.
 	 */
 	public static function predicate( IDatabase $db, ?int $subject, string $contract,
 		array $witness, int $now, bool $requirePublication ): string {
 		$payload = self::payload( $witness );
-		if ( ( PHP_SAPI !== 'cli' && ( !$requirePublication ||
+		if ( ( PHP_SAPI !== 'cli' && ( ( !$requirePublication && ( $subject === null || !self::isRequestScope( $witness ) ) ) ||
 				!isset( $witness['index_seal'] ) || !self::enabledForContract( $contract ) ) ) ||
 			$now < 1 || $payload === null ||
 			( isset( $witness['directional']['local'] ) && !GraphReadReview::enabled() ) ||

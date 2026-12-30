@@ -79,6 +79,22 @@ final class GraphParentNavigation {
 					$epoch = $scope['epoch'];
 					$walk = GraphTraversal::walkReviewedScope( $db, $id, $contract, $scope, $maxRows );
 				}
+				if ( $walk['status'] !== 'candidate' ) {
+					$local = GraphScopedNavigationProof::prepareRequestScope( $db, $contract );
+					if ( $local !== null ) {
+						$scope = $local;
+						$epoch = $scope['epoch'];
+						$walk = GraphTraversal::walkReviewedScope( $db, $id, $contract, $scope, $maxRows );
+					}
+				}
+				// The worker may finish while the read-only evidence is
+				// being prepared. Retry the ordinary clean fence once, without
+				// waiting for maintenance or discarding a valid local result.
+				if ( $walk['status'] !== 'candidate' ) {
+					$epoch = GraphChangeJournal::epoch( $db );
+					$walk = GraphTraversal::walk( $db, $id, 'up', $maxRows, $contract, time(), false, $epoch );
+					$scope = null;
+				}
 			}
 			$result = self::fromWalk( $walk, $id, $language );
 			if ( $result['status'] !== 'candidate' ) {
@@ -99,7 +115,8 @@ final class GraphParentNavigation {
 			// traversal, must bind the same complete publication.
 			$fence = static fn ( int $at ): string => $scope === null ?
 				GraphChangeJournal::fencePredicate( $db, $contract, $at, $epoch ) :
-				GraphScopedNavigationProof::predicate( $db, $id, $contract, $scope, $at, true );
+				GraphScopedNavigationProof::predicate( $db, $id, $contract, $scope, $at,
+					!GraphScopedNavigationProof::isRequestScope( $scope ) );
 			// A sealed directional publication proves the current identity
 			// of each positive source independently of its old outgoing rows.
 			// Match exactly this identity, not merely the page ID or title.

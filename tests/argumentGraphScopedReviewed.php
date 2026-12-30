@@ -716,10 +716,10 @@ try {
 	$tokens = Journal::pending( $db, 101 );
 	$commit();
 	check( $tokens !== [], 'Native capture recorded real saved mutation' );
-	same( 'unavailable', $read()['status'], 'No local publication yet' );
+	same( 'candidate', $read()['status'], 'Independent read before worker publication' );
 	if ( $httpLab !== null ) {
 		$httpLab->scopedViews( $independentTitle->getPrefixedText(), $independentParentTitle->getPrefixedText(),
-			'closed', $registered );
+			'scoped', $registered );
 	}
 	$prepare = static function () use ( $observation ): ArgumentGraphNavigationImpact {
 		$result = ArgumentGraphNavigationImpact::prepareReviewed( $observation );
@@ -2497,6 +2497,18 @@ try {
 		// even a private scope has been prepared. Check the real pending
 		// tokens and outgoing rows on both sides of each registered GET.
 		$httpLab->setFlag( 'production-relation-profile', true );
+		// Withhold the worker explicitly: the edited source already has a
+		// parent, a separate pair is untouched, and the changed child must
+		// not be served an obsolete incoming relation.
+		$immediateParentTitle = Title::newFromText( 'WD immediate existing parent' );
+		$unrelatedParentTitle = Title::newFromText( 'WD immediate unrelated parent' );
+		$unrelatedChildTitle = Title::newFromText( 'WD immediate unrelated child' );
+		$save( $unrelatedChildTitle, '{{Argument}}' );
+		$save( $unrelatedParentTitle, '{{Argument|justifications={{Justification|page=' .
+			$unrelatedChildTitle->getText() . '}}}}' );
+		$save( $immediateParentTitle, '{{Argument|justifications={{Justification|page=' .
+			$independentParentTitle->getText() . '}}}}' );
+		$refresh();
 		$sourceId = $independentParent->getPageId();
 		$sourceEdges = static function () use ( $db, $sourceId, $commit ): array {
 			$rows = iterator_to_array( $db->newSelectQueryBuilder()->select( '*' )
@@ -2515,7 +2527,7 @@ try {
 			$beforeEpoch = Journal::epoch( $db );
 			$commit();
 			$httpLab->savedBodyBeforeGraphRepair( $independentParentTitle->getPrefixedText(),
-				$sourceText, $required, $absent, $editor,
+				$sourceText, [ ...$required, $immediateParentTitle->getText() ], $absent, $editor,
 				static function () use ( $db, $commit, $contract, $sourceId, $sourceEdges, $beforeEdges, $beforeEpoch ): void {
 					$commit();
 					$pending = Journal::pending( $db );
@@ -2527,6 +2539,12 @@ try {
 					$commit();
 					same( $beforeEdges, $sourceEdges(), 'Old outgoing rows remain until worker' );
 				} );
+			$httpLab->scopedViews( $unrelatedChildTitle->getPrefixedText(),
+				$unrelatedParentTitle->getPrefixedText(), 'scoped', $editor, null, true );
+			$httpLab->scopedViews( $independentTitle->getPrefixedText(),
+				$independentParentTitle->getPrefixedText(), 'closed', $editor, null, true );
+			check( Journal::pending( $db ) !== [], 'Independent GETs do not repair pending graph' );
+			$commit();
 			$refresh();
 			// The production profile deliberately retains historical anonymous
 			// HTML. Test the actual current graph, both registered skins,
