@@ -5930,22 +5930,29 @@ PHP;
 				$trace = is_file( $log ) ? file_get_contents( $log ) : '';
 				check( !str_contains( $trace, 'Move readiness wait started' ),
 					'Absent or stalled observer never delays the committed response' );
-				// Reuse lands on the edited parent. Its local child link is
-				// already saved; only the child needs incoming navigation.
-				$pendingPaths = [];
 				if ( $selection === null ) {
-					$pendingPaths[] = $saved['location'] . '&useskin=' . urlencode( $postSkin );
+					$closed = $this->editorialRequest( $saved['location'] . '&useskin=' . urlencode( $postSkin ), $cookies );
+					$this->pendingEditorView( $closed );
+					check( str_contains( $closed['cache_control'], 'no-store' ),
+						'Pending creation continuation is private' );
 				} else {
 					$view = $this->editorialRequest( $saved['location'] . '&useskin=' . urlencode( $postSkin ), $cookies );
 					same( 200, $view['status'], 'Edited parent available before link repair' );
 					$this->content( $view, [ $child ], [ 'wk-graph-post-move-wait', 'http-equiv="refresh"' ] );
-					$pendingPaths[] = '/index.php?' . http_build_query( [ 'title' => $child, 'useskin' => $postSkin ] );
-				}
-				foreach ( $pendingPaths as $pendingPath ) {
-					$closed = $this->editorialRequest( $pendingPath, $cookies );
-					$this->pendingEditorView( $closed );
-					check( str_contains( $closed['cache_control'], 'no-store' ),
-						'Pending argument link continuation is private' );
+					foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
+						$view = $this->editorialRequest( '/index.php?' . http_build_query( [
+							'title' => $child, 'useskin' => $skin,
+						] ), $cookies );
+						same( 200, $view['status'], 'Existing argument immediately available before link repair / ' . $skin );
+						$this->content( $view, [ $child, 'skin-' . $skin ], [
+							'wk-graph-post-move-wait', 'http-equiv="refresh"', 'wk-graph-navigation-unavailable',
+							'data-wk-graph-navigation="unavailable"',
+						] );
+						if ( $previousKind !== null ) {
+							$assertRole( $view['body'], $previousKind, true, 'registered before repair / ' . $skin );
+							$assertRole( $view['body'], $kind, false, 'unpublished role before repair / ' . $skin );
+						}
+					}
 				}
 				$repair();
 			} else {

@@ -413,16 +413,12 @@ class AutoParentLink {
 				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
 				return;
 			}
-			if ( !$semantic && PHP_SAPI !== 'cli' ) {
-				// The normal save continuation intentionally excludes AddArgument.
-				// Remember the exact committed child after checking the parent link.
-				// The edited parent displays its own saved wikitext immediately.
+			if ( !$semantic && PHP_SAPI !== 'cli' && $savedParentRevisionId === null ) {
+				// Only creation needs a first-publication continuation. An existing
+				// child can display its last published navigation during maintenance.
 				try {
-					$subjects = [ [
-						'title' => $child, 'id' => $childRevision->getPageId(),
-						'revision' => $childRevisionId, 'parent' => $savedParentRevisionId !== null,
-					] ];
-					GraphMoveViewGate::rememberMany( RequestContext::getMain(), $subjects );
+					GraphMoveViewGate::remember( RequestContext::getMain(), $child,
+						$childRevision->getPageId(), $childRevisionId );
 				} catch ( \Throwable $error ) {
 					// The already-saved parent link must not fail with the session.
 					wfDebugLog( 'WikidebatesGraphMove',
