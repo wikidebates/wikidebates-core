@@ -6,9 +6,7 @@ use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphScopedNavigationProof as Publication;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
-use Wikimedia\Rdbms\DBConnRef;
 use Wikimedia\Rdbms\IDatabase;
-use Wikimedia\Rdbms\ILoadBalancer;
 
 /**
  * Compute conservative reverse-navigation impact from a complete proposed
@@ -182,36 +180,6 @@ final class ArgumentGraphNavigationImpact {
 		$seal = $installation->plannerSeal();
 		$seal->resetPlan();
 		return self::prepareFreshness( $contract, $installation, $seal, $singleChunk );
-	}
-
-	/**
-	 * Bounded, read-only preparation on the navigation reader's separate
-	 * primary connection. No publication, graph write or renderer transaction.
-	 * The exact witness is consumed only through the request-local fence.
-	 */
-	public static function prepareEditorialRead( DBConnRef $db, string $contract ): ?array {
-		$services = \MediaWiki\MediaWikiServices::getInstance();
-		if ( !GraphReadReview::enabled() || !Publication::enabledForContract( $contract ) ||
-			$db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
-			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
-			return null;
-		}
-		require_once __DIR__ . '/ArgumentGraphDependencySeal.php';
-		$review = $services->getMainConfig()->get( GraphReadReview::CONFIG );
-		$seal = new ArgumentGraphDependencySeal( $db, $review['campaign_id'], $contract, true );
-		$witness = $shared = null;
-		$started = time();
-		$result = $db->doAtomicSection( __METHOD__, static function () use (
-			$db, $contract, &$witness, &$shared, $seal
-		): array {
-			return self::inspectReference( $db, $contract, $witness, $shared, $seal, 10, true );
-		}, IDatabase::ATOMIC_CANCELABLE );
-		if ( $result['status'] !== 'candidate' || !isset( $witness['directional']['local'] ) ||
-			$db->trxLevel() ) {
-			return null;
-		}
-		$witness['valid_until'] = min( $witness['valid_until'], $started + self::MAX_REFERENCE_AGE );
-		return $witness['valid_until'] > time() && Publication::payload( $witness ) !== null ? $witness : null;
 	}
 
 	private static function prepareFreshness( string $contract,
@@ -664,7 +632,7 @@ final class ArgumentGraphNavigationImpact {
 	}
 
 	private static function inspectReference( IDatabase $db, string $contract, ?array &$witness, ?array &$shared,
-		?ArgumentGraphDependencySeal $seal = null, ?int $singleChunk = null, bool $readOnlyScope = false ): array {
+		?ArgumentGraphDependencySeal $seal = null, ?int $singleChunk = null ): array {
 		$witness = $shared = null;
 		require_once __DIR__ . '/ArgumentGraphDependencyIndex.php';
 		require_once __DIR__ . '/ArgumentGraphScopedEvidence.php';
@@ -691,9 +659,8 @@ final class ArgumentGraphNavigationImpact {
 		if ( $until === null ) {
 			return self::unavailable( 'no-current-baseline' );
 		}
-		$limit = $readOnlyScope ? 10 : self::MAX_SOURCES;
-		$changes = Journal::pending( $db, $limit + 1 );
-		if ( !$changes || count( $changes ) > $limit ) {
+		$changes = Journal::pending( $db, self::MAX_SOURCES + 1 );
+		if ( !$changes || count( $changes ) > self::MAX_SOURCES ) {
 			return self::unavailable( $changes ? 'journal-budget' : 'no-dirty-scope' );
 		}
 		foreach ( $changes as $entry ) {
@@ -708,10 +675,9 @@ final class ArgumentGraphNavigationImpact {
 			( $seal === null && ArgumentGraphDependencyIndex::audit( $db )['status'] !== 'matching' ) ) {
 			return self::unavailable( 'index-unavailable' );
 		}
-		$shared = GraphRepairBatch::prepareCompleteReference( $limit,
+		$shared = GraphRepairBatch::prepareCompleteReference( self::MAX_SOURCES,
 			$seal === null ? null : $seal->plan( ... ),
-			$seal !== null && $singleChunk !== null && GraphReadReview::enabled(),
-			$readOnlyScope ? $db : null );
+			$seal !== null && $singleChunk !== null && GraphReadReview::enabled() );
 		if ( $shared['status'] !== 'prepared' ) {
 			return self::unavailable( $shared['reason'] ?? $shared['status'] );
 		}
@@ -760,7 +726,7 @@ final class ArgumentGraphNavigationImpact {
 			}
 		}
 		$evidence = ArgumentGraphScopedEvidence::inspect( $db, $prepared,
-			\MediaWiki\MediaWikiServices::getInstance()->getContentLanguage()->getCode(), $readOnlyScope );
+			\MediaWiki\MediaWikiServices::getInstance()->getContentLanguage()->getCode() );
 		if ( $evidence['status'] !== 'verified' ) {
 			return $evidence;
 		}
@@ -782,9 +748,6 @@ final class ArgumentGraphNavigationImpact {
 			GraphReadReview::enabled();
 		$directional = $seal === null ? null : self::directionalImpact( $db, $prepared, $changes, $oldEdges,
 			$evidence['redirects'], $renameEquivalent, $local );
-		if ( $readOnlyScope && !isset( $directional['local'] ) ) {
-			return self::unavailable( 'nonlocal-editorial-scope' );
-		}
 		if ( isset( $directional['local'] ) ) {
 			// In the local format impact only indexes the exact identities
 			// and direct changed children. It must not be used as a closure
@@ -801,7 +764,7 @@ final class ArgumentGraphNavigationImpact {
 		if ( $result['status'] !== 'candidate' ) {
 			return $result;
 		}
-		if ( Journal::epoch( $db ) !== $epoch || Journal::pending( $db, $limit + 1 ) !== $changes ||
+		if ( Journal::epoch( $db ) !== $epoch || Journal::pending( $db, self::MAX_SOURCES + 1 ) !== $changes ||
 			min( $until, $evidence['valid_until'] ) <= time() || $baseline() !== $until ||
 			!ArgumentGraphDependencyIndex::generationMatches( $db ) ) {
 			return self::unavailable( 'superseded-observation' );

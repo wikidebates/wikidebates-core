@@ -289,8 +289,7 @@ final class GraphTraversal {
 		?array $publishedScope = null ): string {
 		[ $from, $to ] = self::validate( is_array( $id ) ? $id[0] : $id, $direction, $maxRows );
 		$condition = $publishedScope === null ? self::readCondition( $db, $contract, $now, $expectedEpoch ) :
-			GraphScopedNavigationProof::predicate( $db, $id, $contract, $publishedScope, $now,
-				!GraphScopedNavigationProof::isRequestScope( $publishedScope ) );
+			GraphScopedNavigationProof::predicate( $db, $id, $contract, $publishedScope, $now, true );
 		$pages = $db->tableName( GraphStore::PAGES );
 		$edges = $db->tableName( GraphStore::EDGES );
 		$fields = self::nodeFields( 's' );
@@ -397,8 +396,8 @@ final class GraphTraversal {
 
 	/**
 	 * Actual scoped navigation query on the reader's separate autocommit
-	 * primary. The supplied bytes came from a private publication or the current
-	 * read-only preparation; the recursive SELECT must match the current
+	 * primary. The supplied bytes came from the private publication
+	 * table; the recursive SELECT must itself match them and the current
 	 * complete journal and dependency seal. No caller-supplied SQL.
 	 * The result still requires current identity and permission checks.
 	 */
@@ -407,8 +406,7 @@ final class GraphTraversal {
 		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
 			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ||
 			!GraphScopedNavigationProof::enabledForContract( $contract ) ||
-			!isset( $scope['index_seal'] ) ||
-			( !isset( $scope['publication'] ) && !GraphScopedNavigationProof::isRequestScope( $scope ) ) ) {
+			!isset( $scope['index_seal'], $scope['publication'] ) ) {
 			return self::unavailable( 'reviewed-scope-unavailable' );
 		}
 		return self::walkObserved( $db, $id, 'up', $maxRows, $contract, time(), false, null, $scope );

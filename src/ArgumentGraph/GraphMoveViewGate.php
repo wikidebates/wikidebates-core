@@ -261,6 +261,11 @@ final class GraphMoveViewGate {
 		wfDebugLog( 'WikidebatesGraphMove', 'Post-move pending graph re-notified' );
 	}
 
+	/** A special move/new-page continuation retains its exact-read contract. */
+	public static function requiresVerifiedView( OutputPage $out ): bool {
+		return is_array( $out->getProperty( self::TARGET ) );
+	}
+
 	/** A scoped result is request-local: never serialize it into ParserCache. */
 	public static function recordScopedRender( OutputPage $out, ParserOutput $output, array $result ): void {
 		$record = $out->getProperty( self::TARGET );

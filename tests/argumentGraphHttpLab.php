@@ -5105,7 +5105,7 @@ PHP;
 		} elseif ( $scopeMeasurement !== null ) {
 			echo 'WD_GRAPH_SAVE_SCOPE_TIMING=' . json_encode( [
 				'language' => $this->language, 'case' => $scopeMeasurement,
-				'prepublication_unavailable' => true, 'postpublication_complete' => true,
+				'prepublication_available' => true, 'postpublication_complete' => true,
 				'prepublication_probe_ms' => $beforePublishViewMs,
 				'fixture_prepare_publish_ms' => round( ( $published - $publicationStarted ) / 1e6, 3 ),
 				'save_response_to_published_ms' => round( ( $published - $saveReturned ) / 1e6, 3 ),
@@ -5128,11 +5128,11 @@ PHP;
 	public function scopedViews( string $title, string $parent, string $mode, array $registered,
 		?callable $refresh = null, bool $currentOnly = false ): void {
 		check( getenv( 'WD_TEST_SCOPED_HTTP' ) === '1' &&
-			in_array( $mode, [ 'global', 'scoped', 'closed', 'removed' ], true ), 'Explicit scoped view case' );
+			in_array( $mode, [ 'global', 'scoped', 'closed', 'removed', 'snapshot-removed' ], true ), 'Explicit scoped view case' );
 		$available = $mode === 'global' || $mode === 'scoped';
 		$required = $available ? [ $parent ] : ( $mode === 'closed' ? [ 'wk-graph-navigation-unavailable' ] : [] );
 		$absent = $available ? [ 'wk-graph-navigation-unavailable' ] : [ $parent ];
-		if ( $mode === 'removed' ) {
+		if ( in_array( $mode, [ 'removed', 'snapshot-removed' ], true ) ) {
 			$absent[] = 'wk-graph-navigation-unavailable';
 		}
 		$started = hrtime( true );
@@ -5155,7 +5155,7 @@ PHP;
 				$sample = end( $this->measurements );
 				$samples[] = [ 'kind' => 'view', 'audience' => $cookies ? 'registered' : 'anonymous',
 					'skin' => $skin, 'cache' => $sample['cache'], 'elapsed_ms' => $sample['milliseconds'] ];
-				if ( $mode === 'scoped' || $mode === 'closed' ) {
+				if ( in_array( $mode, [ 'scoped', 'closed', 'snapshot-removed' ], true ) ) {
 					check( !in_array( $response['cache'], [ 'HIT', 'MISS' ], true ),
 						'Transient local or refused graph cannot replay or publish shared HTML' );
 					$control = implode( ', ', $response['headers']['cache-control'] ?? [] );
@@ -5172,18 +5172,18 @@ PHP;
 					check( !in_array( $conditional['cache'], [ 'HIT', 'MISS' ], true ),
 						'Conditional request cannot replay or publish transient HTML' );
 				}
-				if ( $mode === 'scoped' ) {
+				if ( in_array( $mode, [ 'scoped', 'snapshot-removed' ], true ) ) {
 					$seen = false;
 					foreach ( array_slice( file( $log, FILE_IGNORE_NEW_LINES ), $before ) as $line ) {
 						$fact = json_decode( $line, true, 32, JSON_THROW_ON_ERROR );
-						if ( ( $fact['scope_marker'] ?? null ) === 'scoped-uncacheable' ) {
+						if ( in_array( $fact['scope_marker'] ?? null, [ 'scoped-uncacheable', 'snapshot-uncacheable' ], true ) ) {
 							$seen = true;
 							same( 0, $fact['expiry'], 'Actual scoped HTTP ParserOutput expires immediately' );
 							same( false, $fact['cacheable'], 'Actual scoped HTTP ParserOutput is not cacheable' );
 							same( [ 'status' => 'blocked' ], $fact['proof'], 'Scoped output has no shared graph proof' );
 						}
 					}
-					check( $seen, 'Actual web parser used the sealed scoped reader' );
+					check( $seen, 'Actual web parser used a private transient graph read' );
 				}
 				$views++;
 			}

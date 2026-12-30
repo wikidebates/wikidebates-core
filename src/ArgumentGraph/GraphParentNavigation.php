@@ -36,11 +36,22 @@ final class GraphParentNavigation {
 	 * The caller must not render it without the separate production contract.
 	 */
 	public static function observeCurrent( int $id, string $dbKey, int $revision, string $language,
-		string $contract, int $maxRows = 10000, ?Authority $viewer = null ): array {
+		string $contract, int $maxRows = 10000, ?Authority $viewer = null, bool $allowSnapshot = false ): array {
 		try {
 			$db = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnection(
 				ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
-			return self::observeCurrentOnPrimary( $db, $id, $dbKey, $revision, $language, $contract, $maxRows, $viewer );
+			// The existing certified path is useful for cache admission. An
+			// ordinary view must not depend on either that certification or
+			// on a private scope publication to display committed graph rows.
+			$result = self::observeCurrentOnPrimary( $db, $id, $dbKey, $revision, $language, $contract,
+				$maxRows, $viewer, $allowSnapshot );
+			if ( !$allowSnapshot || $viewer === null || $result['status'] === 'candidate' ||
+				GraphReadReview::configuredContract( $language ) !== $contract ) {
+				return $result;
+			}
+			$snapshot = self::observeCommitted( $db, $id, $dbKey, $revision, $language, $maxRows, $viewer );
+			return ( $snapshot['reason'] ?? null ) === 'superseded-observation' ?
+				self::observeCommitted( $db, $id, $dbKey, $revision, $language, $maxRows, $viewer ) : $snapshot;
 		} catch ( \Wikimedia\Rdbms\DBError $error ) {
 			return self::unavailable( 'database-unavailable' );
 		}
@@ -52,7 +63,8 @@ final class GraphParentNavigation {
 	 * visibility checks never silently remove one ancestor from a path.
 	 */
 	public static function observeCurrentOnPrimary( DBConnRef $db, int $id, string $dbKey, int $revision,
-		string $language, string $contract, int $maxRows = 10000, ?Authority $viewer = null ): array {
+		string $language, string $contract, int $maxRows = 10000, ?Authority $viewer = null,
+		bool $allowSnapshot = false ): array {
 		if ( $id < 1 || $id > 4294967295 || $revision < 1 || $dbKey === '' ||
 			!in_array( $language, [ 'fr', 'en' ], true ) || !preg_match( '/^[0-9a-f]{64}$/D', $contract ) ||
 			$maxRows < 1 || $maxRows > 100000 ) {
@@ -71,29 +83,13 @@ final class GraphParentNavigation {
 			// an authority. CLI diagnostics/readiness continue to require
 			// the ordinary global fence unless they deliberately exercise
 			// this same reviewed path with an actual reader.
-			if ( $walk['status'] !== 'candidate' && $viewer !== null &&
+			if ( $walk['status'] !== 'candidate' && !$allowSnapshot && $viewer !== null &&
 				GraphScopedNavigationProof::enabledForContract( $contract ) ) {
 				$loaded = GraphScopedNavigationProof::load( $db, $contract, time() );
 				if ( $loaded !== null && isset( $loaded['index_seal'] ) ) {
 					$scope = $loaded;
 					$epoch = $scope['epoch'];
 					$walk = GraphTraversal::walkReviewedScope( $db, $id, $contract, $scope, $maxRows );
-				}
-				if ( $walk['status'] !== 'candidate' ) {
-					$local = GraphScopedNavigationProof::prepareRequestScope( $db, $contract );
-					if ( $local !== null ) {
-						$scope = $local;
-						$epoch = $scope['epoch'];
-						$walk = GraphTraversal::walkReviewedScope( $db, $id, $contract, $scope, $maxRows );
-					}
-				}
-				// The worker may finish while the read-only evidence is
-				// being prepared. Retry the ordinary clean fence once, without
-				// waiting for maintenance or discarding a valid local result.
-				if ( $walk['status'] !== 'candidate' ) {
-					$epoch = GraphChangeJournal::epoch( $db );
-					$walk = GraphTraversal::walk( $db, $id, 'up', $maxRows, $contract, time(), false, $epoch );
-					$scope = null;
 				}
 			}
 			$result = self::fromWalk( $walk, $id, $language );
@@ -115,8 +111,7 @@ final class GraphParentNavigation {
 			// traversal, must bind the same complete publication.
 			$fence = static fn ( int $at ): string => $scope === null ?
 				GraphChangeJournal::fencePredicate( $db, $contract, $at, $epoch ) :
-				GraphScopedNavigationProof::predicate( $db, $id, $contract, $scope, $at,
-					!GraphScopedNavigationProof::isRequestScope( $scope ) );
+				GraphScopedNavigationProof::predicate( $db, $id, $contract, $scope, $at, true );
 			// A sealed directional publication proves the current identity
 			// of each positive source independently of its old outgoing rows.
 			// Match exactly this identity, not merely the page ID or title.
@@ -205,6 +200,75 @@ final class GraphParentNavigation {
 			// No caller transaction is modified on this isolated read path.
 			return self::unavailable( 'database-unavailable' );
 		}
+	}
+
+
+	/**
+	 * Display the last committed relation rows, not their currentness.
+	 * No dirty-token, checkpoint, dependency-index or publication proof.
+	 * One recursive SELECT observes the committed adjacency atomically.
+	 * The epoch only prevents mixing this result with another graph write
+	 * while observing the live public identities; it is not a certificate.
+	 */
+	private static function observeCommitted( DBConnRef $db, int $id, string $dbKey, int $revision,
+		string $language, int $maxRows, Authority $viewer ): array {
+		if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
+			$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
+			return self::unavailable( 'fresh-primary-required' );
+		}
+		$journal = $db->tableName( GraphChangeJournal::TABLE );
+		// Honor an actual global quarantine, not ordinary pending edits or
+		// an expired/absent checkpoint. Never expose a known quarantined graph.
+		$epoch = static fn (): int => (int)$db->newSelectQueryBuilder()->select( 'wagc_generation' )
+			->from( GraphChangeJournal::TABLE )->where( [
+				'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0,
+				"NOT EXISTS (SELECT 1 FROM $journal WHERE wagc_namespace < -1)",
+			] )->caller( __METHOD__ )->fetchField();
+		$before = $epoch();
+		if ( $before < 1 ) {
+			return self::unavailable( 'graph-quarantined-or-unavailable' );
+		}
+		$walk = GraphTraversal::walk( $db, $id, 'up', $maxRows );
+		if ( $walk['status'] !== 'candidate' ) {
+			return $walk;
+		}
+		$services = MediaWikiServices::getInstance();
+		$permissions = $services->getPermissionManager();
+		$anonymous = $services->getUserFactory()->newAnonymous();
+		foreach ( array_chunk( array_keys( $walk['nodes'] ), 500 ) as $ids ) {
+			$seen = [];
+			$rows = $db->newSelectQueryBuilder()->select( [
+				'p.page_id', 'p.page_title', 'p.page_latest',
+			] )->from( 'page', 'p' )
+				->join( GraphStore::PAGES, 'g', 'g.wagp_page=p.page_id' )
+				->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
+				->join( 'revision', 'stored', 'stored.rev_id=g.wagp_revision AND stored.rev_page=p.page_id' )
+				->where( [ 'p.page_id' => $ids, 'p.page_namespace' => NS_MAIN, 'p.page_is_redirect' => 0,
+					'p.page_content_model' => 'wikitext', 'r.rev_deleted' => 0, 'stored.rev_deleted' => 0,
+					'p.page_latest>0',
+				] )->caller( __METHOD__ )->fetchResultSet();
+			foreach ( $rows as $row ) {
+				$page = (int)$row->page_id;
+				if ( $page === $id && ( $row->page_title !== $dbKey || (int)$row->page_latest !== $revision ) ) {
+					return self::unavailable( 'subject-changed' );
+				}
+				$title = Title::makeTitle( NS_MAIN, $row->page_title );
+				if ( !$title->canExist() || !$permissions->userCan( 'read', $anonymous, $title ) ||
+					!$viewer->authorizeRead( 'read', $title ) ) {
+					return self::unavailable( 'permission-unavailable' );
+				}
+				// Page IDs survive a rename; display their current public titles.
+				$walk['nodes'][$page]['title'] = $row->page_title;
+				$seen[$page] = true;
+			}
+			if ( count( $seen ) !== count( $ids ) ) {
+				return self::unavailable( 'missing-or-invalid-public-state' );
+			}
+		}
+		if ( $epoch() !== $before ) {
+			return self::unavailable( 'superseded-observation' );
+		}
+		return self::fromWalk( $walk, $id, $language ) + [ 'snapshot' => true ];
 	}
 
 	private static function fromWalk( array $walk, int $id, string $language ): array {
