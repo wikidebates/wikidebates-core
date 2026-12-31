@@ -209,6 +209,23 @@ provenance, nor prove MessageCache, sidebar or arbitrary extension hooks.
 
 ## Native security-event withdrawal for untracked interface sources
 
+Ordinary image replacements and public interface edits keep the live approval.
+For new local publications, the existing global indirect review also covers
+native image references when no foreign repository is enabled, and missing
+local MediaWiki templates that may fall back to MessageCache. The stored
+HTML or Reading fragment may lag behind these edits until its original expiry.
+Every real template revision remains in the historical visibility checks.
+Direct interlanguage pairs and installations without global review keep
+the strict source rules. Never use this exception to restore revoked files.
+
+An actual change from an approved local epoch to revoked, via a native
+event or the CLI, emits a syslog alert after releasing the lock. Configure
+WikidebatesFileRevocationRecipient with the existing cache operator mailbox
+and enable MediaWiki email for an immediate delivery attempt. Email defaults
+off. Repeated withdrawal, contention and a failed comparison do not notify.
+Delivery failure is logged and leaves the marker revoked. There is no mail
+retry worker. Alerts omit titles, paths and approval values.
+
 The paired Farm adds a pre-mutation hook to RevDelList for additional
 visibility bits on MediaWiki or File namespace sources, to DeletePage's
 actual backend (including batched jobs), and to LocalFile's current and

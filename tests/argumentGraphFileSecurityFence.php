@@ -109,6 +109,18 @@ class FenceTestServices {
 class FenceTestWiki {
 	public static function getCurrentWikiId(): string { return 'frwikidebates'; }
 }
+class MailAddress {
+	public function __construct(public string $address) {}
+}
+class UserMailer {
+	public static array $messages = [];
+	public static function send($to, $from, $subject, $body): self {
+		self::$messages[] = [$to->address, $subject, $body];
+		if (count(self::$messages) > 1) { throw new RuntimeException('Simulated outage'); }
+		return new self();
+	}
+	public function isOK(): bool { return true; }
+}
 class FenceTestTitle {}
 class FenceTestGraphProof {
 	public static bool $admit = true;
@@ -140,6 +152,9 @@ try {
 			'security_epoch' => $epoch, 'legacy_sources' => [],
 		],
 		'WikidebatesNativeGraphIndirectFileRetention' => $epoch,
+		'WikidebatesFileRevocationRecipient' => 'alerts@example.invalid',
+		'EnableEmail' => true,
+		'PasswordSender' => 'wiki@example.invalid',
 	];
 	$identity = ['pageid' => 1, 'revision' => 2, 'touched' => '20261215010000'];
 	$stamp = ['test' => 'strict-original'];
@@ -181,10 +196,18 @@ try {
 	} catch (RuntimeException $error) {
 		check($error === $failure, 'The original output exception propagates, not a false miss');
 	}
+	check(UserMailer::$messages === [], 'Busy and refused operations never notify');
 	check(Fence::withdraw($root, $wiki, $epoch), 'Fence released even when consumer throws');
+	check(Fence::withdraw($root, $wiki, $epoch) && count(UserMailer::$messages) === 1,
+		'Only the first native withdrawal notifies');
+	[$to, $subject, $body] = UserMailer::$messages[0];
+	check($to === 'alerts@example.invalid' && str_contains($subject, $wiki) &&
+		!str_contains($subject . $body, $epoch) && !str_contains($body, $root), 'Sanitized wiki alert');
 	check(!$invoke($entry, $consume) && $consumeCalls === 1, 'Withdrawn approval refuses subsequent consumption');
 	check(Fence::rotate($root, $wiki, 'revoked', $next), 'Explicit new disposable approval');
 	check(!$invoke($entry, $consume), 'Old worker cannot consume after rotation');
+	check(Fence::rotate($root, $wiki, $next, 'revoked') && count(UserMailer::$messages) === 2 &&
+		!Fence::acquire($root, $wiki, $next), 'CLI withdrawal survives failed mail for the next incident');
 	echo "FILE_SECURITY_FENCE_CONSUMPTION=PASS\n";
 } finally {
 	foreach (glob($root . '/.*.lock') as $path) { unlink($path); }
