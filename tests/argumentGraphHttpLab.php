@@ -356,18 +356,19 @@ final class WDGraphHttpLab {
 		$path = $this->state . '/matched-parallel.jsonl';
 		if ( is_file( $path ) ) { unlink( $path ); }
 		$results = [];
-		// 10, 20 and 40 measured requests per skin/case/mode.
-		foreach ( [ 4, 2, 4, 8 ] as $level => $clients ) {
+		// Preserve the first four-worker burst and the historical first pair.
+		// Account for extra warmup separately before measuring 10/20/40 requests.
+		foreach ( [ 'startup' => [ 4, 1 ], 'probe' => [ 2, 1 ], 'warmup' => [ 4, 4 ],
+			2 => [ 2, 5 ], 4 => [ 4, 5 ], 8 => [ 8, 5 ] ] as $phase => [ $clients, $rounds ] ) {
 			$samples = $bursts = [];
 			$workers = [];
 			$overlap = 0;
-			for ( $round = 0; $round < ( $level === 0 ? 1 : 5 ); $round++ ) {
+			for ( $round = 0; $round < $rounds; $round++ ) {
 				$multi = curl_multi_init();
 				$handles = $headers = $completed = $ids = [];
 				$start = hrtime( true );
 				try {
 					for ( $i = 0; $i < $clients; $i++ ) {
-						$phase = $level === 0 ? 'warmup' : (string)$clients;
 						$id = "$case-$skin-$phase-$round-$i";
 						$ids[] = $id;
 						$headers[$id] = [];
@@ -451,8 +452,8 @@ final class WDGraphHttpLab {
 				}
 			}
 			check( count( $workers ) >= 2 && $overlap > 0,
-				'Actual application work overlapped on distinct workers: ' . "$mode/$case/$skin/$clients warmup=" .
-				(int)( $level === 0 ) . ' workers=' . count( $workers ) . ' overlap=' . $overlap );
+				"Actual application work overlapped on distinct workers: $mode/$case/$skin/$phase" .
+				' workers=' . count( $workers ) . ' overlap=' . $overlap );
 			$quantile = static function ( array $values, float $p ): float {
 				sort( $values, SORT_NUMERIC );
 				return round( $values[(int)ceil( count( $values ) * $p ) - 1], 3 );
@@ -469,7 +470,7 @@ final class WDGraphHttpLab {
 				'throughput_per_second' => round( count( $samples ) * 1000 / array_sum( $bursts ), 3 ),
 				'metrics' => $metrics, 'samples' => array_values( $samples ),
 			];
-			if ( $level === 0 ) { $warmup = $result; } else { $results[] = $result; }
+			$results[$phase] = $result;
 		}
 		echo 'WD_GRAPH_MATCHED_HTTP_PARALLEL=' . json_encode( [
 			'language' => $this->language, 'mode' => $mode, 'case' => $case, 'skin' => $skin,
@@ -478,7 +479,9 @@ final class WDGraphHttpLab {
 			'server' => getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' ? 'nginx-php-fpm-opcache' : 'php-cli-independent-listeners',
 			'configured_workers' => 4,
 			'configured_cli_workers' => getenv( 'WD_GRAPH_MATCHED_FPM' ) === '1' ? null : 4,
-			'cpu_boundary' => 'router-to-first-shutdown-callback', 'warmup' => $warmup, 'levels' => $results,
+			'cpu_boundary' => 'router-to-first-shutdown-callback',
+			'startup' => $results['startup'], 'probe' => $results['probe'], 'warmup' => $results['warmup'],
+			'levels' => [ $results[2], $results[4], $results[8] ],
 		], JSON_THROW_ON_ERROR ) . "\n";
 	}
 
