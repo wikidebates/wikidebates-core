@@ -23,17 +23,10 @@ use MediaWiki\Title\Title;
 final class ReviewedCacheCoverage {
 	private const REVIEWED_BLOBS = [
 		GraphReadReview::class => '92f5f9ae30c7ec5082d5e1cb702eecaccac0ea3b',
-		// PR #557: reviewed exact v4 bytes. Old/new complete adjacency,
-		// current/original public identity and exact live fence are checked
-		// after permissions, with no v4 use under historical retention.
-		// Neutral revision tokens are bound to actual source/graph identity;
-		// a changed ancestor revision uses the complete semantic witness.
-		// This diagnostic pin is not authority to enable the candidate.
-		// Task 3: the exact two candidate diffs only use GraphStore's
-		// persisted format instead of the ParserOutput key (same v3 value).
-		// No fence, visibility, witness or admission predicate is removed.
-		// These are diagnostic source pins, not release/reader approval.
-		GraphRenderCache::class => 'ddb56f6b8dd0cf4f9eafb6c1f5ecc6d700b3ba13',
+		// #571: one permission pass, batched identities and a final live
+		// subject check. Cross-generation reuse requires the complete
+		// reverse witness. Historical retention still excludes v4.
+		GraphRenderCache::class => 'e79e8b6e191d0cfb7bf6150bb881f955877482f8',
 		GraphReverseCacheWitness::class => '35d8862019293a7ad03cca9e20d61b6729607de3',
 		// Compact directional shape remains exact and requires the independently
 		// reviewed scope; it no longer depends on the v4 cache format. This

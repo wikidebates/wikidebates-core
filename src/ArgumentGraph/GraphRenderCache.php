@@ -229,10 +229,11 @@ final class GraphRenderCache {
 		$epoch = $stamp['epoch'];
 		$until = $stamp['valid_until'];
 		$recentSample = $stamp['recent_sample'];
-		$reverse = self::reverseProof( $stamp );
+		$reverse = $stamp['version'] !== self::PROOF_VERSION;
 		$semantic = ( $stamp['version'] ?? null ) === self::SEMANTIC_PROOF_VERSION;
-		if ( $semantic && ( $title->getNamespace() !== NS_MAIN || !isset( $nodes[$id] ) || $nodes[$id]['title'] !== $title->getDBkey() ||
-			$nodes[$id]['revision'] !== $revision ) ) {
+		$includesSubject = $title->getNamespace() === NS_MAIN && isset( $nodes[$id] ) &&
+			$nodes[$id]['title'] === $title->getDBkey() && $nodes[$id]['revision'] === $revision;
+		if ( $semantic && !$includesSubject ) {
 			return false;
 		}
 		if ( $reverse && ( $epoch === null || $nodes === [] || $recentSample !== null ) ) {
@@ -254,48 +255,20 @@ final class GraphRenderCache {
 			$permissions = $services->getPermissionManager();
 			$anonymous = $services->getUserFactory()->newAnonymous();
 			$viewer = $semantic ? RequestContext::getMain()->getAuthority() : null;
-			$conditions = [
-				'p.page_id' => $id, 'p.page_namespace' => $title->getNamespace(),
-				'p.page_title' => $title->getDBkey(), 'p.page_latest' => $revision,
-				'p.page_touched' => $touched, 'p.page_is_redirect' => 0, 'r.rev_deleted' => 0,
-			];
-			if ( $epoch !== null ) {
-				$conditions[] = GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch );
-			}
-			$findSubject = static fn ( array $where ) => $db->newSelectQueryBuilder()->select( 'p.page_id' )
-				->from( 'page', 'p' )->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
-				->where( $where )->caller( __METHOD__ )->fetchField();
-			$matched = $findSubject( $conditions );
-			if ( (int)$matched !== $id && $semantic ) {
-				// The v4 proof was minted only by a complete clean reader.
-				// Recheck old/new adjacency on a current clean or independently
-				// sealed unaffected scope. It must not be interpreted as v3.
-				return self::admitsChangedSemantic( $db, $stamp, $nodes, $id,
-					$touched, $language, $contract );
-			}
-			// Ordinary hits keep the original exact-epoch query and perform
-			// no adjacency read. A v2 proof is never promoted on replay.
-			if ( (int)$matched !== $id && $reverse ) {
-				$current = (int)$db->newSelectQueryBuilder()->select( 'wagc_generation' )
-					->from( GraphChangeJournal::TABLE )->where( [
-						'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0,
-						GraphChangeJournal::fencePredicate( $db, $contract, time() ),
-					] )->caller( __METHOD__ )->fetchField();
-				if ( $current <= $epoch ) {
-					return false;
-				}
-				$digest = GraphReverseCacheWitness::digest( $db, $nodes, $language, $contract, $current );
-				if ( $digest === null || !hash_equals( $stamp['reverse_sha256'], $digest ) ) {
-					return false;
-				}
-				$epoch = $current;
-				array_pop( $conditions );
-				$conditions[] = GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch );
-				$matched = $findSubject( $conditions );
-			}
-			if ( (int)$matched !== $id || !$permissions->userCan( 'read', $anonymous, $title ) ||
-				( $viewer !== null && !$viewer->authorizeRead( 'read', $title ) ) ) {
+			// A page may render another subject's navigation. Only an
+			// exact identity in the witness covers its own read check.
+			if ( !$includesSubject && !$permissions->userCan( 'read', $anonymous, $title ) ) {
 				return false;
+			}
+			// Check each distinct title once, including on a later fallback
+			// to the complete reverse witness after a neutral revision.
+			foreach ( $nodes as $node ) {
+				$nodeTitle = Title::makeTitleSafe( NS_MAIN, $node['title'] );
+				if ( !$nodeTitle || $nodeTitle->getDBkey() !== $node['title'] ||
+					!$permissions->userCan( 'read', $anonymous, $nodeTitle ) ||
+					( $viewer !== null && !$viewer->authorizeRead( 'read', $nodeTitle ) ) ) {
+					return false;
+				}
 			}
 			foreach ( array_chunk( $nodes, 250, true ) as $chunk ) {
 				$seen = [];
@@ -316,7 +289,6 @@ final class GraphRenderCache {
 				foreach ( $rows as $row ) {
 					$nodeId = (int)$row->wagp_page;
 					$node = $chunk[$nodeId] ?? null;
-					$nodeTitle = Title::makeTitleSafe( NS_MAIN, $row->wagp_title );
 					if ( $semantic && $node && $node['revision'] !== (int)$row->wagp_revision ) {
 						// Another node's body revision can advance while its
 						// certified relation adjacency and the epoch stay fixed.
@@ -324,16 +296,31 @@ final class GraphRenderCache {
 							$touched, $language, $contract );
 					}
 					if ( !$node || $node['title'] !== $row->wagp_title ||
-						$node['revision'] !== (int)$row->wagp_revision || !$nodeTitle ||
-						$nodeTitle->getDBkey() !== $row->wagp_title ||
-						!$permissions->userCan( 'read', $anonymous, $nodeTitle ) ||
-						( $viewer !== null && !$viewer->authorizeRead( 'read', $nodeTitle ) ) ) {
+						$node['revision'] !== (int)$row->wagp_revision ) {
 						return false;
 					}
 					$seen[$nodeId] = true;
 				}
 				if ( count( $seen ) !== count( $chunk ) ) {
-					return false;
+					// A changed fence rejects the entire batch. Partial batches
+					// and exact-generation proofs never cross generations.
+					if ( $seen || !$reverse ) {
+						return false;
+					}
+					if ( $semantic ) {
+						return self::admitsChangedSemantic( $db, $stamp, $nodes, $id, $touched, $language, $contract );
+					}
+					// The v3 digest rechecks every node and original revision
+					// in one statement, including any remaining batches.
+					$epoch = self::cleanEpoch( $db, $contract );
+					if ( $epoch <= $stamp['epoch'] ) {
+						return false;
+					}
+					$digest = GraphReverseCacheWitness::digest( $db, $nodes, $language, $contract, $epoch );
+					if ( $digest === null || !hash_equals( $stamp['reverse_sha256'], $digest ) ) {
+						return false;
+					}
+					break;
 				}
 			}
 			if ( $recentSample !== null ) {
@@ -352,15 +339,17 @@ final class GraphRenderCache {
 					return false;
 				}
 			}
-			// Check the outer identity again after permission hooks and all
-			// batches; the last statement observes the same clean epoch.
-			if ( $epoch !== null ) {
-				array_pop( $conditions );
-				$conditions[] = GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch );
-			}
+			// Bind the exact subject after all hooks, batches and any
+			// cross-generation revalidation, including for empty witnesses.
+			$conditions = [
+				'p.page_id' => $id, 'p.page_namespace' => $title->getNamespace(),
+				'p.page_title' => $title->getDBkey(), 'p.page_latest' => $revision,
+				'p.page_touched' => $touched, 'p.page_is_redirect' => 0, 'r.rev_deleted' => 0,
+			];
 			$query = $db->newSelectQueryBuilder()->select( 'p.page_id' )->from( 'page', 'p' )
 				->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' );
 			if ( $epoch !== null ) {
+				$conditions[] = GraphChangeJournal::fencePredicate( $db, $contract, time(), $epoch );
 				// Read the live deadline in the same final statement. The old
 				// witness deadline can no longer protect a slow final query.
 				$query->join( GraphChangeJournal::TABLE, 'c', "c.wagc_namespace=-1 AND c.wagc_title='' AND c.wagc_page=0" )
@@ -374,18 +363,22 @@ final class GraphRenderCache {
 		}
 	}
 
+	private static function cleanEpoch( IDatabase $db, string $contract ): int {
+		$now = time();
+		return (int)$db->newSelectQueryBuilder()->select( 'wagc_generation' )
+			->from( GraphChangeJournal::TABLE )->where( [
+				'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0,
+				GraphChangeJournal::fencePredicate( $db, $contract, $now ),
+			] )->caller( __METHOD__ )->fetchField();
+	}
+
 	/** Existing complete reverse proof only. No repair, traversal, or new
 	 * cache authority while pending. Recheck exact pending coverage at the
 	 * final primary read; the digest alone is never authorization.
 	 */
 	private static function admitsChangedSemantic( IDatabase $db, array $stamp, array $nodes,
 		int $id, string $touched, string $language, string $contract ): bool {
-		$now = time();
-		$epoch = (int)$db->newSelectQueryBuilder()->select( 'wagc_generation' )
-			->from( GraphChangeJournal::TABLE )->where( [
-				'wagc_namespace' => -1, 'wagc_title' => '', 'wagc_page' => 0,
-				GraphChangeJournal::fencePredicate( $db, $contract, $now ),
-			] )->caller( __METHOD__ )->fetchField();
+		$epoch = self::cleanEpoch( $db, $contract );
 		$scope = null;
 		if ( $epoch < 1 ) {
 			if ( !GraphScopedNavigationProof::enabledForContract( $contract ) ) {
@@ -399,18 +392,6 @@ final class GraphRenderCache {
 		}
 		if ( $epoch < $stamp['epoch'] ) {
 			return false;
-		}
-		$services = MediaWikiServices::getInstance();
-		$permissions = $services->getPermissionManager();
-		$anonymous = $services->getUserFactory()->newAnonymous();
-		$viewer = RequestContext::getMain()->getAuthority();
-		foreach ( $nodes as $node ) {
-			$nodeTitle = Title::makeTitleSafe( NS_MAIN, $node['title'] );
-			if ( !$nodeTitle || $nodeTitle->getDBkey() !== $node['title'] ||
-				!$permissions->userCan( 'read', $anonymous, $nodeTitle ) ||
-				!$viewer->authorizeRead( 'read', $nodeTitle ) ) {
-				return false;
-			}
 		}
 		// All permission hooks have returned. Observe the outer revision and
 		// touched identity, complete adjacency, original public revisions and
