@@ -126,15 +126,29 @@ final class FileSecurityFence {
 	 * operation before the source becomes less public.
 	 */
 	public static function withdraw(string $root, string $wiki, string $expected): bool {
-		$path = self::path($root, $wiki);
-		if ($path === null || !self::epoch($expected) || is_link($path)) { return false; }
-		$handle = @fopen($path, 'r+b');
-		if (!$handle) { return false; }
+		return self::epoch($expected) && self::change($root, $wiki, $expected, 'revoked', true);
+	}
+
+	/** Log immediately. Never hold the marker lock during delivery or undo a withdrawal on mail failure. */
+	private static function notify(string $wiki): void {
+		if (!preg_match('/\A[a-zA-Z0-9_-]{1,100}\z/D', $wiki)) { return; }
+		syslog(LOG_ALERT, "Wikidebates cache: persistence-revoked wiki=$wiki");
 		try {
-			if (!@flock($handle, LOCK_EX | LOCK_NB) || !self::stable($handle, $path)) { return false; }
-			$state = self::read($handle);
-			return $state === 'revoked' || ($state === $expected && self::writeState($handle, 'revoked'));
-		} finally { fclose($handle); }
+			if ($wiki !== WikiMap::getCurrentWikiId()) { return; }
+			$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
+			$recipient = $config->get('WikidebatesFileRevocationRecipient');
+			if (!$recipient) { return; }
+			if ($config->get('EnableEmail') && \UserMailer::send(
+				new \MailAddress($recipient), new \MailAddress($config->get('PasswordSender')),
+				"[Wikidebates cache] $wiki — persistance révoquée",
+				gmdate('Y-m-d H:i:s') . " UTC\nLa réutilisation et la publication des fichiers HTML et Lecture " .
+				"sont suspendues sur $wiki. Vérifier les changements de visibilité et les caches sources " .
+				"avant toute nouvelle approbation."
+			)->isOK()) { return; }
+		} catch (\Throwable $error) {
+			// Do not expose recipient addresses, marker contents or exceptions.
+		}
+		syslog(LOG_ERR, "Wikidebates cache: revocation-mail-failed wiki=$wiki");
 	}
 
 	private static function writeState($handle, string $state): bool {
@@ -154,6 +168,11 @@ final class FileSecurityFence {
 			($expected !== null && (!self::state($expected) || $expected === $next))) {
 			return false;
 		}
+		return self::change($root, $wiki, $expected, $next, false);
+	}
+
+	private static function change(string $root, string $wiki, ?string $expected, string $next,
+		bool $idempotent): bool {
 		$path = self::path($root, $wiki);
 		if ($path === null || is_link($path)) { return false; }
 		$handle = @fopen($path, $expected === null ? 'x+b' : 'r+b');
@@ -161,9 +180,12 @@ final class FileSecurityFence {
 		try {
 			if (!@flock($handle, LOCK_EX | LOCK_NB)) { return false; }
 			if ($expected === null && !@chmod($path, 0600)) { return false; }
-			if (!self::stable($handle, $path) ||
-				($expected !== null && self::read($handle) !== $expected)) { return false; }
-			return self::writeState($handle, $next);
+			if (!self::stable($handle, $path)) { return false; }
+			$current = $expected === null ? null : self::read($handle);
+			if ($idempotent && $current === 'revoked') { return true; }
+			if ($current !== $expected || !self::writeState($handle, $next)) { return false; }
 		} finally { fclose($handle); }
+		if ($expected !== null && $next === 'revoked') { self::notify($wiki); }
+		return true;
 	}
 }

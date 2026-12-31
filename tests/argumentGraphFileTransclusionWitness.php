@@ -47,12 +47,24 @@ final class WitnessTestGraphCache {
 class_alias(WitnessTestOutput::class, 'MediaWiki\Parser\ParserOutput');
 class_alias(WitnessTestLinkTypes::class, 'MediaWiki\Parser\ParserOutputLinkTypes');
 class_alias(WitnessTestGraphCache::class, 'MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache');
+final class WitnessTestPolicy {
+	public static bool $approved = false;
+	public static function indirectEnabled(): bool { return self::$approved; }
+}
+final class WitnessTestServices {
+	public static bool $foreign = false;
+	public static function getInstance(): self { return new self(); }
+	public function getRepoGroup(): self { return $this; }
+	public function hasForeignRepos(): bool { return self::$foreign; }
+}
+class_alias(WitnessTestPolicy::class, 'MediaWiki\Extension\Wikidebates\Reading\FileReplayPolicy');
+class_alias(WitnessTestServices::class, 'MediaWiki\MediaWikiServices');
 check(Witness::capture(new WitnessTestOutput()) === [], 'Normal output can supply an empty source list');
 check(Witness::capture(new WitnessTestOutput(['ext.categoryTree'])) === null, 'CategoryTree module refuses new durable witness');
 check(Witness::capture(new WitnessTestOutput([], ['ext.categoryTree.styles'])) === null, 'CategoryTree styles refuse witness');
 check(Witness::capture(new WitnessTestOutput(['ext.Interlanguage'])) === null, 'Foreign Interlanguage output refuses local-only witness');
 check(Witness::capture(new WitnessTestOutput(['other.module'])) === [], 'Unrelated module does not trigger this targeted veto');
-check(Witness::capture(new WitnessTestOutput([], [], ['media'])) === null, 'Media remains unsupported');
+check(Witness::capture(new WitnessTestOutput([], [], ['media'])) === null, 'Media needs global review');
 $nativeLinks = ['en:Original authored link'];
 check(Witness::languageLinks(new WitnessTestOutput([], [], [], [], $nativeLinks)) === $nativeLinks,
 	'Original native language metadata');
@@ -134,6 +146,22 @@ foreach ([
 	check($pair($unsupported) === null, 'No other source veto is relaxed');
 }
 echo "FILE_DIRECT_INTERLANGUAGE_LOCAL_SOURCES=PASS\n";
+WitnessTestPolicy::$approved = true;
+$interface = array_replace($missing, ['link' => new WitnessTestLink(NS_MEDIAWIKI, 'Message')]);
+$image = [['link' => new WitnessTestLink(6, 'Example.png')]];
+$editorial = new WitnessTestOutput([], [], $image, [$present, $interface]);
+check(Witness::capture($editorial) === [$a], 'Local image and fallback preserve real dependencies');
+$message = array_replace($interface, ['pageid' => 12, 'revid' => 31]);
+check($capture([$message]) === [['pageid' => 12, 'revision' => 31, 'namespace' => 8, 'title' => 'Message']],
+	'Real interface revision is still checked');
+check($capture([array_replace($message, ['revid' => null])]) === null, 'Unknown revision refused');
+check($pair(new WitnessTestOutput(['ext.Interlanguage'], [], $image, [$present])) === null &&
+	$pair(new WitnessTestOutput(['ext.Interlanguage'], [], [], [$interface])) === null,
+	'Global review cannot expand direct-pair scope');
+WitnessTestServices::$foreign = true;
+check(Witness::capture($editorial) === null, 'A foreign repository prevents assuming local media');
+WitnessTestPolicy::$approved = false;
+echo "FILE_EDITORIAL_ASSETS=PASS\n";
 // The new ordinary policy remains closed without its explicit native review.
 $additions = new ReflectionMethod(Witness::class, 'editorialLinkAdditions');
 check($additions->invoke(null, ['en:Original'], ['en:Original', 'de:Übersetzung']),

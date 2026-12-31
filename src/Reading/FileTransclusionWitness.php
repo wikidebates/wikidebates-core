@@ -15,9 +15,9 @@ use Wikimedia\Rdbms\ILoadBalancer;
  * Original native transclusion and explicitly witnessed dynamic revisions, independent of page_touched.
  *
  * This is ONE additional source witness, not a complete authorization
- * for retaining HTML across dependency invalidations. Media dependencies
- * are unsupported here; dynamic extension/skin sources require separate
- * review. Never reconstruct this list from a current ParserOutput when
+ * for retaining HTML across dependency invalidations. Local images and
+ * fallback interface messages rely on the global indirect review and
+ * live visibility fence. Never reconstruct this list from a current ParserOutput when
  * replaying an older file.
  */
 final class FileTransclusionWitness {
@@ -181,8 +181,12 @@ final class FileTransclusionWitness {
 			// they incorporate foreign DB/API links not represented by the
 			// local revision manifest. Never infer absence from langlinks.
 			// These vetoes are not an exhaustive source inventory.
-			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== [] ||
-				!self::supportedModules($output, $directPair)) {
+			if (!self::supportedModules($output, $directPair)) { return null; }
+			// MW 1.43 emits NS_FILE TitleValues even for foreign images.
+			// Accept the editorial lag only where all media are locally guarded.
+			if ($output->getLinkList(ParserOutputLinkTypes::MEDIA) !== [] &&
+				($directPair || !FileReplayPolicy::indirectEnabled() ||
+					MediaWikiServices::getInstance()->getRepoGroup()->hasForeignRepos())) {
 				return null;
 			}
 			$dynamic = $output->getExtensionData(self::DYNAMIC_DATA);
@@ -202,10 +206,11 @@ final class FileTransclusionWitness {
 				// MW 1.43 statelessFetchTemplate records a missing local page
 				// as page_id=0, rev_id=null. Older producers may use zero.
 				// Neither represents incorporated historical revision bytes.
-				// MediaWiki namespace can fall back to MessageCache even
-				// without a page revision; do not infer its source absence.
+				// Missing MediaWiki pages can incorporate MessageCache bytes.
+				// Keep every real revision in the historical visibility check.
 				if ($id === 0 && ($revision === null || $revision === 0) &&
-					$link->getNamespace() >= 0 && $link->getNamespace() !== NS_MEDIAWIKI) {
+					$link->getNamespace() >= 0 && ($link->getNamespace() !== NS_MEDIAWIKI ||
+						(!$directPair && FileReplayPolicy::indirectEnabled()))) {
 					continue;
 				}
 				if (!is_int($revision)) { return null; }

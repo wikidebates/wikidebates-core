@@ -298,6 +298,12 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				if ($result['current'] === false || $result['old'] === false || $result['archived'] !== 0) {
 					throw new RuntimeException('Expected current and old native media versions');
 				}
+				$output = new \MediaWiki\Parser\ParserOutput();
+				$output->addImage($name);
+				$output->addTemplate(Title::makeTitle(NS_MEDIAWIKI, 'Wd-missing-interface-fixture'), 0, null);
+				if (\MediaWiki\Extension\Wikidebates\Reading\FileTransclusionWitness::capture($output) !== []) {
+					throw new RuntimeException('Reviewed local image and missing interface message vetoed publication');
+				}
 			} else {
 				$oldOnly = str_starts_with($event, 'media-old-');
 				if ($before['current'] === false || ($oldOnly ? $before['old'] === false : $before['old'] !== false)) {

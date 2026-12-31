@@ -1347,6 +1347,10 @@
 			"value": false,
 			"description": "Independent opt-in for a reviewed two-wiki visibility fence. False by default. Requires paired native guards, a private shared directory and distinct live approvals. Does not authorize any retained representation or serving path."
 		},
+		"WikidebatesFileRevocationRecipient": {
+			"value": false,
+			"description": "Optional cache operator email address for immediate local persistence withdrawal alerts. Disabled by default."
+		},
 		"WikidebatesNativeGraphIndirectFileRetention": {
 			"value": false,
 			"description": "False by default. An explicit matching file replay security epoch approves dependency retention only after the complete dynamic renderer, media, interface and extension sources have been reviewed. Requires paired stores and hard native event hooks."
