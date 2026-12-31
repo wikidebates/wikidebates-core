@@ -26,7 +26,7 @@ final class ReviewedCacheCoverage {
 		// #571: one permission pass, batched identities and a final live
 		// subject check. Cross-generation reuse requires the complete
 		// reverse witness. Historical retention still excludes v4.
-		GraphRenderCache::class => 'e79e8b6e191d0cfb7bf6150bb881f955877482f8',
+		GraphRenderCache::class => '67a8e1622843fb2925c8a944bdd7975d4c41a59f',
 		GraphReverseCacheWitness::class => '35d8862019293a7ad03cca9e20d61b6729607de3',
 		// Compact directional shape remains exact and requires the independently
 		// reviewed scope; it no longer depends on the v4 cache format. This

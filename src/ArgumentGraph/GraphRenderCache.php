@@ -40,8 +40,12 @@ final class GraphRenderCache {
 	 * relationships. Do not mix it with this current-navigation contract.
 	 */
 	public static function semanticEnabled(): bool {
+		return self::enabled() && self::semanticPolicy();
+	}
+
+	private static function semanticPolicy(): bool {
 		$config = MediaWikiServices::getInstance()->getMainConfig();
-		return self::enabled() && $config->get( self::SEMANTIC_CONFIG ) === true &&
+		return $config->get( self::SEMANTIC_CONFIG ) === true &&
 			$config->get( GraphFileRetention::CONFIG ) !== true;
 	}
 
@@ -85,16 +89,15 @@ final class GraphRenderCache {
 		return $byId;
 	}
 
-	private static function reverseProof( array $stamp ): bool {
-		return count( $stamp ) === 11 && ( ( $stamp['version'] ?? null ) === self::REVERSE_PROOF_VERSION ||
-			( ( $stamp['version'] ?? null ) === self::SEMANTIC_PROOF_VERSION && self::semanticEnabled() ) ) &&
+	private static function proofShape( array $stamp ): bool {
+		$version = $stamp['version'] ?? null;
+		if ( $version === self::PROOF_VERSION ) {
+			return count( $stamp ) === 10;
+		}
+		return count( $stamp ) === 11 && ( $version === self::REVERSE_PROOF_VERSION ||
+			( $version === self::SEMANTIC_PROOF_VERSION && self::semanticPolicy() ) ) &&
 			is_string( $stamp['reverse_sha256'] ?? null ) &&
 			preg_match( '/\A[a-f0-9]{64}\z/D', $stamp['reverse_sha256'] ) === 1;
-	}
-
-	private static function proofShape( array $stamp ): bool {
-		return ( count( $stamp ) === 10 && ( $stamp['version'] ?? null ) === self::PROOF_VERSION ) ||
-			self::reverseProof( $stamp );
 	}
 
 	/**
@@ -153,11 +156,11 @@ final class GraphRenderCache {
 		// including the recent ranking, keeps the combined proof epoch-bound.
 		// Failure to obtain the extra proof does not shorten cache expiry.
 		if ( $closedReverse && $stamp['recent_sample'] === null && $nodes !== [] &&
-			( $previous === null || self::reverseProof( $previous ) ) ) {
+			( $previous === null || $previous['version'] !== self::PROOF_VERSION ) ) {
 			try {
 				$db = MediaWikiServices::getInstance()->getDBLoadBalancer()->getConnection(
 					ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
-				$semantic = self::semanticEnabled();
+				$semantic = self::semanticPolicy();
 				$digest = GraphReverseCacheWitness::digest( $db, $nodes, $language, $contract, $epoch, $semantic );
 				if ( $digest !== null && GraphReadReview::currentEpochMatches( $contract, $epoch,
 					$stamp['valid_until'] ) ) {
@@ -230,16 +233,12 @@ final class GraphRenderCache {
 		$until = $stamp['valid_until'];
 		$recentSample = $stamp['recent_sample'];
 		$reverse = $stamp['version'] !== self::PROOF_VERSION;
-		$semantic = ( $stamp['version'] ?? null ) === self::SEMANTIC_PROOF_VERSION;
+		$semantic = $stamp['version'] === self::SEMANTIC_PROOF_VERSION;
 		$includesSubject = $title->getNamespace() === NS_MAIN && isset( $nodes[$id] ) &&
 			$nodes[$id]['title'] === $title->getDBkey() && $nodes[$id]['revision'] === $revision;
-		if ( $semantic && !$includesSubject ) {
-			return false;
-		}
-		if ( $reverse && ( $epoch === null || $nodes === [] || $recentSample !== null ) ) {
-			return false;
-		}
-		if ( ( $recentSample !== null && ( !is_string( $recentSample ) ||
+		if ( ( $semantic && !$includesSubject ) ||
+			( $reverse && ( $epoch === null || $nodes === [] || $recentSample !== null ) ) ||
+			( $recentSample !== null && ( !is_string( $recentSample ) ||
 				!preg_match( '/^[0-9a-f]{64}$/D', $recentSample ) ) ) ||
 			( $epoch === null ? ( $until !== null || $nodes !== [] || $recentSample !== null ) :
 				( !is_int( $epoch ) || $epoch < 1 || !is_int( $until ) || $until < 1 ) ) ) {
