@@ -36,6 +36,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           path: .parent-navigation-farm/extensions/Wikidebates
           persist-credentials: false
+      - name: Reviewed cache baseline for the paired admission experiment
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 'e18e7669178882c597aa914226e3274ad91dfb04'
+          path: .cache-baseline
+          persist-credentials: false
       - name: Historical Core with ordinary SMW navigation
         uses: actions/checkout@v7.0.1
         with:
@@ -178,7 +184,10 @@ jobs:
           PY
           export WD_TEST_MARIADB_SOCKET="$LAB/mariadb.sock"
           export MW_INSTALL_PATH="$PWD"
-          php extensions/Wikidebates/tests/argumentGraphScopedReviewed.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          baseline="$GITHUB_WORKSPACE/.cache-baseline/src/ArgumentGraph/GraphRenderCache.php"
+          echo "f0ba3ad3426f1372dad69e878551c084c3c0cd102c30b4e41b40aba301b323e5  $baseline" | sha256sum -c -
+          sed 's/^final class GraphRenderCache {/final class BaselineRenderCache {/' "$baseline" > "$RUNNER_TEMP/Before.php"
+          php -d auto_prepend_file="$RUNNER_TEMP/Before.php" extensions/Wikidebates/tests/argumentGraphScopedReviewed.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -Fxq "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $WD_GRAPH_HTTP_LANGUAGE mysql" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q '^WD_GRAPH_SEMANTIC_CACHE_TIMINGS=' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -Fxq "WD_GRAPH_MATCHED_STRESS_TOPOLOGY=PASS $WD_GRAPH_HTTP_LANGUAGE" "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"

@@ -1875,7 +1875,25 @@ try {
 		return [ 'median_ms' => $samples[4], 'max_ms' => $samples[8], 'n' => count( $samples ) ];
 	};
 	$timings = [ 'same_epoch' => $measure( static fn () => $admit( $proof ) ) ];
-	check( $admit( $proof ), 'Original clean semantic cache is admissible' );
+	$reads = [];
+	$counter = $services->getHookContainer()->scopedRegister( 'getUserPermissionsErrors',
+		static function ( $title, $viewer, $action, &$result ) use ( &$reads ): bool {
+			if ( $action === 'read' ) {
+				$reads[$title->getDBkey()][] = $viewer->isRegistered();
+			}
+			return true;
+		} );
+	try {
+		check( $admit( $proof ), 'Original clean semantic cache is admissible' );
+		foreach ( $proof['nodes'] as $node ) {
+			same( [ false, true ], $reads[$node['title']] ?? [], 'One public and one viewer check per node' );
+		}
+	} finally { $counter = null; }
+	check( !GraphRenderCache::admits( $proof, $independentTitle, $subjectId, $subjectRevision,
+		'20000101000000', 'page-view' ), 'Same epoch still checks the exact subject touch' );
+	$missing = $proof;
+	$missing['nodes'] = array_values( array_filter( $proof['nodes'], static fn ( $node ) => $node['id'] !== $subjectId ) );
+	check( !$admit( $missing ), 'A semantic proof cannot omit the subject' );
 	$commit();
 	$repairScoped = static function ( ArgumentGraphNavigationImpact $reference ) use ( $observation, $commit ): void {
 		$planner = $observation->plannerSeal();
@@ -2091,6 +2109,37 @@ try {
 			same( $expectedParents, $actualParents, 'All expected direct parents' );
 			same( [ $stress['roots'][0] ], $observedStress['navigation']->breadcrumbDebates,
 				'Historical selection: nearest lexicographic debate when all are distant' );
+			$stressProof = $render( $stressTitle, $stressRevision->getId() )->getExtensionData( GraphRenderCache::DATA_KEY );
+			same( GraphRenderCache::SEMANTIC_PROOF_VERSION, $stressProof['version'], 'Stress page caches a semantic proof' );
+			same( count( $expectedNodes ), count( $stressProof['nodes'] ), 'Complete stress witness' );
+			$stressTouched = $db->newSelectQueryBuilder()->select( 'page_touched' )->from( 'page' )
+				->where( [ 'page_id' => $stressRevision->getPageId() ] )->caller( __METHOD__ )->fetchField();
+			$commit();
+			$stressArgs = [ $stressProof, $stressTitle, $stressRevision->getPageId(), $stressRevision->getId(),
+				$stressTouched, 'page-view' ];
+			$timings['stress_same_epoch'] = $measure( static fn () => GraphRenderCache::admits( ...$stressArgs ) );
+			// Temporary head-to-head measurement, identical proof and MariaDB connection.
+			$before = \MediaWiki\Extension\Wikidebates\ArgumentGraph\BaselineRenderCache::class;
+			$after = GraphRenderCache::class;
+			foreach ( [ 'pair' => [ $proof, $independentTitle, $subjectId, $subjectRevision, $touched, 'page-view' ],
+				'stress' => $stressArgs ] as $case => $args ) {
+				// Refresh the small graph proof after the earlier editorial scenario.
+				if ( $case === 'pair' ) {
+					$args[0] = $render( $independentTitle, $subjectRevision )->getExtensionData( GraphRenderCache::DATA_KEY );
+					$commit();
+				}
+				$results = [];
+				for ( $round = 0; $round < 22; $round++ ) {
+					foreach ( $round % 2 ? [ $after, $before ] : [ $before, $after ] as $class ) {
+						$batch = $measure( static fn () => $class::admits( ...$args ) );
+						if ( $round >= 2 ) {
+							$results[$class === $before ? 'before' : 'after'][] = $batch['median_ms'];
+						}
+					}
+				}
+				echo 'WD_GRAPH_PAIRED_ADMISSION=' . json_encode( [ 'case' => $case, 'language' => $language,
+					'nodes' => count( $args[0]['nodes'] ), 'times' => $results ], JSON_THROW_ON_ERROR ) . "\n";
+			}
 			echo 'WD_GRAPH_MATCHED_STRESS_TOPOLOGY=PASS ' . $language . "\n";
 			$httpLab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'native-v4', 'stress',
 				$stress['excluded'] );

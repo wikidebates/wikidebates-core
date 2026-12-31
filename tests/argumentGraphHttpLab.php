@@ -275,18 +275,31 @@ final class WDGraphHttpLab {
 						'Select exact fresh cache namespace' );
 					$this->startServer();
 					$beforeLookups = $this->matchedRedisLookups();
-					for ( $i = 0; $i <= 9; $i++ ) {
+					// Keep the original first ten requests. Measure a separate
+					// fixed window after them, without selecting the fastest runs.
+					$warmup = $warm = [];
+					for ( $i = 0; $i <= 18; $i++ ) {
 						$response = $this->request( $title, $skin );
 						$this->content( $response, $required, $absent );
 						check( $response['cache'] !== 'HIT', 'Comparison does not use native full HTML replay' );
 						check( !isset( $response['headers']['x-response-substitute'] ) &&
 							!isset( $response['headers']['x-database-lagged'] ), 'Complete normal response' );
+						$sample = end( $this->measurements );
 						if ( $i === 0 ) {
-							$cold[] = end( $this->measurements );
+							$cold[] = $sample;
+						} elseif ( $i <= 9 ) {
+							$warmup[] = $sample['milliseconds'];
 						} else {
-							$samples[] = end( $this->measurements );
+							$warm[] = $sample['milliseconds'];
+							$samples[] = $sample;
 						}
 					}
+					sort( $warm, SORT_NUMERIC );
+					echo 'WD_GRAPH_MATCHED_SKIN=' . json_encode( [
+						'language' => $this->language, 'mode' => $mode, 'case' => $case, 'skin' => $skin,
+						'cache_backend' => $backend, 'first_ms' => end( $cold )['milliseconds'],
+						'warmup_ms' => $warmup, 'warm_median_ms' => $warm[4],
+					], JSON_THROW_ON_ERROR ) . "\n";
 					$this->stopServer();
 					$this->startServer( true );
 					$this->benchmarkParallelPage( $title, $skin, $required, $mode, $case, $backend, $absent );
