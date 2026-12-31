@@ -113,6 +113,11 @@ check( $epoch > $originalEpoch, 'Real independent edit advanced generation' );
 same( $rev, (int)$cachedPage( $b )->getLatest(), 'Independent edit did not revise subject' );
 same( $touched, (string)$cachedPage( $b )->getTouched(), 'Independent edit did not touch subject' );
 check( !$admit( $legacy ), 'Old v2 cannot cross generation' );
+check( !GraphRenderCache::admits( $proof, $childTitle, $id, $rev, '20000101000000', 'page-view' ),
+	'Matching v3 digest still requires exact outer touched identity after an epoch change' );
+$incomplete = $proof;
+array_pop( $incomplete['nodes'] );
+check( !$admit( $incomplete ), 'A truncated witness cannot cross generations' );
 $bad = $proof;
 $bad['reverse_sha256'] = str_repeat( '0', 64 );
 check( !$admit( $bad ), 'Wrong digest cannot cross generation' );
