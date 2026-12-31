@@ -2118,37 +2118,6 @@ try {
 			$stressArgs = [ $stressProof, $stressTitle, $stressRevision->getPageId(), $stressRevision->getId(),
 				$stressTouched, 'page-view' ];
 			$timings['stress_same_epoch'] = $measure( static fn () => GraphRenderCache::admits( ...$stressArgs ) );
-			// Temporary head-to-head measurement, identical proof and MariaDB connection.
-			$before = \MediaWiki\Extension\Wikidebates\ArgumentGraph\BaselineRenderCache::class;
-			$after = GraphRenderCache::class;
-			foreach ( [ 'pair' => [ $proof, $independentTitle, $subjectId, $subjectRevision, $touched, 'page-view' ],
-				'stress' => $stressArgs ] as $case => $args ) {
-				// Refresh the small graph proof after the earlier editorial scenario.
-				if ( $case === 'pair' ) {
-					$args[0] = $render( $independentTitle, $subjectRevision )->getExtensionData( GraphRenderCache::DATA_KEY );
-					$commit();
-				}
-				$primary = $services->getDBLoadBalancer()->getConnection( \Wikimedia\Rdbms\ILoadBalancer::DB_PRIMARY,
-					[], false, \Wikimedia\Rdbms\ILoadBalancer::CONN_TRX_AUTOCOMMIT );
-				foreach ( [ 4, 3 ] as $version ) {
-					if ( $version === 3 ) {
-						$args[0]['version'] = GraphRenderCache::REVERSE_PROOF_VERSION;
-						$args[0]['reverse_sha256'] = \MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReverseCacheWitness::digest(
-							$primary, array_column( $args[0]['nodes'], null, 'id' ), $language, $contract, $args[0]['epoch'] );
-					}
-					$results = [];
-					for ( $round = 0; $round < 22; $round++ ) {
-						foreach ( $round % 2 ? [ $after, $before ] : [ $before, $after ] as $class ) {
-							$batch = $measure( static fn () => $class::admits( ...$args ) );
-							if ( $round >= 2 ) {
-								$results[$class === $before ? 'before' : 'after'][] = $batch['median_ms'];
-							}
-						}
-					}
-					echo 'WD_GRAPH_PAIRED_ADMISSION=' . json_encode( [ 'case' => $case, 'version' => $version, 'language' => $language,
-						'nodes' => count( $args[0]['nodes'] ), 'times' => $results ], JSON_THROW_ON_ERROR ) . "\n";
-				}
-			}
 			echo 'WD_GRAPH_MATCHED_STRESS_TOPOLOGY=PASS ' . $language . "\n";
 			$httpLab->benchmarkCompletePage( $stress['leaf'], $stress['required'], 'native-v4', 'stress',
 				$stress['excluded'] );
