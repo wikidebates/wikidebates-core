@@ -1,0 +1,211 @@
+name: 'One-shot #581 FR/EN SQL and HTTP paired measurements'
+on:
+  push:
+    branches: ['diagnostic/581-sql-paired']
+permissions:
+  contents: read
+concurrency:
+  group: diagnostic-581-sql-paired
+  cancel-in-progress: true
+jobs:
+  matched-parser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [fr, en]
+    steps:
+      - name: Diagnostic script only
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .diagnostic
+          persist-credentials: false
+      - name: Pinned public Farm (no deployment)
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: wikidebates/wikidebates-mediawiki-farm
+          ref: 'c0588fc12bbfb795cdce391fcc3794eceb8cc8f5'
+          path: .parent-navigation-farm
+          persist-credentials: false
+          submodules: false
+      - name: Candidate Core
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 'ecd60690875ea183e34609c9d18418cca6e7227f'
+          fetch-depth: 0
+          path: .parent-navigation-farm/extensions/Wikidebates
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, xml, dom, pdo_sqlite, sqlite3, mysqli, curl, redis
+          coverage: none
+          tools: composer:v2
+      - name: Exact Farm skin and mobile dependencies
+        working-directory: .parent-navigation-farm
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          checkout_exact() {
+            local path="$1" url="$2" sha
+            sha="$(git ls-tree HEAD "$path" | awk '$1 == "160000" {print $3}')"
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            git init --quiet "$path"
+            git -C "$path" fetch --no-tags --depth=1 "$url" "$sha"
+            git -C "$path" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$path" rev-parse HEAD)" = "$sha"
+          }
+          checkout_exact skins/Vector https://github.com/wikidebates/wikidebates-mediawiki-vector.git
+          checkout_exact skins/MinervaNeue https://github.com/wikidebates/MinervaNeue.git
+          checkout_exact extensions/MobileFrontend https://github.com/wikimedia/mediawiki-extensions-MobileFrontend.git
+          test ! -e LocalSettings.php
+          composer install --no-interaction --prefer-dist --no-progress
+      - name: Private PHP-FPM and HTTP frontend for matched measurements
+        run: |
+          set -euo pipefail
+          if ! test -x /usr/sbin/php-fpm8.4 || ! test -x /usr/sbin/nginx; then
+            sudo apt-get install -y --no-install-recommends php8.4-fpm nginx
+          fi
+          /usr/sbin/php-fpm8.4 --version
+          /usr/sbin/nginx -v
+      - name: Same runner, PHP and disposable MariaDB for native base and candidate
+        working-directory: .parent-navigation-farm
+        env:
+          WD_GRAPH_HTTP_LANGUAGE: ${{ matrix.language }}
+          WD_TEST_DISPOSABLE_MARIADB: '1'
+          WD_TEST_SCOPED_HTTP: '1'
+          WD_TEST_GRAPH_HTTP: '1'
+          WD_TEST_HISTORICAL_SMW_HTTP: '1'
+          WD_GRAPH_MATCHED_FPM: '1'
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${CI:-}" == true ]]
+          LAB="$(mktemp -d /tmp/wikidebates-lab-XXXXXXXX)"
+          chmod 777 "$LAB"
+          container=''
+          redis_container=''
+          REDIS_LAB="$(mktemp -d /tmp/wd-parent-redis-XXXXXXXX)"
+          cleanup() {
+            if [ -n "$container" ]; then docker rm -f "$container" >/dev/null || true; fi
+            if [ -n "$redis_container" ]; then docker rm -f "$redis_container" >/dev/null || true; fi
+            if [[ "$REDIS_LAB" == /tmp/wd-parent-redis-* ]]; then rmdir -- "$REDIS_LAB" 2>/dev/null || sudo rm -rf -- "$REDIS_LAB"; fi
+            if [[ "$LAB" == /tmp/wikidebates-lab-* ]]; then rmdir -- "$LAB" 2>/dev/null || sudo rm -rf -- "$LAB"; fi
+          }
+          trap cleanup EXIT
+          image=mariadb:11.8
+          if ! docker pull "$image"; then
+            image=public.ecr.aws/docker/library/mariadb:11.8
+            docker pull "$image"
+          fi
+          container="$(docker run -d --rm --name "wd-parent-smw-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${WD_GRAPH_HTTP_LANGUAGE}" --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v "$LAB:/run/mysqld" "$image" --skip-networking --socket=/run/mysqld/mariadb.sock)"
+          ready=0
+          for i in $(seq 1 120); do
+            if docker logs "$container" 2>&1 | grep -q 'MariaDB init process done' && [ -S "$LAB/mariadb.sock" ] && php -r 'mysqli_report(MYSQLI_REPORT_OFF); $m = @new mysqli("localhost", "root", "", "", 0, $argv[1]); exit($m->connect_errno ? 1 : 0);' "$LAB/mariadb.sock"; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then docker logs "$container"; exit 1; fi
+          redis_image=redis:7.4
+          if ! docker pull "$redis_image"; then
+            redis_image=public.ecr.aws/docker/library/redis:7.4
+            docker pull "$redis_image"
+          fi
+          redis_container="$(docker run -d --rm --network none --user "$(id -u):$(id -g)" -v "$REDIS_LAB:/run/wd-redis" "$redis_image" redis-server --port 0 --unixsocket /run/wd-redis/redis.sock --unixsocketperm 700 --save "" --appendonly no)"
+          export WD_PARENT_NAV_REDIS_SOCKET="$REDIS_LAB/redis.sock"
+          redis_ready=0
+          for i in $(seq 1 60); do
+            if [ -S "$WD_PARENT_NAV_REDIS_SOCKET" ] && php -r '$r=new Redis(); exit(@$r->connect(getenv("WD_PARENT_NAV_REDIS_SOCKET")) && $r->ping() ? 0 : 1);'; then
+              redis_ready=1; break
+            fi
+            sleep 1
+          done
+          if [ "$redis_ready" -ne 1 ]; then docker logs "$redis_container"; exit 1; fi
+          php -r '$r=new Redis(); $r->connect(getenv("WD_PARENT_NAV_REDIS_SOCKET")); echo "WD_GRAPH_MATCHED_REDIS_VERSION=" . $r->info("server")["redis_version"] . "\n";'
+          # One bounded public API request per language, pinned exact revisions;
+          # the source stays in this temporary lab, not in git or CI artifacts.
+          export WD_MATCHED_PUBLIC_CORPUS="$LAB/public-corpus.json"
+          python3 - "$WD_GRAPH_HTTP_LANGUAGE" "$WD_MATCHED_PUBLIC_CORPUS" <<'PY'
+          import hashlib
+          import json
+          import sys
+          import urllib.parse
+          import urllib.request
+          language, output = sys.argv[1:]
+          assert language in ("fr", "en")
+          with open("extensions/Wikidebates/tests/argumentGraphMatchedPublicRevisions.json") as f:
+              manifest = json.load(f)[language]
+          expected = {p["rev"]: p for p in manifest["models"] + manifest["articles"]}
+          assert 1 <= len(expected) <= 50
+          query = urllib.parse.urlencode(dict(action="query", format="json", formatversion=2,
+              prop="revisions", rvslots="main", rvprop="ids|content",
+              revids="|".join(map(str, expected))))
+          req = urllib.request.Request("https://" + language + ".wikidebates.org/w/api.php?" + query,
+              headers={"User-Agent": "Wikidebates bounded public benchmark (https://github.com/wikidebates/wikidebates-core)"})
+          with urllib.request.urlopen(req, timeout=20) as response:
+              data = json.loads(response.read(2_000_000))
+          rows = {}
+          for page in data["query"]["pages"]:
+              rev = page["revisions"][0]
+              entry = expected[rev["revid"]]
+              source = rev["slots"]["main"]["content"]
+              assert page["title"] == entry["title"] and page["ns"] == entry["ns"]
+              assert hashlib.sha256(source.encode()).hexdigest() == entry["sha"]
+              rows[rev["revid"]] = dict(title=page["title"], ns=page["ns"], source=source)
+          assert set(rows) == set(expected)
+          with open(output, "x") as f:
+              json.dump(rows, f, ensure_ascii=False)
+          PY
+          export WD_TEST_MARIADB_SOCKET="$LAB/mariadb.sock"
+          export MW_INSTALL_PATH="$PWD"
+          core=extensions/Wikidebates
+          test "$(git -C "$core" rev-parse HEAD)" = "ecd60690875ea183e34609c9d18418cca6e7227f"
+          git -C "$core" merge-base --is-ancestor "69acace51e64912c8cc2fb2c644b360f6aae09d8" HEAD
+          git -C "$core" diff --exit-code 69acace51e64912c8cc2fb2c644b360f6aae09d8 HEAD -- tests/argumentGraphScopedReviewed.php tests/argumentGraphHttpLab.php tests/mediawikiEnvironment.php tests/argumentGraphMatchedPublicRevisions.json
+          sha256sum "$WD_MATCHED_PUBLIC_CORPUS"
+          for entry in "A1:69acace51e64912c8cc2fb2c644b360f6aae09d8" "B1:ecd60690875ea183e34609c9d18418cca6e7227f" "B2:ecd60690875ea183e34609c9d18418cca6e7227f" "A2:69acace51e64912c8cc2fb2c644b360f6aae09d8"; do
+            label="${entry%%:*}"
+            sha="${entry#*:}"
+            git -C "$core" checkout --quiet --detach "$sha"
+            test "$(git -C "$core" rev-parse HEAD)" = "$sha"
+            git -C "$core" diff --exit-code HEAD
+            log="$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE-$label.log"
+            printf 'WD_GRAPH_PAIRED_VERSION=%s %s\n' "$label" "$sha" | tee "$log"
+            # Instrument only the disposable MediaWiki checkout. Record actual SQL
+            # and the interval from first acquired page-row lock to commit return.
+            driver=includes/libs/rdbms/database/Database.php
+            test -f "$driver"
+            python3 - "$driver" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          token = '$status = $this->doSingleStatementQuery( $cStatement );'
+          assert s.count(token) == 1
+          replacement = """$GLOBALS['wdBenchmarkQueries'] = ($GLOBALS['wdBenchmarkQueries'] ?? 0) + 1;
+              $status = $this->doSingleStatementQuery( $cStatement );
+              if ( !empty($GLOBALS['wdBenchmarkIndex']) && $status->res !== false &&
+                  str_contains(strtoupper($sql->getSQL()), 'FOR UPDATE') ) {
+                  $GLOBALS['wdBenchmarkLockStart'] ??= hrtime(true);
+              }"""
+          p.write_text(s.replace(token, replacement))
+          PY
+            sql_log="$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE-$label-sql.log"
+            php "$GITHUB_WORKSPACE/.diagnostic/tests/diagnostic581Sql.php" "$PWD/$core" "$WD_GRAPH_HTTP_LANGUAGE" | tee "$sql_log"
+            git checkout -- "$driver"
+            git diff --exit-code HEAD -- "$driver"
+            php "$core/tests/argumentGraphScopedReviewed.php" "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee -a "$log"
+            grep -Fxq "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $WD_GRAPH_HTTP_LANGUAGE mysql" "$log"
+            grep -Fxq "WD_GRAPH_MATCHED_PUBLIC_TOPOLOGY=PASS $WD_GRAPH_HTTP_LANGUAGE" "$log"
+            test "$(grep -c '^WD_GRAPH_MATCHED_HTTP_PARALLEL=' "$log")" = 16
+            test "$(grep -c '^WD_GRAPH_MATCHED_HTTP=' "$log")" = 8
+          done
+      - name: Keep actual request measurements and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: parent-navigation-581-sql-http-${{ matrix.language }}-paired
+          path: ${{ runner.temp }}/parent-navigation-${{ matrix.language }}-*.log
+          if-no-files-found: error
