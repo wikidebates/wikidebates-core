@@ -7,7 +7,6 @@ use MediaWiki\Content\ContentHandler;
 use MediaWiki\Content\TextContent;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveViewGate;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
@@ -398,10 +397,9 @@ class AutoParentLink {
 		Title $parent, Title $child, int $childRevisionId, string $type, array $config,
 		bool $propagateDescendants = false, ?int $savedParentRevisionId = null
 	): void {
-		$semantic = NativeSemanticApi::available();
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $propagateDescendants, $semantic, $savedParentRevisionId ): void {
+		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $savedParentRevisionId ): void {
 			$services = MediaWikiServices::getInstance();
 			$lookup = $services->getRevisionLookup();
 			$parentRevision = $lookup->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
@@ -413,7 +411,7 @@ class AutoParentLink {
 				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
 				return;
 			}
-			if ( !$semantic && PHP_SAPI !== 'cli' && $savedParentRevisionId === null ) {
+			if ( PHP_SAPI !== 'cli' && $savedParentRevisionId === null ) {
 				// Only creation needs a first-publication continuation. An existing
 				// child can display its last published navigation during maintenance.
 				try {
@@ -425,27 +423,13 @@ class AutoParentLink {
 						'Argument link continuation unavailable: ' . get_class( $error ) );
 				}
 			}
-			if ( $semantic ) {
-				ArgumentSemanticRefresh::update( $parent );
-			}
-			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId, $config, $propagateDescendants, $semantic ): void {
+			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId ): void {
 				$services = MediaWikiServices::getInstance();
 				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
 				if ( !$revision || $revision->getId() !== $childRevisionId ) {
 					return;
 				}
-				try {
-					if ( $semantic ) {
-						ArgumentSemanticRefresh::update( $child );
-					}
-				} finally {
-					ArgumentRelationRefresh::invalidateParentNavigation( $child );
-				}
-				// SQL readers derive inherited relations from current edges.
-				// Never queue descendant semantic writes when SMW is absent.
-				if ( $semantic && $propagateDescendants ) {
-					ArgumentDescendantRefreshJob::enqueueAfterRefresh( $child, $revision, $config );
-				}
+				ArgumentRelationRefresh::invalidateParentNavigation( $child );
 			}, DeferredUpdates::PRESEND, $services->getConnectionProvider()->getPrimaryDatabase() );
 		}, DeferredUpdates::PRESEND, $db );
 	}

@@ -272,18 +272,15 @@ final class ArgumentTargetMaintenance {
 				$this->assertNativeMigrationReceipt( $saved, $plan['id'], $plan['revision'], $summary );
 				$factory->commitPrimaryChanges( __METHOD__ );
 			}
-			$source = [ 'title' => Title::newFromText( $plan['title'] ), 'id' => $plan['id'], 'revision' => $newRevision ];
 			$children = [];
 			foreach ( $plan['targets'] as $chain ) {
 				$child = end( $chain );
 				$children[$child['id']] = $child;
 			}
-			// Refresh the one saved parent before the affected children.
+			// Refresh the affected children after the saved parent.
 			// Reuse the same revision-checked PRESEND path as rename.
-			$sources = [ $source ];
 			foreach ( $children as $child ) {
-				ArgumentRelationRefresh::afterRename( Title::makeTitle( NS_MAIN, $child['title'] ), $child['id'], $sources );
-				$sources = [];
+				ArgumentRelationRefresh::afterRename( Title::makeTitle( NS_MAIN, $child['title'] ), $child['id'] );
 			}
 			DeferredUpdates::doUpdates();
 			$factory->commitPrimaryChanges( __METHOD__ );

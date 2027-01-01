@@ -53,10 +53,7 @@ final class ArgumentRename {
 			return;
 		}
 		$child = Title::newFromLinkTarget( $new );
-		$sources = $redirid ? [
-			[ 'title' => Title::newFromLinkTarget( $old ), 'id' => (int)$redirid, 'revision' => null ],
-		] : [];
-		ArgumentRelationRefresh::afterRename( $child, (int)$pageid, $sources );
+		ArgumentRelationRefresh::afterRename( $child, (int)$pageid );
 		// Native moves can preserve the revision and omit the edit hook.
 		// Queue the actual committed identity for later preparation; the
 		// directory change is only a wakeup hint, never a graph certificate.
@@ -462,7 +459,7 @@ final class ArgumentRename {
 					self::rememberMovedArgument( $context, $title, $proposal['child'], $parents );
 				}
 				ArgumentRelationRefresh::afterRename(
-					ArgumentCandidates::title( $proposal['new'] ), $proposal['child'], $sources
+					ArgumentCandidates::title( $proposal['new'] ), $proposal['child']
 				);
 			}
 			$finish( $result );
