@@ -1556,7 +1556,13 @@ final class WDGraphHttpLab {
 			same($original[$project], $snapshot($project), 'Project original survives native purge');
 			$null = $event('null-save');
 			same($null['before']['revision'], $null['after']['revision'], 'Project null-save has no new revision');
-			same($original[$project], $snapshot($project), 'Project original survives null-save');
+			foreach (array_keys($original[$project]['files']) as $file) {
+				clearstatcache(true, $file);
+				check(!is_file($file), 'Explicit null-save removes the old project payload');
+			}
+			same($original[$argument], $snapshot($argument), 'Null-save leaves another page unchanged');
+			$this->warm($project, ['Ordinary content independent of the graph']);
+			$original[$project] = $snapshot($project);
 			$save = $event('save');
 			check($save['before']['revision'] !== $save['after']['revision'], 'Actual own revision changes');
 			foreach (array_keys($original[$project]['files']) as $file) {
@@ -4109,12 +4115,27 @@ final class WDGraphHttpLab {
 			'Native purge retains original derived Reading');
 		$nullSave = $event('null-save');
 		same($nullSave['before']['revision'], $nullSave['after']['revision'], 'Native null save does not revise page');
-		same($before, $snapshot(), 'Null save retains all original payloads');
-		same($fragment['html'], $this->readApi($title, 'vector', 'fragment-cache', 'after-native-null-save')['html'],
-			'Null save retains original Reading');
+		foreach (array_keys($before['html']['files'] + $before['reading']) as $path) {
+			clearstatcache(true, $path);
+			check(!is_file($path), 'Explicit null save removes its old payload');
+		}
+		$this->warm($title, ['WD graph readable summary changed']);
+		$this->parentRetentionSnapshot($title, true);
+		$this->assertReading($title, 'created', 'vector-file');
+		$before = $snapshot();
+		$explicit = $event('explicit-purge');
+		same($explicit['before']['revision'], $explicit['after']['revision'], 'Explicit purge does not revise page');
+		foreach (array_keys($before['html']['files'] + $before['reading']) as $path) {
+			clearstatcache(true, $path);
+			check(!is_file($path), 'Explicit purge removes only its original payloads');
+		}
+		$this->warm($title, ['WD graph readable summary changed']);
+		$this->parentRetentionSnapshot($title, true);
+		$this->assertReading($title, 'created', 'vector-file');
+		$before = $snapshot();
 		$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
 		check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
-			'Passive coverage includes retained native-purge files');
+			'Passive coverage includes renewed files after explicit refresh');
 		same($before, $snapshot(), 'Coverage never modifies retained payloads');
 		$save = $event('save');
 		check($save['before']['revision'] !== $save['after']['revision'], 'Actual saved wikicode revises subject');
@@ -4361,7 +4382,7 @@ final class WDGraphHttpLab {
 		}
 		echo 'WD_NATIVE_INDIRECT_FILE_RETENTION ' . json_encode([
 			'language' => $this->language, 'native_purge' => true, 'changed_touched' => true,
-			'null_save_retained' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,
+			'null_save_rebuilds' => true, 'explicit_purge_rebuilds' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,
 			'subject_revdel_hard_invalidates' => true,
 			'original_hash_inode_mtime_preserved' => true, 'passive_coverage_admits' => true,
 			'production_authority' => false,

@@ -70,7 +70,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$projectFixture = getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
 			$title->getNamespace() === NS_PROJECT && $title->getDBkey() === 'WD_reviewed_ordinary_page' &&
-			in_array($event, ['purge', 'null-save', 'save', 'subject-hide', 'subject-restore'], true);
+			in_array($event, ['purge', 'explicit-purge', 'null-save', 'save', 'subject-hide', 'subject-restore'], true);
 		if (($parentVisibilityEvent || $event === 'parent-edit') && !$parentFixture) {
 			throw new RuntimeException('Invalid disposable parent event target');
 		}
@@ -131,13 +131,22 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			} elseif (!$status->isOK() || $status->successCount !== 1) {
 				throw new RuntimeException('Historical source visibility operation failed');
 			}
-		} elseif ($event === 'purge') {
+		} elseif (in_array($event, ['purge', 'explicit-purge'], true)) {
 			// Give the native touch a distinct timestamp, not a synthetic SQL edit.
 			$deadline = microtime(true) + 2.5;
 			while (wfTimestampNow() <= $before['touched'] && microtime(true) < $deadline) {
 				usleep(20000);
 			}
-			if (!$page->doPurge()) { throw new RuntimeException('Native purge failed'); }
+			// The Core-only fixture exercises the post-purge hook on an older
+			// Farm. The companion Farm exposes the actual explicit native route.
+			$companion = (new ReflectionMethod($page, 'doPurge'))->getNumberOfParameters() === 1;
+			$explicit = $event === 'explicit-purge';
+			if (!($explicit && $companion ? $page->doPurge(true) : $page->doPurge())) {
+				throw new RuntimeException('Native purge failed');
+			}
+			if ($explicit && !$companion) {
+				$services->getHookContainer()->run('WikidebatesAfterExplicitPagePurge', [$page]);
+			}
 		} elseif ($event === 'save' || $event === 'null-save' || $event === 'template-edit' || $event === 'parent-edit' || $event === 'message-edit') {
 			$content = $page->getContent();
 			if (!$content || $content->getModel() !== CONTENT_MODEL_WIKITEXT) {
@@ -191,7 +200,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$page = $services->getWikiPageFactory()->newFromID($id);
 		$after = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
 		if (in_array($event, ['save', 'template-edit', 'parent-edit', 'message-edit'], true) === ($after['revision'] === $before['revision']) ||
-			($event === 'purge' && $after['touched'] <= $before['touched'])) {
+			(in_array($event, ['purge', 'explicit-purge'], true) && $after['touched'] <= $before['touched'])) {
 			throw new RuntimeException('Native event identity did not change as expected');
 		}
 		$observed = [];

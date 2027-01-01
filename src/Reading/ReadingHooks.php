@@ -58,7 +58,7 @@ class ReadingHooks {
 	}
 
 	/** Native direct and security events must not depend on CDN URL enumeration. */
-	private static function hardInvalidate($title): void {
+	public static function hardInvalidate($title): void {
 		if (!FileReplayPolicy::indirectForTitle($title)) { return; }
 		FragmentService::invalidate($title);
 		\MediaWiki\Extension\MinervaFileCache\Hooks::invalidateTitle($title);
