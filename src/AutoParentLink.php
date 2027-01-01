@@ -510,12 +510,38 @@ class AutoParentLink {
 	 */
 	public static function relationTargets( string $text, string $type, array $config ): ?array {
 		$map = $config['types'][$type] ?? null;
-		$root = self::parseTopLevelTemplate( $text );
-		if ( $map === null || $root === null || $root['start'] !== 0 ||
-			$root['name'] !== $map['parentTemplate'] || !self::hasLiteralParameterNames( $root['parts'] ) ) {
+		$parts = $map ? self::relationParts( $text, $map['parentTemplate'] ) : null;
+		return $parts === null ? null : self::targetsFromParts( $parts, $map, $config );
+	}
+
+	/** Read both roles from one argument, preserving order, repetitions and refusals. */
+	public static function argumentTargets( string $text, array $config ): ?array {
+		$parts = self::relationParts( $text, $config['argumentTemplate'] );
+		if ( $parts === null ) {
 			return null;
 		}
-		$value = self::getParameterValue( $root['parts'], $map['parameter'] );
+		$targets = [];
+		foreach ( $config['types'] as $map ) {
+			if ( $map['order'] !== 'argument' ) {
+				continue;
+			}
+			$list = self::targetsFromParts( $parts, $map, $config );
+			if ( $list === null ) {
+				return null;
+			}
+			array_push( $targets, ...$list );
+		}
+		return $targets;
+	}
+
+	private static function relationParts( string $text, string $parent ): ?array {
+		$root = self::parseTopLevelTemplate( $text );
+		return $root !== null && $root['start'] === 0 && $root['name'] === $parent &&
+			self::hasLiteralParameterNames( $root['parts'] ) ? $root['parts'] : null;
+	}
+
+	private static function targetsFromParts( array $parts, array $map, array $config ): ?array {
+		$value = self::getParameterValue( $parts, $map['parameter'] );
 		if ( $value === null || $value === '' ) {
 			return [];
 		}

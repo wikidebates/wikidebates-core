@@ -32,25 +32,9 @@ final class ArgumentDescendantRefreshJob extends \Job {
 		$this->executionFlags |= self::JOB_NO_EXPLICIT_TRX_ROUND;
 	}
 
-	/** Null means an unverified source, not a proven leaf. */
-	private static function targets( string $text, array $config ): ?array {
-		$targets = [];
-		foreach ( $config['types'] as $type => $map ) {
-			if ( $map['order'] !== 'argument' ) {
-				continue;
-			}
-			$values = AutoParentLink::relationTargets( $text, $type, $config );
-			if ( $values === null ) {
-				return null;
-			}
-			array_push( $targets, ...$values );
-		}
-		return $targets;
-	}
-
 	public static function enqueueAfterRefresh( Title $root, RevisionRecord $revision, array $config ): void {
 		$content = $revision->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
-		if ( $content instanceof WikitextContent && self::targets( $content->getText(), $config ) === [] ) {
+		if ( $content instanceof WikitextContent && AutoParentLink::argumentTargets( $content->getText(), $config ) === [] ) {
 			return; // A verified leaf needs no additional work or job.
 		}
 		$params = [ 'rootId' => (int)$revision->getPageId(), 'rootRevision' => (int)$revision->getId() ];
@@ -86,7 +70,7 @@ final class ArgumentDescendantRefreshJob extends \Job {
 		for ( $cursor = 0; $cursor < count( $records ); $cursor++ ) {
 			$record = $records[$cursor];
 			$id = (int)$record['revision']->getPageId();
-			$targets = self::targets( $record['content']->getText(), $config );
+			$targets = AutoParentLink::argumentTargets( $record['content']->getText(), $config );
 			if ( $targets === null ) {
 				throw new \DomainException( 'Cannot verify literal descendant relations' );
 			}
