@@ -132,29 +132,7 @@ class ArgumentRenderer {
 		return sprintf('<span class="wk-adddata-link">%s</span>', $link);
 	}
 
-	protected function pfProp(?array $PF = null, $k = null, $fallback = null) {
-		$value = trim(NativeText::field($PF[$k] ?? null), NativeText::ASCII_WHITESPACE);
-		return $value !== '' ? $value : ($fallback === false ? '' : ($fallback ?? ''));
-	}
 
-	protected function smwPropRef(?array $PF = null, $key = null) {
-		if (($key === 'authors')) {
-			return $this->pfProp($PF, 'prop_author');
-		}
-		if (($key === 'article_name')) {
-			return $this->pfProp($PF, 'prop_article_name');
-		}
-		if (($key === 'work_name')) {
-			return $this->pfProp($PF, 'prop_work_name');
-		}
-		if (($key === 'publishing_house')) {
-			return $this->pfProp($PF, 'prop_publishing_house');
-		}
-		if (($key === 'place_of_publication')) {
-			return $this->pfProp($PF, 'prop_place_of_publication');
-		}
-		return '';
-	}
 
 	protected function subMsg($lang = null, $key = null, ...$rest) {
 		return $this->L($lang, 'subsection_banners', $key, ...$rest);
@@ -1178,27 +1156,6 @@ class ArgumentRenderer {
 		$date = $item['date'];
 		$link = $item['link'];
 		$warnings = $item['warnings'];
-		$this->vset('WD_QUOTES_MAX', (string)$idx);
-		if (($authors !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_AUTHORS') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_AUTHORS', ($cur === '' ? $authors : $cur . ',' . $authors));
-		}
-		if (($article !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_ARTICLES') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_ARTICLES', ($cur === '' ? $article : $cur . ',' . $article));
-		}
-		if (($work !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_WORKS') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_WORKS', ($cur === '' ? $work : $cur . ',' . $work));
-		}
-		if (($publisher !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_PUBLISHERS') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_PUBLISHERS', ($cur === '' ? $publisher : $cur . ',' . $publisher));
-		}
-		if (($place !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_PLACES') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_PLACES', ($cur === '' ? $place : $cur . ',' . $place));
-		}
 		$warnHtml = '';
 		if (($warnings !== '')) {
 			$lookup = $this->buildSummaryLabelLookup($lang, $this->QUOTE_WARNING_BANNER_KEYS);
@@ -1275,9 +1232,6 @@ class ArgumentRenderer {
 		$html = ($bq . '
 ' . implode('', $ref) . '
 ');
-		if ((($idx >= 1) && ($idx <= 4))) {
-			$this->vset(('WD_QUOTE_' . (string)$idx), $html);
-		}
 		return $html;
 	}
 
@@ -1293,105 +1247,6 @@ class ArgumentRenderer {
 		return implode('', $out);
 	}
 
-	protected function setSemanticData($args = null, $pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null, $maps = null, $rawB = null, $rawW = null, $rawV = null) {
-		$props = [];
-		if ($this->hasSMW()) {
-			// During the coexistence pilot, SQL is an HTML/SEO reader only.
-			// SMW's parser function can schedule persistence from parser
-			// output, so never feed a different native parent or chain into
-			// the legacy store, even on a nominal page-view parse.
-			if ($cache?->nativeNavigation) {
-				$cache = new ParentRelations();
-				$legacyCategories = [];
-				$this->ensureLegacyBreadcrumbSelection($pv, $cache, $legacyCategories, $lang, $PF);
-			}
-			$this->ensureDebateParents($pv, $cache, $PF);
-			$this->ensureArgumentParents($pv, $cache, $PF);
-			{
-				$chains = $this->uniqueStrings(($cache->breadcrumbChains ?? []));
-				if ((((count($chains) > 0) && ($PF['prop_breadcrumb'] !== null && $PF['prop_breadcrumb'] !== false)) && ($PF['prop_breadcrumb'] !== ''))) {
-					$props[$PF['prop_breadcrumb']] = $chains;
-				}
-				if ((($PF['prop_parent_debate'] !== null && $PF['prop_parent_debate'] !== false) && ($PF['prop_parent_debate'] !== ''))) {
-					$dp = $this->uniqueStrings(($cache->breadcrumbDebates ?? []));
-					if ((count($dp) > 0)) {
-						$props[$PF['prop_parent_debate']] = $dp;
-					}
-				}
-			}
-			{
-				$parents = [];
-				foreach ($cache->justificationParents ?? [] as $x) {
-					$parents[] = $this->canonicalTitle($x);
-				}
-				foreach ($cache->objectionParents ?? [] as $x) {
-					$parents[] = $this->canonicalTitle($x);
-				}
-				$parents = $this->uniqueStrings($parents);
-				if ((((count($parents) > 0) && ($PF['prop_parent_argument'] !== null && $PF['prop_parent_argument'] !== false)) && ($PF['prop_parent_argument'] !== ''))) {
-					$props[$PF['prop_parent_argument']] = $parents;
-				}
-			}
-		}
-		$justif = $maps['justif'] ?? [];
-		$obj = $maps['obj'] ?? [];
-		{
-			$lst = [];
-			foreach ($justif['items'] ?? [] as $it) {
-				$t = $this->canonicalTitle($it['page']);
-				if (($t !== '')) {
-					$lst[] = $t;
-				}
-			}
-			$lst = $this->uniqueStrings($lst);
-			if ((((count($lst) > 0) && ($PF['prop_justif'] !== null && $PF['prop_justif'] !== false)) && ($PF['prop_justif'] !== ''))) {
-				$props[$PF['prop_justif']] = $lst;
-			}
-		}
-		{
-			$lst = [];
-			foreach ($obj['items'] ?? [] as $it) {
-				$t = $this->canonicalTitle($it['page']);
-				if (($t !== '')) {
-					$lst[] = $t;
-				}
-			}
-			$lst = $this->uniqueStrings($lst);
-			if ((((count($lst) > 0) && ($PF['prop_obj'] !== null && $PF['prop_obj'] !== false)) && ($PF['prop_obj'] !== ''))) {
-				$props[$PF['prop_obj']] = $lst;
-			}
-		}
-		$mc = ($args['keywords'] ?? null);
-		if ((($mc !== null && $mc !== false) && ($mc !== ''))) {
-			$list = array_values($this->csvValues($mc, ','));
-			if ((count($list) > 0)) {
-				$props[$PF['prop_keyword']] = $list;
-			}
-		}
-		if (((($args['dedicated-debate'] ?? null) !== null && ($args['dedicated-debate'] ?? null) !== false) && (($args['dedicated-debate'] ?? null) !== ''))) {
-			$props[$PF['prop_detailed_debate']] = $this->canonicalTitle(($args['dedicated-debate'] ?? null));
-		}
-		$quoteProperties = [
-			'WD_QUOTES_AUTHORS' => 'authors',
-			'WD_QUOTES_ARTICLES' => 'article_name',
-			'WD_QUOTES_WORKS' => 'work_name',
-			'WD_QUOTES_PUBLISHERS' => 'publishing_house',
-			'WD_QUOTES_PLACES' => 'place_of_publication'
-		];
-		foreach ($quoteProperties as $variable => $property) {
-			$raw = trim($this->vget($variable) ?? '', NativeText::ASCII_WHITESPACE);
-			if ($raw === '') {
-				continue;
-			}
-			$values = $this->uniqueStrings($this->csvValues($raw, ','));
-			if ($values !== []) {
-				SemanticProperties::add($props, $this->smwPropRef($PF, $property), $values, true);
-			}
-		}
-		if ($props !== []) {
-			$this->smwSetSafe($props);
-		}
-	}
 
 	protected function seoL($lang = null, $key = null, ...$rest) {
 		return $this->context->message('Argument.seo', $lang, $key, ...$rest);
@@ -1694,16 +1549,6 @@ class ArgumentRenderer {
 		$this->encodedCardTitleSource = null;
 		$this->encodedCardTitle = '';
 		$this->SUMMARY_WARNING_ALIASES = null;
-		$this->vset('WD_QUOTES_AUTHORS', '');
-		$this->vset('WD_QUOTES_ARTICLES', '');
-		$this->vset('WD_QUOTES_WORKS', '');
-		$this->vset('WD_QUOTES_PUBLISHERS', '');
-		$this->vset('WD_QUOTES_PLACES', '');
-		$this->vset('WD_QUOTES_MAX', '');
-		$this->vset('WD_QUOTE_1', '');
-		$this->vset('WD_QUOTE_2', '');
-		$this->vset('WD_QUOTE_3', '');
-		$this->vset('WD_QUOTE_4', '');
 		$this->CARD_CACHE = $this->cacheMake(600);
 		$this->SMW_TITLES_CACHE = $this->cacheMake(250);
 		$args = $this->getArgs($frame);
@@ -1806,20 +1651,11 @@ class ArgumentRenderer {
 		$PF['cat_has_detailed_debate'] = $this->L($lang, 'categories', 'has_detailed_debate');
 		$PF['cat_content_to_transfer'] = $this->L($lang, 'categories', 'content_to_transfer');
 		$PF['cat_no_authors'] = $this->L($lang, 'categories', 'authors_missing');
-		$PF['prop_keyword'] = $this->L($lang, 'props', 'keyword');
-		$PF['prop_detailed_debate'] = $this->L($lang, 'props', 'detailed_debate');
-		$PF['prop_author'] = $this->L($lang, 'props', 'author');
-		$PF['prop_article_name'] = $this->L($lang, 'props', 'article_name');
-		$PF['prop_work_name'] = $this->L($lang, 'props', 'work_name');
-		$PF['prop_publishing_house'] = $this->L($lang, 'props', 'publishing_house');
-		$PF['prop_place_of_publication'] = $this->L($lang, 'props', 'place_of_publication');
 		$PF['prop_arg_pro'] = $this->L($lang, 'props', 'arg_pro');
 		$PF['prop_arg_con'] = $this->L($lang, 'props', 'arg_con');
 		$PF['prop_justif'] = $this->L($lang, 'props', 'justif');
 		$PF['prop_obj'] = $this->L($lang, 'props', 'obj');
 		$PF['prop_breadcrumb'] = $this->L($lang, 'props', 'breadcrumb');
-		$PF['prop_parent_debate'] = $this->L($lang, 'props', 'parent_debate');
-		$PF['prop_parent_argument'] = $this->L($lang, 'props', 'parent_argument');
 		$PF['cat_initialized'] = $this->L($lang, 'categories', 'initialized');
 		$PF['cat_uninitialized'] = $this->L($lang, 'categories', 'uninitialized');
 		$PF['init_warning_title'] = $this->L($lang, 'text', 'init_warning_title');
@@ -2002,7 +1838,6 @@ class ArgumentRenderer {
 		if (!$hasResume && !$hasQuotes && !$hasRefs) {
 			$cats[] = ('[[Category:' . $PF['cat_no_content'] . ']]');
 		}
-		$this->setSemanticData($args, $pv, $lang, $cache, $PF, $maps, $rawB, $rawW, $rawV);
 		$this->renderFullSEO($args, $pv, $lang);
 		$pieces[] = implode('', $cats);
 		$pieces[] = ('<span id="bouton-renommer" class="bouton-modifier navigation-not-searchable noprint" style="display: none;">[[Special:MovePage/' . $pv['encoded'] . '| ' . $PF['rename_link_text'] . ']]</span>');
@@ -2018,8 +1853,6 @@ class ArgumentRenderer {
 		return ($cache?->nativeNavigation ?? false) || $this->hasSMW();
 	}
 	protected function hasSMW() { return $this->context->smwAvailable(); }
-	protected function vset($name, $value) { $this->context->variableSet($name, $value === false ? 'false' : NativeText::field($value)); }
-	protected function vget($name) { return $this->context->variableGet($name); }
 	protected function titleNewCached($text) { return $this->context->titleInfo($text); }
 	protected function absUrlFromTitle($title, $query) { return $this->context->fullUrl($title, $query) ?? $this->context->localUrl($title, $query) ?? ''; }
 	protected function readSemantic(array $query, string $origin): SemanticReadResult {
