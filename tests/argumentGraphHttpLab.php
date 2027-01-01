@@ -1734,13 +1734,15 @@ final class WDGraphHttpLab {
 			check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual operator fence held');
 			try {
 				$refuse('durable-live-security-fence');
-				$blockedMessage = $messageEvent('message-hide-blocked');
-				same($editedMessage['before']['revision'], $blockedMessage['historical'], 'Refused RevDel targets exact incorporated revision');
-				same(0, $blockedMessage['historical_visibility'], 'Contested guard leaves historical message public');
+				$maskedMessage = $messageEvent('message-hide');
+				same($editedMessage['before']['revision'], $maskedMessage['historical'], 'Real RevDel targets exact incorporated revision');
+				same(\MediaWiki\Revision\RevisionRecord::DELETED_TEXT, $maskedMessage['historical_visibility'],
+					'Native visibility change commits independently of the global marker lock');
 			} finally { fclose($exclusive); }
-			same($originalMarker, file_get_contents($fencePath), 'Refused native operation cannot rotate marker');
+			same($originalMarker, file_get_contents($fencePath), 'Editorial visibility change cannot rotate the explicit marker');
 			same($original[$argument], $snapshot($argument), 'Temporary security lock preserves originals');
 			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			same($debateOriginal, $snapshot($debate), 'Editorial masking preserves unrelated durable files');
 			// Use the real journal quarantine, not a dirty editorial entry.
 			// This is the last operation in the disposable database: no
 			// artificial acknowledgement or checkpoint clears the quarantine.
@@ -1777,12 +1779,8 @@ final class WDGraphHttpLab {
 					usleep(20000);
 				} while (hrtime(true) < $until);
 				check(is_file($entered), 'Actual renderer reached the late publication barrier');
-				$maskedMessage = $messageEvent('message-hide');
-				same($editedMessage['before']['revision'], $maskedMessage['historical'], 'Real RevDel masks the exact historical interface source');
-				same(\MediaWiki\Revision\RevisionRecord::DELETED_TEXT, $maskedMessage['historical_visibility'],
-					'Actual native visibility reduction committed');
-				same("revoked\n", file_get_contents($fencePath), 'Native pre-mutation guard withdrew global approval');
-				$this->fixtureSecurityEpoch = 'revoked';
+				$this->fixtureSecurityEpoch('revoked');
+				same("revoked\n", file_get_contents($fencePath), 'Explicit administrative withdrawal revokes global approval');
 				touch($release);
 				$until = hrtime(true) + 12000000000;
 				do {
@@ -1818,9 +1816,9 @@ final class WDGraphHttpLab {
 				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
 					'Independent revocation preserves old physical payload');
 			}
-			echo "WD_NATIVE_INTERFACE_SOURCE_REVOCATION=PASS\n";
-			// Independently exercise every native deletion under a distinct,
-			// synthetic epoch. No HTTP/cache admission under these epochs:
+			echo "WD_EXPLICIT_FILE_SECURITY_REVOCATION=PASS\n";
+			// Independently exercise every native deletion under a new
+			// synthetic epoch. No HTTP/cache admission under this epoch:
 			// this is NOT a production reactivation or native-cache safety proof.
 			check(mkdir($this->state . '/source-uploads', 0700), 'Isolated disposable media repository');
 			$deleteCfg = $cfg;
@@ -1830,12 +1828,12 @@ final class WDGraphHttpLab {
 				return json_decode($this->profileMaintenance(['native-source-cache-probe', '--mode=' . $mode,
 					'--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
 			};
+			$epoch = hash('sha256', 'fixture-source-editorial-deletion');
+			$deleteCfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
+			$deleteCfg['fixture_indirect_file_retention'] = $epoch;
+			$this->fixtureSecurityEpoch($epoch);
+			$write($deleteCfg);
 			foreach (['media-old-delete', 'media-delete', 'message-delete'] as $name) {
-				$epoch = hash('sha256', 'fixture-source-deletion-' . $name);
-				$deleteCfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
-				$deleteCfg['fixture_indirect_file_retention'] = $epoch;
-				$this->fixtureSecurityEpoch($epoch);
-				$write($deleteCfg);
 				if ($name === 'media-old-delete') {
 					$messageEvent('media-setup');
 					same($epoch . "\n", file_get_contents($fencePath), 'Ordinary media uploads preserve approval');
@@ -1850,12 +1848,9 @@ final class WDGraphHttpLab {
 						'All three native caches hold the public source across real processes');
 				}
 				$exclusive = fopen($fencePath, 'r+b');
-				check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual contested deletion guard');
-				try { $messageEvent($name . '-blocked'); } finally { fclose($exclusive); }
-				same($epoch . "\n", file_get_contents($fencePath), 'Refused deletion keeps distinct live marker');
-				$messageEvent($name);
-				same("revoked\n", file_get_contents($fencePath), 'Native deletion independently withdraws approval: ' . $name);
-				$this->fixtureSecurityEpoch = 'revoked';
+				check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual contested explicit marker');
+				try { $messageEvent($name); } finally { fclose($exclusive); }
+				same($epoch . "\n", file_get_contents($fencePath), 'Editorial deletion keeps live approval: ' . $name);
 			}
 			foreach ($debateOriginal['files'] as $file => $facts) {
 				clearstatcache(true, $file);
@@ -1864,6 +1859,7 @@ final class WDGraphHttpLab {
 					'Native deletions preserve original payloads');
 			}
 			echo "WD_NATIVE_SOURCE_DELETION=PASS\n";
+			$this->fixtureSecurityEpoch('revoked');
 			// All deletion processes have returned and committed; no HTTP
 			// request or security reapproval is allowed in this experiment.
 			$deleteCfg['fixture_native_cache_generation'] = 'after';

@@ -58,7 +58,6 @@
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
 		"WikidebatesAfterExplicitPagePurge": "MediaWiki\\Extension\\Wikidebates\\Hooks::onExplicitPagePurge",
-		"WikidebatesBeforeSourceVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\FileSecurityFence::onBeforeSourceVisibilityReduction",
 		"WikidebatesBeforeInterlanguageVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\InterlanguageReplayFence::onBeforeVisibilityReduction",
 		"ArticleRevisionVisibilitySet": [
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",

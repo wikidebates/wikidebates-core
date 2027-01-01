@@ -10,7 +10,9 @@ use MediaWiki\WikiMap\WikiMap;
  * revocation tokens. Ordinary requests never initialize or modify this file.
  *
  * The inode is stable: the operator changes its contents under LOCK_EX,
- * NEVER by rename/unlink. A short shared lock spans admission or atomic
+ * NEVER by rename/unlink. Only the explicit administrative CLI may revoke
+ * it; ordinary edits and native visibility reduction events do not rotate it.
+ * A short shared lock spans admission or atomic
  * publication. A worker holding yesterday's configuration cannot publish
  * after the live epoch has been revoked. In-flight ordinary page rendering
  * is not a cache publication and remains subject to native permissions.
@@ -64,15 +66,6 @@ final class FileSecurityFence {
 		return $handle;
 	}
 
-	/** The native companion must cover both visibility reduction and history transfer. */
-	private static function supportsSourceGuards(string $store, string $move, string $merge): bool {
-		$history = '::WIKIDEBATES_SOURCE_HISTORY_GUARD_VERSION';
-		return defined($store . '::SOURCE_VISIBILITY_GUARD_VERSION') &&
-			constant($store . '::SOURCE_VISIBILITY_GUARD_VERSION') === 1 &&
-			defined($move . $history) && constant($move . $history) === 1 &&
-			defined($merge . $history) && constant($merge . $history) === 1;
-	}
-
 	/**
 	 * Non-global/pilot configurations keep their existing admission policy.
 	 * Global indirect retention requires the matching live marker, even if a
@@ -85,11 +78,6 @@ final class FileSecurityFence {
 			if ($epoch === null || $config->get(FileReplayPolicy::INDIRECT_CONFIG) !== $epoch) {
 				return true;
 			}
-			$store = \MediaWiki\Extension\MinervaFileCache\Store::class;
-			if (!self::supportsSourceGuards($store,
-				\MediaWiki\Page\MovePage::class, \MediaWiki\Page\MergeHistory::class)) {
-				return false;
-			}
 			$root = $config->get('MinervaFileCacheDirectory');
 			return is_string($root) ? self::acquire($root, WikiMap::getCurrentWikiId(), $epoch) : false;
 		} catch (\Throwable $error) {
@@ -99,34 +87,6 @@ final class FileSecurityFence {
 
 	public static function release(mixed $handle): void {
 		if (is_resource($handle)) { fclose($handle); }
-	}
-
-	/**
-	 * Native administrative event only. Ordinary saves, reads and
-	 * restorations never withdraw the shared approval. An explicit
-	 * approval remains required after the native caches are made safe.
-	 */
-	public static function onBeforeSourceVisibilityReduction(int $namespace): bool {
-		if (!in_array($namespace, [NS_MEDIAWIKI, NS_FILE], true)) { return true; }
-		try {
-			$config = \MediaWiki\MediaWikiServices::getInstance()->getMainConfig();
-			$epoch = FileReplayPolicy::epoch($config->get(FileReplayPolicy::CONFIG));
-			if ($epoch === null || $config->get(FileReplayPolicy::INDIRECT_CONFIG) !== $epoch) {
-				return true;
-			}
-			$root = $config->get('MinervaFileCacheDirectory');
-			return is_string($root) && self::withdraw($root, WikiMap::getCurrentWikiId(), $epoch);
-		} catch (\Throwable $error) { return false; }
-	}
-
-	/**
-	 * A native visibility reduction may only withdraw, never initialize
-	 * or approve an epoch. Already revoked is an idempotent success.
-	 * Contention or an inconsistent marker aborts the administrative
-	 * operation before the source becomes less public.
-	 */
-	public static function withdraw(string $root, string $wiki, string $expected): bool {
-		return self::epoch($expected) && self::change($root, $wiki, $expected, 'revoked', true);
 	}
 
 	/** Log immediately. Never hold the marker lock during delivery or undo a withdrawal on mail failure. */
@@ -168,11 +128,10 @@ final class FileSecurityFence {
 			($expected !== null && (!self::state($expected) || $expected === $next))) {
 			return false;
 		}
-		return self::change($root, $wiki, $expected, $next, false);
+		return self::change($root, $wiki, $expected, $next);
 	}
 
-	private static function change(string $root, string $wiki, ?string $expected, string $next,
-		bool $idempotent): bool {
+	private static function change(string $root, string $wiki, ?string $expected, string $next): bool {
 		$path = self::path($root, $wiki);
 		if ($path === null || is_link($path)) { return false; }
 		$handle = @fopen($path, $expected === null ? 'x+b' : 'r+b');
@@ -182,7 +141,6 @@ final class FileSecurityFence {
 			if ($expected === null && !@chmod($path, 0600)) { return false; }
 			if (!self::stable($handle, $path)) { return false; }
 			$current = $expected === null ? null : self::read($handle);
-			if ($idempotent && $current === 'revoked') { return true; }
 			if ($current !== $expected || !self::writeState($handle, $next)) { return false; }
 		} finally { fclose($handle); }
 		if ($expected !== null && $next === 'revoked') { self::notify($wiki); }

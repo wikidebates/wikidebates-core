@@ -43,8 +43,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		if (in_array($event, ['subject-delete', 'subject-undelete', 'subject-move'], true)) {
 			return $this->subjectLifecycle($services, $actor, $id, $event);
 		}
-		if (in_array($event, ['message-delete', 'message-delete-blocked', 'media-setup',
-			'media-old-delete', 'media-old-delete-blocked', 'media-delete', 'media-delete-blocked'], true)) {
+		if (in_array($event, ['message-delete', 'media-setup', 'media-old-delete', 'media-delete'], true)) {
 			if (getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') !== '1' || getenv('GITHUB_ACTIONS') !== 'true' ||
 				getenv('CI') !== 'true' || !$title || !$actor->getId() ||
 				$title->getNamespace() !== NS_MEDIAWIKI || $title->getDBkey() !== 'Wd-durable-source-fixture') {
@@ -55,7 +54,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
 		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore'], true);
 		$parentVisibilityEvent = in_array($event, ['parent-hide', 'parent-restore'], true);
-		$messageEvent = in_array($event, ['message-edit', 'message-hide', 'message-hide-blocked'], true);
+		$messageEvent = in_array($event, ['message-edit', 'message-hide'], true);
 		$messageVisibility = $messageEvent && $event !== 'message-edit';
 		$messageFixture = $messageEvent && getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
@@ -122,13 +121,9 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			$context->setUser($actor);
 			$list = \RevisionDeleter::createList('revision', $context, $title, [$historical]);
 			$status = $list->setVisibility(['value' => [
-				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide', 'parent-hide', 'message-hide', 'message-hide-blocked'], true) ? 1 : 0,
+				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide', 'parent-hide', 'message-hide'], true) ? 1 : 0,
 			], 'comment' => 'Disposable retained file visibility']);
-			if ($event === 'message-hide-blocked') {
-				if ($status->successCount !== 0 || !$status->hasMessage('wikidebates-file-security-fence-unavailable')) {
-					throw new RuntimeException('Native RevDel did not refuse at the security fence');
-				}
-			} elseif (!$status->isOK() || $status->successCount !== 1) {
+			if (!$status->isOK() || $status->successCount !== 1) {
 				throw new RuntimeException('Historical source visibility operation failed');
 			}
 		} elseif (in_array($event, ['purge', 'explicit-purge'], true)) {
@@ -208,7 +203,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			$bits = $services->getConnectionProvider()->getPrimaryDatabase()->newSelectQueryBuilder()
 				->select('rev_deleted')->from('revision')->where(['rev_id' => $historical, 'rev_page' => $id])
 				->caller(__METHOD__)->fetchField();
-			$expected = $event === 'message-hide-blocked' ? 0 : \MediaWiki\Revision\RevisionRecord::DELETED_TEXT;
+			$expected = \MediaWiki\Revision\RevisionRecord::DELETED_TEXT;
 			if ($bits === false || (int)$bits !== $expected) {
 				throw new RuntimeException('Unexpected native historical interface-source visibility');
 			}
@@ -235,10 +230,8 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			DeferredUpdates::doUpdates();
 			$factory->commitPrimaryChanges(__METHOD__);
 		};
-		$blocked = str_ends_with($event, '-blocked');
-		$assertStatus = static function ($status) use ($blocked, $event): void {
-			if ($blocked ? ($status->isOK() || !$status->hasMessage('wikidebates-file-security-fence-unavailable')) :
-				!$status->isOK()) {
+		$assertStatus = static function ($status) use ($event): void {
+			if (!$status->isOK()) {
 				throw new RuntimeException('Unexpected native source deletion status: ' . $event);
 			}
 		};
@@ -259,8 +252,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				->where(['page_id' => $id])->caller(__METHOD__)->fetchField();
 			$archive = $db->newSelectQueryBuilder()->select('ar_rev_id')->from('archive')
 				->where(['ar_page_id' => $id, 'ar_rev_id' => $revision])->caller(__METHOD__)->fetchField();
-			if ($blocked ? ((int)$live !== $revision || $archive !== false) :
-				($live !== false || (int)$archive !== $revision)) {
+			if ($live !== false || (int)$archive !== $revision) {
 				throw new RuntimeException('Native message deletion identity mismatch');
 			}
 			$result = ['live' => $live !== false, 'archived' => $archive !== false];
@@ -325,7 +317,7 @@ final class WDGraphHttpFileEvent extends Maintenance {
 				$assertStatus($status);
 				$flush();
 				$result = $observe();
-				$expected = $blocked ? $before : ['current' => $oldOnly ? $before['current'] : false,
+				$expected = ['current' => $oldOnly ? $before['current'] : false,
 					'old' => false, 'archived' => $before['archived'] + 1];
 				if ($result !== $expected) {
 					throw new RuntimeException('Native media deletion identity mismatch: ' . $event);
