@@ -9,7 +9,6 @@ putenv( 'WD_TEST_LANGUAGE=' . $language );
 define( 'WD_TEST_CREATION_CACHE', true );
 require __DIR__ . '/mediawikiEnvironment.php';
 require dirname( __DIR__ ) . '/maintenance/ArgumentGraphMaintenancePass.php';
-require dirname( __DIR__ ) . '/maintenance/ArgumentGraphTransitionProbe.php';
 
 use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
@@ -238,27 +237,6 @@ same( false, $renewal['expiry_due_observed'], 'Expired observation renewed' );
 same( false, $renewal['coverage_certified'], 'Worker never certifies coverage' );
 same( [], Journal::pending( $db ), 'Verified renewal acknowledges its exact token' );
 $commit();
-// Exercise bounded transition diagnostics on real stored native fixtures.
-// This fixture has no SMW, so absence must not become parity.
-$beforeTransition = Journal::epoch( $db );
-$commit();
-$transition = ArgumentGraphTransitionProbe::run( $db, $language, 3, $commit );
-same( 'sample-observed', $transition['status'], 'Fresh bounded sample agrees with existing native graph' );
-same( [ 1, 0, 2 ], $transition['sampled_by_kind'], 'Sample covers each represented source kind' );
-same( 0, $transition['issue_sources'], 'Actual sampled projections agree' );
-same( [ 'legacy-unavailable' => 2 ], $transition['navigation_counts'], 'No SMW is not empty legacy navigation' );
-same( false, $transition['runtime_rebound'], 'Transition probe never rebinds runtime' );
-same( false, $transition['checkpoint_written'], 'Transition probe writes no checkpoint' );
-same( $beforeTransition, Journal::epoch( $db ), 'Transition probe leaves epoch unchanged' );
-same( [], Journal::pending( $db ), 'Transition probe creates no graph repair tokens' );
-$commit();
-$focused = ArgumentGraphTransitionProbe::run( $db, $language, 3, $commit, [ $childId ] );
-same( 'sample-observed', $focused['status'], 'Focused transition uses current indexed argument' );
-same( [ 0, 0, 1 ], $focused['sampled_by_kind'], 'Focused transition does not sample the rest of the corpus' );
-same( true, $focused['focused'], 'Focused result explicitly labelled' );
-same( [ $childId ], array_column( $focused['navigation_comparison'], 'page_id' ), 'Only selected argument compared' );
-$wrongKind = ArgumentGraphTransitionProbe::run( $db, $language, 3, $commit, [ $plainRevision->getPageId() ] );
-same( 'focused-argument-unavailable', $wrongKind['reason'], 'Nonargument ID is not a successful empty comparison' );
 $bad = $prepared;
 unset( $bad[0]['template_evidence'] );
 try {

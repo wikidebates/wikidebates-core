@@ -162,9 +162,9 @@ The first real FR/EN transition sample (50 sources, 309 outgoing
 occurrences) had zero projection discrepancies. All 20 direct parent
 memberships matched; FR page IDs 11763 and 15660 had ordering-only
 differences, EN 9424 had a different selected debate and chain.
-Use `transition --focus-fr 11763,15660 --focus-en 9424` (both required
-when focusing; no sample-per-kind). Only the selected argument sources
-are initially audited. When navigation differs, bounded ID-only evidence
+Historical diagnostic (removed after SMW retirement): the focused
+sample selected FR 11763,15660 and EN 9424. Only the selected argument
+sources were initially audited. When navigation differs, bounded ID-only evidence
 distinguishes public current title resolution, missing staged edges,
 valid staged shortest/longer paths, and an unavailable path. It includes
 the observed root distance and a fresh audit of up to 40 involved public

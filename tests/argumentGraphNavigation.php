@@ -2,7 +2,6 @@
 
 require __DIR__ . '/bootstrap.php';
 require dirname( __DIR__ ) . '/debatephp/tests/argument_context.php';
-require dirname( __DIR__ ) . '/maintenance/ArgumentGraphTransitionProbe.php';
 
 use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
 use MediaWiki\Extension\DebatePHP\NativeParentNavigationContext;
@@ -260,31 +259,6 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	];
 	$navigation = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
 		[ 'Debate A⟭' . $title, 'Debate B⟭Parent A⟭' . $title ], [ 'Debate A', 'Debate B' ] );
-	$reordered = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
-		array_reverse( $navigation->breadcrumbChains ), array_reverse( $navigation->breadcrumbDebates ) );
-	same( 'order-only', ArgumentGraphTransitionProbe::compare( $navigation, $reordered )['status'],
-		'Ordering difference is not a membership difference' );
-	same( 'different', ArgumentGraphTransitionProbe::compare( $navigation,
-		new ParentNavigation( [], [], [], [], [], [] ) )['status'], 'Missing parents are not equal' );
-	$legacyPath = new ParentNavigation( [], [], [], [],
-		[ 'Debate Old⟭Parent A⟭' . $title ], [ 'Debate Old' ] );
-	$newPath = new ParentNavigation( [], [], [], [],
-		[ 'Debate New⟭Parent A⟭' . $title ], [ 'Debate New' ] );
-	$ids = [ 'Debate Old' => 1, 'Debate New' => 2, 'Parent A' => 3, $title => 4 ];
-	$resolver = static fn ( string $name ): ?int => $ids[$name] ?? null;
-	$evidence = ArgumentGraphTransitionProbe::explainDifferences( $legacyPath, $newPath, 4,
-		[ 2 => 2 ], $resolver, static fn ( int $parent, int $child ): bool => $parent !== 1 );
-	same( [ 1, 3, 4 ], $evidence['breadcrumbChains']['legacy']['entries'][0]['page_ids'], 'Legacy evidence uses only page IDs' );
-	same( 'missing-staged-edge', $evidence['breadcrumbChains']['legacy']['entries'][0]['status'], 'Stale SMW edge distinguishable' );
-	same( 'staged-shortest-path', $evidence['breadcrumbChains']['native']['entries'][0]['status'], 'Native path checked' );
-	$evidence = ArgumentGraphTransitionProbe::explainDifferences( $legacyPath, $newPath, 4,
-		[ 1 => 2, 2 => 2 ], $resolver, static fn (): bool => true );
-	same( 'staged-shortest-path', $evidence['breadcrumbChains']['legacy']['entries'][0]['status'], 'Valid alternative root distinguishable' );
-	$hidden = ArgumentGraphTransitionProbe::explainDifferences( $legacyPath, $newPath, 4, [ 2 => 2 ],
-		static fn ( string $name ): ?int => $name === 'Debate Old' ? null : $resolver( $name ),
-		static fn (): bool => true );
-	same( [ null, 3, 4 ], $hidden['breadcrumbChains']['legacy']['entries'][0]['page_ids'], 'Unavailable titles never exported' );
-	same( 'title-unavailable', $hidden['breadcrumbChains']['legacy']['entries'][0]['status'], 'Unavailable path not treated as missing edge' );
 	$native = new NativeNavigationFixture( $case, $rows, $navigation );
 	$renderer = new ArgumentRenderer( $native );
 	$expected = $renderer->render();
