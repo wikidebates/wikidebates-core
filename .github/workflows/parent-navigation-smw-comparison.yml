@@ -1,11 +1,11 @@
-name: 'One-shot #578 native EN paired HTTP measurements'
+name: 'One-shot #580 native FR/EN paired HTTP measurements'
 on:
   push:
-    branches: ['diagnostic/577-http-en-paired']
+    branches: ['diagnostic/580-native-paired']
 permissions:
   contents: read
 concurrency:
-  group: diagnostic-577-http-en-paired
+  group: diagnostic-580-native-paired
   cancel-in-progress: true
 jobs:
   matched-parser:
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [en]
+        language: [fr, en]
     steps:
       - name: Pinned public Farm (no deployment)
         uses: actions/checkout@v7.0.1
@@ -27,8 +27,8 @@ jobs:
       - name: Candidate Core
         uses: actions/checkout@v7.0.1
         with:
-          ref: '2c77bfd6e85be55dd0a3df7c74dc5a0ed220f8e7'
-          fetch-depth: 2
+          ref: 'a2b8a18ef28d3bde2fa916f161365c2b90d976bd'
+          fetch-depth: 0
           path: .parent-navigation-farm/extensions/Wikidebates
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
@@ -156,21 +156,21 @@ jobs:
           export WD_TEST_MARIADB_SOCKET="$LAB/mariadb.sock"
           export MW_INSTALL_PATH="$PWD"
           core=extensions/Wikidebates
-          test "$(git -C "$core" rev-parse HEAD)" = "2c77bfd6e85be55dd0a3df7c74dc5a0ed220f8e7"
-          test "$(git -C "$core" rev-parse HEAD^)" = "2a36d5ef41082c46234e43b85f4c76462d4da686"
-          git -C "$core" diff --exit-code HEAD^ HEAD -- tests/argumentGraphScopedReviewed.php tests/argumentGraphHttpLab.php tests/mediawikiEnvironment.php tests/argumentGraphMatchedPublicRevisions.json
+          test "$(git -C "$core" rev-parse HEAD)" = "a2b8a18ef28d3bde2fa916f161365c2b90d976bd"
+          git -C "$core" merge-base --is-ancestor "d0390e2a3e5ea7b1aec65f886882b28d0414ddcc" HEAD
+          git -C "$core" diff --exit-code d0390e2a3e5ea7b1aec65f886882b28d0414ddcc HEAD -- tests/argumentGraphScopedReviewed.php tests/argumentGraphHttpLab.php tests/mediawikiEnvironment.php tests/argumentGraphMatchedPublicRevisions.json
           sha256sum "$WD_MATCHED_PUBLIC_CORPUS"
-          for entry in "A1:2a36d5ef41082c46234e43b85f4c76462d4da686" "B1:2c77bfd6e85be55dd0a3df7c74dc5a0ed220f8e7" "B2:2c77bfd6e85be55dd0a3df7c74dc5a0ed220f8e7" "A2:2a36d5ef41082c46234e43b85f4c76462d4da686"; do
+          for entry in "A1:d0390e2a3e5ea7b1aec65f886882b28d0414ddcc" "B1:a2b8a18ef28d3bde2fa916f161365c2b90d976bd" "B2:a2b8a18ef28d3bde2fa916f161365c2b90d976bd" "A2:d0390e2a3e5ea7b1aec65f886882b28d0414ddcc"; do
             label="${entry%%:*}"
             sha="${entry#*:}"
             git -C "$core" checkout --quiet --detach "$sha"
             test "$(git -C "$core" rev-parse HEAD)" = "$sha"
             git -C "$core" diff --exit-code HEAD
-            log="$RUNNER_TEMP/parent-navigation-en-$label.log"
+            log="$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE-$label.log"
             printf 'WD_GRAPH_PAIRED_VERSION=%s %s\n' "$label" "$sha" | tee "$log"
-            php "$core/tests/argumentGraphScopedReviewed.php" en 2>&1 | tee -a "$log"
-            grep -Fxq 'WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS en mysql' "$log"
-            grep -Fxq 'WD_GRAPH_MATCHED_PUBLIC_TOPOLOGY=PASS en' "$log"
+            php "$core/tests/argumentGraphScopedReviewed.php" "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee -a "$log"
+            grep -Fxq "WD_GRAPH_SEMANTIC_CACHE_REUSE=PASS $WD_GRAPH_HTTP_LANGUAGE mysql" "$log"
+            grep -Fxq "WD_GRAPH_MATCHED_PUBLIC_TOPOLOGY=PASS $WD_GRAPH_HTTP_LANGUAGE" "$log"
             test "$(grep -c '^WD_GRAPH_MATCHED_HTTP_PARALLEL=' "$log")" = 16
             test "$(grep -c '^WD_GRAPH_MATCHED_HTTP=' "$log")" = 8
           done
@@ -178,6 +178,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: parent-navigation-578-native-en-paired
-          path: ${{ runner.temp }}/parent-navigation-en-*.log
+          name: parent-navigation-580-native-${{ matrix.language }}-paired
+          path: ${{ runner.temp }}/parent-navigation-${{ matrix.language }}-*.log
           if-no-files-found: error

@@ -1,56 +1,11 @@
 {
-	"name": "Complete native render and cache contract (without SMW or SRF)",
+	"name": "One-shot #580 native 144-case paired render comparison",
 	"on": {
-		"pull_request": {
-			"paths": [
-				"debatephp/**",
-				"src/**",
-				"i18n/**",
-				"tests/fullstack*.php",
-				"tests/renderCases.php",
-				"tests/nativeOptimization*.php",
-				"tests/mediawikiEnvironment.php",
-				"tests/bootstrap.php",
-				"extension.json",
-				".github/workflows/native-fullstack-modern.yml",
-				"resources/**",
-				"tests/nativeOptimizationSupport.php",
-				"tests/nativeOptimizationBenchmarks.php",
-				"tests/fullstack.py",
-				"tests/profileStoredRender.php",
-				"tests/fullstackSupport.php",
-				"tests/argumentMap*Study.php",
-				"maintenance/AuditArgumentMapStorage.php",
-				"tests/metadataIndexMediaWiki.php"
-			]
-		},
 		"push": {
 			"branches": [
-				"main"
-			],
-			"paths": [
-				"debatephp/**",
-				"src/**",
-				"i18n/**",
-				"tests/fullstack*.php",
-				"tests/renderCases.php",
-				"tests/nativeOptimization*.php",
-				"tests/mediawikiEnvironment.php",
-				"tests/bootstrap.php",
-				"extension.json",
-				".github/workflows/native-fullstack-modern.yml",
-				"resources/**",
-				"tests/nativeOptimizationSupport.php",
-				"tests/nativeOptimizationBenchmarks.php",
-				"tests/fullstack.py",
-				"tests/profileStoredRender.php",
-				"tests/fullstackSupport.php",
-				"tests/argumentMap*Study.php",
-				"maintenance/AuditArgumentMapStorage.php",
-				"tests/metadataIndexMediaWiki.php"
+				"diagnostic/580-native-paired"
 			]
-		},
-		"workflow_dispatch": {}
+		}
 	},
 	"permissions": {
 		"contents": "read"
@@ -58,10 +13,14 @@
 	"jobs": {
 		"modern-fullstack": {
 			"runs-on": "ubuntu-24.04",
-			"timeout-minutes": 30,
+			"timeout-minutes": 45,
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7.0.1",
+					"with": {
+						"ref": "a2b8a18ef28d3bde2fa916f161365c2b90d976bd",
+						"fetch-depth": 0
+					}
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -158,31 +117,20 @@
 					"run": "composer install --working-dir=.seo-lab/mediawiki --no-interaction --prefer-dist --no-progress\nmkdir -p .seo-lab/results"
 				},
 				{
-					"name": "Exercise native debate portals in both content languages",
-					"env": {
-						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki"
-					},
-					"run": "php tests/fullstackDebatePortalNative.php fr\nphp tests/fullstackDebatePortalNative.php en\nphp tests/metadataIndexMediaWiki.php fr\nphp tests/metadataIndexMediaWiki.php en"
-				},
-				{
-					"name": "Exercise the full native renderer corpus and Redis cache without retired extensions",
+					"name": "Run existing native full-stack corpus on exact base and candidate",
 					"env": {
 						"MW_INSTALL_PATH": "${{ github.workspace }}/.seo-lab/mediawiki",
 						"WD_FULLSTACK_RENDER_OUTPUT": "${{ github.workspace }}/.seo-lab/results/native-renders.json",
 						"WD_FULLSTACK_OUTPUT": "${{ github.workspace }}/.seo-lab/results/native-summary.json"
 					},
-					"run": "set -euo pipefail\nif ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then\n\tsudo apt-get update -q\n\tsudo apt-get install -y --no-install-recommends redis-server redis-tools\nfi\nDIR=$(mktemp -d /tmp/wd-map-redis.XXXXXX)\nexport WD_MAP_REDIS_SOCKET=\"$DIR/redis.sock\"\ncleanup() {\n\tredis-cli -s \"$WD_MAP_REDIS_SOCKET\" shutdown nosave >/dev/null 2>&1 || true\n\trm -rf \"$DIR\"\n}\ntrap cleanup EXIT\nredis-server --port 0 --unixsocket \"$WD_MAP_REDIS_SOCKET\" --unixsocketperm 700 --save '' --appendonly no --dir \"$DIR\" --pidfile \"$DIR/redis.pid\" --logfile \"$DIR/redis.log\" --daemonize yes\ntest \"$(redis-cli -s \"$WD_MAP_REDIS_SOCKET\" ping)\" = PONG\nphp -d memory_limit=768M tests/fullstackNative.php"
-				},
-				{
-					"name": "Check native graph vocabulary against official Schema.org 30.1",
-					"run": "curl --fail --silent --show-error --location --retry 3 --max-time 60 https://raw.githubusercontent.com/schemaorg/schemaorg/5f2d8cdec99b7329459ef6584e94b6a840f88471/data/releases/30.1/schemaorg-current-https.jsonld -o .seo-lab/schemaorg-30.1.jsonld\ntest \"$(git hash-object .seo-lab/schemaorg-30.1.jsonld)\" = d04621d491eff20f3a8defe7bd4351a16db75e42\npython3 debatephp/tests/integration/check_schema_vocabulary.py .seo-lab/schemaorg-30.1.jsonld .seo-lab/results/native-renders.json .seo-lab/results/native-schema-vocabulary.json"
+					"run": "set -euo pipefail\nif ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then\n\tsudo apt-get update -q\n\tsudo apt-get install -y --no-install-recommends redis-server redis-tools\nfi\nDIR=$(mktemp -d /tmp/wd-map-redis.XXXXXX)\nexport WD_MAP_REDIS_SOCKET=\"$DIR/redis.sock\"\ncleanup() {\n\tredis-cli -s \"$WD_MAP_REDIS_SOCKET\" shutdown nosave >/dev/null 2>&1 || true\n\trm -rf \"$DIR\"\n}\ntrap cleanup EXIT\nredis-server --port 0 --unixsocket \"$WD_MAP_REDIS_SOCKET\" --unixsocketperm 700 --save '' --appendonly no --dir \"$DIR\" --pidfile \"$DIR/redis.pid\" --logfile \"$DIR/redis.log\" --daemonize yes\ntest \"$(redis-cli -s \"$WD_MAP_REDIS_SOCKET\" ping)\" = PONG\ntest \"$(git rev-parse HEAD)\" = \"a2b8a18ef28d3bde2fa916f161365c2b90d976bd\"\ngit worktree add --detach \"$RUNNER_TEMP/580-base\" \"d0390e2a3e5ea7b1aec65f886882b28d0414ddcc\"\ntest \"$(git -C \"$RUNNER_TEMP/580-base\" rev-parse HEAD)\" = \"d0390e2a3e5ea7b1aec65f886882b28d0414ddcc\"\nWD_FULLSTACK_RENDER_OUTPUT=\"$GITHUB_WORKSPACE/.seo-lab/results/base-renders.json\" WD_FULLSTACK_OUTPUT=\"$GITHUB_WORKSPACE/.seo-lab/results/base-summary.json\" php -d memory_limit=768M \"$RUNNER_TEMP/580-base/tests/fullstackNative.php\"\nredis-cli -s \"$WD_MAP_REDIS_SOCKET\" FLUSHALL\nWD_FULLSTACK_RENDER_OUTPUT=\"$GITHUB_WORKSPACE/.seo-lab/results/candidate-renders.json\" WD_FULLSTACK_OUTPUT=\"$GITHUB_WORKSPACE/.seo-lab/results/candidate-summary.json\" php -d memory_limit=768M tests/fullstackNative.php"
 				},
 				{
 					"name": "Retain isolated diagnostics even on comparison failure",
 					"uses": "actions/upload-artifact@v7.0.2",
 					"if": "always()",
 					"with": {
-						"name": "native-fullstack-no-smw",
+						"name": "native-580-paired-144",
 						"path": ".seo-lab/results/*.json",
 						"if-no-files-found": "ignore",
 						"include-hidden-files": true
