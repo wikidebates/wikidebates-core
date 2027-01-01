@@ -395,7 +395,7 @@ class AutoParentLink {
 	 */
 	public static function refreshLinkedArgument(
 		Title $parent, Title $child, int $childRevisionId, string $type, array $config,
-		bool $propagateDescendants = false, ?int $savedParentRevisionId = null
+		?int $savedParentRevisionId = null
 	): void {
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();

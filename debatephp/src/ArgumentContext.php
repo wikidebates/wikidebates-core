@@ -1,12 +1,11 @@
 <?php
 namespace MediaWiki\Extension\DebatePHP;
 
-interface ArgumentContext extends Context, NativeSemanticContext {
+interface ArgumentContext extends Context {
 	public function currentDate(): string;
 	public function publicationDate(): ?string;
 	public function autoEdit(array $params): string;
 	public function expandQuotes(string $text): string;
-	public function smwAvailable(): bool;
 	public function readArgumentMap(string $page, string $language): string;
 	public function titleInfo(string $text): ?array;
 	public function titleByPageId(int $pageId): ?string;

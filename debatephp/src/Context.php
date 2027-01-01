@@ -16,6 +16,5 @@ interface Context extends NativeJsonContext {
 	public function uriEncode(string $text, string $mode = 'QUERY'): string;
 	public function fullUrl(string $page, ?array $query = null): ?string;
 	public function localUrl(string $page, ?array $query = null): ?string;
-	public function smwSet(array $data): void;
 	public function seoSet(array $data): void;
 }

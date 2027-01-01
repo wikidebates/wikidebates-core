@@ -1015,7 +1015,7 @@ try {
 		MWTimestamp::setFakeTime( wfTimestamp( TS_MW, max( time(), (int)wfTimestamp( TS_UNIX, $row->page_touched ) ) + 5 ) );
 		try {
 			\MediaWiki\Extension\Wikidebates\ArgumentRelationRefresh::afterRename(
-				$title, (int)$row->page_id, $sources );
+				$title, (int)$row->page_id );
 			fsFlush();
 		} finally {
 			MWTimestamp::setFakeTime( false );

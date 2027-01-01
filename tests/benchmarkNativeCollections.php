@@ -3,6 +3,8 @@
 /** Isolated helper benchmark against an explicit checkout, including its real FIFO. */
 require __DIR__ . '/bootstrap.php';
 
+require_once dirname(__DIR__) . '/debatephp/tests/frozenSemanticReadResult.php';
+
 use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
 use MediaWiki\Extension\DebatePHP\SerializedData;
 use MediaWiki\Extension\DebatePHP\NativeText;

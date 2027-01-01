@@ -14,7 +14,6 @@ use MediaWiki\CommentStore\CommentStoreComment;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\DebatePHP\ArgumentMapProjection;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentRelationRefresh;
 use MediaWiki\Extension\Wikidebates\AutoParentLink;
 use MediaWiki\MediaWikiServices;
@@ -25,7 +24,7 @@ use MediaWiki\Title\Title;
 use MediaWiki\User\User;
 use Wikimedia\Rdbms\IDBAccessObject;
 
-check( !NativeSemanticApi::available(), 'Fixture runs without SMW' );
+check( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded('SemanticMediaWiki'), 'Fixture runs without SMW' );
 $services = MediaWikiServices::getInstance();
 $commit = static fn () => $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 $flush = static function () use ( $commit ): void {
@@ -76,7 +75,7 @@ $warm();
 AutoParentLink::refreshLinkedArgument( $parent, $child, $childRev->getId() + 1, $role, $config, true );
 $flush();
 $assertCached( true, 'Stale child revision cannot purge a current cache' );
-ArgumentRelationRefresh::afterRename( $child, $childRev->getPageId() + 100000, [] );
+ArgumentRelationRefresh::afterRename( $child, $childRev->getPageId() + 100000 );
 $flush();
 $assertCached( true, 'Wrong moved page identity cannot purge a current cache' );
 
@@ -84,7 +83,7 @@ AutoParentLink::refreshLinkedArgument( $parent, $child, $childRev->getId(), $rol
 $flush();
 $assertCached( false, 'Committed literal attachment invalidates current parser cache without SMW' );
 $warm();
-ArgumentRelationRefresh::afterRename( $child, $childRev->getPageId(), [] );
+ArgumentRelationRefresh::afterRename( $child, $childRev->getPageId() );
 $flush();
 $assertCached( false, 'Verified rename refresh invalidates native cache without SMW' );
 

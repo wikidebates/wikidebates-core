@@ -141,12 +141,9 @@ namespace {
 	require __DIR__ . '/../../src/AutoParentLink.php';
 	require __DIR__ . '/../../src/ArgumentEntryPoint.php';
 	require __DIR__ . '/../../src/ArgumentGraph/GraphNavigationPilot.php';
-	require __DIR__ . '/semantic_api_double.php';
 	use MediaWiki\Extension\DebatePHP\{Hooks,MediaWikiContext};
 	use MediaWiki\Parser\{Parser,PPFrame};
 	use MediaWiki\Registration\ExtensionRegistry;
-	use MediaWiki\Extension\DebatePHP\Tests\SemanticApiDouble;
-	SemanticApiDouble::$rows = [[['fulltext', [['_txt', 'Parent']]], ['pro', [['_txt', 'A'], ['_txt', ['fulltext' => 'B']]]]]];
 	set_error_handler(static function($severity, $message, $file, $line) { throw new \ErrorException($message, 0, $severity, $file, $line); });
 	$count = 0;
 	$check = static function($condition, $message) use (&$count) { $count++; if (!$condition) { throw new \RuntimeException($message); } };
@@ -184,11 +181,6 @@ namespace {
 
 	$c->preprocess('test'); $c->preprocess('test');
 	$check($f->child->expands === 1 && $f->child->reads >= 2, 'Expansion cache did not force frame arguments');
-	$rows = $c->readSemantic([1 => '[[A]]', 2 => '?P=pro'], 'other')->rows;
-	$check(SemanticApiDouble::$query === ['[[A]]','?P=pro'], 'SMW query parameters changed');
-	$check($rows[1]['pro'][1] === 'A' && $rows[1]['pro'][2]['fulltext'] === 'B', 'Nested query arrays must be one-based');
-	SemanticApiDouble::$fail = true; $check($c->readSemantic([1 => '[[A]]'], 'other')->rows === null, 'SMW error must be swallowed'); SemanticApiDouble::$fail = false;
-	$check($p->getOutput()->expiryUpdates === [0], 'A recovered SMW error cannot publish a persistent partial render');
 	$c->variableSet(' WD_QUOTES_AUTHORS ', ' Alice ');
 	$check(!ExtensionRegistry::getInstance()->isLoaded('VariablesLua'), 'Test does not expose VariablesLua');
 	$check($c->variableGet('WD_QUOTES_AUTHORS') === 'Alice', 'Variable state must use Variables trimming without VariablesLua');
@@ -232,56 +224,5 @@ namespace {
 	}
 	try { Hooks::argument(new Parser, new PPFrame, ['unknown']); $check(false,'Unknown entry accepted'); }
 	catch (\InvalidArgumentException $e) { $check(str_contains($e->getMessage(),'#argument'), 'Wrong argument entry error'); }
-	$events = [];
-	$profile = new \MediaWiki\Extension\DebatePHP\Telemetry(true, false, [], static function($event) use (&$events): void { $events[] = $event; });
-	$profiled = new MediaWikiContext(new Parser, new PPFrame, [], false, $profile, 'Argument');
-	$renderer = new \MediaWiki\Extension\DebatePHP\ArgumentRenderer($profiled);
-	$reflection = new \ReflectionClass($renderer);
-	$makeCache = $reflection->getMethod('cacheMake');
-	foreach (['SMW_TITLES_CACHE', 'CARD_CACHE'] as $name) {
-		$reflection->getProperty($name)->setValue($renderer, $makeCache->invoke($renderer, 250));
-	}
-	$ask = $reflection->getMethod('readSemantic');
-	$ask->invoke($renderer, [1 => '[[SECRET]]'], 'debate-parents');
-	$ask->invoke($renderer, [1 => '[[SECRET]]'], 'argument-parents');
-	$titles = $reflection->getMethod('smwAskTitles');
-	$titles->invoke($renderer, '[[SECRET2]]', 'breadcrumb');
-	$titles->invoke($renderer, '[[SECRET2]]', 'breadcrumb');
-	SemanticApiDouble::$fail = true;
-	$ask->invoke($renderer, [1 => '[[SECRET3]]'], 'cards');
-	$ask->invoke($renderer, [1 => '[[SECRET3]]'], 'cards');
-	SemanticApiDouble::$fail = false;
-	$profiled->readSemantic([1 => '[[SECRET4]]'], 'other');
-	$profiled->smwSet(['SECRET' => 'VALUE']);
-	$check(SemanticApiDouble::$write === ['SECRET=VALUE'], 'Native SMW write keeps literal values');
-	$profile->report();
-	$write = ['prop' => ['0', 'A|B=C', 'é', '0'], 'zero' => 0, 'missing' => null, 'empty' => []];
-	$c->smwSet($write);
-	$check(SemanticApiDouble::$write === ['prop=0', 'prop=A|B=C', 'prop=é', 'prop=0', 'zero=0'], 'SMW writes preserve ordered values, delimiters and zero, omit missing properties');
-	$check($write['prop'] === ['0', 'A|B=C', 'é', '0'] && array_key_exists('missing', $write), 'Native SMW write leaves caller data unchanged');
-	$metadata = array_fill_keys( [
-		'Mot-clé', 'Keyword', 'Auteur', 'Author',
-		"Nom d'ouvrage", 'Work name', "Nom d'article", 'Article name',
-		"Maison d'édition", 'Publishing house',
-		"Lieu d'édition", 'Place of publication',
-		'Nom de site Internet', 'Website name',
-	], [ '0', 'A|B=C' ] );
-	$c->smwSet( $metadata + [ 'Argument pour' => [ 'First', 'Second' ], 'Parent debate' => 'Parent' ] );
-	$check( SemanticApiDouble::$write === [ 'Argument pour=First', 'Argument pour=Second', 'Parent debate=Parent' ],
-		'Native metadata retirement does not change relation values or order' );
-	$c->smwSet( $metadata );
-	$check( SemanticApiDouble::$write === [ 'Argument pour=First', 'Argument pour=Second', 'Parent debate=Parent' ],
-		'Metadata-only write does not call the legacy store' );
-	$check( count( $metadata ) === 14, 'Retirement leaves input unchanged' );
-	$event = $events[0];
-	$check($event['semantic']['debate-parents']['read']['calls'] === 1, 'Executed SMW calls counted once');
-	$check($event['semantic_cache_hits']['argument-parents']['query'] === 1, 'Shared query hit attributed to its requesting origin');
-	$check($event['semantic_cache_hits']['breadcrumb']['titles'] === 1, 'Title-layer hit is distinct from query cache hit');
-	$check($event['semantic']['cards']['query']['failures'] === 1 && $event['semantic']['cards']['read']['failures'] === 1, 'Failures counted, including recovered exceptions');
-	$check($event['semantic_cache_hits']['cards']['query'] === 1, 'Cached null stays a cache hit');
-	$check($event['semantic']['other']['read']['calls'] === 1, 'Query origin restored after exception');
-	$check($event['semantic']['writes']['write']['calls'] === 1, 'Write scheduling counted');
-	$check($event['semantic']['debate-parents']['read']['milliseconds'] >= $event['semantic']['debate-parents']['query']['milliseconds'], 'Inclusive timings consistent');
-	$check(!str_contains(json_encode($events), 'SECRET') && !str_contains(json_encode($events), 'VALUE'), 'Profiler must not log queries or property values');
-	echo "$count native adapter assertions passed (MediaWiki/SMW doubles).\n";
+	echo "$count native adapter assertions passed (MediaWiki doubles).\n";
 }

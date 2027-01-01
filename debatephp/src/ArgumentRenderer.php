@@ -429,7 +429,6 @@ class ArgumentRenderer {
 ' . NativeText::field($typeValue));
 		$cached = $this->cacheGet($this->CARD_CACHE, $key);
 		if (($cached !== null)) {
-			$this->smwCacheHit('cards', 'card');
 			return $cached;
 		}
 		$rendered = $this->renderHoverCard($targetTitle, $currentArgTitle, $typeValue);
@@ -1598,8 +1597,6 @@ class ArgumentRenderer {
 	}
 	protected function titleNewCached($text) { return $this->context->titleInfo($text); }
 	protected function absUrlFromTitle($title, $query) { return $this->context->fullUrl($title, $query) ?? $this->context->localUrl($title, $query) ?? ''; }
-	protected function smwCacheHit(string $origin, string $layer): void {
-		if ($this->context instanceof SemanticProfilingContext) { $this->context->smwCacheHit($origin, $layer); }
-	}
+
 	protected function L($lang = null, $section = null, $key = null, ...$rest) { return $this->context->message('Argument.' . $section, $lang, $key, ...$rest); }
 }

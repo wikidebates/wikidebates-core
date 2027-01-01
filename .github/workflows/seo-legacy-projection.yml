@@ -4,7 +4,6 @@
 		"pull_request": {
 			"paths": [
 				".github/workflows/seo-legacy-projection.yml",
-				"tests/fullstack.php",
 				"tests/mediawikiEnvironment.php",
 				"debatephp/tests/integration/check_schema_vocabulary.py",
 				"debatephp/src/JsonData.php",
@@ -13,13 +12,10 @@
 				"debatephp/src/DebateRenderer.php",
 				"debatephp/src/ArgumentRenderer.php",
 				"tests/mediawikiVariables.php",
-				"tests/fullstackNativeSemantic.php",
 				"tests/fullstackArgumentMapCases.php",
 				"debatephp/src/ArgumentMap.php",
 				"debatephp/src/Hooks.php",
 				"debatephp/DebatePHP.i18n.magic.php",
-				"tests/fullstackNativeReads.php",
-				"debatephp/src/NativeSemanticApi.php",
 				"src/LuaUsageAudit.php",
 				"maintenance/AuditLuaUsage.php",
 				"tests/mediawikiLuaUsageAudit.php",

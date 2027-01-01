@@ -372,7 +372,6 @@ foreach (['debate' => $cases[1], 'argument' => ['title' => 'WD FS related argume
 	}
 }
 $report['parse_timings_ms'] = $timings;
-if (getenv('WD_OPTIMIZATION_BASELINE')) { require __DIR__ . '/nativeOptimizationBenchmarks.php'; }
 fsFlush();
 $report['queues_empty'] = !MediaWikiServices::getInstance()->getJobQueueGroup()->queuesHaveJobs();
 check($report['queues_empty'], 'All isolated job queues are empty at completion');
