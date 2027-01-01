@@ -155,8 +155,13 @@ final class ArgumentMapCache {
 	 * missing transclusion, so creating it invalidates a formerly empty map.
 	 * An inaccessible or temporarily uncertified page must not be cached.
 	 */
-	public function readForParser(Parser $parser, Title $title): array {
+	public function readForParser(Parser $parser, Title $title, bool $linkOnRedirect = false): array {
 		$result = $this->read($title);
+		// A dedicated debate already renders a normal link. A confirmed
+		// redirect contributes no map bytes and needs no parser expiry veto.
+		if ($linkOnRedirect && ($result['redirect'] ?? false)) {
+			return $result;
+		}
 		if ($result['status'] === 'candidate') {
 			self::registerDependencies($parser, $result);
 		} elseif ($result['status'] === 'not-public' && !$title->isExternal() &&
@@ -200,8 +205,11 @@ final class ArgumentMapCache {
 		self::$building[$id] = true;
 		try {
 			$page = $services->getPageStore()->getPageById($id, IDBAccessObject::READ_LATEST);
-			if (!$page || $page->getLatest() !== $identity['revisionId'] || $page->isRedirect()) {
+			if (!$page || $page->getLatest() !== $identity['revisionId']) {
 				return ['status' => 'not-current-wikitext'];
+			}
+			if ($page->isRedirect()) {
+				return ['status' => 'not-current-wikitext', 'redirect' => true];
 			}
 			$options = ParserOptions::newFromAnon();
 			$options->setRenderReason('wikidebates-argument-map');
