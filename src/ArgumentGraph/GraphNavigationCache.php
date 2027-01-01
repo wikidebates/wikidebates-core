@@ -25,9 +25,9 @@ final class GraphNavigationCache {
 			return true;
 		}
 		$config = MediaWikiServices::getInstance()->getMainConfig();
-		return $config->get( GraphNavigationReview::CONFIG ) !== false ||
-			$config->get( self::PILOT_TITLES ) !== [] ||
-			$config->get( self::PILOT_CONTRACT ) !== false;
+		return ($config->get( GraphNavigationReview::CONFIG ) ?? false) !== false ||
+			($config->get( self::PILOT_TITLES ) ?? []) !== [] ||
+			($config->get( self::PILOT_CONTRACT ) ?? false) !== false;
 	}
 
 	/**
