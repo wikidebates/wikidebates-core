@@ -658,6 +658,22 @@ try {
 	ensure( $api['status'] === 'exact' && $api['exact']['selection'] === $selection &&
 		$api['similar'] === [] && $api['searchAvailable'] === true,
 		'Actual JSON formatversion=2 carries an exact resolved identity and an empty array' );
+	$currentPartialTitle = $lang === 'fr'
+		? "Dieu n'est pas un objet, seule une rencontre permet de l'appréhender"
+		: 'God is not an object, only an encounter allows us to know him';
+	$partialRevision = revision( $currentPartialTitle, $editor );
+	$partialSelection = $partialRevision['pageid'] . ':' . $partialRevision['revid'];
+	$partials = $lang === 'fr'
+		? [ 'Considérer Dieu', 'Considérer Dieu comme', 'Considérer Dieu comme...', "Dieu n'est pas un objet" ]
+		: [ 'Considering God', 'Considering God as', 'Considering God as...', 'God is not an object' ];
+	foreach ( $partials as $partialTitle ) {
+		$partial = jsonRequest( [ 'action' => 'wikidebatesargumentcandidates', 'q' => $partialTitle ] + $context,
+			$editor )['wikidebatesargumentcandidates'];
+		ensure( $partial['status'] === 'missing' && $partial['searchAvailable'] === true &&
+			( $partial['similar'][0]['selection'] ?? '' ) === $partialSelection &&
+			$partial['similar'][0]['title'] === $currentPartialTitle,
+			'Actual HTTP short current or renamed title returns the canonical identity first: ' . $partialTitle );
+	}
 	$dotted = jsonRequest( [ 'action' => 'wikidebatesargumentcandidates', 'q' => $childTitle . '.' ] + $context,
 		$editor )['wikidebatesargumentcandidates'];
 	ensure( $dotted['status'] === 'exact' && $dotted['exact']['selection'] === $selection,

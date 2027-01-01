@@ -50,7 +50,7 @@ final class SemanticCandidateRanking {
 	 *
 	 * @return array{similar: array, additionalSimilar?: array}
 	 */
-	public static function partition( array $lexical, array $semantic ): array {
+	public static function partition( array $lexical, array $semantic, array $preferred = [] ): array {
 		$lexical = array_slice( $lexical, 0, self::VISIBLE_LIMIT );
 		$semantic = array_slice( $semantic, 0, self::SEMANTIC_LIMIT );
 		$eligible = [];
@@ -67,10 +67,18 @@ final class SemanticCandidateRanking {
 			$eligible[self::pageId( $item )] = true;
 			$previous = $item['score'];
 		}
-		$primary = [];
+		$primary = array_slice( $preferred, 0, self::VISIBLE_LIMIT );
+		$seen = [];
+		foreach ( $primary as $item ) {
+			$seen[self::pageId( $item )] = true;
+		}
 		$secondary = [];
 		foreach ( self::merge( $lexical, $semantic, self::VISIBLE_LIMIT + self::SEMANTIC_LIMIT ) as $item ) {
 			$id = self::pageId( $item );
+			if ( isset( $seen[$id] ) ) {
+				continue;
+			}
+			$seen[$id] = true;
 			unset( $item['score'] );
 			if ( isset( $eligible[$id] ) && count( $primary ) < self::VISIBLE_LIMIT ) {
 				$primary[] = $item;

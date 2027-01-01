@@ -159,6 +159,14 @@ $save( Title::newFromText( 'WD HTTP parent debate' ), '{{' . $debate . '}}' );
 $save( Title::newFromText( 'WD HTTP failed link parent' ), '{{' . $debate . '}}' );
 $save( Title::newFromText( 'WD HTTP existing argument' ), '{{' . $template . '|' . $summary . '=Existing content}}' );
 $save( Title::newFromText( 'WD HTTP alias' ), '#REDIRECT [[WD HTTP existing argument]]' );
+$oldPartialTitle = $lang === 'fr'
+	? 'Considérer Dieu comme un objet posé devant nous est une attitude fausse, il doit être appréhendé dans une relation Je-Tu'
+	: 'Considering God as an object before us is mistaken, we must approach him through a personal encounter';
+$currentPartialTitle = $lang === 'fr'
+	? "Dieu n'est pas un objet, seule une rencontre permet de l'appréhender"
+	: 'God is not an object, only an encounter allows us to know him';
+$save( Title::newFromText( $currentPartialTitle ), '{{' . $template . '|' . $summary . '=Partial-title fixture}}' );
+$save( Title::newFromText( $oldPartialTitle ), '#REDIRECT [[' . $currentPartialTitle . ']]' );
 $save( Title::newFromText( 'WD HTTP ordinary page' ), 'Not an argument.' );
 $save( Title::newFromText( 'Zygomatic otters inhabit peatlands.' ), '{{' . $template . '|' . $summary . '=Historical title}}' );
 $save( Title::newFromText( 'There are many examples, etc.' ), '{{' . $template . '|' . $summary . '=Abbreviated title}}' );

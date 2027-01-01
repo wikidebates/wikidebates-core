@@ -96,6 +96,10 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( timers.size, 0 );
 	assert.equal( results.textContent, '', 'Short titles remain silent until Continue' );
 	assert.equal( input.form.dataset.state, 'idle' );
+	type( 'Dieu est' );
+	assert.equal( timers.size, 1, 'Two-word partial titles start a debounced search' );
+	type( 'Short' );
+	assert.equal( timers.size, 0, 'Returning to one word cancels the queued request' );
 	type( 'A third possible argument' );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'exact', 'Cached results render without another debounce' );
 	assert.equal( requests.length, 2 );
