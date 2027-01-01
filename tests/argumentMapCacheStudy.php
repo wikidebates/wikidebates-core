@@ -385,18 +385,33 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 		}
 	}
 	check($dependency, 'Dedicated debate registers the actual source revision');
-	$alias = 'WD FS redirected dedicated debate';
-	fsSave($alias, '#REDIRECT [[' . $page . ']]');
-	fsFlush();
-	$redirected = $services->getParserFactory()->create()->parse(
-		str_replace($page, $alias, $consumerSource), $consumerTitle, ParserOptions::newFromAnon());
-	check(str_contains($redirected->getRawText(), $alias) &&
-		!str_contains($redirected->getRawText(), 'encart-debat-detaille'),
-		'A redirected dedicated debate retains its link without embedding a map');
-	check($redirected->isCacheable(), 'A link-only debate does not expire its argument');
-	$required = $services->getParserFactory()->create()->parse(
-		'{{#argumentmap:render|' . $alias . '}}', $consumerTitle, ParserOptions::newFromAnon());
-	check(!$required->isCacheable(), 'A required map still rejects a redirected target');
+	$volatile = $services->getHookContainer()->scopedRegister('ParserAfterParse', static function($parser): void {
+		if (str_ends_with($parser->getTitle()->getText(), ' volatile')) {
+			$parser->getOutput()->updateCacheExpiry(0);
+		}
+	});
+	foreach ([
+		'redirect' => ['#REDIRECT [[' . $page . ']]', true],
+		'plain' => ['Ordinary public text', true],
+		'nested' => ['{{#debate:render|lang=en|pro-arguments={{#argumentmap:render|' . $page . '}}}}', true],
+		'ambiguous' => [str_repeat('{{#debate:render|lang=en}}', 2), false],
+		'plain volatile' => ['Ordinary public text', false],
+		'nested volatile' => ['{{#argumentmap:render|' . $page . '}}', false],
+	] as $case => [$sourceText, $cacheable]) {
+		$target = 'WD FS dedicated debate ' . $case;
+		fsSave($target, $sourceText);
+		fsFlush();
+		$optional = $services->getParserFactory()->create()->parse(
+			str_replace($page, $target, $consumerSource), $consumerTitle, ParserOptions::newFromAnon());
+		check(str_contains($optional->getRawText(), $target) &&
+			!str_contains($optional->getRawText(), 'encart-debat-detaille'),
+			"Dedicated debate keeps its link without a partial map ($case)");
+		same($cacheable, $optional->isCacheable(), "Optional map cacheability ($case)");
+		$required = $services->getParserFactory()->create()->parse(
+			'{{#argumentmap:render|' . $target . '}}', $consumerTitle, ParserOptions::newFromAnon());
+		check(!$required->isCacheable(), "Required map remains uncacheable ($case)");
+	}
+	\Wikimedia\ScopedCallback::consume($volatile);
 	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
 		$articleData = fsSnapshot($article->getExtensionData(\SMW\ParserData::DATA_ID));
 		$dedicatedProperty = str_replace(' ', '_', $i18n->message('Argument.props', 'en', 'detailed_debate'));
