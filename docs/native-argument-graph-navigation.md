@@ -638,3 +638,5 @@ incremental writer certification or approval publisher in this change. A
 future reviewed producer must validate the exact literal guard for every
 changed source before renewable write authority can be considered. Move,
 restore, import and low-level write coverage are unchanged.
+
+The original pilot reader and its isolated SMW fixture are archived at Core 6058caa1aef5d82f21d65a132f5fafbd77b90cc0. Legacy settings remain refusal-only; the current reviewed reader and its cache format are unchanged.

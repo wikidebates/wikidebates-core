@@ -14,7 +14,6 @@ use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRepairBatch;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphSqlCapture;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
@@ -886,7 +885,7 @@ try {
 		'deployment_sha256' => str_repeat( 'd', 64 ), 'review_sha256' => str_repeat( 'e', 64 ),
 		'pilot_titles' => [ $title->getDBkey() ],
 	];
-	$production = GraphNavigationReview::contract( $review, $language );
+	$production = str_repeat( 'd', 64 ); // Distinct obsolete fixture domain.
 	$runtime = [ 'status' => 'runtime-observed', 'runtime_sha256' => $review['deployment_sha256'] ];
 	// Reviewed handoff uses the same durable journal and compact SQL seal,
 	// but cannot grant either existing pilot or experimental authority.
@@ -896,7 +895,6 @@ try {
 	$reviewedContract = ArgumentGraphReviewedMaintenance::contract( $handoff, $language );
 	check( is_string( $reviewedContract ) && $reviewedContract !== $contract &&
 		$reviewedContract !== $production, 'Distinct reviewed maintenance seal' );
-	same( null, GraphNavigationReview::contract( $handoff, $language ), 'Handoff never grants pilot reader authority' );
 	same( null, ArgumentGraphReviewedMaintenance::contract( $review, $language ), 'Pilot review cannot authorize handoff' );
 	ArgumentGraphReviewedMaintenance::assertBinding( $state, $owner->verifyInstalled(), $handoff, $language,
 		$state['campaign_id'] );

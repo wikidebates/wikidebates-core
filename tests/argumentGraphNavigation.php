@@ -7,7 +7,6 @@ use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
 use MediaWiki\Extension\DebatePHP\NativeParentNavigationContext;
 use MediaWiki\Extension\DebatePHP\ParentNavigation;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
@@ -47,25 +46,10 @@ $review = [
 		'wk_argument_graph_edge' => str_repeat( '3', 64 ),
 	],
 ];
-$hash = GraphNavigationReview::contract( $review, 'en' );
-check( is_string( $hash ) && strlen( $hash ) === 64, 'Reviewed navigation domain has valid hash' );
-same( $hash, GraphNavigationReview::contract( array_reverse( $review, true ), 'en' ), 'Canonical review field order' );
-same( null, GraphNavigationReview::contract( false, 'en' ), 'Disabled review grants nothing' );
-same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [] ] + $review, 'en' ), 'Empty pilot scope refused' );
-same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A child argument' ] ] + $review, 'en' ), 'Non-DB-key scope refused' );
-same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A', 'A' ] ] + $review, 'en' ), 'Duplicate pilot scope refused' );
-check( $hash !== GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A_child_argument', 'Another_argument' ] ] + $review, 'en' ),
-	'Changing the approved scope requires a different checkpoint' );
-same( null, GraphNavigationReview::contract( $review, 'fr' ), 'Wrong wiki language refused' );
-same( null, GraphNavigationReview::contract( [ 'extra' => true ] + $review, 'en' ), 'Unknown approval field refused' );
-same( null, GraphNavigationReview::contract( [ 'deployment_sha256' => 'invalid' ] + $review, 'en' ), 'Malformed deployment binding refused' );
-check( $hash !== GraphNavigationReview::contract( [ 'review_sha256' => str_repeat( '0', 64 ) ] + $review, 'en' ),
-	'Different administrative review has different contract' );
 $experimental = ArgumentGraphCheckpointCycle::contract( [
 	'migration' => 'verified-refresh-v1', 'scan_complete' => true,
 	'runtime_sha256' => $review['producer_runtime_sha256'],
 ] + $review );
-check( $experimental !== $hash, 'Experimental checkpoint cannot authorize production pilot' );
 $handoff = $review;
 unset( $handoff['pilot_titles'], $handoff['deployment_sha256'] );
 $handoff['maintenance_runtime_sha256'] = str_repeat( '7', 64 );
@@ -74,7 +58,7 @@ $readReview = $handoff + [ 'web_deployment_sha256' => str_repeat( '8', 64 ),
 	'reader_review_sha256' => str_repeat( '9', 64 ) ];
 $readContract = GraphReadReview::readerContract( $readReview, 'en' );
 check( is_string( $maintenance ) && is_string( $readContract ) && $readContract !== $maintenance &&
-	$readContract !== $experimental && $readContract !== $hash, 'Separate full reader domain' );
+	$readContract !== $experimental, 'Separate full reader domain' );
 same( null, GraphReadReview::readerContract( $handoff, 'en' ), 'Maintenance alone cannot authorize readers' );
 same( null, GraphReadReview::readerContract( $readReview, 'fr' ), 'Wrong language cannot authorize readers' );
 same( null, GraphReadReview::readerContract( [ 'reader_review_sha256' => 'bad' ] + $readReview, 'en' ),
