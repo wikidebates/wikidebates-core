@@ -3,7 +3,28 @@
 namespace MediaWiki {
 	class MediaWikiServices {
 		public static array $settings = [];
+		public static ?object $page = null;
+		public static bool $public = true;
 		public static function getInstance(): self { return new self; }
+		public function getConnectionProvider(): object {
+			return new class {
+				public function getPrimaryDatabase(): object {
+					return new class {
+						public function selectRow(...$unused): ?object { return MediaWikiServices::$page; }
+					};
+				}
+			};
+		}
+		public function getPermissionManager(): object {
+			return new class {
+				public function userCan(...$unused): bool { return MediaWikiServices::$public; }
+			};
+		}
+		public function getUserFactory(): object {
+			return new class {
+				public function newAnonymous(): object { return new \stdClass(); }
+			};
+		}
 		public function getMainConfig(): object {
 			return new class {
 				public function get( string $name ): mixed {
@@ -11,6 +32,18 @@ namespace MediaWiki {
 				}
 			};
 		}
+	}
+}
+namespace MediaWiki\Title {
+	class Title {
+		public function __construct(private int $id = 10) {}
+		public function canExist(): bool { return true; }
+		public function getNamespace(): int { return 0; }
+		public function getDBkey(): string { return 'A'; }
+		public function getPrefixedDBkey(): string { return 'A'; }
+		public function getArticleID(): int { return $this->id; }
+		public static function newFromPageIdentity($page): self { return new self($page->getId()); }
+		public static function newFromRow($row): self { return new self((int)$row->page_id); }
 	}
 }
 namespace MediaWiki\WikiMap {
@@ -44,13 +77,50 @@ namespace {
 	define( 'MW_INSTALL_PATH', $root . '/isolated-installation' );
 	define( 'NS_MAIN', 0 );
 	$temporary = sys_get_temp_dir() . '/wikidebates-reading-' . hash( 'sha256', MW_INSTALL_PATH . WikiMap::getCurrentWikiId() );
-	$title = new class {
-		public function canExist(): bool { return true; }
-		public function getNamespace(): int { return NS_MAIN; }
-		public function getPrefixedDBkey(): string { return 'A'; }
-	};
+	$title = new \MediaWiki\Title\Title();
 	MediaWikiServices::$settings = [ 'WikidebatesReadingCacheTTL' => 300, 'WikidebatesReadingFragments' => false ];
 	$urls = [];
+	check(ReadingHooks::onlyVisibilityRestored([25 => ['oldBits' => 3, 'newBits' => 1]]),
+		'Partial reveal adds no hidden bit');
+	check(ReadingHooks::onlyVisibilityRestored([25 => ['oldBits' => 15, 'newBits' => 0],
+		26 => ['oldBits' => 2, 'newBits' => 0]]), 'Multiple pure restorations are safe');
+	check(!ReadingHooks::onlyVisibilityRestored([25 => ['oldBits' => 1, 'newBits' => 2]]),
+		'Swapping hidden fields is not a pure restoration');
+	check(!ReadingHooks::onlyVisibilityRestored([25 => ['oldBits' => 1, 'newBits' => 0],
+		26 => ['oldBits' => 0, 'newBits' => 4]]), 'A mixed restoration and hide stays hard');
+	check(!ReadingHooks::onlyVisibilityRestored([]) &&
+		!ReadingHooks::onlyVisibilityRestored([25 => ['oldBits' => '1', 'newBits' => 0]]),
+		'Missing or malformed native evidence stays hard');
+	check(!ReadingHooks::importSubjectUnchanged($title, null) &&
+		!ReadingHooks::importSubjectUnchanged($title, [0, 0]),
+		'Missing or new-page import observations cannot retain a cache');
+	MediaWikiServices::$page = (object)['page_id' => 10, 'page_namespace' => 0,
+		'page_title' => 'A', 'page_latest' => 25, 'page_touched' => '20261201000000',
+		'page_is_redirect' => 0, 'rev_deleted' => 0];
+	check(ReadingHooks::importSubjectUnchanged($title, [10, 25]), 'Historical import retains current subject');
+	check(!ReadingHooks::importSubjectUnchanged($title, [10, 24]) &&
+		!ReadingHooks::importSubjectUnchanged($title, [9, 25]), 'Changed current revision or page identity refreshes');
+	$page = new class {
+		public function getId(): int { return 10; }
+	};
+	$restored = static fn(int $id, int $pageId = 10) => new class($id, $pageId) {
+		public function __construct(private int $id, private int $pageId) {}
+		public function getId(): int { return $this->id; }
+		public function getPageId(): int { return $this->pageId; }
+	};
+	check(!ReadingHooks::restoredCurrentSubject($page, $restored(22), false),
+		'Restoration of older history does not queue a fresh generation');
+	check(ReadingHooks::restoredCurrentSubject($page, $restored(25), false) &&
+		ReadingHooks::restoredCurrentSubject($page, $restored(22), true) &&
+		ReadingHooks::restoredCurrentSubject($page, $restored(22, 9), false) &&
+		ReadingHooks::restoredCurrentSubject($page, $restored(0), false),
+		'Current or recreated page, mismatched and uncertain observations refresh');
+	MediaWikiServices::$public = false;
+	check(!ReadingHooks::importSubjectUnchanged($title, [10, 25]) &&
+		ReadingHooks::restoredCurrentSubject($page, $restored(22), false),
+		'Non-public subject remains conservative');
+	MediaWikiServices::$public = true;
+	MediaWikiServices::$page = null;
 	try {
 		ReadingHooks::onTitleSquidURLs( $title, $urls );
 		check( !is_dir( $temporary ), 'A disabled, never-used temporary cache is not initialized by a purge' );

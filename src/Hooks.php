@@ -125,9 +125,9 @@ class Hooks {
 		\MediaWiki\Page\ProperPageIdentity $page, $restorer, $reason, $restoredRev, $logEntry,
 		$restoredRevisionCount, $created, $restoredPageIds
 	): void {
-		if ($restoredRevisionCount > 0) {
-			// The latest restored revision is not necessarily the page's current
-			// revision. Even restoring older history can change the rendered page.
+		if ($restoredRevisionCount > 0 &&
+			Reading\ReadingHooks::restoredCurrentSubject($page, $restoredRev, $created)) {
+			// Do not queue a fresh generation for older history alone.
 			// MediaWiki 1.43 passes the pre-restore identity (which can
 			// still have ID 0). The inserted revision has the actual page ID.
 			self::queuePageAfterCommit((int)$restoredRev->getPageId(), null);

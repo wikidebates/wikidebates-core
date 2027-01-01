@@ -245,3 +245,15 @@ cache format or security epoch is changed by this policy update. Drain old
 Core workers at rollout: they may still automatically revoke on source
 operations. This change does not approve any new cache source or bypass
 historical visibility checks on witnessed real revisions.
+
+## Historical administrative operations
+
+An older revision restored or imported without changing the existing public
+subject does not require eviction of authenticated durable files. A restored
+current revision or recreated page still refreshes the subject. Historical
+merges rotate the write generation; the existing exact current subject and
+original revision-ownership checks reject affected files. A pure RevisionDelete
+reveal adds no hidden bit and is an indirect fence; a mixed or uncertain
+change, or any newly hidden bit, keeps hard invalidation. The native MediaWiki
+ParserCache, graph and history notifications are not disabled. Publication
+and anonymous-read security checks remain unchanged.
