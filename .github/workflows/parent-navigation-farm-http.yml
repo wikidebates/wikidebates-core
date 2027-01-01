@@ -25,7 +25,7 @@ jobs:
         language: [fr, en]
     steps:
       - name: Pinned public Farm (no deployment)
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v7
         with:
           repository: wikidebates/wikidebates-mediawiki-farm
           ref: '60efb458ded581327563e0b3c6d95c63dc1faa3b'
@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Candidate Core
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: .parent-navigation-farm/extensions/Wikidebates
