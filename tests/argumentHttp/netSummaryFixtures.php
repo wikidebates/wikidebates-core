@@ -43,6 +43,10 @@ $save( Title::makeTitleSafe( PF_NS_FORM, $debateForm ), $definition );
 $save( Title::makeTitleSafe( PF_NS_FORM, 'WD summary form alias' ), '#REDIRECT [[' .
 	Title::makeTitleSafe( PF_NS_FORM, $debateForm )->getPrefixedText() . ']]' );
 
+$summaryDefinition = '{{{for template|' . $template . "}}}\n{{{field|$summary|input type=textarea}}}\n{{{end template}}}\n" .
+	"{{{standard input|summary}}}\n{{{standard input|save}}}";
+$save( Title::makeTitleSafe( PF_NS_FORM, $fr ? 'Résumé' : 'Summary' ), $summaryDefinition );
+
 $refDefinition = '{{{for template|' . $template . "}}}\n{{{field|$summary|hidden}}}\n" .
 	"{{{field|$referenceField|holds template}}}\n{{{end template}}}\n" .
 	'{{{for template|' . $reference . '|multiple|embed in field=' . $template . '[' . $referenceField . "]}}}\n" .
@@ -66,6 +70,8 @@ foreach ( [ 'vector-2022', 'minerva' ] as $skin ) {
 			$child( $pro, 'WD summary alias', 'WD summary alias' ),
 			$child( $pro, 'WD summary Move' )
 		] ) . "\n|" . $con['parameter'] . '=' . $child( $con, 'WD summary C' ) . "\n}}" );
+	$save( Title::newFromText( 'WD net summary argument ' . $skin ),
+		'{{' . $template . "|$summary=Original argument summary}}" );
 	$save( Title::newFromText( 'WD net summary reference ' . $skin ),
 		'{{' . $template . "|$summary=Keep this argument|$referenceField={{" . $reference .
 		"|$authors=Author One|$work=Summary book|date=2001}}}}" );
