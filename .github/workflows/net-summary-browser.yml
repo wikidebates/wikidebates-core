@@ -36,7 +36,7 @@
 			},
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"persist-credentials": false
 					}
@@ -59,7 +59,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki",
 						"ref": "1.43.15",
@@ -68,7 +68,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"name": "Exact candidate PageForms fork",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-farm",
@@ -79,7 +79,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"name": "Actual pinned Wikidebates Vector",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-vector",
@@ -89,7 +89,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"name": "Exact Wikidebates Minerva pinned by the PageForms Farm snapshot",
 					"with": {
 						"repository": "wikidebates/MinervaNeue",
@@ -99,7 +99,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-MobileFrontend",
 						"ref": "94c64a5191a02c72674688ea862331309cd3fe7d",
