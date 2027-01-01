@@ -268,3 +268,5 @@ inherited slots. The original and current revisions must both remain public
 and belong to the same page. Other saves, reverts, moves, custom restriction
 types, incomplete evidence and fresh derivation keep their existing exact
 revision boundary. The original file is neither re-signed nor extended.
+
+Content-page history operations retain the conservative SEO subject refresh until an exact before/after publication-date observation is available. The native publication date may change without changing page_latest; an indirect fence alone cannot establish that the retained HTML is current. Earlier-history restoration also renews the preparation queue. Visibility-only restoration and protection-only aliases remain separate.

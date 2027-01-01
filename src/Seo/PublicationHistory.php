@@ -38,6 +38,10 @@ final class PublicationHistory {
 
 	private static function purge( Title $title ): void {
 		if ( $title->canExist() && $title->isContentPage() ) {
+			// A retained V3 file can survive the native indirect purge even
+			// when its publication date has changed. Without a before/after
+			// history observation, keep the conservative subject invalidation.
+			\MediaWiki\Extension\Wikidebates\Reading\ReadingHooks::hardInvalidate( $title );
 			MediaWikiServices::getInstance()->getWikiPageFactory()->newFromTitle( $title )->doPurge();
 		}
 	}
