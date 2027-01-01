@@ -89,10 +89,9 @@ final class FileSecurityFence {
 		if (is_resource($handle)) { fclose($handle); }
 	}
 
-	/** Separate interlanguage fence primitive; never withdraw a local wiki approval here. */
+	/** Shared primitive for the independent interlanguage fence; local native hooks do not call it. */
 	public static function withdraw(string $root, string $wiki, string $expected): bool {
-		return str_starts_with($wiki, 'interlanguage-replay-v1:') && self::epoch($expected) &&
-			self::change($root, $wiki, $expected, 'revoked', true);
+		return self::epoch($expected) && self::change($root, $wiki, $expected, 'revoked', true);
 	}
 
 	/** Log immediately. Never hold the marker lock during delivery or undo a withdrawal on mail failure. */

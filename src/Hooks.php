@@ -114,7 +114,7 @@ class Hooks {
 		}
 		// An explicit null save refreshes the same revision, not its dependants.
 		if ($editResult->isNullEdit()) {
-			self::queuePageAfterCommit((int)$wikiPage->getId(), null, true, $wikiPage->getTitle());
+			self::queuePageAfterCommit((int)$wikiPage->getId(), null, false, $wikiPage->getTitle());
 		} else {
 			self::queuePageAfterCommit((int)$wikiPage->getId(), (int)$revisionRecord->getId());
 		}
@@ -181,9 +181,10 @@ class Hooks {
 							// Reuse the generation refresh for moves, restores, explicit
 							// purges and null saves, even at the same revision.
 							$queue->recordRestoredPage($pageId, static function (int $id) use ($primary): ?int {
-								$row = $primary->selectRow('page', ['page_latest', 'page_namespace'], ['page_id' => $id], __METHOD__);
-								return $row && !Reading\CachePreparationCoordinator::isExcludedPage(
-									$primary, $id, (int)$row->page_latest) ? (int)$row->page_latest : null;
+								$row = $primary->selectRow('page', ['page_latest', 'page_namespace', 'page_content_model'],
+									['page_id' => $id], __METHOD__);
+								return $row && !Reading\CachePreparationCoordinator::isExcludedPageRecord($row)
+									? (int)$row->page_latest : null;
 							});
 						}
 					} catch (\Throwable $e) {
