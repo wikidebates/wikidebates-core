@@ -21,6 +21,7 @@ try {
 	check(Fence::acquire($root, $wiki, $old) === false && scandir($root) === ['.', '..'],
 		'Missing marker refuses without writing');
 	check(Fence::rotate($root, $wiki, null, $old), 'Explicit initialization');
+	check(!Fence::withdraw($root, $wiki, $old), 'Interlanguage-only withdrawal cannot revoke local approval');
 	$path = $root . '/.wd-file-security-' . hash('sha256', $wiki) . '.lock';
 	$inode = fileinode($path);
 	check(!Fence::rotate($root, $wiki, null, $new), 'No implicit adoption');

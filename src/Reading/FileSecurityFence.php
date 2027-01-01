@@ -11,8 +11,8 @@ use MediaWiki\WikiMap\WikiMap;
  *
  * The inode is stable: the operator changes its contents under LOCK_EX,
  * NEVER by rename/unlink. Only the explicit administrative CLI may revoke
- * it; ordinary edits and native visibility reduction events do not rotate it.
- * A short shared lock spans admission or atomic
+ * the local approval; ordinary edits and native visibility reduction events
+ * do not rotate it. A short shared lock spans admission or atomic
  * publication. A worker holding yesterday's configuration cannot publish
  * after the live epoch has been revoked. In-flight ordinary page rendering
  * is not a cache publication and remains subject to native permissions.
@@ -89,6 +89,12 @@ final class FileSecurityFence {
 		if (is_resource($handle)) { fclose($handle); }
 	}
 
+	/** Separate interlanguage fence primitive; never withdraw a local wiki approval here. */
+	public static function withdraw(string $root, string $wiki, string $expected): bool {
+		return str_starts_with($wiki, 'interlanguage-replay-v1:') && self::epoch($expected) &&
+			self::change($root, $wiki, $expected, 'revoked', true);
+	}
+
 	/** Log immediately. Never hold the marker lock during delivery or undo a withdrawal on mail failure. */
 	private static function notify(string $wiki): void {
 		if (!preg_match('/\A[a-zA-Z0-9_-]{1,100}\z/D', $wiki)) { return; }
@@ -128,10 +134,11 @@ final class FileSecurityFence {
 			($expected !== null && (!self::state($expected) || $expected === $next))) {
 			return false;
 		}
-		return self::change($root, $wiki, $expected, $next);
+		return self::change($root, $wiki, $expected, $next, false);
 	}
 
-	private static function change(string $root, string $wiki, ?string $expected, string $next): bool {
+	private static function change(string $root, string $wiki, ?string $expected, string $next,
+		bool $idempotent): bool {
 		$path = self::path($root, $wiki);
 		if ($path === null || is_link($path)) { return false; }
 		$handle = @fopen($path, $expected === null ? 'x+b' : 'r+b');
@@ -141,6 +148,7 @@ final class FileSecurityFence {
 			if ($expected === null && !@chmod($path, 0600)) { return false; }
 			if (!self::stable($handle, $path)) { return false; }
 			$current = $expected === null ? null : self::read($handle);
+			if ($idempotent && $current === 'revoked') { return true; }
 			if ($current !== $expected || !self::writeState($handle, $next)) { return false; }
 		} finally { fclose($handle); }
 		if ($expected !== null && $next === 'revoked') { self::notify($wiki); }
