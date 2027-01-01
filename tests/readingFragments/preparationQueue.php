@@ -142,6 +142,19 @@ try {
 	$throws(static fn() => $summaryQueue->summary(), 'Corruption prevents an apparently complete summary');
 	unlink($summaryRoot . '/6.json');
 
+	// An explicit refresh of the same revision must supersede a pending worker.
+	$refresh = new CachePreparationQueue($root, 'explicit-refresh');
+	$check($refresh->enqueue(76, 100), 'Original preparation queued');
+	$oldRefresh = $refresh->current(76);
+	$check($refresh->recordRestoredPage(76, static fn(int $id): int => 100),
+		'Explicit refresh creates a new generation without a new revision');
+	$newRefresh = $refresh->current(76);
+	$check($newRefresh['revisionId'] === 100 && $newRefresh['generation'] !== $oldRefresh['generation'] &&
+		!$refresh->acknowledge(76, 100, $oldRefresh['generation']),
+		'An older worker cannot acknowledge the refreshed generation');
+	$check($refresh->acknowledge(76, 100, $newRefresh['generation']),
+		'The renewed generation can be acknowledged normally');
+
 	// Corrupt entries must not be interpreted as valid pending edits.
 	$frRoot = $root . '/' . hash('sha256', 'fr');
 	file_put_contents($frRoot . '/51.json', '{"schema":2,"pageId":51,"revisionId":1001,"queuedAt":1,"generation":"bad"}');

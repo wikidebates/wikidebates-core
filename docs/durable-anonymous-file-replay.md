@@ -26,7 +26,7 @@ New V3 publication seals authenticate the native transclusion revision list from
 
 Both stores retain the existing `generation` as the write fence, rotated on every native purge. An optional private `retained-generation` record binds a stable generation to that exact current fence. New sealed entries authenticate the retained generation where needed; existing V3 bytes are never rewritten. Only the V3 candidate path can use the stable generation. V1/V2, unsealed, strict derivation and legacy readers still require the current write generation. A hard rotation (including an older binary), incomplete record, expired file or copied-back pre-hard payload fails closed. All writes still compare the current generation under the exclusive lock; no SQL under a file lock.
 
-`WikidebatesNativeGraphIndirectFileRetention` defaults to false. Setting it to the explicitly reviewed current file security epoch is a separate approval that ALL incorporated sources of the deployed renderer are covered, beyond the native transclusion manifest (including media, messages, extension and skin data). Never set this merely because V3 exists. With the paired stores and approved policy only, main-namespace URL enumeration/indirect purge fences writes, without deleting payloads. An actual non-null save, deletion, move, revision visibility change, restore, merge or import explicitly hard-invalidates the subject as applicable. Current revision and visibility checks still protect races. The native ParserCache/CDN invalidations remain untouched. Existing V1/V2 files are not admitted across an indirect generation because they lack the required original source witness. This draft must not be activated in production until source completeness, integrated events, rollback and performance are proven.
+`WikidebatesNativeGraphIndirectFileRetention` defaults to false. Setting it to the explicitly reviewed current file security epoch is a separate approval that ALL incorporated sources of the deployed renderer are covered, beyond the native transclusion manifest (including media, messages, extension and skin data). Never set this merely because V3 exists. With the paired stores and approved policy only, main-namespace URL enumeration/indirect purge fences writes, without deleting payloads. An actual save, including an explicit null save, deletion, move, revision visibility change, restore, merge or import explicitly hard-invalidates the subject as applicable. An explicitly requested successful page purge uses the same subject refresh after the native touch commits. Automatic dependency purges and CDN URL enumeration remain soft. An explicit refresh renews the existing preparation queue generation even when the revision has not changed; it never schedules a global sweep. Current revision and visibility checks still protect races. The native ParserCache/CDN invalidations remain untouched. Existing V1/V2 files are not admitted across an indirect generation because they lack the required original source witness. This draft must not be activated in production until source completeness, integrated events, rollback and performance are proven.
 
 ## Graph-independent HTML (draft)
 
@@ -207,55 +207,41 @@ applies to the original output, not current langlinks queried at HIT time.
 It does not retroactively certify older files or supply foreign revision
 provenance, nor prove MessageCache, sidebar or arbitrary extension hooks.
 
-## Native security-event withdrawal for untracked interface sources
+## Editorial source changes and explicit security withdrawal
 
-Ordinary image replacements and public interface edits keep the live approval.
-For new local publications, the existing global indirect review also covers
-native image references when no foreign repository is enabled, and missing
-local MediaWiki templates that may fall back to MessageCache. The stored
-HTML or Reading fragment may lag behind these edits until its original expiry.
-Every real template revision remains in the historical visibility checks.
-Direct interlanguage pairs and installations without global review keep
-the strict source rules. Never use this exception to restore revoked files.
+Ordinary image replacements, deletions (including old versions), public
+interface edits and deletions, revision masking and history changes in
+File and MediaWiki do not revoke the global durable-file approval.
+Existing dependent HTML and Reading payloads may deliberately keep their
+original public rendering until their own refresh or expiry; the original
+source witness and native current/historical revision visibility checks
+remain unchanged. A direct mutation of a cached page itself still follows
+its normal subject-invalidation rules. Strict native cache and interlanguage
+policies remain separate.
 
-An actual change from an approved local epoch to revoked, via a native
-event or the CLI, emits a syslog alert after releasing the lock. Configure
-WikidebatesFileRevocationRecipient with the existing cache operator mailbox
+**Administrator responsibility:** before any sensitive source deletion,
+masking or other security operation, explicitly withdraw the approval using
+`Wikidebates:rotateFileSecurityFence` with the actual expected epoch and
+`--next=revoked --confirm=rotate-file-security-fence`, following the live
+fence procedure above. Do not proceed if the lock is busy or the comparison
+fails. A normal MediaWiki delete/RevisionDelete does NOT revoke this marker
+and may leave previously rendered public bytes in dependent durable files.
+After withdrawal, do not approve a fresh epoch until the operation and its
+jobs have completed, native MessageCache/sidebar/ParserCache and other source
+caches have been made safe, and old workers have drained. A new review must
+never authorize the revoked epoch again.
+
+Only a successful explicit rotation from an approved local epoch to revoked
+emits the existing syslog alert after releasing the lock. Configure
+`WikidebatesFileRevocationRecipient` with the existing cache operator mailbox
 and enable MediaWiki email for an immediate delivery attempt. Email defaults
 off. Repeated withdrawal, contention and a failed comparison do not notify.
 Delivery failure is logged and leaves the marker revoked. There is no mail
 retry worker. Alerts omit titles, paths and approval values.
 
-The paired Farm adds a pre-mutation hook to RevDelList for additional
-visibility bits on MediaWiki or File namespace sources, to DeletePage's
-actual backend (including batched jobs), and to LocalFile's current and
-historical deletion entrypoints. In the approved global indirect context,
-the handler changes the existing stable marker to revoked under an exclusive
-lock before the operation can modify visibility or remove the source. It
-never creates a marker or approves an epoch. A busy, missing, malformed or
-mismatched marker refuses the operation with an explicit administrator
-message; already revoked is an idempotent success. If a later native step
-fails, the withdrawal is deliberately not undone. Ordinary message edits,
-restorations and ordinary witnessed parent/template revisions do not rotate
-the global marker. No payload is removed by the withdrawal. The older scoped
-pilot remains outside this new global policy.
-
-The Store advertises SOURCE_VISIBILITY_GUARD_VERSION=1; the actual native
-MovePage and MergeHistory classes each advertise
-WIKIDEBATES_SOURCE_HISTORY_GUARD_VERSION=1. These two capabilities cover
-page moves and partial history merges from MediaWiki or File to an unguarded
-namespace, respectively. Global replay and publication refuse if any of the
-three capabilities is absent or unsupported. A version match is not a substitute for the exact installed
-source review, nor does it allow a rollback to older binaries while the
-global approval is active. The native hooks do not
-claim historical provenance for message/sidebar caches. This is a conservative
-whole-wiki security withdrawal only for the known untracked source domains.
-It does not cover every arbitrary extension callback, foreign source, direct
-SQL/file operation or external permissions change. Such security operations
-still require explicit advance withdrawal and a complete source review.
-After withdrawal, do not approve a fresh epoch until the operation and its
-jobs have completed, native MessageCache/sidebar/ParserCache and other source
-caches have been made safe, and old workers have drained. A new review must
-not re-authorize the revoked epoch. Ordinary software/editorial updates do
-not require this procedure. The native protection and global policy remain
-unapproved for production pending the paired integrated tests and review.
+The old Farm pre-mutation hooks may remain during compatibility rollout but
+Core no longer registers a global local-source withdrawal handler. No
+cache format or security epoch is changed by this policy update. Drain old
+Core workers at rollout: they may still automatically revoke on source
+operations. This change does not approve any new cache source or bypass
+historical visibility checks on witnessed real revisions.

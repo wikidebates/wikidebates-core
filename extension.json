@@ -57,7 +57,7 @@
 		"RejectParserCacheValue": "MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphNavigationCache::onRejectParserCacheValue",
 		"IsFileCacheable": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onIsFileCacheable",
 		"TitleSquidURLs": "MediaWiki\\Extension\\Wikidebates\\Reading\\ReadingHooks::onTitleSquidURLs",
-		"WikidebatesBeforeSourceVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\FileSecurityFence::onBeforeSourceVisibilityReduction",
+		"WikidebatesAfterExplicitPagePurge": "MediaWiki\\Extension\\Wikidebates\\Hooks::onExplicitPagePurge",
 		"WikidebatesBeforeInterlanguageVisibilityReduction": "MediaWiki\\Extension\\Wikidebates\\Reading\\InterlanguageReplayFence::onBeforeVisibilityReduction",
 		"ArticleRevisionVisibilitySet": [
 			"MediaWiki\\Extension\\Wikidebates\\ArgumentGraph\\GraphEditorialMutation::notifyAfterCommit",

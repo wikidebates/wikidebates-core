@@ -112,8 +112,12 @@ class Hooks {
 				wfDebugLog( 'Wikidebates', 'Redirect backlink invalidation failed: ' . $e->getMessage() );
 			}
 		}
-		// Direct edits (not dependent SMW changes or purges) enter the journal.
-		self::queuePageAfterCommit((int)$wikiPage->getId(), (int)$revisionRecord->getId());
+		// An explicit null save refreshes the same revision, not its dependants.
+		if ($editResult->isNullEdit()) {
+			self::queuePageAfterCommit((int)$wikiPage->getId(), null, false, $wikiPage->getTitle());
+		} else {
+			self::queuePageAfterCommit((int)$wikiPage->getId(), (int)$revisionRecord->getId());
+		}
 		ArgumentGraph\GraphEditorialMutation::afterSave( $wikiPage, $user, $revisionRecord );
 	}
 
@@ -137,16 +141,32 @@ class Hooks {
 		self::queuePageAfterCommit($pageId, null, false);
 	}
 
-	private static function queuePageAfterCommit(int $pageId, ?int $revisionId, bool $notifyGraph = true): void {
+	/** Only the explicit, successful native purge entrypoints emit this hook. */
+	public static function onExplicitPagePurge($page): void {
+		if ($page->getId() > 0) {
+			self::queuePageAfterCommit((int)$page->getId(), null, false, $page->getTitle());
+		}
+	}
+
+	private static function queuePageAfterCommit(int $pageId, ?int $revisionId, bool $notifyGraph = true,
+		?\MediaWiki\Title\Title $refreshTitle = null): void {
 		$services = MediaWikiServices::getInstance();
 		$directory = $services->getMainConfig()->get('WikidebatesCachePreparationDirectory');
-		if (!is_string($directory) || $directory === '') { return; }
+		$queueEnabled = is_string($directory) && $directory !== '';
+		if (!$queueEnabled && $refreshTitle === null) { return; }
 		$wiki = \MediaWiki\WikiMap\WikiMap::getCurrentWikiId();
 		try {
-			$signalGraph = $notifyGraph && ArgumentGraph\GraphReadReview::enabled();
+			$signalGraph = $queueEnabled && $notifyGraph && ArgumentGraph\GraphReadReview::enabled();
 			$services->getConnectionProvider()->getPrimaryDatabase()->onTransactionCommitOrIdle(
-				static function ($trigger, $primary) use ($directory, $wiki, $pageId, $revisionId, $signalGraph): void {
+				static function ($trigger, $primary) use ($directory, $wiki, $pageId, $revisionId,
+					$signalGraph, $queueEnabled, $refreshTitle): void {
 					try {
+						// Run after the native touch/secondary data commit. Rotate
+						// the subject's file generation even if preparation is off.
+						if ($refreshTitle !== null) {
+							Reading\ReadingHooks::hardInvalidate($refreshTitle);
+						}
+						if (!$queueEnabled) { return; }
 						$queue = new Reading\CachePreparationQueue($directory, $wiki);
 						// The transaction is committed. Signal before the preparation
 						// record lock, independently of any later cache worker activity.
@@ -158,11 +178,12 @@ class Hooks {
 								$queue->enqueue($pageId, $revisionId);
 							}
 						} else {
-							// Refresh the generation after a move or restore, including
-							// a page ID with the same or a lower current revision.
+							// Reuse the generation refresh for moves, restores, explicit
+							// purges and null saves, even at the same revision.
 							$queue->recordRestoredPage($pageId, static function (int $id) use ($primary): ?int {
-								$row = $primary->selectRow('page', ['page_latest', 'page_namespace'], ['page_id' => $id], __METHOD__);
-								return $row && !Reading\CachePreparationCoordinator::isExcludedNamespace((int)$row->page_namespace)
+								$row = $primary->selectRow('page', ['page_latest', 'page_namespace', 'page_content_model'],
+									['page_id' => $id], __METHOD__);
+								return $row && !Reading\CachePreparationCoordinator::isExcludedPageRecord($row)
 									? (int)$row->page_latest : null;
 							});
 						}

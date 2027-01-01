@@ -1556,7 +1556,13 @@ final class WDGraphHttpLab {
 			same($original[$project], $snapshot($project), 'Project original survives native purge');
 			$null = $event('null-save');
 			same($null['before']['revision'], $null['after']['revision'], 'Project null-save has no new revision');
-			same($original[$project], $snapshot($project), 'Project original survives null-save');
+			foreach (array_keys($original[$project]['files']) as $file) {
+				clearstatcache(true, $file);
+				check(!is_file($file), 'Explicit null-save removes the old project payload');
+			}
+			same($original[$argument], $snapshot($argument), 'Null-save leaves another page unchanged');
+			$this->warm($project, ['Ordinary content independent of the graph']);
+			$original[$project] = $snapshot($project);
 			$save = $event('save');
 			check($save['before']['revision'] !== $save['after']['revision'], 'Actual own revision changes');
 			foreach (array_keys($original[$project]['files']) as $file) {
@@ -1728,13 +1734,15 @@ final class WDGraphHttpLab {
 			check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual operator fence held');
 			try {
 				$refuse('durable-live-security-fence');
-				$blockedMessage = $messageEvent('message-hide-blocked');
-				same($editedMessage['before']['revision'], $blockedMessage['historical'], 'Refused RevDel targets exact incorporated revision');
-				same(0, $blockedMessage['historical_visibility'], 'Contested guard leaves historical message public');
+				$maskedMessage = $messageEvent('message-hide');
+				same($editedMessage['before']['revision'], $maskedMessage['historical'], 'Real RevDel targets exact incorporated revision');
+				same(\MediaWiki\Revision\RevisionRecord::DELETED_TEXT, $maskedMessage['historical_visibility'],
+					'Native visibility change commits independently of the global marker lock');
 			} finally { fclose($exclusive); }
-			same($originalMarker, file_get_contents($fencePath), 'Refused native operation cannot rotate marker');
+			same($originalMarker, file_get_contents($fencePath), 'Editorial visibility change cannot rotate the explicit marker');
 			same($original[$argument], $snapshot($argument), 'Temporary security lock preserves originals');
 			$this->assertReading($argument, 'already-valid', 'fragment-cache');
+			same($debateOriginal, $snapshot($debate), 'Editorial masking preserves unrelated durable files');
 			// Use the real journal quarantine, not a dirty editorial entry.
 			// This is the last operation in the disposable database: no
 			// artificial acknowledgement or checkpoint clears the quarantine.
@@ -1771,12 +1779,8 @@ final class WDGraphHttpLab {
 					usleep(20000);
 				} while (hrtime(true) < $until);
 				check(is_file($entered), 'Actual renderer reached the late publication barrier');
-				$maskedMessage = $messageEvent('message-hide');
-				same($editedMessage['before']['revision'], $maskedMessage['historical'], 'Real RevDel masks the exact historical interface source');
-				same(\MediaWiki\Revision\RevisionRecord::DELETED_TEXT, $maskedMessage['historical_visibility'],
-					'Actual native visibility reduction committed');
-				same("revoked\n", file_get_contents($fencePath), 'Native pre-mutation guard withdrew global approval');
-				$this->fixtureSecurityEpoch = 'revoked';
+				$this->fixtureSecurityEpoch('revoked');
+				same("revoked\n", file_get_contents($fencePath), 'Explicit administrative withdrawal revokes global approval');
 				touch($release);
 				$until = hrtime(true) + 12000000000;
 				do {
@@ -1812,9 +1816,9 @@ final class WDGraphHttpLab {
 				same($facts, [hash_file('sha256', $file), fileinode($file), filemtime($file), $entry['expires']],
 					'Independent revocation preserves old physical payload');
 			}
-			echo "WD_NATIVE_INTERFACE_SOURCE_REVOCATION=PASS\n";
-			// Independently exercise every native deletion under a distinct,
-			// synthetic epoch. No HTTP/cache admission under these epochs:
+			echo "WD_EXPLICIT_FILE_SECURITY_REVOCATION=PASS\n";
+			// Independently exercise every native deletion under a new
+			// synthetic epoch. No HTTP/cache admission under this epoch:
 			// this is NOT a production reactivation or native-cache safety proof.
 			check(mkdir($this->state . '/source-uploads', 0700), 'Isolated disposable media repository');
 			$deleteCfg = $cfg;
@@ -1824,12 +1828,12 @@ final class WDGraphHttpLab {
 				return json_decode($this->profileMaintenance(['native-source-cache-probe', '--mode=' . $mode,
 					'--actor-id=' . $actor]), true, 32, JSON_THROW_ON_ERROR);
 			};
+			$epoch = hash('sha256', 'fixture-source-editorial-deletion');
+			$deleteCfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
+			$deleteCfg['fixture_indirect_file_retention'] = $epoch;
+			$this->fixtureSecurityEpoch($epoch);
+			$write($deleteCfg);
 			foreach (['media-old-delete', 'media-delete', 'message-delete'] as $name) {
-				$epoch = hash('sha256', 'fixture-source-deletion-' . $name);
-				$deleteCfg['fixture_file_replay'] = ['security_epoch' => $epoch, 'legacy_sources' => []];
-				$deleteCfg['fixture_indirect_file_retention'] = $epoch;
-				$this->fixtureSecurityEpoch($epoch);
-				$write($deleteCfg);
 				if ($name === 'media-old-delete') {
 					$messageEvent('media-setup');
 					same($epoch . "\n", file_get_contents($fencePath), 'Ordinary media uploads preserve approval');
@@ -1844,12 +1848,9 @@ final class WDGraphHttpLab {
 						'All three native caches hold the public source across real processes');
 				}
 				$exclusive = fopen($fencePath, 'r+b');
-				check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual contested deletion guard');
-				try { $messageEvent($name . '-blocked'); } finally { fclose($exclusive); }
-				same($epoch . "\n", file_get_contents($fencePath), 'Refused deletion keeps distinct live marker');
-				$messageEvent($name);
-				same("revoked\n", file_get_contents($fencePath), 'Native deletion independently withdraws approval: ' . $name);
-				$this->fixtureSecurityEpoch = 'revoked';
+				check(is_resource($exclusive) && flock($exclusive, LOCK_EX | LOCK_NB), 'Actual contested explicit marker');
+				try { $messageEvent($name); } finally { fclose($exclusive); }
+				same($epoch . "\n", file_get_contents($fencePath), 'Editorial deletion keeps live approval: ' . $name);
 			}
 			foreach ($debateOriginal['files'] as $file => $facts) {
 				clearstatcache(true, $file);
@@ -1858,6 +1859,7 @@ final class WDGraphHttpLab {
 					'Native deletions preserve original payloads');
 			}
 			echo "WD_NATIVE_SOURCE_DELETION=PASS\n";
+			$this->fixtureSecurityEpoch('revoked');
 			// All deletion processes have returned and committed; no HTTP
 			// request or security reapproval is allowed in this experiment.
 			$deleteCfg['fixture_native_cache_generation'] = 'after';
@@ -4109,12 +4111,27 @@ final class WDGraphHttpLab {
 			'Native purge retains original derived Reading');
 		$nullSave = $event('null-save');
 		same($nullSave['before']['revision'], $nullSave['after']['revision'], 'Native null save does not revise page');
-		same($before, $snapshot(), 'Null save retains all original payloads');
-		same($fragment['html'], $this->readApi($title, 'vector', 'fragment-cache', 'after-native-null-save')['html'],
-			'Null save retains original Reading');
+		foreach (array_keys($before['html']['files'] + $before['reading']) as $path) {
+			clearstatcache(true, $path);
+			check(!is_file($path), 'Explicit null save removes its old payload');
+		}
+		$this->warm($title, ['WD graph readable summary changed']);
+		$this->parentRetentionSnapshot($title, true);
+		$this->assertReading($title, 'created', 'vector-file');
+		$before = $snapshot();
+		$explicit = $event('explicit-purge');
+		same($explicit['before']['revision'], $explicit['after']['revision'], 'Explicit purge does not revise page');
+		foreach (array_keys($before['html']['files'] + $before['reading']) as $path) {
+			clearstatcache(true, $path);
+			check(!is_file($path), 'Explicit purge removes only its original payloads');
+		}
+		$this->warm($title, ['WD graph readable summary changed']);
+		$this->parentRetentionSnapshot($title, true);
+		$this->assertReading($title, 'created', 'vector-file');
+		$before = $snapshot();
 		$coverage = json_decode($this->profileMaintenance(['coverage']), true, 32, JSON_THROW_ON_ERROR);
 		check($coverage['complete'] === true && $coverage['groups']['arguments']['joint']['all-admitted'] > 0,
-			'Passive coverage includes retained native-purge files');
+			'Passive coverage includes renewed files after explicit refresh');
 		same($before, $snapshot(), 'Coverage never modifies retained payloads');
 		$save = $event('save');
 		check($save['before']['revision'] !== $save['after']['revision'], 'Actual saved wikicode revises subject');
@@ -4361,7 +4378,7 @@ final class WDGraphHttpLab {
 		}
 		echo 'WD_NATIVE_INDIRECT_FILE_RETENTION ' . json_encode([
 			'language' => $this->language, 'native_purge' => true, 'changed_touched' => true,
-			'null_save_retained' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,
+			'null_save_rebuilds' => true, 'explicit_purge_rebuilds' => true, 'own_save_rebuilds' => true, 'direct_and_derived_reading' => true,
 			'subject_revdel_hard_invalidates' => true,
 			'original_hash_inode_mtime_preserved' => true, 'passive_coverage_admits' => true,
 			'production_authority' => false,
