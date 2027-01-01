@@ -260,14 +260,6 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	];
 	$navigation = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
 		[ 'Debate A⟭' . $title, 'Debate B⟭Parent A⟭' . $title ], [ 'Debate A', 'Debate B' ] );
-	$probeContext = new LegacyNavigationFixture( $case, $rows );
-	$probe = new ArgumentGraphLegacyNavigationProbe( $probeContext, static fn ( array $query, string $origin ): array =>
-		[ 'result' => $probeContext->readSemantic( $query, $origin ), 'cached' => false, 'truncated' => false ] );
-	$observed = $probe->observe( $title, $lang );
-	same( 'observed', $observed['status'], 'Legacy probe uses actual parent selection methods' );
-	same( 'exact', ArgumentGraphTransitionProbe::compare( $navigation, $observed['navigation'] )['status'],
-		'Diagnostic matches known bilingual navigation' );
-	same( [], $probeContext->effects['set'], 'Diagnostic never calls semantic writes' );
 	$reordered = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
 		array_reverse( $navigation->breadcrumbChains ), array_reverse( $navigation->breadcrumbDebates ) );
 	same( 'order-only', ArgumentGraphTransitionProbe::compare( $navigation, $reordered )['status'],
@@ -293,33 +285,13 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 		static fn (): bool => true );
 	same( [ null, 3, 4 ], $hidden['breadcrumbChains']['legacy']['entries'][0]['page_ids'], 'Unavailable titles never exported' );
 	same( 'title-unavailable', $hidden['breadcrumbChains']['legacy']['entries'][0]['status'], 'Unavailable path not treated as missing edge' );
-	$truncated = new ArgumentGraphLegacyNavigationProbe( $probeContext, static fn ( array $query, string $origin ): array =>
-		[ 'result' => $probeContext->readSemantic( $query, $origin ), 'cached' => true, 'truncated' => true ] );
-	same( 'legacy-truncated', $truncated->observe( $title, $lang )['status'], 'Truncated SMW result is not parity evidence' );
-	$unicode = 'L’argument';
-	$unicodeContext = new LegacyNavigationFixture( [ 'title' => $unicode, 'args' => [ 'lang' => $lang ] ], [] );
-	$unicodeProbe = new ArgumentGraphLegacyNavigationProbe( $unicodeContext, static fn ( array $query, string $origin ): array =>
-		[ 'result' => new SemanticReadResult( null ), 'cached' => false, 'truncated' => false ] );
-	same( 'observed', $unicodeProbe->observe( $unicode, $lang )['status'], 'Unicode apostrophe is not a forbidden delimiter byte' );
-	// The fake store does not certify empty unions: keep both legacy fallback queries.
-	same( 7, $unicodeProbe->observe( $unicode, $lang )['queries'], 'Uncertified empty results retain both role fallbacks' );
-	same( 'legacy-unavailable', $unicodeProbe->observe( 'Title⟭separator', $lang )['status'], 'Literal breadcrumb delimiter rejected' );
-	$legacy = new LegacyNavigationFixture( $case, $rows );
-	$expected = ( new ArgumentRenderer( $legacy ) )->render();
 	$native = new NativeNavigationFixture( $case, $rows, $navigation );
 	$renderer = new ArgumentRenderer( $native );
-	same( $expected, $renderer->render(), 'All navigation HTML and JSON-LD match existing renderer: ' . $lang );
+	$expected = $renderer->render();
 	same( [ [ $title, $lang ] ], $native->reads, 'Exactly one complete navigation observation' );
-	$legacyQueries = $legacy->effects['ask'];
-	$nativeQueries = $native->effects['ask'];
-	sort( $legacyQueries );
-	sort( $nativeQueries );
-	same( $legacyQueries, $nativeQueries, 'Coexistence keeps the legacy reads solely for SMW writes' );
-	foreach ( [ 'set', 'seo', 'preprocess', 'variables' ] as $effect ) {
-		same( $legacy->effects[$effect], $native->effects[$effect], 'Existing ' . $effect . ' preserved' );
-	}
-	// Real EN 9424-type divergence: HTML can display a different valid
-	// shorter root, but the SMW payload must remain the legacy payload.
+	same( [], $native->effects['ask'], 'No legacy query during native render' );
+	same( [], $native->effects['set'], 'No legacy property writes' );
+	same( [], $native->effects['variables'], 'No retired quote variables' );
 	$differentNative = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ],
 		[ 'Native justification' ], [ 'Native objection' ],
 		[ 'Native debate⟭' . $title ], [ 'Native debate' ] );
@@ -327,17 +299,25 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	$divergentHtml = ( new ArgumentRenderer( $divergent ) )->render();
 	check( $divergentHtml !== $expected && str_contains( $divergentHtml, 'Native debate' ),
 		'The displayed navigation really uses the differing native result' );
-	same( $legacy->effects['set'], $divergent->effects['set'],
+	same( [], $divergent->effects['set'],
 		'Differing native parent and breadcrumb values never enter SMW writes' );
 	same( [ [ $title, $lang ] ], $divergent->reads, 'SMW write isolation never calls the native reader again' );
 	$renderer->render();
 	same( [ [ $title, $lang ], [ $title, $lang ] ], $native->reads, 'No navigation retained between renders' );
 	$fallback = new NativeNavigationFixture( $case, $rows, null );
-	same( $expected, ( new ArgumentRenderer( $fallback ) )->render(), 'Unavailable result preserves exact SMW fallback' );
-	same( $legacy->effects['ask'], $fallback->effects['ask'], 'Unavailable result does not imply empty parents' );
+	$unavailable = ( new ArgumentRenderer( $fallback ) )->render();
+	check( $expected !== $unavailable, 'Unavailable navigation does not fabricate parent data' );
+	same( [], $fallback->effects['ask'], 'No legacy fallback query' );
 
 	$withoutSmw = new NativeNavigationFixture( $case + [ 'smw' => false ], [], $navigation );
 	$rendered = ( new ArgumentRenderer( $withoutSmw ) )->render();
+	// Exact native output captured from d0390e2 with SMW disabled.
+	$reference = [
+		'fr' => 'fbf80ec0b94e7398101cc1c14e1ef9ec404f748008d4beea19389d492f8f7f50',
+		'en' => '97d99e9ac927b361780886c2a1f60bc3bacc1f0ba16898a996a256fb3e866ef0',
+	];
+	same( $reference[$lang], hash( 'sha256', $rendered ), 'Exact bilingual native HTML and JSON-LD' );
+	same( $expected, $rendered, 'SMW availability has no effect on native rendering' );
 	same( [], $withoutSmw->effects['ask'], 'No SMW reads when extension absent' );
 	same( [], $withoutSmw->effects['set'], 'No SMW writes when extension absent' );
 	foreach ( [ 'Debate A', 'Debate B', 'Parent A', 'Parent B' ] as $parent ) {
@@ -345,19 +325,16 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	}
 	check( str_contains( $rendered, 'id="Parent_debates"' ), 'Native parent debate section remains available' );
 
-	$deepRows = $rows;
-	$deepRows['breadcrumb'] = [ 1 => [ 'chain' => 'Debate R⟭Parent C⟭Parent B⟭Parent A' ] ];
 	$deep = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
 		[ 'Debate R⟭Parent C⟭Parent B⟭Parent A⟭' . $title ], [ 'Debate R' ] );
-	same( ( new ArgumentRenderer( new LegacyNavigationFixture( $case, $deepRows ) ) )->render(),
-		( new ArgumentRenderer( new NativeNavigationFixture( $case, [], $deep ) ) )->render(),
-		'Long-chain category and HTML preserved' );
+	$deepHtml = ( new ArgumentRenderer( new NativeNavigationFixture( $case, [], $deep ) ) )->render();
+	$category = $native->message( 'Argument.categories', $lang, 'breadcrumb_too_long' );
+	check( str_contains( $deepHtml, '[[Category:' . $category . ']]' ), 'Long-chain category preserved' );
 	$empty = new ParentNavigation( [], [], [], [], [], [] );
-	$emptyLegacy = new LegacyNavigationFixture( $case, [] );
 	$emptyNative = new NativeNavigationFixture( $case, [], $empty );
-	same( ( new ArgumentRenderer( $emptyLegacy ) )->render(), ( new ArgumentRenderer( $emptyNative ) )->render(),
-		'Complete empty navigation preserves orphan behavior' );
-	same( $emptyLegacy->effects['ask'], $emptyNative->effects['ask'], 'Even complete native emptiness preserves legacy write reads' );
+	$emptyHtml = ( new ArgumentRenderer( $emptyNative ) )->render();
+	check( str_contains( $emptyHtml, 'id="Parent_debates" style="display:none;"' ), 'Complete empty navigation preserves structural boundary' );
+	same( [], $emptyNative->effects['ask'], 'Complete empty navigation requires no legacy reads' );
 }
 $body = '<html>Reviewed exact bytes</html>';
 $proof = \MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache::proofForBody( $body, [ 'epoch' => 3 ] );
