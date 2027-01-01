@@ -245,3 +245,28 @@ cache format or security epoch is changed by this policy update. Drain old
 Core workers at rollout: they may still automatically revoke on source
 operations. This change does not approve any new cache source or bypass
 historical visibility checks on witnessed real revisions.
+
+## Historical administrative operations
+
+An older revision restored or imported without changing the existing public
+subject does not require eviction of authenticated durable files. A restored
+current revision or recreated page still refreshes the subject. Historical
+merges rotate the write generation; the existing exact current subject and
+original revision-ownership checks reject affected files. A pure RevisionDelete
+reveal adds no hidden bit and is an indirect fence. Under the global V3
+approval, hiding only text of an older revision retains unrelated files:
+the exact historical revision must still be public at read time. Newly
+hidden current revision fields, authors, summaries, suppression, ambiguous
+or non-public subjects keep hard invalidation. The native MediaWiki
+ParserCache, graph and history notifications are not disabled. Publication
+and anonymous-read security checks remain unchanged.
+
+Native edit/move protection creates a null revision. An existing globally
+approved V3 file may cross a bounded chain of such revisions only if PRIMARY
+proves each revision's exact native protection log association and unchanged
+inherited slots. The original and current revisions must both remain public
+and belong to the same page. Other saves, reverts, moves, custom restriction
+types, incomplete evidence and fresh derivation keep their existing exact
+revision boundary. The original file is neither re-signed nor extended.
+
+Content-page history operations retain the conservative SEO subject refresh until an exact before/after publication-date observation is available. The native publication date may change without changing page_latest; an indirect fence alone cannot establish that the retained HTML is current. Earlier-history restoration also renews the preparation queue. Visibility-only restoration and protection-only aliases remain separate.

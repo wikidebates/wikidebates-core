@@ -52,7 +52,8 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			return $this->sourceDeletion($services, $actor, $title, $event);
 		}
 		$templateEvent = in_array($event, ['template-edit', 'template-hide', 'template-restore'], true);
-		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore'], true);
+		$subjectVisibilityEvent = in_array($event, ['subject-hide', 'subject-restore',
+			'subject-text-hide', 'subject-text-restore'], true);
 		$parentVisibilityEvent = in_array($event, ['parent-hide', 'parent-restore'], true);
 		$messageEvent = in_array($event, ['message-edit', 'message-hide'], true);
 		$messageVisibility = $messageEvent && $event !== 'message-edit';
@@ -69,7 +70,12 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		$projectFixture = getenv('WD_TEST_DURABLE_PUBLIC_SCOPE') === '1' &&
 			getenv('GITHUB_ACTIONS') === 'true' && getenv('CI') === 'true' && $title &&
 			$title->getNamespace() === NS_PROJECT && $title->getDBkey() === 'WD_reviewed_ordinary_page' &&
-			in_array($event, ['purge', 'explicit-purge', 'null-save', 'save', 'subject-hide', 'subject-restore'], true);
+			in_array($event, ['purge', 'explicit-purge', 'null-save', 'save', 'subject-hide', 'subject-restore',
+				'subject-text-hide', 'subject-text-restore', 'subject-protect', 'subject-unprotect'], true);
+		if (in_array($event, ['subject-protect', 'subject-unprotect', 'subject-text-hide', 'subject-text-restore'], true) &&
+			!$projectFixture) {
+			throw new RuntimeException('Invalid disposable project history or protection target');
+		}
 		if (($parentVisibilityEvent || $event === 'parent-edit') && !$parentFixture) {
 			throw new RuntimeException('Invalid disposable parent event target');
 		}
@@ -120,12 +126,22 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			$context = \MediaWiki\Context\RequestContext::getMain();
 			$context->setUser($actor);
 			$list = \RevisionDeleter::createList('revision', $context, $title, [$historical]);
+			// Historical authorship remains a deliberately hard revocation.
+			// Other source tests hide actual incorporated historical text.
+			$bit = in_array($event, ['subject-hide', 'subject-restore'], true)
+				? \MediaWiki\Revision\RevisionRecord::DELETED_USER : \MediaWiki\Revision\RevisionRecord::DELETED_TEXT;
 			$status = $list->setVisibility(['value' => [
-				\MediaWiki\Revision\RevisionRecord::DELETED_TEXT => in_array($event, ['template-hide', 'subject-hide', 'parent-hide', 'message-hide'], true) ? 1 : 0,
+				$bit => in_array($event, ['template-hide', 'subject-hide', 'subject-text-hide', 'parent-hide', 'message-hide'], true) ? 1 : 0,
 			], 'comment' => 'Disposable retained file visibility']);
 			if (!$status->isOK() || $status->successCount !== 1) {
 				throw new RuntimeException('Historical source visibility operation failed');
 			}
+		} elseif (in_array($event, ['subject-protect', 'subject-unprotect'], true)) {
+			$cascade = false;
+			$level = $event === 'subject-protect' ? 'sysop' : '';
+			$status = $page->doUpdateRestrictions(['edit' => $level, 'move' => $level],
+				['edit' => 'infinity', 'move' => 'infinity'], $cascade, 'Disposable protection fixture', $actor);
+			if (!$status->isOK()) { throw new RuntimeException('Native protection change failed'); }
 		} elseif (in_array($event, ['purge', 'explicit-purge'], true)) {
 			// Give the native touch a distinct timestamp, not a synthetic SQL edit.
 			$deadline = microtime(true) + 2.5;
@@ -194,7 +210,8 @@ final class WDGraphHttpFileEvent extends Maintenance {
 		Title::clearCaches();
 		$page = $services->getWikiPageFactory()->newFromID($id);
 		$after = ['revision' => (int)$page->getLatest(), 'touched' => (string)$page->getTouched()];
-		if (in_array($event, ['save', 'template-edit', 'parent-edit', 'message-edit'], true) === ($after['revision'] === $before['revision']) ||
+		if (in_array($event, ['save', 'template-edit', 'parent-edit', 'message-edit',
+			'subject-protect', 'subject-unprotect'], true) === ($after['revision'] === $before['revision']) ||
 			(in_array($event, ['purge', 'explicit-purge'], true) && $after['touched'] <= $before['touched'])) {
 			throw new RuntimeException('Native event identity did not change as expected');
 		}

@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: wikidebates/wikidebates-mediawiki-farm
-          ref: '60efb458ded581327563e0b3c6d95c63dc1faa3b'
+          ref: '0293bdba4c76d96c1b10babd7daf052a32648534'
           path: .parent-navigation-farm
           persist-credentials: false
           submodules: false
@@ -110,6 +110,8 @@ jobs:
           grep -Fxq 'WD_EXPLICIT_FILE_SECURITY_REVOCATION=PASS' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -Fxq 'WD_NATIVE_SOURCE_DELETION=PASS' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -Fxq 'WD_DURABLE_PUBLIC_SCOPE_HTTP=PASS' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          grep -Fxq 'WD_PROTECTION_REVISION_CACHE=PASS' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
+          grep -Fxq 'WD_UNRELATED_HISTORICAL_TEXT_CACHE=PASS' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           WD_TEST_FILE_SOURCE_PUBLICATION=1 WD_TEST_TARGETED_REPLAY=1 php extensions/Wikidebates/tests/argumentGraphRecentDebates.php "$WD_GRAPH_HTTP_LANGUAGE" 2>&1 | tee -a "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
           grep -q 'WD_NATIVE_INDIRECT_FILE_RETENTION .*"null_save_rebuilds":true,"explicit_purge_rebuilds":true' "$RUNNER_TEMP/parent-navigation-$WD_GRAPH_HTTP_LANGUAGE.log"
       - name: Keep actual request measurements and diagnostics

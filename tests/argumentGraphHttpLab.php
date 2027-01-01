@@ -1550,6 +1550,15 @@ final class WDGraphHttpLab {
 			}
 			$this->assertReading($argument, 'already-valid', 'fragment-cache');
 			same($reading, $this->targetedFragmentFiles($argument), 'Reading original survives runtime rotation');
+			// Real native protection null revisions retain the original
+			// authenticated public subject without modifying its files.
+			$protected = $event('subject-protect');
+			check($protected['before']['revision'] !== $protected['after']['revision'], 'Actual protection null revision');
+			same($original[$project], $snapshot($project), 'Protection preserves original public project files');
+			$unprotected = $event('subject-unprotect');
+			check($unprotected['before']['revision'] !== $unprotected['after']['revision'], 'Actual unprotection null revision');
+			same($original[$project], $snapshot($project), 'Consecutive protection-only revisions preserve originals');
+			echo "WD_PROTECTION_REVISION_CACHE=PASS\n";
 			$purge = $event('purge');
 			same($purge['before']['revision'], $purge['after']['revision'], 'Project purge has no own edit');
 			check($purge['before']['touched'] < $purge['after']['touched'], 'Real indirect touch');
@@ -1640,6 +1649,13 @@ final class WDGraphHttpLab {
 			echo "WD_DURABLE_PUBLIC_SCOPE_SOURCE_REVOCATION=PASS\n";
 			$this->warm($project, ['WD revised ordinary public content']);
 			$new = $snapshot($project);
+			$textHidden = $event('subject-text-hide');
+			try {
+				same($textHidden['before']['revision'], $textHidden['after']['revision'], 'Historical text hide leaves current project');
+				same($new, $snapshot($project), 'Unincorporated historical text hide keeps original project payloads');
+			} finally { $event('subject-text-restore'); }
+			same($new, $snapshot($project), 'Pure historical reveal keeps original project payloads');
+			echo "WD_UNRELATED_HISTORICAL_TEXT_CACHE=PASS\n";
 			$hidden = $event('subject-hide');
 			same($hidden['before']['revision'], $hidden['after']['revision'], 'Historical project RevDel leaves own latest revision');
 			try {

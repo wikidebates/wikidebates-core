@@ -79,26 +79,135 @@ class ReadingHooks {
 		self::hardInvalidate(\MediaWiki\Title\Title::newFromLinkTarget($new));
 	}
 
-	public static function onPageUndeleteComplete($page, ...$unused): void {
-		self::hardInvalidate(\MediaWiki\Title\Title::newFromPageIdentity($page));
+	/**
+	 * The native hook supplies the newest restored revision, which may be
+	 * older than the current revision. Resolve the actual current subject
+	 * on PRIMARY, not through a possibly stale pre-restore PageIdentity.
+	 * An uncertain result keeps the previous conservative refresh.
+	 */
+	public static function restoredCurrentSubject($page, $restoredRev, bool $created): bool {
+		if ($created) { return true; }
+		try {
+			$restoredId = (int)$restoredRev->getId();
+			$pageId = (int)$restoredRev->getPageId();
+			$identity = AnonymousCacheSafety::forTitle(\MediaWiki\Title\Title::newFromPageIdentity($page));
+			return $restoredId < 1 || $pageId < 1 || $identity === null ||
+				$identity['pageId'] !== $pageId || $identity['revisionId'] === $restoredId;
+		} catch (\Throwable $error) {
+			return true;
+		}
 	}
 
-	public static function onAfterImportPage($title, $foreignTitle, $revCount, $sRevCount, $pageInfo): void {
-		if ($sRevCount > 0) { self::hardInvalidate($title); }
+	/** Fence unfinished renders; retain only independently authenticated V3 files. */
+	private static function historyInvalidate($title): void {
+		if (FileReplayPolicy::indirectForTitle($title)) {
+			FragmentService::invalidate($title, true);
+			\MediaWiki\Extension\MinervaFileCache\Hooks::invalidateTitle($title, true);
+		}
 	}
 
-	public static function onArticleMergeComplete($sourceTitle, $destTitle): void {
-		self::hardInvalidate($sourceTitle);
-		self::hardInvalidate($destTitle);
+	public static function onPageUndeleteComplete($page, $restorer, $reason, $restoredRev, $logEntry,
+		$restoredRevisionCount, $created, $restoredPageIds): void {
+		$title = \MediaWiki\Title\Title::newFromPageIdentity($page);
+		if ($restoredRevisionCount > 0 && !self::restoredCurrentSubject($page, $restoredRev, $created)) {
+			self::historyInvalidate($title);
+		} else {
+			self::hardInvalidate($title);
+		}
 	}
 
 	/**
-	 * RevDel fires after committing visibility changes. Preserve the normal
-	 * TitleSquidURLs purge and also evict reading files directly so a disabled
-	 * CDN invalidation cannot leave old fragment generations readable.
+	 * Only the paired native importer records the original local identity.
+	 * An older Farm or missing/ambiguous observation is a hard refresh.
 	 */
+	public static function importSubjectUnchanged($title, $before): bool {
+		try {
+			if (!is_array($before) || !array_is_list($before) || count($before) !== 2 ||
+				!is_int($before[0]) || !is_int($before[1]) || min($before) < 1) {
+				return false;
+			}
+			$after = AnonymousCacheSafety::forTitle($title);
+			return $after !== null && $before === [$after['pageId'], $after['revisionId']];
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	public static function onAfterImportPage($title, $foreignTitle, $revCount, $sRevCount, $pageInfo): void {
+		if ($sRevCount > 0) {
+			if (self::importSubjectUnchanged($title, $pageInfo['_wikidebatesPreviousSubject'] ?? null)) {
+				self::historyInvalidate($title);
+			} else {
+				self::hardInvalidate($title);
+			}
+		}
+	}
+
+	public static function onArticleMergeComplete($sourceTitle, $destTitle): void {
+		// Native MergeHistory changes ownership, not the destination's
+		// current revision. A complete merge changes/deletes the source.
+		// The sealed reader checks exact current subject AND original
+		// revision ownership/public visibility for each incorporated source.
+		// A moved witnessed revision is rejected, even after an indirect fence.
+		try {
+			$bothPublic = AnonymousCacheSafety::forTitle($sourceTitle) !== null &&
+				AnonymousCacheSafety::forTitle($destTitle) !== null;
+		} catch (\Throwable $error) {
+			$bothPublic = false;
+		}
+		if ($bothPublic) {
+			self::historyInvalidate($sourceTitle);
+			self::historyInvalidate($destTitle);
+		} else {
+			self::hardInvalidate($sourceTitle);
+			self::hardInvalidate($destTitle);
+		}
+	}
+
+	/** A committed RevDel change that adds no hidden or suppressed bit. */
+	public static function onlyVisibilityRestored($changes): bool {
+		if (!is_array($changes) || !$changes) { return false; }
+		foreach ($changes as $change) {
+			if (!is_array($change) || !is_int($change['oldBits'] ?? null) ||
+				!is_int($change['newBits'] ?? null) || $change['oldBits'] < 0 ||
+				$change['newBits'] < 0 || ($change['newBits'] & ~$change['oldBits']) !== 0) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Historical text is covered by the signed incorporated-revision proof
+	 * under the global V3 approval. A masked original source will fail its
+	 * PRIMARY visibility check. Author, edit-summary and suppression changes
+	 * may instead affect historical metadata, so keep their hard revocation.
+	 */
+	public static function visibilityMayRetain($title, $changes): bool {
+		if (self::onlyVisibilityRestored($changes)) { return true; }
+		try {
+			$current = AnonymousCacheSafety::forTitle($title);
+			if ($current === null || !is_array($changes) || !$changes) { return false; }
+			foreach ($changes as $id => $change) {
+				if (!is_int($id) || $id < 1 || !is_array($change) ||
+					!is_int($change['oldBits'] ?? null) || !is_int($change['newBits'] ?? null) ||
+					$change['oldBits'] < 0 || $change['newBits'] < 0) { return false; }
+				$added = $change['newBits'] & ~$change['oldBits'];
+				if ($added !== 0 && ($id === $current['revisionId'] ||
+					$added !== \MediaWiki\Revision\RevisionRecord::DELETED_TEXT)) {
+					return false;
+				}
+			}
+			return true;
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	/** Legacy/unsealed entries cannot cross even an indirect write fence. */
 	public static function onArticleRevisionVisibilitySet($title, $ids, $changes): void {
-		FragmentService::invalidate($title);
+		FragmentService::invalidate($title,
+			FileReplayPolicy::indirectForTitle($title) && self::visibilityMayRetain($title, $changes));
 	}
 
 	/** Opportunistic extraction while an ordinary file-cacheable view is rendered. */
