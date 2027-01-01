@@ -308,17 +308,18 @@ final class ReferenceExtractor {
 	}
 
 	/** @return array Distinct references found in literal Debate/Argument list parameters. */
-	public static function extract( string $text, string $language ): array {
+	public static function extract( string|ReferenceSource $text, string $language ): array {
 		$config = self::config( $language );
 		if ( $config === null ) {
 			return [];
 		}
+		$source = is_string( $text ) ? new ReferenceSource( $text ) : $text;
 		$results = [];
-		foreach ( TemplateSyntax::templates( $text ) as $root ) {
+		foreach ( $source->templates() as $root ) {
 			$slots = $config['roots'][self::name( $root['name'] )] ?? [];
-			foreach ( array_intersect_key( self::parameters( $root ), $slots ) as $slot => $value ) {
+			foreach ( array_intersect_key( $source->rootParameters( $root ), $slots ) as $slot => $value ) {
 				// Fail closed for dynamic or malformed list sources.
-				foreach ( TemplateSyntax::literalTemplates( $value ) ?? [] as $template ) {
+				foreach ( $source->literalTemplates( $value ) ?? [] as $template ) {
 					if ( ( $config['templates'][self::name( $template['name'] )] ?? null ) !== $slots[$slot] ) {
 						continue;
 					}

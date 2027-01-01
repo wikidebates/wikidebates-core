@@ -11,6 +11,7 @@ require __DIR__ . '/fullstackSupport.php';
 
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceIndex;
+use MediaWiki\Extension\Wikidebates\Bibliography\IndexSource;
 use MediaWiki\Extension\Wikidebates\Search\MetadataIndex;
 use MediaWiki\Extension\Wikidebates\Search\SearchCriteria;
 use MediaWiki\MediaWikiServices;
@@ -87,11 +88,16 @@ check( $editionBefore !== [], 'Existing edition index remains available' );
 MetadataIndex::refresh( $id( 'WD meta one' ), $language );
 same( $editionBefore, ReferenceIndex::search( 'a book', 'work', $fsUser ), 'No edition-index changes' );
 
+$hiddenShared = new IndexSource();
+ReferenceIndex::refresh( $id( 'WD meta hidden' ), $language, $hiddenShared );
 $db->update( 'revision', [ 'rev_deleted' => RevisionRecord::DELETED_TEXT ],
 	[ 'rev_page' => $id( 'WD meta hidden' ) ], __METHOD__ );
 $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 same( [], $suggest( 'authors', 'hidden' ), 'Visibility join rejects stale hidden metadata' );
 same( [], $matches( 'keywords', 'Secret' ), 'Hidden source not found by exact lookup' );
+same( null, MetadataIndex::refresh( $id( 'WD meta hidden' ), $language, $hiddenShared ),
+	'Shared source cannot bypass a fresh revision visibility check' );
+
 
 $before = (int)$db->newSelectQueryBuilder()->select( 'page_latest' )->from( 'page' )
 	->where( [ 'page_id' => $id( 'WD meta one' ) ] )->caller( __METHOD__ )->fetchField();
@@ -107,8 +113,18 @@ $services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
 same( [], $suggest( 'authors', 'new' ), 'Stale revision cannot be read' );
 MetadataIndex::refresh( $id( 'WD meta one' ), $language );
 same( [ 'New Name' ], $suggest( 'authors', 'new' ), 'Refresh reads current revision' );
+// The shared source is scoped to the refresh pair; a later revision still
+// has to be read independently under the second index's own transaction.
+$shared = new IndexSource();
+ReferenceIndex::refresh( $id( 'WD meta one' ), $language, $shared );
+fsSave( 'WD meta one', $source( 'Between Refreshes', 'Later', 'Later Book' ) );
+fsFlush();
+MetadataIndex::refresh( $id( 'WD meta one' ), $language, $shared );
+same( [ 'Between Refreshes' ], $suggest( 'authors', 'between' ), 'Shared source cannot roll back a newer revision' );
 fsSave( 'WD meta one', '#REDIRECT [[WD meta two]]' );
 fsFlush();
+MetadataIndex::refresh( $id( 'WD meta one' ), $language, $shared );
+same( [], $suggest( 'authors', 'between' ), 'Shared source cannot survive redirect conversion' );
 same( [], $suggest( 'authors', 'new' ), 'Redirect conversion removes previous values' );
 echo "OK: shadow metadata index ($language, " . $db->getType() . ")\n";
 
@@ -315,3 +331,33 @@ foreach ( [ '-250', '1', '250.0', '0250', '200250' ] as $invalidOffset ) {
 	same( true, $rejected, 'Reject invalid result offset' );
 }
 echo "OK: native metadata parser modes, complete-scope guard and further-results HTML without SMW/SRF ($language)\n";
+
+// A real SQL failure in either derived table must not prevent the other
+// hook projection, including reuse of a successfully parsed source.
+fsSave( 'WD meta atomic', $source( 'Original Atomic', 'Atomic', 'Original Atomic Book' ) );
+fsFlush();
+$failDelete = static function ( string $table ) use ( $db ): void {
+	$action = $db->getType() === 'sqlite' ?
+		"BEGIN SELECT RAISE(ABORT, 'WD isolated refresh failure'); END" :
+		"SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'WD isolated refresh failure'";
+	$db->query( "CREATE TRIGGER wd_index_failure BEFORE DELETE ON $table FOR EACH ROW $action", __METHOD__ );
+};
+$clearFailure = static function () use ( $db, $services ): void {
+	$db->query( 'DROP TRIGGER wd_index_failure', __METHOD__ );
+	$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+};
+$failDelete( ReferenceIndex::TABLE );
+fsSave( 'WD meta atomic', $source( 'Metadata Survives', 'Atomic', 'Metadata Survives Book' ) );
+fsFlush();
+same( [ 'Metadata Survives' ], $suggest( 'authors', 'metadata survives' ),
+	'Metadata transaction succeeds after bibliography SQL failure' );
+$clearFailure();
+ReferenceIndex::refresh( $id( 'WD meta atomic' ), $language );
+$services->getDBLoadBalancerFactory()->commitPrimaryChanges( __METHOD__ );
+$failDelete( MetadataIndex::TABLE );
+fsSave( 'WD meta atomic', $source( 'Bibliography Survives', 'Atomic', 'Bibliography Survives Book' ) );
+fsFlush();
+check( ReferenceIndex::search( 'bibliography survives book', 'work', $fsUser ) !== [],
+	'Bibliography transaction survives metadata SQL failure' );
+$clearFailure();
+echo "OK: independent index failures ($language, " . $db->getType() . ")\n";

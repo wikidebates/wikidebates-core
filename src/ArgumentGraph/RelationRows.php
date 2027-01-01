@@ -17,10 +17,13 @@ final class RelationRows {
 	 * $lookup returns the observed state, public ID/revision (or null),
 	 * and normalized redirect destination (or null).
 	 *
+	 * $lookupInitial optionally supplies records keyed by distinct direct titles.
+	 * Redirect hops outside that batch use the same memoized $lookup.
 	 * This is candidate data, never proof that every parent is indexed.
 	 * @return array{kind:int,edges:array}|null
 	 */
-	public static function build( array $data, string $language, callable $normalize, callable $lookup ): ?array {
+	public static function build( array $data, string $language, callable $normalize, callable $lookup,
+		?callable $lookupInitial = null ): ?array {
 		$kind = match ( $data['kind'] ?? null ) {
 			'debate' => self::DEBATE,
 			'argument' => self::ARGUMENT,
@@ -31,6 +34,7 @@ final class RelationRows {
 			return null;
 		}
 		$edges = [];
+		$initial = [];
 		$memo = [];
 		$lookupOnce = static function ( string $key ) use ( &$memo, $lookup ): array {
 			return $memo[$key] ??= $lookup( $key );
@@ -51,14 +55,24 @@ final class RelationRows {
 					return null;
 				}
 				$key = $normalize( $raw );
+				if ( $key !== null ) {
+					$initial[$key] = $key;
+				}
 				$edges[] = [
 					'wage_type' => ( $kind === self::DEBATE ? self::PRO : self::JUSTIFICATION ) + $side,
 					'wage_position' => $position + 1,
 					'wage_target_raw' => $raw,
 					'wage_target_title' => $key,
-				] + self::resolve( $key, $lookupOnce );
+				];
 			}
 		}
+		if ( $lookupInitial !== null && $initial ) {
+			$memo = $lookupInitial( array_values( $initial ) );
+		}
+		foreach ( $edges as &$edge ) {
+			$edge += self::resolve( $edge['wage_target_title'], $lookupOnce );
+		}
+		unset( $edge );
 		return [ 'kind' => $kind, 'edges' => $edges ];
 	}
 

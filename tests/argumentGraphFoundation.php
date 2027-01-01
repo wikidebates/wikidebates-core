@@ -13,6 +13,7 @@ $records = [
 	'Foreign' => [ 'status' => 'redirect', 'id' => 16, 'revision' => 106, 'redirect' => null ],
 	'Debate' => [ 'status' => 'wrong-kind', 'id' => 17, 'revision' => 107 ],
 	'Unknown' => [ 'status' => 'unverified' ],
+	'123' => [ 'status' => 'argument', 'id' => 99, 'revision' => 999 ],
 ];
 for ( $i = 1; $i <= 6; $i++ ) {
 	$records['R' . $i] = [ 'status' => 'redirect', 'id' => 20 + $i, 'revision' => 200 + $i,
@@ -36,6 +37,26 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		$calls = [];
 		$result = RelationRows::build( $data, $language, $normalize, $lookup );
 		same( $kind === 'debate' ? 1 : 2, $result['kind'], 'Kind is language independent' );
+		$batch = [];
+		$single = [];
+		$batched = RelationRows::build( $data, $language, $normalize,
+			static function ( string $key ) use ( $records, &$single ): array {
+				$single[] = $key;
+				return $records[$key] ?? [ 'status' => 'missing' ];
+			}, static function ( array $keys ) use ( $records, &$batch ): array {
+				$batch[] = $keys;
+				return array_combine( $keys, array_map( static fn ( string $key ): array =>
+					$records[$key] ?? [ 'status' => 'missing' ], $keys ) );
+			} );
+		same( $result, $batched, 'Batched direct identities preserve all rows and redirect traces' );
+		same( [ [ 'A', 'Alias', 'Absent', 'Loop', 'Broken', 'Foreign', 'Debate', 'Unknown', 'R1', 'R2', 'B' ] ],
+			$batch, 'One batch of distinct normalized direct names' );
+		same( [ 'R3', 'R4', 'R5', 'R6' ], $single, 'Only unobserved redirect hops read separately' );
+		$numeric = [ 'language' => $language, 'kind' => $kind, 'left' => $items( [ '123' ] ), 'right' => [] ];
+		$numericLookup = static fn ( string $key ): array => $records[$key];
+		$numericResult = RelationRows::build( $numeric, $language, $normalize, $numericLookup,
+			static fn ( array $keys ): array => array_combine( $keys, array_map( $numericLookup, $keys ) ) );
+		same( 99, $numericResult['edges'][0]['wage_child'], 'Numeric wiki title survives associative batching' );
 		$edges = $result['edges'];
 		same( 13, count( $edges ), 'Every occurrence retained' );
 		same( [ 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6, 7 ],
