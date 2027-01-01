@@ -55,9 +55,7 @@ final class GraphCandidate {
 	}
 
 	/** Read-only conservative target classification. Dynamic pages stay unverified. */
-	private static function lookupTarget( string $key, array $config ): array {
-		$title = Title::makeTitle( NS_MAIN, $key );
-		$current = AnonymousCacheSafety::forTitles( [ $title ] )[0];
+	private static function classifyTarget( array $current, array $config ): array {
 		if ( $current['status'] === 'missing' ) {
 			return [ 'status' => 'missing' ];
 		}
@@ -89,6 +87,20 @@ final class GraphCandidate {
 			};
 		}
 		return [ 'status' => $state ] + $observed;
+	}
+
+	/** Resolve direct names in one bounded PRIMARY batch; redirect hops stay lazy. */
+	private static function relationRows( array $projection, string $language, array $config ): ?array {
+		$lookup = static function ( array $keys ) use ( $config ): array {
+			$titles = [];
+			foreach ( $keys as $key ) {
+				$titles[$key] = Title::makeTitle( NS_MAIN, $key );
+			}
+			return array_map( static fn ( array $current ): array => self::classifyTarget( $current, $config ),
+				AnonymousCacheSafety::forTitles( $titles ) );
+		};
+		return RelationRows::build( $projection, $language, [ self::class, 'normalize' ],
+			static fn ( string $key ): array => $lookup( [ $key ] )[$key], $lookup );
 	}
 
 	/**
@@ -201,8 +213,7 @@ final class GraphCandidate {
 				!GraphLiteralEvidence::agrees( $literal, (int)$state->wagp_kind, $oldEdges, [ self::class, 'normalize' ] ) ) {
 				return null;
 			}
-			$rows = RelationRows::build( $literal, $language, [ self::class, 'normalize' ],
-				static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
+			$rows = self::relationRows( $literal, $language, $config );
 			if ( $rows === null ) {
 				return null;
 			}
@@ -280,8 +291,7 @@ final class GraphCandidate {
 			$hashes[NS_TEMPLATE . ':' . $dep['title']] = hash( 'sha256', $currentModel->getText() );
 		}
 		unset( $dep );
-		$rows = RelationRows::build( $literal, $language, [ self::class, 'normalize' ],
-			static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
+		$rows = self::relationRows( $literal, $language, $config );
 		if ( $rows === null ) {
 			return null;
 		}
@@ -495,8 +505,7 @@ final class GraphCandidate {
 		}
 		unset( $dependency );
 		$rows = $negative ? [ 'kind' => self::NO_NATIVE_CALL, 'edges' => [] ] :
-			RelationRows::build( $projection['data'], $language, [ self::class, 'normalize' ],
-				static fn ( string $key ): array => self::lookupTarget( $key, $config ) );
+			self::relationRows( $projection['data'], $language, $config );
 		if ( $rows === null ) {
 			return [ 'status' => 'invalid-projection' ] + $observed;
 		}
