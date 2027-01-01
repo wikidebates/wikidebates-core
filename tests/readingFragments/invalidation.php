@@ -34,6 +34,11 @@ namespace MediaWiki {
 		}
 	}
 }
+namespace MediaWiki\Revision {
+	class RevisionRecord {
+		public const DELETED_TEXT = 1;
+	}
+}
 namespace MediaWiki\Title {
 	class Title {
 		public function __construct(private int $id = 10) {}
@@ -97,6 +102,14 @@ namespace {
 	MediaWikiServices::$page = (object)['page_id' => 10, 'page_namespace' => 0,
 		'page_title' => 'A', 'page_latest' => 25, 'page_touched' => '20261201000000',
 		'page_is_redirect' => 0, 'rev_deleted' => 0];
+	check(ReadingHooks::visibilityMayRetain($title, [22 => ['oldBits' => 0, 'newBits' => 1]]),
+		'Historical text-only hide can preserve unrelated authenticated sources');
+	check(!ReadingHooks::visibilityMayRetain($title, [25 => ['oldBits' => 0, 'newBits' => 1]]),
+		'Current revision text hide remains hard');
+	foreach ([2, 4, 8, 3, 5, 9] as $bits) {
+		check(!ReadingHooks::visibilityMayRetain($title, [22 => ['oldBits' => 0, 'newBits' => $bits]]),
+			'New historical metadata or suppression bit stays hard');
+	}
 	check(ReadingHooks::importSubjectUnchanged($title, [10, 25]), 'Historical import retains current subject');
 	check(!ReadingHooks::importSubjectUnchanged($title, [10, 24]) &&
 		!ReadingHooks::importSubjectUnchanged($title, [9, 25]), 'Changed current revision or page identity refreshes');
@@ -116,6 +129,8 @@ namespace {
 		ReadingHooks::restoredCurrentSubject($page, $restored(0), false),
 		'Current or recreated page, mismatched and uncertain observations refresh');
 	MediaWikiServices::$public = false;
+	check(!ReadingHooks::visibilityMayRetain($title, [22 => ['oldBits' => 0, 'newBits' => 1]]),
+		'Uncertain public subject cannot retain historical masks');
 	check(!ReadingHooks::importSubjectUnchanged($title, [10, 25]) &&
 		ReadingHooks::restoredCurrentSubject($page, $restored(22), false),
 		'Non-public subject remains conservative');

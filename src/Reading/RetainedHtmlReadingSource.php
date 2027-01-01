@@ -32,6 +32,7 @@ final class RetainedHtmlReadingSource {
 			$seal = $entry['retention'] ?? null;
 			if (!self::enabled() || $title->getNamespace() !== NS_MAIN || $epoch === null ||
 				($seal['version'] ?? null) !== 3 || ($seal['security_epoch'] ?? null) !== $epoch ||
+				($entry['identity']['revision'] ?? null) !== ($current['revision'] ?? null) ||
 				$sourceExpiry === null || $entry['expires'] <= time() ||
 				!GraphFileRetention::fileAdmitted($entry, $stamp, $title, $current,
 					'page-view', 'html', $entry['variant'])) {

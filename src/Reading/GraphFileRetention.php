@@ -188,9 +188,12 @@ final class GraphFileRetention {
 				if ( !FileTransclusionWitness::valid( $sources ) ) { return false; }
 			}
 			$publicationContract = null;
+			$comparison = self::replayComparison($entry, $title, $original, $identity, $kind, $authorization);
+			$publicationRevision = ($comparison['revision'] ?? null) !== ($identity['revision'] ?? null)
+				? $comparison['revision'] : null;
 			if ( $original !== $identity ) {
 				if ( !$sealed || !$retain || $config->get( self::CONFIG ) !== true ||
-					!FileReplayPolicy::permitsIdentityChange( $review, $original, $identity, $kind,
+					!FileReplayPolicy::permitsIdentityChange( $review, $original, $comparison, $kind,
 						!$class && ( $entry['retention']['version'] ?? null ) === 3 && FileReplayPolicy::indirectEnabled() ) ) {
 					return false;
 				}
@@ -232,9 +235,11 @@ final class GraphFileRetention {
 				( ( $sources === null || FileTransclusionWitness::stillPublic( $sources ) ) &&
 					GraphRenderCache::admits( $stamp, $title, $id, $revision, $touched, $reason ) ) :
 				( $neutral || $recent ? self::admitsSourceSubject( $stamp, $title, $id, $revision, $touched,
-					$reason, $publicationContract, $recent ? $stamp['epoch'] : null, $sources, $durable ) :
-					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract, $sources, $durable ) );
-			return $admitted && $entry['expires'] > time();
+					$reason, $publicationContract, $recent ? $stamp['epoch'] : null, $sources, $durable, $publicationRevision ) :
+					self::admitsStamp( $stamp, $title, $id, $revision, $touched, $reason, $publicationContract,
+						$sources, $durable, $publicationRevision ) );
+			return $admitted && $entry['expires'] > time() &&
+				($publicationRevision === null || ProtectionRevision::matches($title, $original, $identity));
 		} catch ( \Throwable $error ) {
 			return false;
 		}
@@ -244,8 +249,9 @@ final class GraphFileRetention {
 	 * Protect a same-subject, still-approved original against a replacement
 	 * caused only by a failed live admission. This is NOT a read authorization.
 	 * The store has already validated generation, variant and original expiry.
-	 * No graph/source query here: temporary unavailability and permission
-	 * refusals must not destroy the authenticated original bytes.
+	 * No graph/source query for an exact subject: temporary unavailability
+	 * and permission refusals must not destroy the authenticated original.
+	 * A differing revision requires the narrow native protection proof.
 	 */
 	public static function preservesOriginal(?array $entry, Title $title, array $identity,
 		string $kind, string $variant): bool {
@@ -258,12 +264,31 @@ final class GraphFileRetention {
 			}
 			$authorization = self::authenticatedReview($config, $entry, $title, $identity, $kind, $variant);
 			return $authorization !== null &&
-				FileReplayPolicy::permitsIdentityChange($authorization['review'], $entry['identity'], $identity, $kind,
+				FileReplayPolicy::permitsIdentityChange($authorization['review'], $entry['identity'],
+					self::replayComparison($entry, $title, $entry['identity'], $identity, $kind, $authorization), $kind,
 					!$authorization['class'] && ($entry['retention']['version'] ?? null) === 3 &&
 					FileReplayPolicy::indirectEnabled());
 		} catch ( \Throwable $error ) {
 			return false;
 		}
+	}
+
+	/**
+	 * Normalize only the candidate comparison after authenticating the
+	 * original global V3 seal. The original MAC, stamp and current public
+	 * identity are never rewritten. Strict, scoped and literal files remain exact.
+	 */
+	private static function replayComparison(array $entry, Title $title, array $original, array $identity,
+		string $kind, ?array $authorization): array {
+		if (($original['revision'] ?? null) !== ($identity['revision'] ?? null) &&
+			$authorization !== null && !$authorization['class'] &&
+			($entry['retention']['version'] ?? null) === 3 && FileReplayPolicy::indirectEnabled() &&
+			FileReplayIdentity::sameSubject($identity, $identity, $kind) &&
+			FileReplayIdentity::sameSubject($original, array_replace($identity, ['revision' => $original['revision']]), $kind) &&
+			ProtectionRevision::matches($title, $original, $identity)) {
+			return array_replace($identity, ['revision' => $original['revision']]);
+		}
+		return $identity;
 	}
 
 	/** A complete original graph-independent proof, never an empty graph-dependent witness. */
@@ -312,7 +337,8 @@ final class GraphFileRetention {
 	 * current clean certified fence, but not a recomputation of the ranking.
 	 */
 	private static function admitsSourceSubject( array $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason, ?string $publicationContract, ?int $minimumEpoch, array $sources, bool $durable = false ): bool {
+		string $touched, string $reason, ?string $publicationContract, ?int $minimumEpoch, array $sources,
+		bool $durable = false, ?int $publicationRevision = null ): bool {
 		$services = MediaWikiServices::getInstance();
 		$language = $services->getContentLanguage()->getCode();
 		$contract = GraphReadReview::configuredContract( $language );
@@ -323,11 +349,11 @@ final class GraphFileRetention {
 			!preg_match( '/\A[0-9]{14}\z/D', $touched ) ||
 			( $stamp['namespace'] ?? null ) !== $title->getNamespace() ||
 			( $stamp['title'] ?? null ) !== $title->getDBkey() ||
-			( $stamp['revision'] ?? null ) !== $revision ) {
+			( $stamp['revision'] ?? null ) !== ($publicationRevision ?? $revision) ) {
 			return false;
 		}
 		return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
-			$contract, $minimumEpoch, [], $durable ) &&
+			$contract, $minimumEpoch, [], $durable, $publicationRevision ) &&
 			GraphReadReview::configuredContract( $language ) === $contract;
 	}
 
@@ -404,7 +430,8 @@ final class GraphFileRetention {
 
 	/** Existing file replay ONLY; not valid as a new render/source proof. */
 	private static function admitsStamp( mixed $stamp, Title $title, int $id, int $revision,
-		string $touched, string $reason, ?string $publicationContract = null, ?array $sources = null, bool $durable = false ): bool {
+		string $touched, string $reason, ?string $publicationContract = null, ?array $sources = null,
+		bool $durable = false, ?int $publicationRevision = null ): bool {
 		try {
 			$services = MediaWikiServices::getInstance();
 			$config = $services->getMainConfig();
@@ -417,7 +444,8 @@ final class GraphFileRetention {
 				( $stamp['version'] ?? null ) !== GraphRenderCache::REVERSE_PROOF_VERSION ||
 				( $stamp['namespace'] ?? null ) !== NS_MAIN ||
 				( $stamp['title'] ?? null ) !== $title->getDBkey() ||
-				( $stamp['revision'] ?? null ) !== $revision || ( $stamp['reason'] ?? null ) !== $reason ||
+				( $stamp['revision'] ?? null ) !== ($publicationRevision ?? $revision) ||
+				( $stamp['reason'] ?? null ) !== $reason ||
 				!is_int( $stamp['epoch'] ?? null ) || $stamp['epoch'] < 1 ||
 				!is_int( $stamp['valid_until'] ?? null ) || $stamp['valid_until'] < 1 ||
 				!array_key_exists( 'recent_sample', $stamp ) || $stamp['recent_sample'] !== null ||
@@ -428,7 +456,7 @@ final class GraphFileRetention {
 			}
 			$subject = $nodes[$id] ?? null;
 			if ( $subject === null || $subject['title'] !== $title->getDBkey() ||
-				$subject['revision'] !== $revision ) {
+				$subject['revision'] !== ($publicationRevision ?? $revision) ) {
 				return false;
 			}
 			$language = $services->getContentLanguage()->getCode();
@@ -438,7 +466,7 @@ final class GraphFileRetention {
 			}
 			if ( $sources !== null ) {
 				return FileTransclusionWitness::admitsFile( $sources, $title, $id, $revision, $touched,
-					$contract, $stamp['epoch'], $nodes, $durable ) &&
+					$contract, $stamp['epoch'], $nodes, $durable, $publicationRevision ) &&
 					GraphReadReview::configuredContract( $language ) === $contract;
 			}
 			$db = $services->getDBLoadBalancer()->getConnection(

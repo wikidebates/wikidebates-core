@@ -70,7 +70,10 @@ class FragmentService {
 				is_string($proof['source_sha256'] ?? null) && preg_match('/\A[a-f0-9]{64}\z/D', $proof['source_sha256']) &&
 				is_string($proof['fragment_sha256'] ?? null) && hash_equals($proof['fragment_sha256'], hash('sha256', $body)) &&
 				($entry === null ? ($retained !== null && $retained->matches($proof, $identity)) :
-					($variant !== null && RetainedHtmlReadingSource::admitsProof($proof, $entry, $identity) &&
+					($variant !== null && is_array($entry['identity'] ?? null) &&
+						// Structural derivation proof still binds original bytes.
+						// The separate live admission below verifies today's subject.
+						RetainedHtmlReadingSource::admitsProof($proof, $entry, $entry['identity']) &&
 						GraphFileRetention::fileAdmitted($entry, $proof['stamp'] ?? null, $title, $identity,
 							'page-view', 'reading', $variant)));
 		}

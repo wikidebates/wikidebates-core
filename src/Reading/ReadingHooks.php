@@ -149,8 +149,19 @@ class ReadingHooks {
 		// The sealed reader checks exact current subject AND original
 		// revision ownership/public visibility for each incorporated source.
 		// A moved witnessed revision is rejected, even after an indirect fence.
-		self::historyInvalidate($sourceTitle);
-		self::historyInvalidate($destTitle);
+		try {
+			$bothPublic = AnonymousCacheSafety::forTitle($sourceTitle) !== null &&
+				AnonymousCacheSafety::forTitle($destTitle) !== null;
+		} catch (\Throwable $error) {
+			$bothPublic = false;
+		}
+		if ($bothPublic) {
+			self::historyInvalidate($sourceTitle);
+			self::historyInvalidate($destTitle);
+		} else {
+			self::hardInvalidate($sourceTitle);
+			self::hardInvalidate($destTitle);
+		}
 	}
 
 	/** A committed RevDel change that adds no hidden or suppressed bit. */
@@ -167,12 +178,36 @@ class ReadingHooks {
 	}
 
 	/**
-	 * Keep hard revocation for newly hidden or ambiguous historical fields.
-	 * A pure restoration reduces no visibility and needs only a write fence.
+	 * Historical text is covered by the signed incorporated-revision proof
+	 * under the global V3 approval. A masked original source will fail its
+	 * PRIMARY visibility check. Author, edit-summary and suppression changes
+	 * may instead affect historical metadata, so keep their hard revocation.
 	 */
+	public static function visibilityMayRetain($title, $changes): bool {
+		if (self::onlyVisibilityRestored($changes)) { return true; }
+		try {
+			$current = AnonymousCacheSafety::forTitle($title);
+			if ($current === null || !is_array($changes) || !$changes) { return false; }
+			foreach ($changes as $id => $change) {
+				if (!is_int($id) || $id < 1 || !is_array($change) ||
+					!is_int($change['oldBits'] ?? null) || !is_int($change['newBits'] ?? null) ||
+					$change['oldBits'] < 0 || $change['newBits'] < 0) { return false; }
+				$added = $change['newBits'] & ~$change['oldBits'];
+				if ($added !== 0 && ($id === $current['revisionId'] ||
+					$added !== \MediaWiki\Revision\RevisionRecord::DELETED_TEXT)) {
+					return false;
+				}
+			}
+			return true;
+		} catch (\Throwable $error) {
+			return false;
+		}
+	}
+
+	/** Legacy/unsealed entries cannot cross even an indirect write fence. */
 	public static function onArticleRevisionVisibilitySet($title, $ids, $changes): void {
 		FragmentService::invalidate($title,
-			self::onlyVisibilityRestored($changes) && FileReplayPolicy::indirectForTitle($title));
+			FileReplayPolicy::indirectForTitle($title) && self::visibilityMayRetain($title, $changes));
 	}
 
 	/** Opportunistic extraction while an ordinary file-cacheable view is rendered. */

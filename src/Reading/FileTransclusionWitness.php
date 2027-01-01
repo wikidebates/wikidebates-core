@@ -265,7 +265,8 @@ final class FileTransclusionWitness {
 	 * Recent V2 supplies its complete signed manifest instead.
 	 */
 	public static function admitsFile(array $sources, Title $title, int $id, int $revision,
-		string $touched, string $contract, ?int $minimumEpoch, array $nodes = [], bool $durable = false): bool {
+		string $touched, string $contract, ?int $minimumEpoch, array $nodes = [], bool $durable = false,
+		?int $publicationRevision = null): bool {
 		if (!self::valid($sources) || !$title->canExist() || $title->isExternal() ||
 			$id < 1 || $revision < 1 || !preg_match('/\A[0-9]{14}\z/D', $touched) ||
 			!preg_match('/\A[a-f0-9]{64}\z/D', $contract) ||
@@ -291,6 +292,11 @@ final class FileTransclusionWitness {
 		$subject = ['pageid' => $id, 'revision' => $revision,
 			'namespace' => $title->getNamespace(), 'title' => $title->getDBkey()];
 		if (!$add($subject)) { return false; }
+		// Reviewed protection-only replay has a distinct original subject
+		// revision. Both that historical row and today's exact live subject
+		// must be verified; this is never an authorization by itself.
+		if ($publicationRevision !== null &&
+			(!$durable || !$add(array_replace($subject, ['revision' => $publicationRevision])))) { return false; }
 		ksort($byRevision, SORT_NUMERIC);
 		return self::verify($byRevision, $subject + ['touched' => $touched], $nodes, $contract, $minimumEpoch, $durable);
 	}

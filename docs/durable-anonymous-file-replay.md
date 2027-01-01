@@ -253,7 +253,18 @@ subject does not require eviction of authenticated durable files. A restored
 current revision or recreated page still refreshes the subject. Historical
 merges rotate the write generation; the existing exact current subject and
 original revision-ownership checks reject affected files. A pure RevisionDelete
-reveal adds no hidden bit and is an indirect fence; a mixed or uncertain
-change, or any newly hidden bit, keeps hard invalidation. The native MediaWiki
+reveal adds no hidden bit and is an indirect fence. Under the global V3
+approval, hiding only text of an older revision retains unrelated files:
+the exact historical revision must still be public at read time. Newly
+hidden current revision fields, authors, summaries, suppression, ambiguous
+or non-public subjects keep hard invalidation. The native MediaWiki
 ParserCache, graph and history notifications are not disabled. Publication
 and anonymous-read security checks remain unchanged.
+
+Native edit/move protection creates a null revision. An existing globally
+approved V3 file may cross a bounded chain of such revisions only if PRIMARY
+proves each revision's exact native protection log association and unchanged
+inherited slots. The original and current revisions must both remain public
+and belong to the same page. Other saves, reverts, moves, custom restriction
+types, incomplete evidence and fresh derivation keep their existing exact
+revision boundary. The original file is neither re-signed nor extended.
