@@ -139,9 +139,9 @@ final class WDGraphHttpFileEvent extends Maintenance {
 			}
 			// The Core-only fixture exercises the post-purge hook on an older
 			// Farm. The companion Farm exposes the actual explicit native route.
-			$companion = (new ReflectionMethod($page, 'doPurge'))->getNumberOfParameters() === 1;
+			$companion = method_exists($page, 'doExplicitPurge');
 			$explicit = $event === 'explicit-purge';
-			if (!($explicit && $companion ? $page->doPurge(true) : $page->doPurge())) {
+			if (!($explicit && $companion ? $page->doExplicitPurge() : $page->doPurge())) {
 				throw new RuntimeException('Native purge failed');
 			}
 			if ($explicit && !$companion) {
