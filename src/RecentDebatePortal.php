@@ -16,9 +16,6 @@ use MediaWiki\Parser\PPFrame;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
-use SMW\DataItems\Property;
-use SMW\SQLStore\SQLStore;
-use SMW\Services\ServicesFactory;
 use Wikimedia\Rdbms\IDatabase;
 
 /** Recent debate collections, direct homepage previews and on-demand public expansions. */
@@ -102,12 +99,6 @@ final class RecentDebatePortal {
 			}
 		}
 		return $ordered;
-	}
-
-	/** New, independent context for one render or a diagnostic run. */
-	public static function newReadContext( MediaWikiServices $services, array $names ): RecentDebateReadContext {
-		return new RecentDebateReadContext( self::scanHumanSources( $services, $names ),
-			static fn ( array $sources ): array => self::parentsBySource( $services, $sources, $names['parent'] ) );
 	}
 
 	/** Upper bound on public results needed for the chosen presentation. */
@@ -359,43 +350,6 @@ final class RecentDebatePortal {
 	}
 
 	/** One batched exact-identity read of the current Page-valued parent relations. */
-	private static function parentsBySource( MediaWikiServices $services, array $sources, string $name ): array {
-		if ( !$sources ) {
-			return [];
-		}
-		$store = ServicesFactory::getInstance()->getStore();
-		$property = Property::newFromUserLabel( $name );
-		// The farm uses the SMW SQLStore; never silently read a different type
-		// or a different storage layout as if it were the same property.
-		if ( !$store instanceof SQLStore || !defined( 'SMW_VERSION' ) ||
-			!in_array( SMW_VERSION, [ '7.3.1', '7.4.1' ], true ) ||
-			!$property->isUserDefined() || $property->isInverse() ||
-			$property->getLabel() !== $name || $property->findPropertyValueType() !== '_wpg' ||
-			$store->findPropertyTableID( $property ) !== 'smw_di_wikipage' ) {
-			throw new \RuntimeException( 'Unsupported parent-debate storage' );
-		}
-		$id = (int)$store->getObjectIds()->getSMWPropertyID( $property );
-		if ( !$id ) {
-			return $sources;
-		}
-		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		$result = $db->newSelectQueryBuilder()
-			->select( [ 'source_title' => 's.smw_title', 'parent_title' => 'o.smw_title' ] )
-			->from( 'smw_object_ids', 's' )
-			->join( 'smw_di_wikipage', 'rel', 'rel.s_id = s.smw_id' )
-			->join( 'smw_object_ids', 'o', 'o.smw_id = rel.o_id' )
-			->where( [ 's.smw_title' => array_map( 'strval', array_keys( $sources ) ),
-				's.smw_namespace' => NS_MAIN, 's.smw_iw' => '', 's.smw_subobject' => '',
-				'rel.p_id' => $id,
-				'o.smw_namespace' => NS_MAIN, 'o.smw_iw' => '', 'o.smw_subobject' => '' ] )
-			->orderBy( [ 's.smw_title', 'o.smw_sort', 'o.smw_id' ], 'ASC' )
-			->caller( __METHOD__ )->fetchResultSet();
-		foreach ( $result as $row ) {
-			$sources[$row->source_title][] = (string)$row->parent_title;
-		}
-		return $sources;
-	}
-
 	/** All requested ranked identities must still be public and current. */
 	private static function changedReviewed( MediaWikiServices $services, array $names, string $mode,
 		\Language $lang, int $limit, ?array &$proof ): array {
