@@ -8,7 +8,8 @@ namespace MediaWiki\Extension\Wikidebates;
  * refused instead of guessing where an automatic edit should be inserted.
  */
 final class TemplateSyntax {
-	public static function parse( string $text, bool $fast = false ): ?array {
+	/** The reference scan remains available for differential tests and search benchmarks. */
+	public static function parse( string $text, bool $fast = true ): ?array {
 		$masked = self::maskProtectedText( $text, $fast );
 		$start = strpos( $masked, '{{' );
 		return $start === false ? null : self::parseAt( $text, $masked, $start, $fast );
@@ -16,27 +17,20 @@ final class TemplateSyntax {
 
 	/** Only direct templates, never nested templates or commented examples. */
 	public static function templates( string $text ): array {
-		$masked = self::maskProtectedText( $text );
-		$templates = [];
-		$offset = 0;
-		while ( ( $start = strpos( $masked, '{{', $offset ) ) !== false ) {
-			$template = self::parseAt( $text, $masked, $start );
-			if ( $template === null ) {
-				return [];
-			}
-			$templates[] = $template;
-			$offset = $template['end'];
-		}
-		return $templates;
+		return self::collect( $text, false ) ?? [];
 	}
 
 	/** Refuse nonliteral list content instead of silently overlooking dynamic edges. */
 	public static function literalTemplates( string $text ): ?array {
+		return self::collect( $text, true );
+	}
+
+	private static function collect( string $text, bool $strict ): ?array {
 		$masked = self::maskProtectedText( $text );
 		$templates = [];
 		$offset = 0;
 		while ( ( $start = strpos( $masked, '{{', $offset ) ) !== false ) {
-			if ( trim( substr( $masked, $offset, $start - $offset ) ) !== '' ) {
+			if ( $strict && trim( substr( $masked, $offset, $start - $offset ) ) !== '' ) {
 				return null;
 			}
 			$template = self::parseAt( $text, $masked, $start );
@@ -46,14 +40,14 @@ final class TemplateSyntax {
 			$templates[] = $template;
 			$offset = $template['end'];
 		}
-		return trim( substr( $masked, $offset ) ) === '' ? $templates : null;
+		return $strict && trim( substr( $masked, $offset ) ) !== '' ? null : $templates;
 	}
 
 	public static function equalsOffset( string $text ): ?int {
 		return self::scan( self::maskProtectedText( $text ), 0, false )['equals'] ?? null;
 	}
 
-	private static function parseAt( string $text, string $masked, int $start, bool $fast = false ): ?array {
+	private static function parseAt( string $text, string $masked, int $start, bool $fast = true ): ?array {
 		if ( strspn( $masked, '{', $start ) !== 2 ) {
 			return null;
 		}
@@ -75,7 +69,7 @@ final class TemplateSyntax {
 		return [ 'start' => $start, 'end' => $scan['end'], 'parts' => $parts, 'name' => $name ];
 	}
 
-	private static function scan( string $text, int $start, bool $root, bool $fast = false ): ?array {
+	private static function scan( string $text, int $start, bool $root, bool $fast = true ): ?array {
 		$stack = $root ? [ 2 ] : [];
 		$level = count( $stack );
 		$links = 0;
@@ -143,7 +137,7 @@ final class TemplateSyntax {
 	}
 
 	/** Preserve byte offsets, including UTF-8, while ignoring literal examples. */
-	private static function maskProtectedText( string $text, bool $fast = false ): string {
+	private static function maskProtectedText( string $text, bool $fast = true ): string {
 		$pieces = [];
 		$position = 0;
 		$length = strlen( $text );

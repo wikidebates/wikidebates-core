@@ -105,7 +105,7 @@ final class GraphCandidate {
 		if ( $relations === null ) {
 			return null;
 		}
-		$models = GraphLiteralEvidence::staticModels( $relations, $language );
+		$models = GraphLiteralEvidence::staticModels( $relations, $language, $projection );
 		if ( !$models ) {
 			return null;
 		}
@@ -131,7 +131,7 @@ final class GraphCandidate {
 		}
 		ksort( $dependencies, SORT_STRING );
 		return [
-			'source' => $relations, 'projection' => GraphLiteralEvidence::project( $relations, $language ),
+			'source' => $relations, 'projection' => $projection,
 			'dependencies' => array_values( $dependencies ), 'hashes' => $hashes,
 		];
 	}
@@ -215,8 +215,7 @@ final class GraphCandidate {
 				'template_evidence' => [ 'status' => 'agrees', 'calls' => 0, 'hashes' =>
 					$relation['hashes'] + [ NS_MAIN . ':' . $title->getDBkey() => hash( 'sha256', $source ) ] ] ];
 		}
-		$models = GraphLiteralEvidence::staticModels( $source, $language );
-		$literal = GraphLiteralEvidence::project( $source, $language );
+		$models = GraphLiteralEvidence::staticModels( $source, $language, $literal );
 		$validUntil = $models === null ? (int)$state->wagp_valid_until : self::LITERAL_VALID_UNTIL;
 		if ( $models === null && ( !$sameRevision || $state->wagp_fingerprint !== $identity['fingerprint'] ||
 			$validUntil <= MWTimestamp::time() || $validUntil === self::LITERAL_VALID_UNTIL ) ) {
@@ -231,8 +230,8 @@ final class GraphCandidate {
 		if ( !$sameRevision ) {
 			$previous = self::publicContent( $identity['pageId'], (int)$state->wagp_revision );
 			if ( !$previous || $previous->isRedirect() ||
-				GraphLiteralEvidence::staticModels( $previous->getText(), $language ) !== $models ||
-				GraphLiteralEvidence::project( $previous->getText(), $language ) !== $literal ) {
+				GraphLiteralEvidence::staticModels( $previous->getText(), $language, $previousLiteral ) !== $models ||
+				$previousLiteral !== $literal ) {
 				return null;
 			}
 		}

@@ -71,7 +71,7 @@ final class PublicSearchPage {
 	}
 
 	public static function classify( array $record, array $config, ?SearchProfile $profile = null,
-		bool $fast = false ): ?string {
+		bool $fast = true ): ?string {
 		$started = $profile?->start();
 		try {
 			if ( $record['content']->getRedirectTarget() !== null ) {

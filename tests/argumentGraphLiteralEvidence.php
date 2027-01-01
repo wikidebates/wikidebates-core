@@ -46,6 +46,13 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		'{{Justification|page=Target A}}{{Justification|' . $label . '=No page}}' .
 		'|objections={{Objection|page=Target B}}}}';
 	$projection = Literal::project( $source, $language );
+	$reduced = Literal::relationSource( $source, $language );
+	check( $reduced !== null && Literal::staticModels( $reduced, $language, $shared ) !== null,
+		'Canonical relation source exposes its models' );
+	same( $projection, $shared, 'Model inventory shares the ordered projection' );
+	same( null, Literal::staticModels( '{{Argument|objections=invalid}}', $language, $shared ),
+		'An invalid list refuses the model inventory' );
+	same( null, $shared, 'A refused source clears any previous projection' );
 	same( $projection, Literal::project( $source . "\n__NOINDEX__\n", $language ),
 		'Trailing NOINDEX preserves the literal relation witness' );
 	same( null, Literal::project( $source . "\n__NOINDEX__{{Argument}}", $language ),
