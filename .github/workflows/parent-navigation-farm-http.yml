@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: wikidebates/wikidebates-mediawiki-farm
-          ref: 'bbfb92c3ece188915a9df2f366177be8ce6240bf'
+          ref: '60efb458ded581327563e0b3c6d95c63dc1faa3b'
           path: .parent-navigation-farm
           persist-credentials: false
           submodules: false

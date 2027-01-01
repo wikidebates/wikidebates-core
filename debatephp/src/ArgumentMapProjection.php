@@ -134,11 +134,12 @@ final class ArgumentMapProjection {
 		$output = $parser->parse($source, $title, $options, true, true, $revisionId);
 		$output->setCacheTime($started);
 		$output->setCacheRevisionId($revisionId);
-		if ($nestedMap) {
-			$output->setExtensionData(self::DATA_KEY, ['status' => 'nested-map']);
+		if (!$options->isSafeToCache($output->getUsedOptions())) {
 			$output->updateCacheExpiry(0);
 		}
-		if (!$options->isSafeToCache($output->getUsedOptions())) {
+		if ($nestedMap) {
+			// Reject this projection, preserving any independent expiry veto for the caller.
+			$output->setExtensionData(self::DATA_KEY, ['status' => 'nested-map', 'linkOnly' => $output->isCacheable()]);
 			$output->updateCacheExpiry(0);
 		}
 		return $output;
@@ -156,6 +157,8 @@ final class ArgumentMapProjection {
 		if ($output->getExtensionData(self::MULTIPLE_KEY)) {
 			return ['status' => 'multiple-or-no-native-call'];
 		}
-		return $output->getExtensionData(self::DATA_KEY) ?? ['status' => 'multiple-or-no-native-call'];
+		// An absent map permits a plain link. Multiple calls above remain ambiguous.
+		return $output->getExtensionData(self::DATA_KEY) ??
+			['status' => 'multiple-or-no-native-call', 'linkOnly' => $output->isCacheable()];
 	}
 }
