@@ -1,10 +1,6 @@
 <?php
 
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphInstallation;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationCache;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
-use MediaWiki\Title\Title;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphCoverage;
 use Wikimedia\Rdbms\IDatabase;
@@ -25,7 +21,6 @@ require_once __DIR__ . '/ArgumentGraphRuntimeBinding.php';
 require_once __DIR__ . '/ArgumentGraphMaintenancePass.php';
 require_once __DIR__ . '/ArgumentGraphCheckpointAssessment.php';
 require_once __DIR__ . '/ArgumentGraphCheckpointCycle.php';
-require_once __DIR__ . '/ArgumentGraphProductionCheckpoint.php';
 require_once __DIR__ . '/ArgumentGraphReviewedMaintenance.php';
 
 /**
@@ -40,7 +35,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		parent::__construct();
 		$this->requireExtension( 'Wikidebates' );
 		$this->addDescription( 'Explicit resumable MariaDB staging installation, rebuild, repair and validation; no reader activation.' );
-		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, navigation-checkpoint, dependency-observation, upgrade-touch-capture, upgrade-relation-capture, migrate-relation-binding, rollback', false, true );
+		$this->addOption( 'mode', 'status (default), preflight, run, migrate, reconcile, maintain, maintain-reviewed, assess, dependency-observation, upgrade-touch-capture, upgrade-relation-capture, migrate-relation-binding, rollback', false, true );
 		$this->addOption( 'relation-only-maintenance', 'Ordinary preflight: validate actual relations, not the historical runtime digest (automatic for ordinary positive reviewed reader maintenance)' );
 		$this->addOption( 'observe-review-installation', 'Preflight only: observe exact graph schema, capture and seal presence without writes' );
 		$this->addOption( 'observe-legacy-sql-version', 'Preflight only: replay the historical version in memory to compare legacy SQL bindings; grants no authority', false, true );
@@ -58,8 +53,6 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$this->addOption( 'quarantine-inventory-limit', 'Required with recover-quarantine: complete inventory budget, 1-100000 identities', false, true );
 		$this->addOption( 'previous-reviewed-maintenance-file', 'Positive reviewed maintenance only: independently approved predecessor for a deployment handoff', false, true );
 		$this->addOption( 'reviewed-checkpoint-seconds', 'Maintain-reviewed only: 1-3600 seconds, or 0 to revoke only; not a web-reader contract', false, true );
-		$this->addOption( 'navigation-review-file', 'Navigation checkpoint only: private reviewed descriptor JSON, also retained for revocation', false, true );
-		$this->addOption( 'navigation-checkpoint-seconds', 'Navigation checkpoint only: 1-300 seconds to publish, 0 to revoke', false, true );
 		$this->addOption( 'assess-seconds', 'Maximum prospective checkpoint lifetime, observation only (default 300)', false, true );
 		$this->addOption( 'renew-limit', 'Maximum sources queued for expiry renewal per maintenance pass (default 50, zero disables)', false, true );
 		$this->addOption( 'renew-before', 'Queue observations expiring within this many seconds (default 3600)', false, true );
@@ -156,7 +149,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$token = $this->getOption( 'campaign-id' );
 		$services = MediaWikiServices::getInstance();
 		$observationAction = $this->getOption( 'dependency-observation-action' );
-		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'navigation-checkpoint', 'dependency-observation', 'upgrade-touch-capture', 'upgrade-relation-capture', 'migrate-relation-binding', 'rollback' ], true ) ||
+		if ( !in_array( $mode, [ 'status', 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'maintain-reviewed', 'assess', 'dependency-observation', 'upgrade-touch-capture', 'upgrade-relation-capture', 'migrate-relation-binding', 'rollback' ], true ) ||
 			( $mode === 'dependency-observation' && (
 				!in_array( $observationAction, [ 'status', 'install', 'start', 'step', 'discard', 'audit', 'compare', 'recheck', 'rollback',
 					'seal-install', 'seal-audit', 'seal-recover', 'seal-rollback', 'scope-install', 'scope-rollback' ], true ) ||
@@ -182,11 +175,6 @@ class RunArgumentGraphCampaign extends Maintenance {
 			( $mode === 'maintain' && ( $this->getOption( 'confirm' ) !== 'maintain-experiment' ||
 				!$this->hasOption( 'expected-database' ) ) ) ||
 			( $mode === 'assess' && !$this->hasOption( 'expected-database' ) ) ||
-			( $mode === 'navigation-checkpoint' && ( !$this->hasOption( 'expected-database' ) ||
-				!$this->hasOption( 'navigation-review-file' ) || !$this->hasOption( 'navigation-checkpoint-seconds' ) ||
-				$this->hasOption( 'repair-rounds' ) || $this->hasOption( 'pause-ms' ) ) ) ||
-			( $mode !== 'navigation-checkpoint' && ( $this->hasOption( 'navigation-review-file' ) ||
-				$this->hasOption( 'navigation-checkpoint-seconds' ) ) ) ||
 			( $mode !== 'assess' && $this->hasOption( 'assess-seconds' ) ) ||
 			( $mode !== 'maintain' && $this->hasOption( 'experimental-checkpoint-seconds' ) ) ||
 			( !in_array( $mode, [ 'maintain', 'maintain-reviewed' ], true ) &&
@@ -212,12 +200,6 @@ class RunArgumentGraphCampaign extends Maintenance {
 				$this->getOption( 'confirm' ) !== str_replace( 'upgrade-', 'upgrade-reviewed-', $mode ) ) ) ||
 			( $mode === 'rollback' && $this->getOption( 'confirm' ) !== 'rollback-experiment' ) ) {
 			$this->fatalError( 'Invalid mode, wiki language or explicit confirmation' );
-		}
-		$navigationSeconds = $mode === 'navigation-checkpoint' ?
-			$this->number( 'navigation-checkpoint-seconds', 0, 0, 300 ) : null;
-		if ( $navigationSeconds !== null && $this->getOption( 'confirm' ) !==
-			( $navigationSeconds === 0 ? 'revoke-navigation-pilot' : 'publish-navigation-pilot' ) ) {
-			$this->fatalError( 'Explicit navigation publication or revocation confirmation required' );
 		}
 		$reviewedSeconds = $mode === 'maintain-reviewed' ?
 			$this->number( 'reviewed-checkpoint-seconds', 0, 0, 3600 ) : null;
@@ -251,8 +233,7 @@ class RunArgumentGraphCampaign extends Maintenance {
 			$this->fatalError( 'Explicit reviewed maintenance or revocation confirmation required' );
 		}
 		$this->bindCode( in_array( $mode, [ 'preflight', 'run', 'migrate', 'reconcile', 'maintain', 'assess', 'dependency-observation', 'upgrade-touch-capture', 'upgrade-relation-capture', 'migrate-relation-binding' ], true ) ||
-			( $reviewedSeconds !== null && $reviewedSeconds > 0 ) ||
-			( $navigationSeconds !== null && $navigationSeconds > 0 ) );
+			( $reviewedSeconds !== null && $reviewedSeconds > 0 ) );
 		$db = GraphStore::database();
 		$this->installation = new GraphInstallation( $db, $token );
 		if ( $mode === 'status' ) {
@@ -326,10 +307,6 @@ class RunArgumentGraphCampaign extends Maintenance {
 			}
 			if ( $mode === 'dependency-observation' ) {
 				$this->dependencyObservation( $language, $token, $observationAction );
-				return;
-			}
-			if ( $navigationSeconds !== null ) {
-				$this->navigationCheckpoint( $language, $token, $navigationSeconds );
 				return;
 			}
 			if ( $mode === 'assess' ) {
@@ -455,73 +432,6 @@ class RunArgumentGraphCampaign extends Maintenance {
 		$report = $observation->runLocked( $action, $this->number( 'dependency-observation-limit', 50, 1, 100 ) );
 		$guard();
 		$this->emit( 'dependency-observation', $report );
-	}
-
-	/**
-	 * Dedicated first-pilot operation; no automatic production renewal.
-	 * Run in the reviewed deployment, not in the old producer checkout.
-	 * The old maintenance worker must remain paused until revocation.
-	 */
-	private function navigationCheckpoint( string $language, string $token, int $seconds ): void {
-		$path = (string)$this->getOption( 'navigation-review-file' );
-		$parent = dirname( $path );
-		if ( !str_starts_with( $path, '/' ) || realpath( $parent ) !== $parent ||
-			!is_dir( $parent ) || ( fileperms( $parent ) & 0777 ) !== 0700 ||
-			is_link( $path ) || !is_file( $path ) || ( fileperms( $path ) & 0777 ) !== 0600 ||
-			filesize( $path ) > 16384 || !is_file( $this->statePath ) ) {
-			throw new RuntimeException( 'Private reviewed descriptor and completed migration state required' );
-		}
-		$state = json_decode( file_get_contents( $this->statePath ), true, 32, JSON_THROW_ON_ERROR );
-		$review = json_decode( file_get_contents( $path ), true, 32, JSON_THROW_ON_ERROR );
-		$contract = GraphNavigationReview::contract( $review, $language );
-		if ( !is_array( $state ) || $contract === null ) {
-			throw new RuntimeException( 'Invalid navigation review or migration state' );
-		}
-		$db = GraphStore::database();
-		$verifyInstallation = function () use ( $state, $review, $language, $token, $contract ): void {
-			$installed = $this->installation->verifyInstalled( $contract );
-			ArgumentGraphProductionCheckpoint::binding( $state, $installed, $review, $language, $token );
-		};
-		$revoke = function () use ( $db, $contract, $verifyInstallation ): string {
-			MediaWikiServices::getInstance()->getDBLoadBalancerFactory()->rollbackPrimaryChanges( __METHOD__ );
-			$verifyInstallation();
-			$this->commit();
-			$result = ArgumentGraphCheckpointCycle::revoke( $db, $contract );
-			$this->commit();
-			return $result;
-		};
-		if ( $seconds === 0 ) {
-			$result = [ 'status' => $revoke(), 'checkpoint_written' => false ];
-		} else {
-			$guard = function () use ( $db, $review, $language, $verifyInstallation ): void {
-				$verifyInstallation();
-				$config = MediaWikiServices::getInstance()->getMainConfig();
-				$runtime = $this->runtimePreflight( $language );
-				ArgumentGraphProductionCheckpoint::assertDeployment( $review, $runtime,
-					$config->get( GraphNavigationReview::CONFIG ),
-					$config->get( GraphNavigationCache::PILOT_CONTRACT ),
-					$config->get( GraphNavigationCache::PILOT_TITLES ), $language );
-				foreach ( $review['pilot_titles'] as $key ) {
-					$title = Title::newFromText( $key, NS_MAIN );
-					if ( !$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
-						$title->getFragment() !== '' || $title->getDBkey() !== $key ) {
-						throw new RuntimeException( 'Pilot title must be a canonical main-namespace DB key' );
-					}
-				}
-				$count = (int)$db->newSelectQueryBuilder()->select( 'COUNT(*)' )->from( GraphStore::PAGES )
-					->where( [ 'wagp_title' => $review['pilot_titles'], 'wagp_kind' => RelationRows::ARGUMENT,
-						'wagp_language' => $language ] )->caller( __METHOD__ )->fetchField();
-				if ( $count !== count( $review['pilot_titles'] ) ) {
-					throw new RuntimeException( 'Pilot scope must contain only indexed arguments' );
-				}
-			};
-			$result = ArgumentGraphProductionCheckpoint::publish( $db, $language, $contract,
-				$seconds, fn () => $this->commit(), $guard, $revoke );
-		}
-		// The CLI cannot prove what a live PHP-FPM process or CDN serves.
-		$this->output( json_encode( [ 'event' => 'navigation-checkpoint',
-			'language' => $language, 'contract' => $contract, 'web_activation_verified' => false,
-			'coverage_certified' => false ] + $result, JSON_THROW_ON_ERROR ) . "\n" );
 	}
 
 	private function assessCheckpoint( string $language, string $token ): void {

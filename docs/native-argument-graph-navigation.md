@@ -221,6 +221,7 @@ The descriptor now also includes the exact ordered list `pilot_titles`
 configured title list to equal the approved list. Widening the scope
 changes the v2 production-domain hash and invalidates the old seal.
 
+Historical only (publisher removed after the first pilot):
 The dedicated PHP campaign mode `navigation-checkpoint` is separate
 from the experimental bilingual launcher. It requires the original
 private completed state, expected database, campaign ID, an explicit
