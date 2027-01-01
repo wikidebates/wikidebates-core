@@ -3,7 +3,6 @@
 namespace MediaWiki\Extension\Wikidebates\ArgumentGraph;
 
 use MediaWiki\Context\IContextSource;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
 use MediaWiki\Extension\Wikidebates\Reading\CachePreparationQueue;
 use MediaWiki\Html\Html;
@@ -37,7 +36,7 @@ final class GraphMoveViewGate {
 	private const MAX_WAKE_HINTS = 3;
 
 	public static function enabled(): bool {
-		return GraphReadReview::enabled() && !NativeSemanticApi::available();
+		return GraphReadReview::enabled();
 	}
 
 	private static function key( Title $title ): string {

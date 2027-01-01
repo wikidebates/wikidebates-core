@@ -29,9 +29,6 @@ class DebateRenderer {
 		$this->REFERENCE_WARNING_BANNER_KEYS = ['reference_quality_insufficient', 'reference_incomplete', 'dead_link'];
 	}
 
-	protected function smwProp($lang = null, $key = null) {
-		return $this->context->message('Debate.props', $lang, $key);
-	}
 
 	protected function isProgress($lang = null, $val = null, $key = null) {
 		if ($val === null || $val === false || $val === '') {
@@ -491,7 +488,7 @@ class DebateRenderer {
 		return implode('', $out);
 	}
 
-	protected function wkRenderOneBiblioLi($pv = null, ?array $item = null, $lang = null, ?array &$categories = null, array &$smwPending = []) {
+	protected function wkRenderOneBiblioLi($pv = null, ?array $item = null, $lang = null, ?array &$categories = null) {
 		$out = [];
 		$authors = $item['authors'];
 		if (($authors === '')) {
@@ -502,12 +499,6 @@ class DebateRenderer {
 		$article = $item['article'];
 		$work = $item['work'];
 		$link = $item['link'];
-		if (($article !== '')) {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'article_name'), $article, true);
-		}
-		if (($work !== '')) {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'work_name'), $work, true);
-		}
 		if (($article !== '')) {
 			if (($link !== '')) {
 				$out[] = (', ' . $this->quotedText('[' . $link . ' ' . $article . ']', $lang));
@@ -549,12 +540,10 @@ class DebateRenderer {
 		}
 		$publisher = $item['publisher'];
 		if (($publisher !== '')) {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'publishing_house'), $publisher, true);
 			$out[] = (', ' . $publisher);
 		}
 		$place = $item['place'];
 		if (($place !== '')) {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'place_of_publication'), $place, true);
 			$out[] = (', ' . $place);
 		}
 		$date = $item['date'];
@@ -565,25 +554,19 @@ class DebateRenderer {
 		return ('<li>' . implode('', $out) . '</li>');
 	}
 
-	protected function wkRenderBiblioListFromArg($raw = null, $pv = null, $lang = null, ?array &$categories = null, array &$smwPending = []) {
-		return $this->wkRenderNativeReferenceList($raw, 'bibliography', function($item = null) use (&$pv, &$lang, &$categories, &$smwPending) {
-		return $this->wkRenderOneBiblioLi($pv, $item, $lang, $categories, $smwPending);
+	protected function wkRenderBiblioListFromArg($raw = null, $pv = null, $lang = null, ?array &$categories = null) {
+		return $this->wkRenderNativeReferenceList($raw, 'bibliography', function($item = null) use (&$pv, &$lang, &$categories) {
+		return $this->wkRenderOneBiblioLi($pv, $item, $lang, $categories);
 		});
 	}
 
-	protected function wkRenderOneWeblioLi($pv = null, ?array $item = null, $lang = null, ?array &$categories = null, array &$smwPending = [], $side = null) {
+	protected function wkRenderOneWeblioLi($pv = null, ?array $item = null, $lang = null, ?array &$categories = null) {
 		$out = [];
 		$page = $item['page'];
 		$site = $item['site'];
 		$link = $item['link'];
 		$authors = $item['authors'];
 		$date = $item['date'];
-		if (($page !== '')) {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'article_name'), $page, true);
-		}
-		if (($site !== '')) {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'website_name'), $site, true);
-		}
 		if (($authors !== '')) {
 			$out[] = $authors;
 		}
@@ -616,25 +599,16 @@ class DebateRenderer {
 			$out[] = (', ' . $date);
 		}
 		$this->renderReferenceItemBanners($item['warnings'], $pv, $lang, $categories, $out);
-		// Only neutral web references retain the generic semantic author property.
-		if ($authors !== '' && $side !== 'pro' && $side !== 'con') {
-			foreach (explode(',', $authors) as $a) {
-				$a = trim($a, NativeText::ASCII_WHITESPACE);
-				if ($a !== '') {
-					SemanticProperties::add($smwPending, $this->smwProp($lang, 'author'), $a, true);
-				}
-			}
-		}
 		return ('<li>' . implode('', $out) . '</li>');
 	}
 
-	protected function wkRenderWeblioListFromArg($raw = null, $pv = null, $lang = null, ?array &$categories = null, array &$smwPending = [], $side = null) {
-		return $this->wkRenderNativeReferenceList($raw, 'webliography', function($item = null) use (&$pv, &$lang, &$categories, &$smwPending, &$side) {
-		return $this->wkRenderOneWeblioLi($pv, $item, $lang, $categories, $smwPending, $side);
+	protected function wkRenderWeblioListFromArg($raw = null, $pv = null, $lang = null, ?array &$categories = null) {
+		return $this->wkRenderNativeReferenceList($raw, 'webliography', function($item = null) use (&$pv, &$lang, &$categories) {
+		return $this->wkRenderOneWeblioLi($pv, $item, $lang, $categories);
 		});
 	}
 
-	protected function wkRenderOneVideoLi($pv = null, ?array $item = null, $lang = null, ?array &$categories = null, array &$smwPending = []) {
+	protected function wkRenderOneVideoLi($pv = null, ?array $item = null, $lang = null, ?array &$categories = null) {
 		$title = $item['title'];
 		if (($title === '')) {
 			return '';
@@ -657,9 +631,9 @@ class DebateRenderer {
 		return ('<li>' . implode('', $out) . '</li>');
 	}
 
-	protected function wkRenderVideoListFromArg($raw = null, $pv = null, $lang = null, ?array &$categories = null, array &$smwPending = []) {
-		return $this->wkRenderNativeReferenceList($raw, 'videography', function($item = null) use (&$pv, &$lang, &$categories, &$smwPending) {
-		return $this->wkRenderOneVideoLi($pv, $item, $lang, $categories, $smwPending);
+	protected function wkRenderVideoListFromArg($raw = null, $pv = null, $lang = null, ?array &$categories = null) {
+		return $this->wkRenderNativeReferenceList($raw, 'videography', function($item = null) use (&$pv, &$lang, &$categories) {
+		return $this->wkRenderOneVideoLi($pv, $item, $lang, $categories);
 		});
 	}
 
@@ -680,7 +654,7 @@ class DebateRenderer {
 	 * Expansion and rendering order must remain bibliography/web/video, pro/con/neutral.
 	 * @return array{string,array<string,array<string,string>>}
 	 */
-	protected function renderReferences($args = null, $pageVars = null, $lang = null, ?array &$categories = null, array &$smwPending = []): array {
+	protected function renderReferences($args = null, $pageVars = null, $lang = null, ?array &$categories = null): array {
 		$wrap = ['<h2 class="wk-icon-before wk-icon-further">' . $this->L($lang, 'text', 'further_reading_title') . '</h2>'];
 		$refRaw = [];
 		$formats = [
@@ -703,10 +677,8 @@ class DebateRenderer {
 				$refRaw[$format][$side] = $raw === '' ? '' : $this->context->expandField($raw, 'debate.' . $format . '.' . $side);
 				if ($raw === '') {
 					$rendered[$side] = '';
-				} elseif ($format === 'webliography') {
-					$rendered[$side] = $this->$builder($refRaw[$format][$side], $pageVars, $lang, $categories, $smwPending, $side);
 				} else {
-					$rendered[$side] = $this->$builder($refRaw[$format][$side], $pageVars, $lang, $categories, $smwPending);
+					$rendered[$side] = $this->$builder($refRaw[$format][$side], $pageVars, $lang, $categories);
 				}
 			}
 			$content = [];
@@ -925,33 +897,6 @@ class DebateRenderer {
 		return ('[[Category:' . $this->L($lang, 'categories', 'sections_missing') . ']]');
 	}
 
-	protected function setSemanticData($args = null, $pv = null, $lang = null, $maps = null, array $smwPending = []) {
-		$pro = $maps['pro'] ?? [];
-		$con = $maps['con'] ?? [];
-		$pourPages = [];
-		$contrePages = [];
-		foreach ($pro['items'] ?? [] as $it) {
-			if ($it['page'] !== '') {
-				$pourPages[] = $it['page'];
-			}
-		}
-		foreach ($con['items'] ?? [] as $it) {
-			if ($it['page'] !== '') {
-				$contrePages[] = $it['page'];
-			}
-		}
-		$props = [];
-		$props[$this->smwProp($lang, 'breadcrumb')] = $pv['rawTitle'];
-		$props[$this->smwProp($lang, 'parent_debate')] = $pv['rawTitle'];
-		if ((count($pourPages) > 0)) {
-			$props[$this->smwProp($lang, 'arg_pro')] = $pourPages;
-		}
-		if ((count($contrePages) > 0)) {
-			$props[$this->smwProp($lang, 'arg_con')] = $contrePages;
-		}
-		SemanticProperties::merge($props, $smwPending);
-		$this->smwSetSafe($props);
-	}
 
 	public function render($frame = null) {
 		$this->decodedReferences = null;
@@ -959,11 +904,6 @@ class DebateRenderer {
 		$lang = $this->detectLang($args);
 		$pv = $this->computePageVars();
 		[$pieces, $cats] = [[], []];
-		$smwPending = [];
-		$keywords = is_string(($args['keywords'] ?? null)) ? array_values($this->csvValues(($args['keywords'] ?? null), ',')) : [];
-		if ($keywords !== []) {
-			SemanticProperties::add($smwPending, $this->smwProp($lang, 'keyword'), $keywords, true);
-		}
 		$maps = $this->computeArgumentMapsFromArgs($args, $lang);
 		if ($this->context instanceof MediaWikiContext) {
 			$this->context->recordArgumentMap('debate', $lang, $maps['pro']['items'], $maps['con']['items']);
@@ -991,12 +931,11 @@ class DebateRenderer {
 		$pieces[] = $this->renderArgsList($args, $pv, $lang, 'pro', $maps, $cats);
 		$pieces[] = $this->renderArgsList($args, $pv, $lang, 'con', $maps, $cats);
 		$pieces[] = $this->renderAssessmentSection($args, $pv, $lang);
-		[$references, $refRaw] = $this->renderReferences($args, $pv, $lang, $cats, $smwPending);
+		[$references, $refRaw] = $this->renderReferences($args, $pv, $lang, $cats);
 		$pieces[] = $references;
 		$pieces[] = $this->renderConnexes($args, $pv, $cats, $lang);
 		$pieces[] = ('<h2 class="latest-changes-button navigation-not-searchable noprint wk-icon-before wk-icon-refresh">' . $this->L($lang, 'text', 'latest_changes_title') . '</h2>' . '<div class="latest-changes navigation-not-searchable noprint">' . '<div class="latest-changes-button wk-btn mw-ui-button"' . ' title="' . $this->L($lang, 'text', 'latest_changes_show_tt') . '"' . ' data-page="' . $this->context->nowiki($pv['rawTitle']) . '">' . $this->L($lang, 'text', 'latest_changes_show_label') . '</div>' . '<div class="latest-changes-wrapper"></div>' . '</div>');
 		$pieces[] = $this->renderRubriques($args, $cats, $lang);
-		$this->setSemanticData($args, $pv, $lang, $maps, $smwPending);
 		$this->renderFullSEO($args, $pv, $lang);
 		$pieces[] = implode('', $cats);
 		$renameLink = sprintf($this->L($lang, 'text', 'rename_special_page_text'), $pv['encoded']);

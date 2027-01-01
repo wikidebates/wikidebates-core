@@ -4,7 +4,6 @@ namespace MediaWiki\Extension\Wikidebates;
 
 use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 use MediaWiki\Extension\DebatePHP\MessageCatalog;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRecentDebates;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
@@ -17,9 +16,6 @@ use MediaWiki\Parser\PPFrame;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
-use SMW\DataItems\Property;
-use SMW\SQLStore\SQLStore;
-use SMW\Services\ServicesFactory;
 use Wikimedia\Rdbms\IDatabase;
 
 /** Recent debate collections, direct homepage previews and on-demand public expansions. */
@@ -28,8 +24,6 @@ final class RecentDebatePortal {
 	private const PREVIEW = [ 'modified' => 5, 'active' => 5, 'created' => 10 ];
 	private const REVISION_BATCH = 500;
 	private const EXTRA = [ 'modified' => 6, 'active' => 0, 'created' => 15 ];
-	/** @var \WeakMap<\MediaWiki\Parser\ParserOutput, RecentDebateReadContext>|null */
-	private static ?\WeakMap $contexts = null;
 
 	public static function register( Parser $parser ): void {
 		$parser->setFunctionHook( 'recentdebates', [ self::class, 'render' ], Parser::SFH_OBJECT_ARGS );
@@ -107,17 +101,6 @@ final class RecentDebatePortal {
 		return $ordered;
 	}
 
-	/** New, independent context for one render or a diagnostic run. */
-	public static function newReadContext( MediaWikiServices $services, array $names ): RecentDebateReadContext {
-		return new RecentDebateReadContext( self::scanHumanSources( $services, $names ),
-			static fn ( array $sources ): array => self::parentsBySource( $services, $sources, $names['parent'] ) );
-	}
-
-	private static function context( Parser $parser, MediaWikiServices $services, array $names ): RecentDebateReadContext {
-		self::$contexts ??= new \WeakMap();
-		return self::$contexts[$parser->getOutput()] ??= self::newReadContext( $services, $names );
-	}
-
 	/** Upper bound on public results needed for the chosen presentation. */
 	public static function resultLimit( string $mode, string $view, ?int $limit ): int {
 		$limit = $limit === null ? ( $mode === 'active' ? self::PREVIEW[$mode] : PHP_INT_MAX ) : min( 250, $limit );
@@ -160,7 +143,7 @@ final class RecentDebatePortal {
 				$frame->setVolatile();
 			}
 			if ( !$parser->incrementExpensiveFunctionCount() ||
-				( $ids === null && $mode !== 'created' && !$reviewed && !NativeSemanticApi::available() ) ) {
+				( $ids === null && $mode !== 'created' && !$reviewed ) ) {
 				throw new \RuntimeException( 'Recent debate portal unavailable' );
 			}
 			$names = self::names( $lang->getCode() );
@@ -171,9 +154,7 @@ final class RecentDebatePortal {
 			} else {
 				$limit = self::resultLimit( $mode, $view, isset( $params['limit'] ) ? (int)$params['limit'] : null );
 				$rows = $mode === 'created' ? array_slice( self::created( $services, $names ), 0, $limit ) :
-					( $reviewed ? self::changedReviewed( $services, $names, $mode, $lang, $limit, $proof ) :
-						self::changed( $services, $names, $mode, $lang,
-							self::context( $parser, $services, $names ), $limit ) );
+					self::changedReviewed( $services, $names, $mode, $lang, $limit, $proof );
 			}
 			// The creation list can expose an original author's name and
 			// first-revision date even after subsequent ordinary page edits.
@@ -369,43 +350,6 @@ final class RecentDebatePortal {
 	}
 
 	/** One batched exact-identity read of the current Page-valued parent relations. */
-	private static function parentsBySource( MediaWikiServices $services, array $sources, string $name ): array {
-		if ( !$sources ) {
-			return [];
-		}
-		$store = ServicesFactory::getInstance()->getStore();
-		$property = Property::newFromUserLabel( $name );
-		// The farm uses the SMW SQLStore; never silently read a different type
-		// or a different storage layout as if it were the same property.
-		if ( !$store instanceof SQLStore || !defined( 'SMW_VERSION' ) ||
-			!in_array( SMW_VERSION, [ '7.3.1', '7.4.1' ], true ) ||
-			!$property->isUserDefined() || $property->isInverse() ||
-			$property->getLabel() !== $name || $property->findPropertyValueType() !== '_wpg' ||
-			$store->findPropertyTableID( $property ) !== 'smw_di_wikipage' ) {
-			throw new \RuntimeException( 'Unsupported parent-debate storage' );
-		}
-		$id = (int)$store->getObjectIds()->getSMWPropertyID( $property );
-		if ( !$id ) {
-			return $sources;
-		}
-		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		$result = $db->newSelectQueryBuilder()
-			->select( [ 'source_title' => 's.smw_title', 'parent_title' => 'o.smw_title' ] )
-			->from( 'smw_object_ids', 's' )
-			->join( 'smw_di_wikipage', 'rel', 'rel.s_id = s.smw_id' )
-			->join( 'smw_object_ids', 'o', 'o.smw_id = rel.o_id' )
-			->where( [ 's.smw_title' => array_map( 'strval', array_keys( $sources ) ),
-				's.smw_namespace' => NS_MAIN, 's.smw_iw' => '', 's.smw_subobject' => '',
-				'rel.p_id' => $id,
-				'o.smw_namespace' => NS_MAIN, 'o.smw_iw' => '', 'o.smw_subobject' => '' ] )
-			->orderBy( [ 's.smw_title', 'o.smw_sort', 'o.smw_id' ], 'ASC' )
-			->caller( __METHOD__ )->fetchResultSet();
-		foreach ( $result as $row ) {
-			$sources[$row->source_title][] = (string)$row->parent_title;
-		}
-		return $sources;
-	}
-
 	/** All requested ranked identities must still be public and current. */
 	private static function changedReviewed( MediaWikiServices $services, array $names, string $mode,
 		\Language $lang, int $limit, ?array &$proof ): array {
@@ -444,15 +388,6 @@ final class RecentDebatePortal {
 			'valid_until' => $result['valid_until'], 'cache_witness' => $result['cache_witness'],
 			'cache_sample' => $result['cache_sample'], 'file_sources' => $result['file_sources'] ?? null ];
 		return $rows;
-	}
-
-	private static function changed( MediaWikiServices $services, array $names, string $mode, \Language $lang,
-		RecentDebateReadContext $context, int $limit ): array {
-		$parents = $context->parents( self::SAMPLE[$mode] );
-		$ranked = self::rankParents( $parents, $mode === 'active',
-			new \Collator( MessageCatalog::language( $lang->getCode() ) ) );
-		return PortalPages::takeRanked( $ranked, $limit,
-			static fn ( array $keys ): array => PortalPages::read( $services, $keys, $names['debates'] ) );
 	}
 
 	private static function created( MediaWikiServices $services, array $names, ?array $ids = null ): array {

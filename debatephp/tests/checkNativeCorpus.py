@@ -16,7 +16,7 @@ def main():
 	args = parser.parse_args()
 	rows = json.loads(subprocess.check_output([args.php, str(DRIVER)]))
 	verify_frozen(rows)
-	print(f'PASS: {len(rows)} frozen native render fingerprints, exact ordered effects and frozen-syntax query traces')
+	print(f'PASS: {len(rows)} frozen native render fingerprints, exact ordered effects and absence of semantic queries')
 
 
 if __name__ == '__main__':

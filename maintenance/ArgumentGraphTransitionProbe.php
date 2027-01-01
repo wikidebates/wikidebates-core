@@ -1,77 +1,14 @@
 <?php
 
-use MediaWiki\Extension\DebatePHP\ArgumentContext;
-use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
-use MediaWiki\Extension\DebatePHP\EmptyParentQuery;
-use MediaWiki\Extension\DebatePHP\MediaWikiContext;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\DebatePHP\ParentNavigation;
-use MediaWiki\Extension\DebatePHP\ParentRelations;
-use MediaWiki\Extension\DebatePHP\SemanticReadResult;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphChangeJournal;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphParentNavigation;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStore;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphStoredAudit;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\RelationRows;
 use MediaWiki\Extension\Wikidebates\Reading\AnonymousCacheSafety;
-use MediaWiki\MediaWikiServices;
-use MediaWiki\Parser\Parser;
-use MediaWiki\Parser\ParserOptions;
 use MediaWiki\Title\Title;
 use Wikimedia\Rdbms\IDatabase;
-
-/**
- * Diagnostic legacy reader: execute the actual renderer's parent and
- * breadcrumb selection methods, NOT the full renderer or semantic writes.
- */
-final class ArgumentGraphLegacyNavigationProbe extends ArgumentRenderer {
-	private int $queries = 0;
-	private int $cached = 0;
-	private bool $truncated = false;
-
-	public function __construct( ArgumentContext $context, private Closure $query ) {
-		parent::__construct( $context );
-	}
-
-	protected function readSemantic( array $query, string $origin ): SemanticReadResult {
-		$this->queries++;
-		$observed = ( $this->query )( $query, $origin );
-		$this->cached += (int)$observed['cached'];
-		$this->truncated = $this->truncated || $observed['truncated'];
-		return $observed['result'];
-	}
-
-	public function observe( string $title, string $language ): array {
-		if ( !in_array( $language, [ 'fr', 'en' ], true ) || !$this->hasSMW() ||
-			$this->smwSafeTitle( $title ) !== $title || strpbrk( $title, "*?\\#" ) !== false ||
-			str_contains( $title, '⟭' ) || str_contains( $title, '::' ) || preg_match( '/^[!~+\-]/', $title ) ) {
-			return [ 'status' => 'legacy-unavailable' ];
-		}
-		$this->queries = $this->cached = 0;
-		$this->truncated = false;
-		$this->SMW_TITLES_CACHE = $this->cacheMake( 250 );
-		$properties = [];
-		foreach ( [ 'arg_pro', 'arg_con', 'justif', 'obj', 'breadcrumb' ] as $key ) {
-			$properties['prop_' . $key] = $this->L( $language, 'props', $key );
-		}
-		if ( in_array( '', $properties, true ) ) {
-			return [ 'status' => 'legacy-unavailable' ];
-		}
-		$cache = new ParentRelations();
-		$pv = [ 'rawTitle' => $title ];
-		$cats = [];
-		$this->ensureBreadcrumbSelection( $pv, $cache, $cats, $language, $properties );
-		$this->ensureDebateParents( $pv, $cache, $properties );
-		$this->ensureArgumentParents( $pv, $cache, $properties );
-		return [
-			'status' => $this->truncated ? 'legacy-truncated' : 'observed',
-			'queries' => $this->queries, 'cached_queries' => $this->cached,
-			'navigation' => new ParentNavigation( $cache->proDebates, $cache->conDebates,
-				$cache->justificationParents, $cache->objectionParents,
-				$cache->breadcrumbChains, $cache->breadcrumbDebates ),
-		];
-	}
-}
 
 final class ArgumentGraphTransitionProbe {
 	/**
@@ -195,89 +132,15 @@ final class ArgumentGraphTransitionProbe {
 		if ( !$identity || $identity['pageId'] !== $id || $identity['revisionId'] !== (int)$row->wagp_revision ) {
 			return [ 'status' => 'subject-unavailable' ];
 		}
-		$start = hrtime( true );
 		$native = GraphParentNavigation::observe( $db, $id, $language, 10000 );
-		$nativeMs = round( ( hrtime( true ) - $start ) / 1e6, 3 );
 		if ( $native['status'] !== 'candidate' ) {
 			return [ 'status' => 'native-unavailable', 'native_reason' => $native['reason'] ?? 'unknown' ];
 		}
-		if ( !NativeSemanticApi::available() ) {
-			return [ 'status' => 'legacy-unavailable' ];
-		}
-		$start = hrtime( true );
-		$parser = MediaWikiServices::getInstance()->getParserFactory()->create();
-		$parser->startExternalParse( $title, ParserOptions::newFromAnon(), Parser::OT_HTML, true,
-			$identity['revisionId'] );
-		$context = new MediaWikiContext( $parser, $parser->getPreprocessor()->newFrame(), [], false, null, 'Argument' );
-		try {
-			$store = \SMW\Services\ServicesFactory::getInstance()->getStore();
-			$probe = new ArgumentGraphLegacyNavigationProbe( $context,
-				static function ( array $query, string $origin ) use ( $store ): array {
-					$result = NativeSemanticApi::query( $store, array_values( $query ), null, $origin );
-					if ( $result->getErrors() ) {
-						throw new RuntimeException( 'Legacy semantic query returned errors' );
-					}
-					$rows = NativeSemanticApi::format( $result );
-					return [ 'result' => new SemanticReadResult( SemanticReadResult::values( $rows ),
-						$rows === null && EmptyParentQuery::certified( $result, $query ) ),
-						'cached' => $result->isFromCache(), 'truncated' => $result->hasFurtherResults() ];
-				} );
-			$legacy = $probe->observe( $title->getPrefixedText(), $language );
-		} catch ( \Throwable $error ) {
-			// Never expose raw query/exception text; do not count a failed
-			// legacy read as a successful empty answer.
-			return [ 'status' => 'legacy-error', 'error_class' => get_class( $error ) ];
-		}
-		$timing = [ 'native_ms' => $nativeMs, 'legacy_ms' => round( ( hrtime( true ) - $start ) / 1e6, 3 ),
-			'legacy_queries' => $legacy['queries'] ?? 0, 'legacy_cached_queries' => $legacy['cached_queries'] ?? 0 ];
-		if ( $legacy['status'] !== 'observed' ) {
-			return [ 'status' => $legacy['status'] ] + $timing;
-		}
-		$comparison = self::compare( $legacy['navigation'], $native['navigation'] ) + $timing;
-		if ( $comparison['status'] === 'exact' ) {
-			return $comparison;
-		}
-		$public = $edges = [];
-		$resolve = static function ( string $text ) use ( &$public ): ?int {
-			if ( !array_key_exists( $text, $public ) ) {
-				$title = Title::newFromText( $text, NS_MAIN );
-				$identity = $title && $title->getNamespace() === NS_MAIN &&
-					!$title->isExternal() && $title->getFragment() === '' ?
-					AnonymousCacheSafety::forTitle( $title ) : null;
-				$public[$text] = $identity['pageId'] ?? null;
-			}
-			return $public[$text];
-		};
-		$hasEdge = static function ( int $parent, int $child ) use ( $db, &$edges ): bool {
-			$key = "$parent:$child";
-			return $edges[$key] ??= $db->newSelectQueryBuilder()
-				->select( 'wage_parent' )->from( GraphStore::EDGES )
-				->where( [ 'wage_parent' => $parent, 'wage_child' => $child,
-					'wage_resolution' => 'argument' ] )->caller( __METHOD__ )->fetchField() !== false;
-		};
-		$comparison['difference_evidence'] = self::explainDifferences(
-			$legacy['navigation'], $native['navigation'], $id, $native['roots'], $resolve, $hasEdge );
-		$comparison['observed_root_count'] = count( $native['roots'] );
-		$comparison['nearest_root_distance'] = $native['roots'] ? min( $native['roots'] ) : null;
-		// Check fresh literal/storage evidence for the public sources
-		// involved in the two competing paths, not the whole corpus.
-		$ids = array_values( array_unique( array_filter( array_values( $public ), 'is_int' ) ) );
-		sort( $ids, SORT_NUMERIC );
-		if ( $ids && count( $ids ) <= 40 ) {
-			$audit = GraphStoredAudit::inspectBatch( $ids, $language, time(), true, true, true );
-			$comparison['difference_source_audit'] = [
-				'page_ids' => $ids, 'status' => $audit['status'], 'issue_sources' => $audit['issue_sources'],
-				'issues' => $audit['issues'],
-			];
-		} else {
-			$comparison['difference_source_audit'] = [ 'status' => 'unavailable-or-budget', 'sources' => count( $ids ) ];
-		}
-		return $comparison;
+		return [ 'status' => 'legacy-unavailable' ];
 	}
 
 	/**
-	 * No staging writes, cursor change or checkpoint. Private fresh parser
-	 * and SMW queries may use their normal internal caches. Caller owns the
+	 * No staging writes, cursor change or checkpoint. Caller owns the
 	 * named lock; every result remains a bounded diagnostic observation.
 	 */
 	public static function run( IDatabase $db, string $language, int $perKind, callable $commit,

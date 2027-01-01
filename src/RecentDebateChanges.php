@@ -16,14 +16,11 @@ use Wikimedia\Rdbms\ILoadBalancer;
 use Parser;
 use PPFrame;
 use Title;
-use Wikimedia\ObjectCache\WANObjectCache;
 
 class RecentDebateChanges {
 
 	private const DEFAULT_LIMIT = 100;
 	private const MAX_LIMIT = 200;
-	private const BREADCRUMB_SEPARATOR = '⟭';
-	private const CACHE_TTL = 60;
 	private const NATIVE_ROW_BUDGET = 10000;
 	private const NATIVE_ANCESTOR_WORK_BUDGET = 1000000;
 	private const NATIVE_ANCESTOR_ROW_BUDGET = 100000;
@@ -179,37 +176,9 @@ class RecentDebateChanges {
 		if ( !$title || !$title->canExist() || $title->isExternal() ) {
 			return self::makeError( 'wikidebates-recent-changes-error-invalid-title' );
 		}
-		$services = MediaWikiServices::getInstance();
-		if ( GraphReadReview::enabled() ) {
-			return self::queryNativeRecentChanges( $title, $limit );
-		}
-		if ( !\MediaWiki\Registration\ExtensionRegistry::getInstance()->isLoaded( 'SemanticMediaWiki' ) ) {
-			return self::nativeUnavailable( 'review-not-enabled' );
-		}
-		// The result is public even when requested by a privileged visitor.
-		if ( !$services->getPermissionManager()->userCan(
-			'read', $services->getUserFactory()->newAnonymous(), $title
-		) ) {
-			return [];
-		}
-		$cache = $services->getMainWANObjectCache();
-		$key = $cache->makeKey(
-			'wikidebates', 'recent-debate-changes', 'v3',
-			$title->getPrefixedDBkey(), $services->getContentLanguage()->getCode(), $limit
-		);
-
-		return $cache->getWithSetCallback(
-			$key,
-			self::CACHE_TTL,
-			static function ( $oldValue, &$ttl ) use ( $title, $limit ) {
-				$items = self::queryRecentChanges( $title, $limit );
-				if ( is_string( $items ) ) {
-					// Do not cache errors (for example, SMW setup still in progress).
-					$ttl = WANObjectCache::TTL_UNCACHEABLE;
-				}
-				return $items;
-			}
-		);
+		return GraphReadReview::enabled()
+			? self::queryNativeRecentChanges( $title, $limit )
+			: self::nativeUnavailable( 'review-not-enabled' );
 	}
 
 	/** Diagnostic codes are internal only; never log source titles, metadata or SQL. */
@@ -382,120 +351,6 @@ class RecentDebateChanges {
 		}
 	}
 
-	private static function queryRecentChanges( Title $title, int $limit ): array|string {
-		$dbr = MediaWikiServices::getInstance()
-			->getDBLoadBalancerFactory()
-			->getReplicaDatabase();
-
-		$debateId = self::findSmwObjectId(
-			$dbr,
-			$title->getDBkey(),
-			$title->getNamespace()
-		);
-
-		if ( !$debateId ) {
-			return self::makeError( 'wikidebates-recent-changes-error-no-debate-id' );
-		}
-
-		$names = \MediaWiki\Extension\DebatePHP\MessageCatalog::siteNames(
-			MediaWikiServices::getInstance()->getContentLanguage()->getCode(),
-			[ 'wikidebates-recent-changes-parent-property', 'wikidebates-recent-changes-breadcrumb-property' ]
-		);
-		$parentPropertyLabel = $names['wikidebates-recent-changes-parent-property'];
-		$breadcrumbPropertyLabel = $names['wikidebates-recent-changes-breadcrumb-property'];
-
-		$propertyIds = self::findPropertyIds( $dbr, [
-			'parent' => $parentPropertyLabel,
-			'breadcrumb' => $breadcrumbPropertyLabel
-		] );
-		$parentPropertyIds = $propertyIds['parent'];
-		$breadcrumbPropertyIds = $propertyIds['breadcrumb'];
-
-		if ( !$parentPropertyIds ) {
-			return self::makeError(
-				'wikidebates-recent-changes-error-no-semantic-property',
-				$parentPropertyLabel
-			);
-		}
-
-		$rows = [];
-		$childIds = [];
-		$latestHuman = RecentEditPolicy::latestHumanRevisionSQL( $dbr, 'page', RecentEditPolicy::botActorIds( $dbr ) );
-		$res = $dbr->newSelectQueryBuilder()
-			->select( [
-				'child_id'		=> 'child_ids.smw_id',
-				'child_title'	=> 'child_ids.smw_title',
-				'child_ns'		=> 'child_ids.smw_namespace',
-				'rev_timestamp'	=> 'rev.rev_timestamp',
-				'rev_id'		=> 'rev.rev_id',
-				'rev_deleted'	=> 'rev.rev_deleted',
-				'actor_name'	=> 'actor.actor_name',
-				'comment_text'	=> 'comment_store.comment_text'
-			] )
-			->from( 'smw_di_wikipage' )
-			->join(
-				'smw_object_ids',
-				'child_ids',
-				'child_ids.smw_id = smw_di_wikipage.s_id'
-			)
-			->join(
-				'page',
-				'page',
-				'page.page_namespace = child_ids.smw_namespace AND page.page_title = child_ids.smw_title'
-			)
-			->join(
-				'revision',
-				'rev',
-				'rev.rev_id = (' . $latestHuman . ')'
-			)
-			->join( 'revision', 'current_rev', 'current_rev.rev_id = page.page_latest' )
-			->leftJoin(
-				'actor',
-				'actor',
-				'actor.actor_id = rev.rev_actor'
-			)
-			->leftJoin(
-				'comment',
-				'comment_store',
-				'comment_store.comment_id = rev.rev_comment_id'
-			)
-			->where( [
-				'smw_di_wikipage.o_id' => $debateId,
-				'smw_di_wikipage.p_id' => $parentPropertyIds
-			] )
-			->andWhere( [ 'page.page_is_redirect' => 0 ] )
-			->andWhere( '(current_rev.rev_deleted & ' . RevisionRecord::DELETED_TEXT . ') = 0' )
-			->orderBy( 'rev.rev_timestamp', 'DESC' )
-			->orderBy( 'child_ids.smw_id', 'ASC' )
-			->limit( $limit )
-			->fetchResultSet();
-
-		foreach ( $res as $row ) {
-			$childId = (int)( $row->child_id ?? 0 );
-
-			if ( !$childId ) {
-				continue;
-			}
-
-			$rows[] = $row;
-			$childIds[] = $childId;
-		}
-
-		if ( !$rows ) {
-			return [];
-		}
-
-		$breadcrumbsById = self::fetchBreadcrumbsBySubjectIds(
-			$dbr,
-			$childIds,
-			$breadcrumbPropertyIds
-		);
-
-		$related = array_map( static fn ( string $breadcrumb ): string =>
-			self::extractArgumentConcerne( $breadcrumb ), $breadcrumbsById );
-		return self::formatRows( $rows, $related, $limit );
-	}
-
 	private static function formatRows( array $rows, array $related, int $limit ): array {
 		$lang = MediaWikiServices::getInstance()->getContentLanguage();
 		$items = [];
@@ -616,140 +471,6 @@ class RecentDebateChanges {
 			$public[] = $item;
 		}
 		return $public;
-	}
-
-	private static function fetchBreadcrumbsBySubjectIds( $dbr, array $subjectIds, array $breadcrumbPropertyIds ): array {
-		$subjectIds = array_values(
-			array_unique(
-				array_map(
-					'intval',
-					$subjectIds
-				)
-			)
-		);
-
-		$breadcrumbPropertyIds = array_values(
-			array_unique(
-				array_map(
-					'intval',
-					$breadcrumbPropertyIds
-				)
-			)
-		);
-
-		if ( !$subjectIds || !$breadcrumbPropertyIds ) {
-			return [];
-		}
-
-		$res = $dbr->newSelectQueryBuilder()
-			->select( [
-				's_id',
-				'o_blob',
-				'o_hash'
-			] )
-			->from( 'smw_di_blob' )
-			->where( [
-				's_id' => $subjectIds,
-				'p_id' => $breadcrumbPropertyIds
-			] )
-			->fetchResultSet();
-
-		$out = [];
-
-		foreach ( $res as $row ) {
-			$sid = (int)( $row->s_id ?? 0 );
-
-			if ( !$sid ) {
-				continue;
-			}
-
-			$value = '';
-
-			if ( isset( $row->o_blob ) && $row->o_blob !== null && $row->o_blob !== '' ) {
-				$value = (string)$row->o_blob;
-			} elseif ( isset( $row->o_hash ) && $row->o_hash !== null && $row->o_hash !== '' ) {
-				$value = (string)$row->o_hash;
-			}
-
-			$value = trim( $value );
-
-			if ( $value !== '' ) {
-				$out[$sid] = $value;
-			}
-		}
-
-		return $out;
-	}
-
-	private static function findSmwObjectId( $dbr, string $dbKey, int $namespace ): ?int {
-		$row = $dbr->newSelectQueryBuilder()
-			->select( [ 'smw_id' ] )
-			->from( 'smw_object_ids' )
-			->where( [
-				'smw_title' => $dbKey,
-				'smw_namespace' => $namespace
-			] )
-			->fetchRow();
-
-		if ( !$row || !isset( $row->smw_id ) ) {
-			return null;
-		}
-
-		return (int)$row->smw_id;
-	}
-
-	/** Resolve all required SMW property IDs in one query, retaining each label's group. */
-	private static function findPropertyIds( $dbr, array $labels ): array {
-		$ids = array_fill_keys( array_keys( $labels ), [] );
-		$keysByTitle = [];
-
-		foreach ( $labels as $key => $label ) {
-			$propertyTitle = Title::newFromText( $label, SMW_NS_PROPERTY );
-			if ( $propertyTitle ) {
-				$keysByTitle[$propertyTitle->getDBkey()][] = $key;
-			}
-		}
-
-		if ( !$keysByTitle ) {
-			return $ids;
-		}
-
-		$res = $dbr->newSelectQueryBuilder()
-			->select( [ 'smw_title', 'smw_id' ] )
-			->from( 'smw_object_ids' )
-			->where( [
-				'smw_namespace' => SMW_NS_PROPERTY,
-				'smw_title' => array_map( 'strval', array_keys( $keysByTitle ) )
-			] )
-			->caller( __METHOD__ )
-			->fetchResultSet();
-
-		foreach ( $res as $row ) {
-			foreach ( $keysByTitle[$row->smw_title] ?? [] as $key ) {
-				$ids[$key][] = (int)$row->smw_id;
-			}
-		}
-
-		return $ids;
-	}
-
-	private static function extractArgumentConcerne( string $breadcrumb ): string {
-		if ( $breadcrumb === '' ) {
-			return '';
-		}
-
-		$parts = array_map(
-			static function ( $part ) {
-				return trim( $part );
-			},
-			explode( self::BREADCRUMB_SEPARATOR, $breadcrumb )
-		);
-
-		if ( count( $parts ) > 2 && $parts[1] !== '' ) {
-			return $parts[1];
-		}
-
-		return '';
 	}
 
 	private static function normalizeUserPage( string $userName ): string {

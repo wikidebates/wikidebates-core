@@ -13,7 +13,7 @@ use MediaWiki\SpecialPage\SpecialPage;
 use MediaWiki\Title\Title;
 
 /** MediaWiki 1.43 legacy parser boundary. No recursive parse/reset of the current Parser. */
-final class MediaWikiContext implements ArgumentContext, SemanticProfilingContext, SeoTextContext, ArgumentEntryContext, DebateAssessmentContext, NativeParentNavigationContext {
+final class MediaWikiContext implements ArgumentContext, SeoTextContext, ArgumentEntryContext, DebateAssessmentContext, NativeParentNavigationContext {
 	private Parser $parser;
 	private PPFrame $caller;
 	private PPFrame $module;
@@ -24,7 +24,6 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 	private ?Telemetry $telemetry;
 	private bool $argumentMode;
 	private array $titles = [];
-	private string $semanticOrigin = 'other';
 	public function __construct(Parser $parser, PPFrame $caller, array $nodes, bool $tracing = false, ?Telemetry $telemetry = null, string $moduleName = 'Debate') {
 		$this->telemetry = $telemetry; $this->argumentMode = $moduleName === 'Argument';
 		$this->parser = $parser; $this->caller = $caller; $this->tracing = $tracing;
@@ -337,35 +336,6 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		return $this->localUrl( SpecialPage::getTitleFor( 'AddArgument' )->getPrefixedText(), $context );
 	}
 
-	public function smwSet(array $data): void {
-		$data = SemanticProperties::withoutIndexedMetadata( $data );
-		if ( $data === [] ) {
-			return;
-		}
-		if (!$this->smwAvailable()) { $this->telemetry?->problem('semantic', 'service-unavailable'); return; }
-		$started = $this->telemetry?->start();
-		$failed = true;
-		try {
-			// Direct SMW parser-function parameters, never rebuilt wikitext.
-			$raw = [];
-			foreach (SemanticProperties::present($data) as $key => $value) {
-				if (is_array($value)) { foreach ($value as $item) { $raw[] = $key . '=' . $item; } }
-				else { $raw[] = (!is_int($key) && !preg_match('/^[0-9]+$/D', (string)$key)) ? $key . '=' . $value : $value; }
-			}
-			$result = NativeSemanticApi::write($this->parser, $raw, $this->telemetry);
-			if (is_array($result) && !($result['noparse'] ?? true)) { $this->parser->recursiveTagParseFully($result[0]); }
-			$error = is_array($result) ? ($result[0] ?? '') : $result;
-			$failed = is_string($error) && trim($error) !== '';
-			if ($failed) { $this->telemetry?->problem('semantic', 'returned-error'); }
-		} catch (\Throwable $e) {
-			DatabaseFailure::rethrow($e);
-			$this->telemetry?->problem('semantic', 'exception', $e);
-		}
-		finally {
-			$this->telemetry?->semanticFinish('writes', 'write', $started, $failed);
-			$this->telemetry?->finish('semantic', $started);
-		}
-	}
 	public function seoSet(array $data): void {
 		$started = $this->telemetry?->start();
 		try {
@@ -407,60 +377,6 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 			$this->telemetry?->problem('seo', 'exception', $e);
 		} finally {
 			$this->telemetry?->finish('seo', $started);
-		}
-	}
-	public function smwAvailable(): bool { return NativeSemanticApi::available(); }
-	public function smwCacheHit(string $origin, string $layer): void {
-		$this->telemetry?->semanticCacheHit($origin, $layer);
-	}
-	public function readSemantic(array $query, string $origin): SemanticReadResult {
-		$previous = $this->semanticOrigin;
-		$this->semanticOrigin = $origin;
-		try { return $this->semanticQuery($query); }
-		finally { $this->semanticOrigin = $previous; }
-	}
-	public function skipEmptyParentFallback(string $origin): void {
-		$this->telemetry?->semanticFallbackSkipped($origin);
-	}
-	private function semanticQuery(array $query): SemanticReadResult {
-		if (!$this->smwAvailable()) {
-			$this->telemetry?->problem('semantic-query', 'service-unavailable');
-			return new SemanticReadResult(null);
-		}
-		$started = $this->telemetry?->start();
-		$failed = true;
-		try {
-			$queryStarted = $this->telemetry?->start();
-			$queryFailed = true;
-			try {
-				$store = $this->telemetry?->isProfiling()
-					? $this->telemetry->measureSemantic($this->semanticOrigin, 'store-init',
-						static fn() => \SMW\Services\ServicesFactory::getInstance()->getStore())
-					: \SMW\Services\ServicesFactory::getInstance()->getStore();
-				$result = NativeSemanticApi::query($store, array_values($query), $this->telemetry, $this->semanticOrigin);
-				$queryFailed = false;
-			} finally { $this->telemetry?->semanticFinish($this->semanticOrigin, 'query', $queryStarted, $queryFailed); }
-			// Keep SMW's formatted printouts and the established one-based row shape.
-			$resultStarted = $this->telemetry?->start();
-			try {
-				$values = NativeSemanticApi::format($result);
-				$converted = new SemanticReadResult(SemanticReadResult::values($values),
-					$values === null && EmptyParentQuery::certified($result, $query));
-				$failed = false;
-				return $converted;
-			} finally { $this->telemetry?->semanticFinish($this->semanticOrigin, 'result', $resultStarted, $failed); }
-		} catch (\Throwable $e) {
-			DatabaseFailure::rethrow($e);
-			// A recoverable query failure is not a successful empty result.
-			// Never publish a partial render to any cache, irrespective of the
-			// retired semantic dependency tracking configuration.
-			$this->parser->getOutput()->updateCacheExpiry(0);
-			$this->telemetry?->problem('semantic-query', 'exception', $e);
-			return new SemanticReadResult(null);
-		}
-		finally {
-			$this->telemetry?->semanticFinish($this->semanticOrigin, 'read', $started, $failed);
-			$this->telemetry?->finish('semantic-query', $started);
 		}
 	}
 	public function titleInfo(string $text): ?array {

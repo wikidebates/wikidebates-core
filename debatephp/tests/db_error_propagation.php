@@ -7,10 +7,6 @@ namespace Wikimedia\Rdbms {
 
 namespace {
 	require __DIR__ . '/bootstrap.php';
-	require __DIR__ . '/semantic_api_double.php';
-	\MediaWiki\Extension\DebatePHP\Tests\SemanticApiDouble::$onQuery = static function(): void {
-		throw new \Wikimedia\Rdbms\DBError('Simulated SQL failure');
-	};
 
 	use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 	use MediaWiki\Extension\DebatePHP\MediaWikiContext;
@@ -27,21 +23,5 @@ namespace {
 		}
 	}
 
-	// Construct without MediaWiki in order to exercise the SMW exception boundary.
-	$reflection = new \ReflectionClass( MediaWikiContext::class );
-	$context = $reflection->newInstanceWithoutConstructor();
-	$telemetry = $reflection->getProperty( 'telemetry' );
-	$telemetry->setValue( $context, null );
-
-	$rethrows = false;
-	try {
-		$context->readSemantic( [ 1 => '[[Test::value]]' ], 'other' );
-	} catch ( DBError $e ) {
-		$rethrows = true;
-	}
-	if ( !$rethrows ) {
-		throw new \RuntimeException( 'MediaWikiContext::readSemantic swallowed database error' );
-	}
-
-	echo "Database failures propagate through the native guard and SMW query boundary; ordinary fallback preserved\n";
+	echo "Database failures propagate through the native guard; ordinary fallback preserved\n";
 }

@@ -135,8 +135,7 @@ client only. The recent-contributions panel keeps its existing parse route.
 ## Read-only comparison on the live wiki
 
 After deploying the new code, compare the existing revision-timeline scan
-against the diagnostic per-category-page latest-human-revision query, and
-two independent samples against one incrementally shared sample:
+against the diagnostic per-category-page latest-human-revision query:
 
     php maintenance/run.php Wikidebates:BenchmarkRecentDebates --wiki=fr --repeats=3
     php maintenance/run.php Wikidebates:BenchmarkRecentDebates --wiki=en --repeats=3

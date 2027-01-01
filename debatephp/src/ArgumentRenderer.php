@@ -9,7 +9,6 @@ class ArgumentRenderer {
 	use RendererSupport;
 
 	private ?FifoCache $cardTitleCache = null;
-	private ?FifoCache $nativeSemanticCache = null;
 	protected ArgumentContext $context;
 	protected array $JUSTIFICATION_WARNING_BANNER_KEYS;
 	protected array $OBJECTION_WARNING_BANNER_KEYS;
@@ -18,7 +17,6 @@ class ArgumentRenderer {
 	protected array $SUMMARY_WARNING_BANNER_KEYS;
 	protected ?array $SUMMARY_WARNING_ALIASES;
 	protected array $DISPLAYED_TITLE_WARNING_BANNER_KEYS;
-	protected $SMW_TITLES_CACHE;
 	private ?string $encodedCardTitleSource = null;
 	private string $encodedCardTitle = '';
 	private bool $pendingInitialization = false;
@@ -132,29 +130,7 @@ class ArgumentRenderer {
 		return sprintf('<span class="wk-adddata-link">%s</span>', $link);
 	}
 
-	protected function pfProp(?array $PF = null, $k = null, $fallback = null) {
-		$value = trim(NativeText::field($PF[$k] ?? null), NativeText::ASCII_WHITESPACE);
-		return $value !== '' ? $value : ($fallback === false ? '' : ($fallback ?? ''));
-	}
 
-	protected function smwPropRef(?array $PF = null, $key = null) {
-		if (($key === 'authors')) {
-			return $this->pfProp($PF, 'prop_author');
-		}
-		if (($key === 'article_name')) {
-			return $this->pfProp($PF, 'prop_article_name');
-		}
-		if (($key === 'work_name')) {
-			return $this->pfProp($PF, 'prop_work_name');
-		}
-		if (($key === 'publishing_house')) {
-			return $this->pfProp($PF, 'prop_publishing_house');
-		}
-		if (($key === 'place_of_publication')) {
-			return $this->pfProp($PF, 'prop_place_of_publication');
-		}
-		return '';
-	}
 
 	protected function subMsg($lang = null, $key = null, ...$rest) {
 		return $this->L($lang, 'subsection_banners', $key, ...$rest);
@@ -316,14 +292,6 @@ class ArgumentRenderer {
 		return $out;
 	}
 
-	protected function smwKeyFromArray(array $q): string {
-		return CacheKey::semantic($q);
-	}
-
-	protected function makeSMWCache(): ParentRelations {
-		return new ParentRelations;
-	}
-
 	protected function renderTitleWarnings($pv = null, ?array &$cats = null, $lang = null) {
 		$title = NativeText::field($pv['rawTitle']);
 		if (($title === '')) {
@@ -386,7 +354,6 @@ class ArgumentRenderer {
 		return implode('', $out);
 	}
 
-	/** Retain the one-based envelope only at the remaining SMW/legacy boundary. */
 	/** Trim and deduplicate strings without changing their first-seen order. */
 	private function uniqueStrings(iterable $values): array {
 		$out = [];
@@ -399,164 +366,6 @@ class ArgumentRenderer {
 			}
 		}
 		return $out;
-	}
-
-	/** Deduplicate page titles, not their raw SMW representations. Preserve first-seen order. */
-	protected function uniqueParentTitles(array $titles): array {
-		$out = [];
-		$seen = [];
-		foreach ($titles as $title) {
-			$title = $this->canonicalTitle($this->normalizeTitleForCard($title));
-			$key = $this->normTitle($title);
-			if ($key !== '' && !isset($seen[$key])) {
-				$seen[$key] = true;
-				$out[] = $title;
-			}
-		}
-		return $out;
-	}
-
-	/** Extract the first non-nil/non-false title field, including an explicit empty string. */
-	private function semanticRowTitle(mixed $row): mixed {
-		foreach (['fulltext', 'page', 1] as $key) {
-			$value = $row[$key] ?? null;
-			if ($value !== null && $value !== false) {
-				return $value;
-			}
-		}
-		return null;
-	}
-
-	protected function smwAskTitles(string $condition, string $origin): array {
-		$query = [1 => $condition, 2 => 'limit=200', 3 => 'link=none'];
-		$key = "TITLES\n" . $this->smwKeyFromArray($query);
-		$hit = $this->cacheGet($this->SMW_TITLES_CACHE, $key);
-		if ($hit !== null) {
-			$this->smwCacheHit($origin, 'titles');
-			return $hit;
-		}
-		$rows = $this->readSemantic($query, $origin)->rows;
-		$out = [];
-		$seen = [];
-		foreach (SemanticReadResult::sequence($rows ?? []) as $row) {
-			$title = $this->semanticRowTitle($row);
-			if (is_string($title) && $title !== '' && !isset($seen[$title])) {
-				$seen[$title] = true;
-				$out[] = $title;
-			}
-		}
-		$this->cachePut($this->SMW_TITLES_CACHE, $key, $out);
-		return $out;
-	}
-
-	protected function normTitle($s = null) {
-		$s = NativeText::field($s);
-		$s = str_replace('_', ' ', $s);
-		return trim($s, NativeText::ASCII_WHITESPACE);
-	}
-
-	protected function smwSafeTitle($s = null) {
-		$s = $this->canonicalTitle($s);
-		if ($s === '') {
-			return '';
-		}
-		// Retain the existing fragment and forbidden-character policy exactly.
-		$s = trim(preg_replace('/#[^\n]*$/D', '', $s), NativeText::ASCII_WHITESPACE);
-		return strpbrk($s, '[]{}|<>') === false ? $s : '';
-	}
-
-	protected function containsTitle($val = null, $target = null): bool {
-		$target = $this->normTitle($target);
-		if ($target === '' || $val === null) {
-			return false;
-		}
-		$checkOne = function($value) use ($target, &$checkOne): bool {
-			if (is_string($value)) {
-				return $this->normTitle($value) === $target;
-			}
-			if (!is_array($value)) {
-				return false;
-			}
-			foreach (['fulltext', 'page', 'name', 'title'] as $key) {
-				$title = $value[$key] ?? null;
-				if ($title !== null && $title !== false) {
-					if (is_string($title) && $this->normTitle($title) === $target) {
-						return true;
-					}
-					break;
-				}
-			}
-			foreach (SemanticReadResult::sequence($value) as $child) {
-				if ($checkOne($child)) {
-					return true;
-				}
-			}
-			return false;
-		};
-		return $checkOne($val);
-	}
-
-	protected function ensureDebateParents($pv = null, ?ParentRelations $cache = null, ?array $PF = null): void {
-		if ($cache === null || $cache->proDebates !== null) {
-			return;
-		}
-		[$cache->proDebates, $cache->conDebates] = $this->findParents(
-			$this->smwSafeTitle($pv['rawTitle']),
-			NativeText::field($PF['prop_arg_pro']), NativeText::field($PF['prop_arg_con']),
-			'pro', 'con', 'debate-parents'
-		);
-	}
-
-	protected function ensureArgumentParents($pv = null, ?ParentRelations $cache = null, ?array $PF = null): void {
-		if ($cache === null || $cache->justificationParents !== null) {
-			return;
-		}
-		[$cache->justificationParents, $cache->objectionParents] = $this->findParents(
-			$this->smwSafeTitle($pv['rawTitle']),
-			NativeText::field($PF['prop_justif']), NativeText::field($PF['prop_obj']),
-			'justif', 'obj', 'argument-parents'
-		);
-	}
-
-	/** Both relation pairs use the same ordered union and certified-empty fallback policy. */
-	private function findParents(
-		string $title, string $firstProperty, string $secondProperty,
-		string $firstAlias, string $secondAlias, string $origin
-	): array {
-		if ($title === '' || $firstProperty === '' || $secondProperty === '') {
-			return [[], []];
-		}
-		$firstCondition = '[[' . $firstProperty . '::' . $title . ']]';
-		$secondCondition = '[[' . $secondProperty . '::' . $title . ']]';
-		$query = [1 => $firstCondition . ' OR ' . $secondCondition,
-			2 => '?' . $firstProperty . '=' . $firstAlias,
-			3 => '?' . $secondProperty . '=' . $secondAlias, 4 => 'limit=200', 5 => 'link=none'];
-		$result = $this->readSemantic($query, $origin);
-		$first = [];
-		$second = [];
-		$seenFirst = [];
-		$seenSecond = [];
-		foreach (SemanticReadResult::sequence($result->rows ?? []) as $row) {
-			$page = $this->semanticRowTitle($row);
-			if (!is_string($page) || $page === '') {
-				continue;
-			}
-			if ($this->containsTitle($row[$firstAlias] ?? null, $title) && !isset($seenFirst[$page])) {
-				$seenFirst[$page] = true;
-				$first[] = $page;
-			}
-			if ($this->containsTitle($row[$secondAlias] ?? null, $title) && !isset($seenSecond[$page])) {
-				$seenSecond[$page] = true;
-				$second[] = $page;
-			}
-		}
-		if ($first === [] && $second === [] && !$result->completeEmpty) {
-			$first = $this->uniqueStrings($this->smwAskTitles($firstCondition, $origin));
-			$second = $this->uniqueStrings($this->smwAskTitles($secondCondition, $origin));
-		} elseif ($result->completeEmpty) {
-			$this->context->skipEmptyParentFallback($origin);
-		}
-		return [$this->uniqueParentTitles($first), $this->uniqueParentTitles($second)];
 	}
 
 	protected function breadcrumbLenByteSafe($ch = null) {
@@ -620,7 +429,6 @@ class ArgumentRenderer {
 ' . NativeText::field($typeValue));
 		$cached = $this->cacheGet($this->CARD_CACHE, $key);
 		if (($cached !== null)) {
-			$this->smwCacheHit('cards', 'card');
 			return $cached;
 		}
 		$rendered = $this->renderHoverCard($targetTitle, $currentArgTitle, $typeValue);
@@ -680,7 +488,6 @@ class ArgumentRenderer {
 		if (($cache === null || ($cache->justificationCards !== null))) {
 			return null;
 		}
-		$this->ensureArgumentParents($pv, $cache, $PF);
 		$argTitle = $pv['rawTitle'];
 		$typeArgument = 'argument';
 		$cj = [];
@@ -741,7 +548,6 @@ class ArgumentRenderer {
 		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}
-		$this->ensureDebateParents($pv, $cache, $PF);
 		$this->ensureDebateCards($pv, $cache, $lang, $PF);
 		$out = [];
 		$nTous = count($cache->breadcrumbDebates ?? []);
@@ -767,7 +573,6 @@ class ArgumentRenderer {
 		if (!$this->hasParentNavigation($cache)) {
 			return '';
 		}
-		$this->ensureArgumentParents($pv, $cache, $PF);
 		$this->ensureArgumentCards($pv, $cache, $PF);
 		$out = [];
 		if (!empty($cache->justificationParents)) {
@@ -821,8 +626,7 @@ class ArgumentRenderer {
 		// Keep the same-day initialization grace period, using the stored revision.
 		$publicationDate = $this->context->publicationDate();
 		if ($publicationDate === null || substr($publicationDate, 0, 10) === $this->context->currentDate()) {
-			// The initial render may precede the automatic parent edit and its SMW
-			// index. A delayed parser-cache write must never preserve that orphan.
+			// The initial render may precede the automatic parent edit. A delayed parser-cache write must never preserve that orphan.
 			$this->pendingInitialization = $this->hasParentNavigation($cache) && preg_match('/^.+@[1-9][0-9]*$/D', $initRaw) === 1;
 			return $orphanBanner;
 		}
@@ -895,7 +699,7 @@ class ArgumentRenderer {
 			return;
 		}
 		// One optional complete observation supplies all four parent roles
-		// and both breadcrumb lists. Null preserves the existing SMW path.
+		// and both breadcrumb lists.
 		if ($this->context instanceof NativeParentNavigationContext) {
 			$navigation = $this->context->readParentNavigation(
 				$pv['rawTitle'], $lang === null || $lang === false ? 'fr' : $lang);
@@ -911,7 +715,7 @@ class ArgumentRenderer {
 				return;
 			}
 		}
-		if (!$this->hasSMW() && $this->context instanceof MediaWikiContext &&
+		if ($this->context instanceof MediaWikiContext &&
 			$this->context->reviewedNavigationRequired()) {
 			// A refused or unsupported read is not proof of orphanhood.
 			$cache->navigationUnavailable = true;
@@ -919,82 +723,8 @@ class ArgumentRenderer {
 			$cache->breadcrumbDebates = [];
 			return;
 		}
-		$this->ensureLegacyBreadcrumbSelection($pv, $cache, $cats, $lang, $PF);
-	}
-
-	/** The legacy breadcrumb reader is also used for isolated SMW writes. */
-	private function ensureLegacyBreadcrumbSelection($pv, ParentRelations $cache, ?array &$cats, $lang, array $PF): void {
 		$cache->breadcrumbChains = [];
 		$cache->breadcrumbDebates = [];
-		if (!$this->hasSMW()) {
-			return;
-		}
-		if ($lang === null || $lang === false) {
-			$lang = 'fr';
-		}
-		$title = $this->smwSafeTitle($pv['rawTitle']);
-		$propBreadcrumb = NativeText::field($PF['prop_breadcrumb']);
-		$propPro = NativeText::field($PF['prop_arg_pro']);
-		$propCon = NativeText::field($PF['prop_arg_con']);
-		$propJustif = NativeText::field($PF['prop_justif']);
-		$propObj = NativeText::field($PF['prop_obj']);
-		if ($title === '' || $propBreadcrumb === '' || $propPro === '' || $propCon === '' || $propJustif === '' || $propObj === '') {
-			return;
-		}
-		$query = [1 => '[[' . $propJustif . '::' . $title . ']] OR [[' . $propObj . '::' . $title
-			. ']] OR [[' . $propPro . '::' . $title . ']] OR [[' . $propCon . '::' . $title . ']]',
-			2 => '?' . $propBreadcrumb . '=chain', 3 => 'limit=200', 4 => 'link=none'];
-		$result = $this->readSemantic($query, 'breadcrumb');
-		$best = [];
-		foreach (SemanticReadResult::sequence($result->rows ?? []) as $row) {
-			$chain = $row['chain'] ?? null;
-			foreach (is_array($chain) ? SemanticReadResult::sequence($chain) : [$chain] as $value) {
-				if (!is_string($value) || $value === '') {
-					continue;
-				}
-				$parts = [];
-				foreach (explode('⟭', $value) as $part) {
-					$part = trim($part, NativeText::ASCII_WHITESPACE);
-					if ($part !== '') {
-						$parts[] = $part;
-					}
-				}
-				if ($parts === []) {
-					continue;
-				}
-				$root = $this->canonicalTitle($this->normalizeTitleForCard($parts[0]));
-				$length = count($parts);
-				if ($root !== '' && (!isset($best[$root]) || $length < $best[$root]['len'])) {
-					$best[$root] = ['root' => $root, 'chain' => implode('⟭', $parts), 'len' => $length];
-				}
-			}
-		}
-		// Prefer all nearby debates; keep the nearest one if none is nearby.
-		$selected = array_filter($best, static fn(array $item): bool => $item['len'] < 4);
-		if ($selected === [] && $best !== []) {
-			$shortest = null;
-			foreach ($best as $item) {
-				if ($shortest === null || $item['len'] < $shortest['len'] ||
-					($item['len'] === $shortest['len'] && strcmp($item['root'], $shortest['root']) < 0)) {
-					$shortest = $item;
-				}
-			}
-			$selected = [$shortest];
-		}
-		$chains = [];
-		$debates = [];
-		$tooLong = false;
-		foreach ($selected as $item) {
-			$chain = $item['chain'] . '⟭' . $title;
-			$tooLong = $this->breadcrumbLenByteSafe($chain) > 4 || $tooLong;
-			$chains[] = $chain;
-			$debates[] = $item['root'];
-		}
-		if ($tooLong) {
-			$cats[] = '[[Category:' . $this->L($lang, 'categories', 'breadcrumb_too_long') . ']]';
-		}
-		$cache->breadcrumbChains = $this->uniqueStrings($chains);
-		$cache->breadcrumbDebates = $this->uniqueParentTitles($debates);
 	}
 
 	protected function renderArgumentItemBanners($itemWarnings = null, $pv = null, $lang = null, ?array &$cats = null): array {
@@ -1178,27 +908,6 @@ class ArgumentRenderer {
 		$date = $item['date'];
 		$link = $item['link'];
 		$warnings = $item['warnings'];
-		$this->vset('WD_QUOTES_MAX', (string)$idx);
-		if (($authors !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_AUTHORS') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_AUTHORS', ($cur === '' ? $authors : $cur . ',' . $authors));
-		}
-		if (($article !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_ARTICLES') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_ARTICLES', ($cur === '' ? $article : $cur . ',' . $article));
-		}
-		if (($work !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_WORKS') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_WORKS', ($cur === '' ? $work : $cur . ',' . $work));
-		}
-		if (($publisher !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_PUBLISHERS') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_PUBLISHERS', ($cur === '' ? $publisher : $cur . ',' . $publisher));
-		}
-		if (($place !== '')) {
-			$cur = trim(($this->vget('WD_QUOTES_PLACES') ?? ''), NativeText::ASCII_WHITESPACE);
-			$this->vset('WD_QUOTES_PLACES', ($cur === '' ? $place : $cur . ',' . $place));
-		}
 		$warnHtml = '';
 		if (($warnings !== '')) {
 			$lookup = $this->buildSummaryLabelLookup($lang, $this->QUOTE_WARNING_BANNER_KEYS);
@@ -1275,9 +984,6 @@ class ArgumentRenderer {
 		$html = ($bq . '
 ' . implode('', $ref) . '
 ');
-		if ((($idx >= 1) && ($idx <= 4))) {
-			$this->vset(('WD_QUOTE_' . (string)$idx), $html);
-		}
 		return $html;
 	}
 
@@ -1293,105 +999,6 @@ class ArgumentRenderer {
 		return implode('', $out);
 	}
 
-	protected function setSemanticData($args = null, $pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null, $maps = null, $rawB = null, $rawW = null, $rawV = null) {
-		$props = [];
-		if ($this->hasSMW()) {
-			// During the coexistence pilot, SQL is an HTML/SEO reader only.
-			// SMW's parser function can schedule persistence from parser
-			// output, so never feed a different native parent or chain into
-			// the legacy store, even on a nominal page-view parse.
-			if ($cache?->nativeNavigation) {
-				$cache = new ParentRelations();
-				$legacyCategories = [];
-				$this->ensureLegacyBreadcrumbSelection($pv, $cache, $legacyCategories, $lang, $PF);
-			}
-			$this->ensureDebateParents($pv, $cache, $PF);
-			$this->ensureArgumentParents($pv, $cache, $PF);
-			{
-				$chains = $this->uniqueStrings(($cache->breadcrumbChains ?? []));
-				if ((((count($chains) > 0) && ($PF['prop_breadcrumb'] !== null && $PF['prop_breadcrumb'] !== false)) && ($PF['prop_breadcrumb'] !== ''))) {
-					$props[$PF['prop_breadcrumb']] = $chains;
-				}
-				if ((($PF['prop_parent_debate'] !== null && $PF['prop_parent_debate'] !== false) && ($PF['prop_parent_debate'] !== ''))) {
-					$dp = $this->uniqueStrings(($cache->breadcrumbDebates ?? []));
-					if ((count($dp) > 0)) {
-						$props[$PF['prop_parent_debate']] = $dp;
-					}
-				}
-			}
-			{
-				$parents = [];
-				foreach ($cache->justificationParents ?? [] as $x) {
-					$parents[] = $this->canonicalTitle($x);
-				}
-				foreach ($cache->objectionParents ?? [] as $x) {
-					$parents[] = $this->canonicalTitle($x);
-				}
-				$parents = $this->uniqueStrings($parents);
-				if ((((count($parents) > 0) && ($PF['prop_parent_argument'] !== null && $PF['prop_parent_argument'] !== false)) && ($PF['prop_parent_argument'] !== ''))) {
-					$props[$PF['prop_parent_argument']] = $parents;
-				}
-			}
-		}
-		$justif = $maps['justif'] ?? [];
-		$obj = $maps['obj'] ?? [];
-		{
-			$lst = [];
-			foreach ($justif['items'] ?? [] as $it) {
-				$t = $this->canonicalTitle($it['page']);
-				if (($t !== '')) {
-					$lst[] = $t;
-				}
-			}
-			$lst = $this->uniqueStrings($lst);
-			if ((((count($lst) > 0) && ($PF['prop_justif'] !== null && $PF['prop_justif'] !== false)) && ($PF['prop_justif'] !== ''))) {
-				$props[$PF['prop_justif']] = $lst;
-			}
-		}
-		{
-			$lst = [];
-			foreach ($obj['items'] ?? [] as $it) {
-				$t = $this->canonicalTitle($it['page']);
-				if (($t !== '')) {
-					$lst[] = $t;
-				}
-			}
-			$lst = $this->uniqueStrings($lst);
-			if ((((count($lst) > 0) && ($PF['prop_obj'] !== null && $PF['prop_obj'] !== false)) && ($PF['prop_obj'] !== ''))) {
-				$props[$PF['prop_obj']] = $lst;
-			}
-		}
-		$mc = ($args['keywords'] ?? null);
-		if ((($mc !== null && $mc !== false) && ($mc !== ''))) {
-			$list = array_values($this->csvValues($mc, ','));
-			if ((count($list) > 0)) {
-				$props[$PF['prop_keyword']] = $list;
-			}
-		}
-		if (((($args['dedicated-debate'] ?? null) !== null && ($args['dedicated-debate'] ?? null) !== false) && (($args['dedicated-debate'] ?? null) !== ''))) {
-			$props[$PF['prop_detailed_debate']] = $this->canonicalTitle(($args['dedicated-debate'] ?? null));
-		}
-		$quoteProperties = [
-			'WD_QUOTES_AUTHORS' => 'authors',
-			'WD_QUOTES_ARTICLES' => 'article_name',
-			'WD_QUOTES_WORKS' => 'work_name',
-			'WD_QUOTES_PUBLISHERS' => 'publishing_house',
-			'WD_QUOTES_PLACES' => 'place_of_publication'
-		];
-		foreach ($quoteProperties as $variable => $property) {
-			$raw = trim($this->vget($variable) ?? '', NativeText::ASCII_WHITESPACE);
-			if ($raw === '') {
-				continue;
-			}
-			$values = $this->uniqueStrings($this->csvValues($raw, ','));
-			if ($values !== []) {
-				SemanticProperties::add($props, $this->smwPropRef($PF, $property), $values, true);
-			}
-		}
-		if ($props !== []) {
-			$this->smwSetSafe($props);
-		}
-	}
 
 	protected function seoL($lang = null, $key = null, ...$rest) {
 		return $this->context->message('Argument.seo', $lang, $key, ...$rest);
@@ -1581,8 +1188,6 @@ class ArgumentRenderer {
 	}
 
 	protected function renderArgumentSchemaJSONLD($args = null, $pv = null, $lang = null, ?ParentRelations $cache = null, ?array $PF = null, $maps = null) {
-		$this->ensureDebateParents($pv, $cache, $PF);
-		$this->ensureArgumentParents($pv, $cache, $PF);
 		$schemaCategories = [];
 		$this->ensureBreadcrumbSelection($pv, $cache, $schemaCategories, $lang, $PF);
 		$websiteNode = $this->wkBuildWebsiteNode($lang);
@@ -1688,24 +1293,12 @@ class ArgumentRenderer {
 
 	public function render($frame = null) {
 		$this->pendingInitialization = false;
-		$this->nativeSemanticCache = null;
 		$this->decodedReferences = null;
 		$this->cardTitleCache = null;
 		$this->encodedCardTitleSource = null;
 		$this->encodedCardTitle = '';
 		$this->SUMMARY_WARNING_ALIASES = null;
-		$this->vset('WD_QUOTES_AUTHORS', '');
-		$this->vset('WD_QUOTES_ARTICLES', '');
-		$this->vset('WD_QUOTES_WORKS', '');
-		$this->vset('WD_QUOTES_PUBLISHERS', '');
-		$this->vset('WD_QUOTES_PLACES', '');
-		$this->vset('WD_QUOTES_MAX', '');
-		$this->vset('WD_QUOTE_1', '');
-		$this->vset('WD_QUOTE_2', '');
-		$this->vset('WD_QUOTE_3', '');
-		$this->vset('WD_QUOTE_4', '');
 		$this->CARD_CACHE = $this->cacheMake(600);
-		$this->SMW_TITLES_CACHE = $this->cacheMake(250);
 		$args = $this->getArgs($frame);
 		// Missing parameters stay absent; explicit "0" is not an empty field.
 		foreach (['summary', 'quotes', 'bibliography', 'webliography', 'videography',
@@ -1733,7 +1326,7 @@ class ArgumentRenderer {
 		$lang = $this->detectLang($args);
 		$pv = $this->computePageVars();
 		$pv['lang'] = $lang;
-		$cache = $this->makeSMWCache();
+		$cache = new ParentRelations();
 		[$pieces, $cats] = [[], []];
 		$PF = [];
 		$PF['file_search'] = $this->L($lang, 'files', 'search');
@@ -1806,20 +1399,6 @@ class ArgumentRenderer {
 		$PF['cat_has_detailed_debate'] = $this->L($lang, 'categories', 'has_detailed_debate');
 		$PF['cat_content_to_transfer'] = $this->L($lang, 'categories', 'content_to_transfer');
 		$PF['cat_no_authors'] = $this->L($lang, 'categories', 'authors_missing');
-		$PF['prop_keyword'] = $this->L($lang, 'props', 'keyword');
-		$PF['prop_detailed_debate'] = $this->L($lang, 'props', 'detailed_debate');
-		$PF['prop_author'] = $this->L($lang, 'props', 'author');
-		$PF['prop_article_name'] = $this->L($lang, 'props', 'article_name');
-		$PF['prop_work_name'] = $this->L($lang, 'props', 'work_name');
-		$PF['prop_publishing_house'] = $this->L($lang, 'props', 'publishing_house');
-		$PF['prop_place_of_publication'] = $this->L($lang, 'props', 'place_of_publication');
-		$PF['prop_arg_pro'] = $this->L($lang, 'props', 'arg_pro');
-		$PF['prop_arg_con'] = $this->L($lang, 'props', 'arg_con');
-		$PF['prop_justif'] = $this->L($lang, 'props', 'justif');
-		$PF['prop_obj'] = $this->L($lang, 'props', 'obj');
-		$PF['prop_breadcrumb'] = $this->L($lang, 'props', 'breadcrumb');
-		$PF['prop_parent_debate'] = $this->L($lang, 'props', 'parent_debate');
-		$PF['prop_parent_argument'] = $this->L($lang, 'props', 'parent_argument');
 		$PF['cat_initialized'] = $this->L($lang, 'categories', 'initialized');
 		$PF['cat_uninitialized'] = $this->L($lang, 'categories', 'uninitialized');
 		$PF['init_warning_title'] = $this->L($lang, 'text', 'init_warning_title');
@@ -2002,7 +1581,6 @@ class ArgumentRenderer {
 		if (!$hasResume && !$hasQuotes && !$hasRefs) {
 			$cats[] = ('[[Category:' . $PF['cat_no_content'] . ']]');
 		}
-		$this->setSemanticData($args, $pv, $lang, $cache, $PF, $maps, $rawB, $rawW, $rawV);
 		$this->renderFullSEO($args, $pv, $lang);
 		$pieces[] = implode('', $cats);
 		$pieces[] = ('<span id="bouton-renommer" class="bouton-modifier navigation-not-searchable noprint" style="display: none;">[[Special:MovePage/' . $pv['encoded'] . '| ' . $PF['rename_link_text'] . ']]</span>');
@@ -2015,25 +1593,10 @@ class ArgumentRenderer {
 	}
 
 	private function hasParentNavigation(?ParentRelations $cache): bool {
-		return ($cache?->nativeNavigation ?? false) || $this->hasSMW();
+		return $cache?->nativeNavigation ?? false;
 	}
-	protected function hasSMW() { return $this->context->smwAvailable(); }
-	protected function vset($name, $value) { $this->context->variableSet($name, $value === false ? 'false' : NativeText::field($value)); }
-	protected function vget($name) { return $this->context->variableGet($name); }
 	protected function titleNewCached($text) { return $this->context->titleInfo($text); }
 	protected function absUrlFromTitle($title, $query) { return $this->context->fullUrl($title, $query) ?? $this->context->localUrl($title, $query) ?? ''; }
-	protected function readSemantic(array $query, string $origin): SemanticReadResult {
-		if (!$this->hasSMW()) { return new SemanticReadResult(null); }
-		$cache = $this->nativeSemanticCache ??= new FifoCache(250);
-		$key = $this->smwKeyFromArray($query);
-		$hit = $cache->get($key);
-		if ($hit !== null) { $this->smwCacheHit($origin, 'query'); return $hit; }
-		$result = $this->context->readSemantic($query, $origin);
-		$cache->put($key, $result);
-		return $result;
-	}
-	protected function smwCacheHit(string $origin, string $layer): void {
-		if ($this->context instanceof SemanticProfilingContext) { $this->context->smwCacheHit($origin, $layer); }
-	}
+
 	protected function L($lang = null, $section = null, $key = null, ...$rest) { return $this->context->message('Argument.' . $section, $lang, $key, ...$rest); }
 }

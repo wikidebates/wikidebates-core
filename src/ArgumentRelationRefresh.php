@@ -2,14 +2,11 @@
 
 namespace MediaWiki\Extension\Wikidebates;
 
-use MediaWiki\Content\WikitextContent;
 use MediaWiki\Deferred\DeferredUpdates;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphRenderCache;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
-use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 use Wikimedia\Rdbms\IDBAccessObject;
 
@@ -42,7 +39,7 @@ final class ArgumentRelationRefresh {
 			// A delayed doPurge on the unchanged child can close a newly
 			// certified fence. Keep strict cache invalidation when file
 			// retention is off, but do not manufacture another mutation.
-			self::invalidate( $title, NativeSemanticApi::available() || !GraphReadReview::enabled() );
+			self::invalidate( $title, !GraphReadReview::enabled() );
 			return;
 		}
 		$services->getParserCache()->deleteOptionsKey(
@@ -50,72 +47,19 @@ final class ArgumentRelationRefresh {
 		);
 	}
 
-	private static function current( Title $title, int $id, ?int $revisionId = null ): ?RevisionRecord {
+	private static function current( Title $title, int $id ): ?RevisionRecord {
 		$revision = MediaWikiServices::getInstance()->getRevisionLookup()
 			->getRevisionByTitle( $title, 0, IDBAccessObject::READ_LATEST );
-		return $revision && $revision->getPageId() === $id &&
-			( $revisionId === null || $revision->getId() === $revisionId ) ? $revision : null;
+		return $revision && $revision->getPageId() === $id ? $revision : null;
 	}
 
-	/**
-	 * While SMW is installed, it queues title-change and secondary updates. A page may be
-	 * rendered with incomplete relations before these run. Finish the small
-	 * relevant sequence after the native commit and before the response.
-	 * Each callback has its own MediaWiki-managed transaction round.
-	 *
-	 * A null source revision denotes the newly created redirect; verify its
-	 * actual destination. Otherwise refresh only the parent revision we saved.
-	 *
-	 * @param array<array{title:Title,id:int,revision:?int}> $sources
-	 */
-	public static function afterRename( Title $child, int $childId, array $sources ): void {
+	/** Invalidate the current moved child after commit, without creating graph mutations. */
+	public static function afterRename( Title $child, int $childId ): void {
 		$db = MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase();
-		if ( !NativeSemanticApi::available() ) {
-			// In reviewed native mode, the move and source edits are already
-			// captured. Cache admission checks the current title, revision,
-			// permissions and graph epoch. Do not touch page_touched here:
-			// a late callback can otherwise dirty an already repaired graph.
-			// Keep the targeted parser/fragment invalidation, and preserve
-			// the ordinary purge for unreviewed installations.
-			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childId ): void {
-				$revision = self::current( $child, $childId );
-				if ( $revision ) {
-					self::invalidate( $child, !GraphReadReview::enabled() );
-				}
-			}, DeferredUpdates::PRESEND, $db );
-			return;
-		}
-		foreach ( $sources as $source ) {
-			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childId, $source ): void {
-				if ( !self::current( $child, $childId ) ) {
-					return;
-				}
-				$title = $source['title'];
-				$revision = self::current( $title, $source['id'], $source['revision'] );
-				if ( !$revision ) {
-					return;
-				}
-				if ( $source['revision'] === null ) {
-					$content = $revision->getContent( SlotRecord::MAIN );
-					if ( !$content instanceof WikitextContent ||
-						!$content->getRedirectTarget()?->equals( $child ) ) {
-						return;
-					}
-				}
-				ArgumentSemanticRefresh::update( $title );
-			}, DeferredUpdates::PRESEND, $db );
-		}
 		DeferredUpdates::addCallableUpdate( static function () use ( $child, $childId ): void {
-			if ( !self::current( $child, $childId ) ) {
-				return;
+			if ( self::current( $child, $childId ) ) {
+				self::invalidate( $child, !GraphReadReview::enabled() );
 			}
-			ArgumentSemanticRefresh::update( $child );
-			// Only invalidate after the fresh semantic data has committed.
-			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childId ): void {
-				if ( self::current( $child, $childId ) ) {
-					self::invalidate( $child );
-				}
-			}, DeferredUpdates::PRESEND, MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase() );
 		}, DeferredUpdates::PRESEND, $db );
 	}
 }
