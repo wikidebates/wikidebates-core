@@ -385,6 +385,18 @@ function fsArgumentMapWithoutStoredFields(ArgumentMapCache $cache): array {
 		}
 	}
 	check($dependency, 'Dedicated debate registers the actual source revision');
+	$alias = 'WD FS redirected dedicated debate';
+	fsSave($alias, '#REDIRECT [[' . $page . ']]');
+	fsFlush();
+	$redirected = $services->getParserFactory()->create()->parse(
+		str_replace($page, $alias, $consumerSource), $consumerTitle, ParserOptions::newFromAnon());
+	check(str_contains($redirected->getRawText(), $alias) &&
+		!str_contains($redirected->getRawText(), 'encart-debat-detaille'),
+		'A redirected dedicated debate retains its link without embedding a map');
+	check($redirected->isCacheable(), 'A link-only debate does not expire its argument');
+	$required = $services->getParserFactory()->create()->parse(
+		'{{#argumentmap:render|' . $alias . '}}', $consumerTitle, ParserOptions::newFromAnon());
+	check(!$required->isCacheable(), 'A required map still rejects a redirected target');
 	if ( !defined( 'WD_TEST_NATIVE_ONLY' ) ) {
 		$articleData = fsSnapshot($article->getExtensionData(\SMW\ParserData::DATA_ID));
 		$dedicatedProperty = str_replace(' ', '_', $i18n->message('Argument.props', 'en', 'detailed_debate'));
