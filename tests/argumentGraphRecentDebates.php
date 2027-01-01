@@ -156,10 +156,12 @@ $b = 'WD native recent B child';
 $orphan = 'WD native recent orphan';
 $robotOnly = 'WD native recent robot only';
 $key = static fn ( string $name ): string => str_replace( ' ', '_', $name );
-$saveAt = static function ( string $name, string $source, string $timestamp ): void {
+$saveAt = static function ( string $name, string $source, string $timestamp,
+	string $comment = 'Isolated Wikidebates integration test'
+): void {
 	MWTimestamp::setFakeTime( $timestamp );
 	try {
-		fsSave( $name, $source );
+		fsSave( $name, $source, null, $comment );
 		fsFlush();
 	} finally {
 		MWTimestamp::setFakeTime( false );
@@ -176,8 +178,12 @@ if ($readingRetainedSecurity) {
 	$commit();
 }
 $childSource = $argument( '|summary=WD graph readable summary' . ($readingRetainedSecurity ? ' changed' : '') );
-$saveAt( $b, $childSource, '20260105000000' );
-$saveAt( $a, $argument( $field( 'Justification', $b ) ), '20260104000000' );
+// Exercise both legacy HTML-encoded and ordinary Unicode revision comments.
+$encodedComment = 'WD encoded c&#39;est &quot;cit&eacute;&quot; &amp; d&#xE9;bat &rsquo; ' .
+	'&lt;img src=x onerror=alert(1)&gt; &#91;&#91;WD encoded link&#93;&#93; &amp;lt;';
+$plainComment = 'WD plain c\'est "cité" & débat ’ <img src=x onerror=alert(1)> &unknown;';
+$saveAt( $b, $childSource, '20260105000000', $encodedComment );
+$saveAt( $a, $argument( $field( 'Justification', $b ) ), '20260104000000', $plainComment );
 $saveAt( $alpha, $debate( $field( $roles[0], $a ) ), '20260101000000' );
 $saveAt( $beta, $debate( $field( $roles[1], $a ) ), '20260102000000' );
 $saveAt( $orphan, $argument(), '20260103000000' );
@@ -375,12 +381,21 @@ try {
 	same( $items, $diagnosticItems, 'Diagnostic observes the actual native reader' );
 	same( 'available', $diagnostic['status'], 'Successful native contribution diagnostic' );
 	same( count( $items ), $diagnostic['count'], 'No revision content in the diagnostic' );
+	same( [ $encodedComment, $plainComment ], array_column( $items, 'summary' ),
+		'Original stored revision comments are unchanged' );
 	foreach ( [ false, true ] as $registered ) {
 		$panelHtml = $apiHtml( $panelRequest( $alpha ), $registered );
 		check( str_contains( $panelHtml, 'onglet-externe' ) &&
 			!str_contains( $panelHtml, 'class="error"' ) &&
 			$hasTitle( $panelHtml, $b ) && $hasTitle( $panelHtml, $a ),
 			'Actual button ApiParse succeeds for both visitor types' );
+		// Strip real markup before decoding references, as in the browser's visible text.
+		$panelText = html_entity_decode( strip_tags( $panelHtml ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		check( str_contains( $panelText, 'WD encoded c\'est "cité" & débat ’ ' .
+			'<img src=x onerror=alert(1)> [[WD encoded link]] &lt;' ),
+			'Legacy decimal, hexadecimal and named entities render once as literal text' );
+		check( str_contains( $panelText, $plainComment ), 'Ordinary Unicode, raw HTML and unknown entities stay literal' );
+		check( !preg_match( '/<img\b[^>]*onerror/i', $panelHtml ), 'Neither encoded nor raw HTML can inject an element' );
 	}
 	same( [ $b, $a ], array_column( $items, 'title' ), 'Nested and direct human contributions sorted' );
 	same( [ $a, '' ], array_column( $items, 'argument_concerne' ), 'Debate-specific first argument on the selected path' );

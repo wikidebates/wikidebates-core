@@ -50,7 +50,7 @@ function fsFlush(array $blockedJobTypes = []): array {
 	throw new RuntimeException('Deferred updates did not converge');
 }
 
-function fsSave(string $name, string $text, ?string $model = null): void {
+function fsSave(string $name, string $text, ?string $model = null, string $comment = 'Isolated Wikidebates integration test'): void {
 	global $fsUser;
 	$services = MediaWikiServices::getInstance();
 	$title = Title::newFromText($name);
@@ -58,7 +58,7 @@ function fsSave(string $name, string $text, ?string $model = null): void {
 	$page = $services->getWikiPageFactory()->newFromTitle($title);
 	$updater = $page->newPageUpdater($fsUser);
 	$updater->setContent(SlotRecord::MAIN, ContentHandler::makeContent($text, $title, $model));
-	$updater->saveRevision(CommentStoreComment::newUnsavedComment('Isolated Wikidebates integration test'), EDIT_SUPPRESS_RC);
+	$updater->saveRevision(CommentStoreComment::newUnsavedComment($comment), EDIT_SUPPRESS_RC);
 	check($updater->wasSuccessful(), 'Synthetic page saved: ' . $name . ' ' . $updater->getStatus()->getWikiText());
 }
 

@@ -93,7 +93,11 @@ class RecentDebateChanges {
 				$line .= self::makeWikiLink( $item['title'], $item['title'] );
 
 				if ( $item['summary'] !== '' ) {
-					$line .= ' : ' . htmlspecialchars( $item['summary'] );
+					// Legacy comments can already contain HTML character references.
+					// Preserve valid references while escaping all raw HTML, so the
+					// final parser/browser decodes exactly one layer of text.
+					$line .= ' : ' . htmlspecialchars( $item['summary'],
+						ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8', false );
 				}
 
 				$authorDate = self::msg(
