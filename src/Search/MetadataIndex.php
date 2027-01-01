@@ -2,14 +2,11 @@
 
 namespace MediaWiki\Extension\Wikidebates\Search;
 
-use MediaWiki\Content\WikitextContent;
 use MediaWiki\Context\IContextSource;
+use MediaWiki\Extension\Wikidebates\Bibliography\IndexSource;
 use MediaWiki\Extension\Wikidebates\PortalPages;
 use MediaWiki\MediaWikiServices;
-use MediaWiki\Revision\RevisionRecord;
-use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
-use Wikimedia\Rdbms\IDBAccessObject;
 use Wikimedia\Rdbms\IDatabase;
 use Wikimedia\Rdbms\SelectQueryBuilder;
 
@@ -62,39 +59,6 @@ final class MetadataIndex {
 		return $folded;
 	}
 
-	private static function source( IDatabase $db, int $pageId, bool $lock ): ?object {
-		$query = $db->newSelectQueryBuilder()
-			->select( [ 'page_id', 'page_namespace', 'page_title', 'page_latest', 'page_is_redirect' ] )
-			->from( 'page' )->where( [ 'page_id' => $pageId ] )->caller( __METHOD__ );
-		if ( $lock ) {
-			$query->forUpdate();
-		}
-		return $query->fetchRow() ?: null;
-	}
-
-	private static function projection( ?object $page, string $language ): ?array {
-		if ( !$page || (int)$page->page_namespace !== NS_MAIN ||
-			(int)$page->page_is_redirect || (int)$page->page_latest <= 0 ) {
-			return null;
-		}
-		$services = MediaWikiServices::getInstance();
-		$title = Title::makeTitle( NS_MAIN, $page->page_title );
-		$anonymous = $services->getUserFactory()->newAnonymous();
-		if ( !$services->getPermissionManager()->userCan( 'read', $anonymous, $title ) ) {
-			return null;
-		}
-		$revision = $services->getRevisionLookup()->getRevisionById(
-			(int)$page->page_latest, IDBAccessObject::READ_LATEST
-		);
-		if ( !$revision || $revision->getPageId() !== (int)$page->page_id ||
-			$revision->getVisibility() !== 0 ) {
-			return null;
-		}
-		$content = $revision->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
-		return $content instanceof WikitextContent ?
-			MetadataProjection::extract( $content->getText(), $language ) : null;
-	}
-
 	private static function row( int $page, int $revision, int $field, string $value ): array {
 		if ( strlen( $value ) > 4096 ) {
 			throw new \RuntimeException( 'Metadata value exceeds schema bound' );
@@ -128,7 +92,8 @@ final class MetadataIndex {
 
 	/** Read-only observation; not a certificate and not a production reader. */
 	public static function preview( int $pageId, string $language ): ?array {
-		return self::projection( self::source( self::database(), $pageId, false ), $language );
+		$source = ( new IndexSource() )->read( IndexSource::page( self::database(), $pageId, false ) );
+		return $source ? MetadataProjection::extract( $source, $language ) : null;
 	}
 
 	/**
@@ -136,14 +101,15 @@ final class MetadataIndex {
 	 * A delayed update never uses the triggering revision. Deleted, moved-out,
 	 * redirected and nonpublic pages lose their derived rows.
 	 */
-	public static function refresh( int $pageId, string $language ): ?array {
+	public static function refresh( int $pageId, string $language, ?IndexSource $source = null ): ?array {
 		$db = self::database();
 		if ( !self::available( $db ) ) {
 			return null;
 		}
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $pageId, $language ): ?array {
-			$page = self::source( $db, $pageId, true );
-			$projection = self::projection( $page, $language );
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $pageId, $language, $source ): ?array {
+			$page = IndexSource::page( $db, $pageId, true );
+			$text = ( $source ?? new IndexSource() )->read( $page );
+			$projection = $text ? MetadataProjection::extract( $text, $language ) : null;
 			$rows = $projection === null ? [] : self::rows( $pageId, (int)$page->page_latest, $projection );
 			$db->delete( self::TABLE, [ 'wpm_page' => $pageId ], __METHOD__ );
 			foreach ( array_chunk( $rows, 200 ) as $chunk ) {

@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/../../tests/bootstrap.php';
 require __DIR__ . '/frozen_contract.php';
+require __DIR__ . '/frozenCacheKey.php';
 
 use MediaWiki\Extension\DebatePHP\{CacheKey, DecodedReferences, JsonData};
 

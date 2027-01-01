@@ -4,6 +4,8 @@
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/../debatephp/tests/native_context.php';
 
+require_once dirname(__DIR__) . '/debatephp/tests/frozenSemanticReadResult.php';
+
 use MediaWiki\Extension\DebatePHP\{ArgumentRenderer, DebateRenderer, JsonData, SerializedData, SemanticReadResult, TextEscaper};
 
 $options = getopt('', ['baseline:', 'output:']);

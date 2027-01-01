@@ -23,7 +23,7 @@ jobs:
         language: [fr, en]
     steps:
       - name: Pinned public Farm (no deployment)
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v7
         with:
           repository: wikidebates/wikidebates-mediawiki-farm
           ref: 'af8ea3b92f27fbbfe100c054597ec72a0c621af6'
@@ -31,13 +31,13 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Candidate Core
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: .parent-navigation-farm/extensions/Wikidebates
           persist-credentials: false
       - name: Historical Core with ordinary SMW navigation
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v7
         with:
           ref: '181879a12887dd8b5993b216d9b28a115d48551a'
           path: .historical-parent-core
@@ -68,7 +68,7 @@ jobs:
           test ! -e LocalSettings.php
           composer install --no-interaction --prefer-dist --no-progress
       - name: Historical SMW 7.4.1
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v7
         with:
           repository: SemanticMediaWiki/SemanticMediaWiki
           ref: '7.4.1'

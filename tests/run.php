@@ -143,7 +143,7 @@ echo "OK: $messages translation comparisons, catalogue, scalar compatibility, es
 (static function(): void { require __DIR__ . '/i18n.php'; })();
 
 require __DIR__ . '/luaUsageAudit.php';
-foreach (['argument_adapter.php', 'i18n_bundle.php', 'telemetry.php', 'cache_fifo.php', 'native_collections.php', 'native_paths.php', 'native_reads.php', 'native_semantic_api.php', 'measured_candidates.php', 'render_reuse.php', 'db_error_propagation.php', 'database_boundaries.php', 'decoded_references.php'] as $test) {
+foreach (['argument_adapter.php', 'i18n_bundle.php', 'telemetry.php', 'cache_fifo.php', 'native_collections.php', 'native_paths.php', 'native_reads.php', 'measured_candidates.php', 'render_reuse.php', 'db_error_propagation.php', 'database_boundaries.php', 'decoded_references.php'] as $test) {
 	$command = [PHP_BINARY];
 	if (php_ini_loaded_file()) { array_push($command, '-c', php_ini_loaded_file()); }
 	$command[] = __DIR__ . '/../debatephp/tests/' . $test;
@@ -152,7 +152,7 @@ foreach (['argument_adapter.php', 'i18n_bundle.php', 'telemetry.php', 'cache_fif
 }
 
 // Keep MediaWiki doubles isolated from the renderer test process.
-foreach ( [ 'autoParentLinkSyntax.php', 'semanticCandidates.php', 'nativeSearchCompletion.php', 'nativeSearchConfiguration.php', 'nativeSearchTypeFilter.php', 'readingFragments/unit.php', 'readingFragments/preparationQueue.php', 'readingFragments/coordinatedPreparation.php', 'readingFragments/invalidation.php', 'readingFragments/protectionRevision.php', 'readingFragments/redirectBoundary.php', 'readingFragments/lazyCapture.php', 'readingFragments/concurrency.php', 'readingFragments/semanticPurgesRetired.php', 'readingFragments/semanticQuerySnapshot.php', 'search-portal-contract.php', 'assessmentPilotCompatibility.php' ] as $test ) {
+foreach ( [ 'autoParentLinkSyntax.php', 'semanticCandidates.php', 'nativeSearchCompletion.php', 'nativeSearchConfiguration.php', 'nativeSearchTypeFilter.php', 'readingFragments/unit.php', 'readingFragments/preparationQueue.php', 'readingFragments/coordinatedPreparation.php', 'readingFragments/invalidation.php', 'readingFragments/protectionRevision.php', 'readingFragments/redirectBoundary.php', 'readingFragments/lazyCapture.php', 'readingFragments/concurrency.php', 'readingFragments/semanticPurgesRetired.php', 'search-portal-contract.php', 'assessmentPilotCompatibility.php' ] as $test ) {
 	$command = [ PHP_BINARY ];
 	if ( php_ini_loaded_file() ) { array_push( $command, '-c', php_ini_loaded_file() ); }
 	$command[] = __DIR__ . '/' . $test;

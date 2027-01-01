@@ -2,13 +2,9 @@
 
 namespace MediaWiki\Extension\Wikidebates\Bibliography;
 
-use MediaWiki\Content\WikitextContent;
 use MediaWiki\MediaWikiServices;
-use MediaWiki\Revision\RevisionRecord;
-use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Title\Title;
 use MediaWiki\User\User;
-use Wikimedia\Rdbms\IDBAccessObject;
 use Wikimedia\Rdbms\IDatabase;
 
 /** Rebuildable, wiki-local index. Each row is tied to one current source revision. */
@@ -23,45 +19,10 @@ final class ReferenceIndex {
 		return $db->tableExists( self::TABLE, __METHOD__ );
 	}
 
-	private static function publicSource( object $page, string $language ): array {
-		if ( (int)$page->page_namespace !== NS_MAIN || (int)$page->page_is_redirect ||
-			(int)$page->page_latest <= 0 ) {
-			return [];
-		}
-		$services = MediaWikiServices::getInstance();
-		$title = Title::makeTitle( NS_MAIN, $page->page_title );
-		$anonymous = $services->getUserFactory()->newAnonymous();
-		if ( !$services->getPermissionManager()->userCan( 'read', $anonymous, $title ) ) {
-			return [];
-		}
-		$revision = $services->getRevisionLookup()->getRevisionById(
-			(int)$page->page_latest, IDBAccessObject::READ_LATEST
-		);
-		if ( !$revision || $revision->getPageId() !== (int)$page->page_id ||
-			$revision->getVisibility() !== 0 ) {
-			return [];
-		}
-		$content = $revision->getContent( SlotRecord::MAIN, RevisionRecord::FOR_PUBLIC );
-		return $content instanceof WikitextContent ?
-			ReferenceExtractor::extract( $content->getText(), $language ) : [];
-	}
-
-	private static function source( IDatabase $db, int $pageId, bool $lock ): ?object {
-		$query = $db->newSelectQueryBuilder()
-			->select( [ 'page_id', 'page_namespace', 'page_title', 'page_latest', 'page_is_redirect' ] )
-			->from( 'page' )
-			->where( [ 'page_id' => $pageId ] )
-			->caller( __METHOD__ );
-		if ( $lock ) {
-			$query->forUpdate();
-		}
-		return $query->fetchRow() ?: null;
-	}
-
 	/** No index writes: used by the initial audit. */
 	public static function preview( int $pageId, string $language ): int {
-		$page = self::source( self::database(), $pageId, false );
-		return $page ? count( self::publicSource( $page, $language ) ) : 0;
+		$source = ( new IndexSource() )->read( IndexSource::page( self::database(), $pageId, false ) );
+		return $source ? count( ReferenceExtractor::extract( $source, $language ) ) : 0;
 	}
 
 	/**
@@ -69,14 +30,15 @@ final class ReferenceIndex {
 	 * the revision of the triggering hook; delayed updates cannot roll back
 	 * a newer edit. No page content, parser cache or semantic data is changed.
 	 */
-	public static function refresh( int $pageId, string $language ): int {
+	public static function refresh( int $pageId, string $language, ?IndexSource $source = null ): int {
 		$db = self::database();
 		if ( !self::available( $db ) ) {
 			return 0;
 		}
-		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $pageId, $language ): int {
-			$page = self::source( $db, $pageId, true );
-			$records = $page ? self::publicSource( $page, $language ) : [];
+		return $db->doAtomicSection( __METHOD__, static function () use ( $db, $pageId, $language, $source ): int {
+			$page = IndexSource::page( $db, $pageId, true );
+			$text = ( $source ?? new IndexSource() )->read( $page );
+			$records = $text ? ReferenceExtractor::extract( $text, $language ) : [];
 			$db->delete( self::TABLE, [ 'wbr_page' => $pageId ], __METHOD__ );
 			$rows = [];
 			foreach ( $records as $record ) {

@@ -48,15 +48,16 @@ final class BibliographyHooks {
 		}
 		try {
 			DeferredUpdates::addCallableUpdate( static function () use ( $pageId, $language ): void {
+				$source = new IndexSource();
 				try {
-					ReferenceIndex::refresh( $pageId, $language );
+					ReferenceIndex::refresh( $pageId, $language, $source );
 				} catch ( \Throwable $e ) {
 					self::logFailure( $e );
 				}
 				// Independent transaction and failure boundary. An unavailable
 				// or failed shadow metadata index cannot disable bibliography.
 				try {
-					MetadataIndex::refresh( $pageId, $language );
+					MetadataIndex::refresh( $pageId, $language, $source );
 				} catch ( \Throwable $e ) {
 					LoggerFactory::getInstance( 'WikidebatesMetadata' )->warning(
 						'Unable to refresh page metadata ({type}).', [ 'type' => get_class( $e ) ]

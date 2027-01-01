@@ -254,7 +254,6 @@ trait RendererSupport {
 
 	protected function wkSeoSet(array $data) { $this->context->seoSet($data); }
 
-	protected function smwSetSafe(array $data): void { $this->context->smwSet($data); }
 
 	protected function wkEncodePathSegment($s = null) {
 		return NativeText::pathSegment($s);

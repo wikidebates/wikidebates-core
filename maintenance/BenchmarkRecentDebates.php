@@ -13,9 +13,8 @@ require_once __DIR__ . '/../tests/benchmarks/RecentDebateSourceCandidate.php';
 class BenchmarkRecentDebates extends Maintenance {
 	public function __construct() {
 		parent::__construct();
-		$this->addDescription( 'Compare exact recent human source samples and shared/independent parent reads.' );
+		$this->addDescription( 'Compare exact recent human source samples.' );
 		$this->requireExtension( 'Wikidebates' );
-		$this->requireExtension( 'SemanticMediaWiki' );
 		$this->addOption( 'repeats', 'Number of paired iterations, 1-5 (default 3)', false, true );
 	}
 
@@ -73,7 +72,7 @@ class BenchmarkRecentDebates extends Maintenance {
 			$this->fatalError( 'Unable to verify native SQL profiler.' );
 		}
 		$this->emit( [ 'type' => 'environment', 'wiki_language' => $lang, 'php' => PHP_VERSION,
-			'smw' => SMW_VERSION, 'database' => $db->getType(), 'repeats' => $repeats,
+			'database' => $db->getType(), 'repeats' => $repeats,
 			'scope' => 'CLI SELECT reads with profiling; warm process/DB state may vary; no HTTP timing, no atomic snapshot.' ] );
 		$timeline = static function ( int $limit ) use ( $services, $names ): array {
 			$result = [];
@@ -85,7 +84,6 @@ class BenchmarkRecentDebates extends Maintenance {
 			}
 			return $result;
 		};
-		$context = static fn () => RecentDebatePortal::newReadContext( $services, $names );
 		$mismatches = 0;
 		for ( $i = 0; $i < $repeats; $i++ ) {
 			foreach ( [ 150, 250 ] as $limit ) {
@@ -105,24 +103,6 @@ class BenchmarkRecentDebates extends Maintenance {
 				$this->emit( [ 'type' => 'source_comparison', 'iteration' => $i + 1, 'limit' => $limit,
 					'exact_match' => $equal, 'counts' => array_map( 'count', $values ), 'metrics' => $metrics ] );
 			}
-			$readers = [
-				'independent' => static fn () => [ $context()->parents( 150 ), $context()->parents( 250 ) ],
-				'shared' => static function () use ( $context ): array {
-					$ctx = $context();
-					return [ $ctx->parents( 150 ), $ctx->parents( 250 ) ];
-				},
-			];
-			if ( $i % 2 ) {
-				$readers = array_reverse( $readers, true );
-			}
-			$values = $metrics = [];
-			foreach ( $readers as $key => $read ) {
-				[ $values[$key], $metrics[$key] ] = self::measure( $read );
-			}
-			$equal = $values['independent'] === $values['shared'];
-			$mismatches += (int)!$equal;
-			$this->emit( [ 'type' => 'context_comparison', 'iteration' => $i + 1, 'exact_match' => $equal,
-				'counts' => array_map( 'count', $values['independent'] ), 'metrics' => $metrics ] );
 		}
 		$this->emit( [ 'type' => 'summary', 'wiki_language' => $lang, 'mismatches' => $mismatches,
 			'note' => 'Do not select a SQL strategy if ordered results differ. Concurrent edits can invalidate a pair.' ] );

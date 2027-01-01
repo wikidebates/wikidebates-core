@@ -27,11 +27,9 @@ on:
       - 'tests/readingFragments/coordinatorPreview.php'
       - 'tests/run.php'
       - 'extension.json'
-      - 'debatephp/src/NativeSemanticApi.php'
       - 'src/Reading/SemanticCachePurgeJob.php'
       - 'src/Reading/CachePreparationResults.php'
       - 'tests/readingFragments/semanticPurgesRetired.php'
-      - 'tests/readingFragments/semanticQuerySnapshot.php'
       - '.github/workflows/cache-coordinator.yml'
 
 permissions:
@@ -41,7 +39,7 @@ jobs:
   coordinator-unit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           submodules: false
@@ -72,19 +70,16 @@ jobs:
           sh tests/readingFragments/backfillScript.sh
           php -l tests/readingFragments/coordinatedPreparation.php
           php -l src/Reading/SemanticCachePurgeJob.php
-          php -l debatephp/src/NativeSemanticApi.php
           php -l tests/readingFragments/semanticPurgesRetired.php
-          php -l tests/readingFragments/semanticQuerySnapshot.php
           php tests/readingFragments/preparationQueue.php
           php tests/readingFragments/coordinatedPreparation.php
           php tests/readingFragments/semanticPurgesRetired.php
-          php tests/readingFragments/semanticQuerySnapshot.php
 
   coordinator-preview:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           submodules: false
@@ -113,7 +108,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           submodules: false

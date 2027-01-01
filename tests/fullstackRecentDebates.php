@@ -334,11 +334,5 @@ foreach ( [ 1, 2, 5 ] as $batchSize ) {
 	same( $expectedSources, \MediaWiki\Extension\Wikidebates\Tests\RecentDebateSourceCandidate::read(
 		$services, $names, 250, $batchSize ), 'Page-first keyset pagination: batch ' . $batchSize );
 }
-$context = new \MediaWiki\Extension\Wikidebates\RecentDebateReadContext(
-	RecentDebatePortal::scanHumanSources( $services, $names, 2 ),
-	static fn ( array $sources ): array => $sources
-);
-same( array_slice( $expectedSources, 0, 3 ), array_keys( $context->parents( 3 ) ), 'Shared context crosses first SQL batch' );
-same( $expectedSources, array_keys( $context->parents( 250 ) ), 'Shared context resumes across multiple SQL batches' );
-echo "OK: timeline and diagnostic page-first pagination, tied timestamps, duplicates and shared continuation ($language)\n";
+echo "OK: timeline and diagnostic page-first pagination, tied timestamps, and duplicates ($language)\n";
 echo "OK: native recent portals, robot filtering, direct homepage previews, snapshot expansion and retired semantic writes ($language)\n";

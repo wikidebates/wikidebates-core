@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates\Search;
 use MediaWiki\Extension\DebatePHP\SerializedData;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceExtractor;
 use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceFormatting;
+use MediaWiki\Extension\Wikidebates\Bibliography\ReferenceSource;
 use MediaWiki\Extension\Wikidebates\TemplateSyntax;
 
 /**
@@ -185,9 +186,9 @@ final class MetadataProjection {
 	 * only, recognize complete direct templates separated by the explicitly
 	 * supported non-reference notes. Never descend into nested examples.
 	 */
-	private static function children( string $raw, string $type ): ?array {
+	private static function children( ReferenceSource $source, string $raw, string $type ): ?array {
 		if ( $type !== 'quote' ) {
-			return TemplateSyntax::literalTemplates( $raw );
+			return $source->literalTemplates( $raw );
 		}
 		// Always check the original gaps for quotes: the generic syntax
 		// helper intentionally masks nowiki as well as HTML comments.
@@ -206,7 +207,7 @@ final class MetadataProjection {
 	}
 
 	/** Read one literal source, with explicit diagnostics for unhandled syntax. */
-	public static function extract( string $text, string $language ): array {
+	public static function extract( string|ReferenceSource $text, string $language ): array {
 		$config = ReferenceExtractor::config( $language );
 		if ( $config === null || !isset( self::ADDITIONS[$language] ) ) {
 			throw new \InvalidArgumentException( 'Unsupported metadata language' );
@@ -216,7 +217,9 @@ final class MetadataProjection {
 			'status' => 'not-canonical', 'kind' => null,
 			'values' => array_fill_keys( self::FIELDS, [] ), 'issues' => [],
 		];
-		$templates = TemplateSyntax::templates( $text );
+		$source = is_string( $text ) ? new ReferenceSource( $text ) : $text;
+		$text = $source->text;
+		$templates = $source->templates();
 		$roots = array_values( array_filter( $templates, static fn ( array $template ): bool =>
 			isset( $config['roots'][ReferenceExtractor::name( $template['name'] )] )
 		) );
@@ -239,7 +242,7 @@ final class MetadataProjection {
 		if ( trim( preg_replace( '/<!--.*?-->/s', '', $outside ) ?? $outside ) !== '' ) {
 			self::issue( $result['issues'], 'additional-root-content' );
 		}
-		$params = ReferenceExtractor::parameters( $root );
+		$params = $source->rootParameters( $root );
 		$explicit = $params['lang'] ?? $params['language'] ?? '';
 		if ( $explicit !== '' && !preg_match( '/^' . $language . '(?:[-_]|$)/i', $explicit ) ) {
 			self::issue( $result['issues'], 'nonlocal-render-language' );
@@ -248,7 +251,7 @@ final class MetadataProjection {
 		$slots = $config['roots'][$name] + $extra['slots'][$name];
 		$types = $config['templates'] + $extra['templates'];
 		foreach ( array_intersect_key( $params, $slots ) as $slot => $raw ) {
-			$children = self::children( $raw, $slots[$slot] );
+			$children = self::children( $source, $raw, $slots[$slot] );
 			if ( $children === null ) {
 				self::issue( $result['issues'], 'nonliteral-list', $slot );
 				continue;

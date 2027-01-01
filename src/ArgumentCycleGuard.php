@@ -32,19 +32,14 @@ final class ArgumentCycleGuard {
 	private static array $pending = [];
 
 	private static function targets( string $text, array $config ): ?array {
+		$list = AutoParentLink::argumentTargets( $text, $config );
+		if ( $list === null ) {
+			return null;
+		}
 		$targets = [];
-		foreach ( $config['types'] as $role => $map ) {
-			if ( $map['order'] !== 'argument' ) {
-				continue;
-			}
-			$list = AutoParentLink::relationTargets( $text, $role, $config );
-			if ( $list === null ) {
-				return null;
-			}
-			foreach ( $list as $name ) {
-				// A string prefix avoids PHP's numeric array-key coercion.
-				$targets['t:' . $name] = $name;
-			}
+		foreach ( $list as $name ) {
+			// A string prefix avoids PHP's numeric array-key coercion.
+			$targets['t:' . $name] = $name;
 		}
 		return $targets;
 	}

@@ -7,7 +7,6 @@ use MediaWiki\Content\ContentHandler;
 use MediaWiki\Content\TextContent;
 use MediaWiki\Context\RequestContext;
 use MediaWiki\Deferred\DeferredUpdates;
-use MediaWiki\Extension\DebatePHP\NativeSemanticApi;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphMoveViewGate;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
@@ -396,12 +395,11 @@ class AutoParentLink {
 	 */
 	public static function refreshLinkedArgument(
 		Title $parent, Title $child, int $childRevisionId, string $type, array $config,
-		bool $propagateDescendants = false, ?int $savedParentRevisionId = null
+		?int $savedParentRevisionId = null
 	): void {
-		$semantic = NativeSemanticApi::available();
 		$services = MediaWikiServices::getInstance();
 		$db = $services->getConnectionProvider()->getPrimaryDatabase();
-		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $propagateDescendants, $semantic, $savedParentRevisionId ): void {
+		DeferredUpdates::addCallableUpdate( static function () use ( $parent, $child, $childRevisionId, $type, $config, $savedParentRevisionId ): void {
 			$services = MediaWikiServices::getInstance();
 			$lookup = $services->getRevisionLookup();
 			$parentRevision = $lookup->getRevisionByTitle( $parent, 0, IDBAccessObject::READ_LATEST );
@@ -413,7 +411,7 @@ class AutoParentLink {
 				self::planLink( $content->getText(), $child->getText(), $type, $config )['status'] !== 'already-linked' ) {
 				return;
 			}
-			if ( !$semantic && PHP_SAPI !== 'cli' && $savedParentRevisionId === null ) {
+			if ( PHP_SAPI !== 'cli' && $savedParentRevisionId === null ) {
 				// Only creation needs a first-publication continuation. An existing
 				// child can display its last published navigation during maintenance.
 				try {
@@ -425,27 +423,13 @@ class AutoParentLink {
 						'Argument link continuation unavailable: ' . get_class( $error ) );
 				}
 			}
-			if ( $semantic ) {
-				ArgumentSemanticRefresh::update( $parent );
-			}
-			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId, $config, $propagateDescendants, $semantic ): void {
+			DeferredUpdates::addCallableUpdate( static function () use ( $child, $childRevisionId ): void {
 				$services = MediaWikiServices::getInstance();
 				$revision = $services->getRevisionLookup()->getRevisionByTitle( $child, 0, IDBAccessObject::READ_LATEST );
 				if ( !$revision || $revision->getId() !== $childRevisionId ) {
 					return;
 				}
-				try {
-					if ( $semantic ) {
-						ArgumentSemanticRefresh::update( $child );
-					}
-				} finally {
-					ArgumentRelationRefresh::invalidateParentNavigation( $child );
-				}
-				// SQL readers derive inherited relations from current edges.
-				// Never queue descendant semantic writes when SMW is absent.
-				if ( $semantic && $propagateDescendants ) {
-					ArgumentDescendantRefreshJob::enqueueAfterRefresh( $child, $revision, $config );
-				}
+				ArgumentRelationRefresh::invalidateParentNavigation( $child );
 			}, DeferredUpdates::PRESEND, $services->getConnectionProvider()->getPrimaryDatabase() );
 		}, DeferredUpdates::PRESEND, $db );
 	}
@@ -510,12 +494,38 @@ class AutoParentLink {
 	 */
 	public static function relationTargets( string $text, string $type, array $config ): ?array {
 		$map = $config['types'][$type] ?? null;
-		$root = self::parseTopLevelTemplate( $text );
-		if ( $map === null || $root === null || $root['start'] !== 0 ||
-			$root['name'] !== $map['parentTemplate'] || !self::hasLiteralParameterNames( $root['parts'] ) ) {
+		$parts = $map ? self::relationParts( $text, $map['parentTemplate'] ) : null;
+		return $parts === null ? null : self::targetsFromParts( $parts, $map, $config );
+	}
+
+	/** Read both roles from one argument, preserving order, repetitions and refusals. */
+	public static function argumentTargets( string $text, array $config ): ?array {
+		$parts = self::relationParts( $text, $config['argumentTemplate'] );
+		if ( $parts === null ) {
 			return null;
 		}
-		$value = self::getParameterValue( $root['parts'], $map['parameter'] );
+		$targets = [];
+		foreach ( $config['types'] as $map ) {
+			if ( $map['order'] !== 'argument' ) {
+				continue;
+			}
+			$list = self::targetsFromParts( $parts, $map, $config );
+			if ( $list === null ) {
+				return null;
+			}
+			array_push( $targets, ...$list );
+		}
+		return $targets;
+	}
+
+	private static function relationParts( string $text, string $parent ): ?array {
+		$root = self::parseTopLevelTemplate( $text );
+		return $root !== null && $root['start'] === 0 && $root['name'] === $parent &&
+			self::hasLiteralParameterNames( $root['parts'] ) ? $root['parts'] : null;
+	}
+
+	private static function targetsFromParts( array $parts, array $map, array $config ): ?array {
+		$value = self::getParameterValue( $parts, $map['parameter'] );
 		if ( $value === null || $value === '' ) {
 			return [];
 		}

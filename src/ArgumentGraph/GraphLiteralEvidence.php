@@ -233,7 +233,19 @@ final class GraphLiteralEvidence {
 		}
 		$types = array_values( array_filter( $config['types'], static fn ( array $type ): bool =>
 			$type['parentTemplate'] === $name ) );
-		return [ 'name' => $name, 'argument' => $argument, 'fields' => $fields, 'types' => $types, 'config' => $config ];
+		$children = [ $config['childPageParam'], $config['childDisplayTitleParam'], $config['childWarningsParam'] ];
+		$lists = [];
+		foreach ( $types as $type ) {
+			$list = self::items( $fields[$type['parameter']] ?? '', $type['template'], $children, $argument );
+			if ( $list === null ) {
+				return null;
+			}
+			$lists[] = $list;
+		}
+		return [
+			'name' => $name, 'fields' => $fields, 'types' => $types,
+			'projection' => ArgumentMapProjection::compact( $argument ? 'argument' : 'debate', $language, $lists[0], $lists[1] ),
+		];
 	}
 
 	/**
@@ -244,7 +256,7 @@ final class GraphLiteralEvidence {
 	 */
 	public static function relationSource( string $source, string $language ): ?string {
 		$root = self::rootRelations( $source, $language );
-		if ( $root === null || self::project( $source, $language ) === null ) {
+		if ( $root === null ) {
 			return null;
 		}
 		$result = '{{' . $root['name'];
@@ -258,21 +270,7 @@ final class GraphLiteralEvidence {
 	}
 
 	public static function project( string $source, string $language ): ?array {
-		$root = self::rootRelations( $source, $language );
-		if ( $root === null ) {
-			return null;
-		}
-		[ 'argument' => $argument, 'fields' => $fields, 'types' => $types, 'config' => $config ] = $root;
-		$children = [ $config['childPageParam'], $config['childDisplayTitleParam'], $config['childWarningsParam'] ];
-		$lists = [];
-		foreach ( $types as $type ) {
-			$list = self::items( $fields[$type['parameter']] ?? '', $type['template'], $children, $argument );
-			if ( $list === null ) {
-				return null;
-			}
-			$lists[] = $list;
-		}
-		return ArgumentMapProjection::compact( $argument ? 'argument' : 'debate', $language, $lists[0], $lists[1] );
+		return self::rootRelations( $source, $language )['projection'] ?? null;
 	}
 
 	/** The parent graph depends on typed page targets, never their displayed labels. */
@@ -316,20 +314,18 @@ final class GraphLiteralEvidence {
 	 * exact dependency list must be verified by the caller. Arbitrary
 	 * expressions, magic words, parser functions and nested calls stay unknown.
 	 */
-	public static function staticModels( string $source, string $language ): ?array {
-		if ( self::project( $source, $language ) === null ) {
+	public static function staticModels( string $source, string $language, ?array &$projection = null ): ?array {
+		$root = self::rootRelations( $source, $language );
+		// Editorial transclusions can be dynamic even when the relation lists are literal.
+		$projection = $root['projection'] ?? null;
+		if ( $root === null ) {
 			return null;
 		}
-		$source = str_replace( [ "\r\n", "\r" ], "\n", $source );
-		$root = TemplateSyntax::templates( $source )[0];
-		$name = str_replace( '_', ' ', $root['name'] );
-		$config = AutoParentLink::supportedConfig( $language );
-		$types = array_filter( $config['types'], static fn ( array $type ): bool =>
-			$type['parentTemplate'] === $name );
-		$relations = array_column( $types, 'template', 'parameter' );
+		$name = $root['name'];
+		$relations = array_column( $root['types'], 'template', 'parameter' );
 		$models = [ $name => true ];
 		$editorialNames = [];
-		foreach ( self::namedFields( $root ) as $key => $value ) {
+		foreach ( $root['fields'] as $key => $value ) {
 			if ( isset( $relations[$key] ) ) {
 				foreach ( TemplateSyntax::templates( $value ) as $child ) {
 					$models[str_replace( '_', ' ', $child['name'] )] = true;

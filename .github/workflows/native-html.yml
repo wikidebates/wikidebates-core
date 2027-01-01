@@ -33,7 +33,7 @@
 			},
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7"
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -94,7 +94,7 @@
 			"timeout-minutes": 20,
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7"
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -107,7 +107,7 @@
 				},
 				{
 					"name": "MediaWiki 1.43.12 checkout",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki",
 						"ref": "1.43.12",
@@ -147,7 +147,7 @@
 				{
 					"name": "Pinned WikiSEO 2.7.0 checkout (PHP 8.4 only)",
 					"if": "${{ matrix.php == '8.4' }}",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-WikiSEO",
 						"ref": "3b135415f9fe0eff4d23659b4143bd50009238ab",
@@ -165,7 +165,7 @@
 				},
 				{
 					"name": "Checkout exact native PageForms help candidate (public farm)",
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"with": {
 						"repository": "wikidebates/wikidebates-mediawiki-farm",
 						"ref": "35c20dfce69cbb9fc324f21b3b610c5139b45dc7",
@@ -216,7 +216,7 @@
 			"runs-on": "ubuntu-24.04",
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7"
 				},
 				{
 					"uses": "actions/setup-node@v7.2.0",
@@ -246,7 +246,7 @@
 			"timeout-minutes": 15,
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7"
 				},
 				{
 					"uses": "actions/setup-node@v7.2.0",

@@ -149,21 +149,16 @@ final class ArgumentAttachment {
 				if ( count( $seen ) > $maxTitles ) {
 					return [ 'status' => 'graph-unverified' ];
 				}
-				foreach ( $config['types'] as $role => $map ) {
-					if ( $map['order'] !== 'argument' ) {
-						continue;
-					}
-					$descendants = AutoParentLink::relationTargets( $item['content']->getText(), $role, $config );
-					if ( $descendants === null ) {
+				$descendants = AutoParentLink::argumentTargets( $item['content']->getText(), $config );
+				if ( $descendants === null ) {
+					return [ 'status' => 'graph-unverified' ];
+				}
+				foreach ( $descendants as $name ) {
+					$descendant = $resolve( $name );
+					if ( $descendant['status'] === 'argument' ) {
+						$pending[] = $descendant;
+					} elseif ( $descendant['status'] !== 'missing' ) {
 						return [ 'status' => 'graph-unverified' ];
-					}
-					foreach ( $descendants as $name ) {
-						$descendant = $resolve( $name );
-						if ( $descendant['status'] === 'argument' ) {
-							$pending[] = $descendant;
-						} elseif ( $descendant['status'] !== 'missing' ) {
-							return [ 'status' => 'graph-unverified' ];
-						}
 					}
 				}
 			}
@@ -282,7 +277,7 @@ final class ArgumentAttachment {
 				$edit = $api->getResult()->getResultData( [ 'edit' ], [ 'Strip' => 'all' ] );
 				if ( ( $edit['result'] ?? '' ) === 'Success' && (int)( $edit['pageid'] ?? 0 ) === $parentId ) {
 					AutoParentLink::refreshLinkedArgument( $parentTitle, $plan['child']['title'],
-						(int)$plan['child']['revision']->getId(), $type, $parent['config'], true,
+						(int)$plan['child']['revision']->getId(), $type, $parent['config'],
 						(int)( $edit['newrevid'] ?? 0 ) );
 					return [ 'status' => 'attached', 'parent' => $parent ];
 				}

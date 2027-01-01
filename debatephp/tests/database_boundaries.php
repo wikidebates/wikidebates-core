@@ -61,10 +61,6 @@ namespace {
 	class_alias(\MediaWiki\Parser\Parser::class, 'Parser');
 	class_alias(\MediaWiki\Parser\PPFrame::class, 'PPFrame');
 	require __DIR__ . '/../../tests/bootstrap.php';
-	define('WD_SEMANTIC_DOUBLE_NO_MESSAGES', true);
-	require __DIR__ . '/semantic_api_double.php';
-	\MediaWiki\Extension\DebatePHP\Tests\SemanticApiDouble::$onQuery = static fn() => boundaryFailure();
-	\MediaWiki\Extension\DebatePHP\Tests\SemanticApiDouble::$onWrite = static fn() => boundaryFailure();
 	use MediaWiki\Extension\DebatePHP\DatabaseFailure;
 	use MediaWiki\Extension\DebatePHP\MediaWikiContext;
 	use MediaWiki\Extension\DebatePHP\Telemetry;
@@ -80,14 +76,7 @@ namespace {
 	$events = [];
 	$telemetry = new Telemetry(true, true, [], static function($event) use (&$events): void { $events[] = $event; });
 	$reflection->getProperty('telemetry')->setValue($context, $telemetry);
-	$renderer = new \MediaWiki\Extension\DebatePHP\ArgumentRenderer($context);
-	$rendererReflection = new ReflectionClass($renderer);
-	$read = $rendererReflection->getMethod('readSemantic');
 	$operations = [
-		'initialization read' => static fn() => $context->readSemantic([1 => '[[SECRET]]'], 'initialization'),
-		'native read' => static fn() => $context->readSemantic([1 => '[[SECRET]]'], 'cards'),
-		'cached native read' => static fn() => $read->invoke($renderer, [1 => '[[SECRET]]'], 'cards'),
-		'set' => static fn() => $context->smwSet(['SECRET' => 'VALUE']),
 		'seo' => static fn() => $context->seoSet([]),
 		'variable write' => static fn() => $context->variableSet('SECRET', 'VALUE'),
 		'variable read' => static fn() => $context->variableGet('SECRET'),
@@ -109,8 +98,6 @@ namespace {
 			$count++;
 		}
 	}
-	$key = $rendererReflection->getMethod('smwKeyFromArray')->invoke($renderer, [1 => '[[SECRET]]']);
-	same(null, $rendererReflection->getProperty('nativeSemanticCache')->getValue($renderer)->get($key), 'SQL exceptions cannot poison the native result cache');
 	$GLOBALS['boundaryFailure'] = new RuntimeException('Recoverable');
 	foreach ($operations as $name => $operation) {
 		$parser->expiryUpdates = [];
@@ -119,21 +106,9 @@ namespace {
 			check(str_contains($value, 'class="error"') && !str_contains($value, 'Recoverable'),
 				'Recoverable error is generic and does not reveal exception text');
 		}
-		elseif (in_array($name, ['initialization read', 'native read', 'cached native read'], true)) {
-			same(null, $value->rows, 'Recoverable native read retains null rows');
-			same(false, $value->completeEmpty, 'An exception never certifies empty parents');
-			same([0], $parser->expiryUpdates, 'Recoverable read failure vetoes persistent caching: ' . $name);
-		}
 		else { same(null, $value, 'Non SQL fallback at ' . $name); }
 		$count++;
 	}
-	// A genuinely empty query is not an exception and must remain cacheable.
-	\MediaWiki\Extension\DebatePHP\Tests\SemanticApiDouble::$onQuery = null;
-	$parser->expiryUpdates = [];
-	$result = $context->readSemantic([1 => '[[Genuinely empty]]'], 'other');
-	same(null, $result->rows, 'Successful empty semantic query');
-	same([], $parser->expiryUpdates, 'Successful empty queries do not disable persistent caching');
-
 	$telemetry->report();
 	check(!str_contains(json_encode($events), 'SECRET'), 'Diagnostics omit SQL, query and values');
 	echo "$count SQL boundary checks: original exceptions/causes, untyped transactions, ordinary recovery and redacted logs\n";

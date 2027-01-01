@@ -4,7 +4,6 @@
 		"pull_request": {
 			"paths": [
 				".github/workflows/seo-legacy-projection.yml",
-				"tests/fullstack.php",
 				"tests/mediawikiEnvironment.php",
 				"debatephp/tests/integration/check_schema_vocabulary.py",
 				"debatephp/src/JsonData.php",
@@ -13,13 +12,10 @@
 				"debatephp/src/DebateRenderer.php",
 				"debatephp/src/ArgumentRenderer.php",
 				"tests/mediawikiVariables.php",
-				"tests/fullstackNativeSemantic.php",
 				"tests/fullstackArgumentMapCases.php",
 				"debatephp/src/ArgumentMap.php",
 				"debatephp/src/Hooks.php",
 				"debatephp/DebatePHP.i18n.magic.php",
-				"tests/fullstackNativeReads.php",
-				"debatephp/src/NativeSemanticApi.php",
 				"src/LuaUsageAudit.php",
 				"maintenance/AuditLuaUsage.php",
 				"tests/mediawikiLuaUsageAudit.php",
@@ -66,7 +62,7 @@
 			"timeout-minutes": 10,
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7"
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -101,7 +97,7 @@
 			"timeout-minutes": 30,
 			"steps": [
 				{
-					"uses": "actions/checkout@v7.0.1"
+					"uses": "actions/checkout@v7"
 				},
 				{
 					"uses": "shivammathur/setup-php@v2",
@@ -113,7 +109,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"name": "MediaWiki 1.43.12",
 					"with": {
 						"repository": "wikimedia/mediawiki",
@@ -122,7 +118,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"name": "Pinned Scribunto",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-Scribunto",
@@ -131,7 +127,7 @@
 					}
 				},
 				{
-					"uses": "actions/checkout@v7.0.1",
+					"uses": "actions/checkout@v7",
 					"name": "Pinned Variables",
 					"with": {
 						"repository": "wikimedia/mediawiki-extensions-Variables",

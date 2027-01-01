@@ -158,6 +158,15 @@ foreach ( [ 'fr', 'en' ] as $language ) {
 		}
 	}
 }
+foreach ( [ 'fr', 'en' ] as $language ) {
+	$config = AutoParentLink::supportedConfig( $language );
+	$both = '{{Argument|objections={{Objection|page=42}}|justifications={{Justification|page=A}}{{Justification|page=42}}}}';
+	same( [ 'A', '42', '42' ], AutoParentLink::argumentTargets( $both, $config ),
+		'One scan preserves role order, numeric names and duplicates' );
+	same( [], AutoParentLink::argumentTargets( '{{Argument}}', $config ), 'Verified leaf' );
+	same( null, AutoParentLink::argumentTargets( str_replace( 'Objection|', 'Other|', $both ), $config ),
+		'An invalid second role rejects the entire list' );
+}
 echo "OK: literal graph relations share the insertion contract\n";
 
 foreach ( [ 'fr', 'en' ] as $language ) {
