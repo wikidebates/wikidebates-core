@@ -319,7 +319,7 @@ if ( $db->getType() === 'mysql' ) {
 	check( $stamp['valid_until'] <= $expiry, 'Cache stamp bounded by checkpoint expiry' );
 	// A retired pilot configuration cannot admit any old parser output,
 	// even one with a previously valid marker.
-	$childPage = $services->getPageStore()->getPageById( $childId, IDBAccessObject::READ_LATEST );
+	$childPage = $services->getWikiPageFactory()->newFromTitle( $childTitle );
 	$childOptions = ParserOptions::newFromAnon();
 	$childOptions->setRenderReason( 'page-view' );
 	$childOutput = ArgumentMapProjection::parse( '{{Argument}}', $childTitle, $child->getId(), $childOptions );
