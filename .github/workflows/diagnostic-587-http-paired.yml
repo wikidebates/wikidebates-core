@@ -33,7 +33,7 @@ jobs:
       - name: Candidate Core
         uses: actions/checkout@v7.0.1
         with:
-          ref: 'd66585b01eefe5cd05b72996d6482e0af8c09e06'
+          ref: 'a7df79ab02c7e394402674fb1497fe1bf25e1d5f'
           fetch-depth: 0
           path: .parent-navigation-farm/extensions/Wikidebates
           persist-credentials: false
@@ -162,11 +162,11 @@ jobs:
           export WD_TEST_MARIADB_SOCKET="$LAB/mariadb.sock"
           export MW_INSTALL_PATH="$PWD"
           core=extensions/Wikidebates
-          test "$(git -C "$core" rev-parse HEAD)" = "d66585b01eefe5cd05b72996d6482e0af8c09e06"
+          test "$(git -C "$core" rev-parse HEAD)" = "a7df79ab02c7e394402674fb1497fe1bf25e1d5f"
           git -C "$core" merge-base --is-ancestor "6058caa1aef5d82f21d65a132f5fafbd77b90cc0" HEAD
           git -C "$core" diff --exit-code 6058caa1aef5d82f21d65a132f5fafbd77b90cc0 HEAD -- tests/argumentGraphScopedReviewed.php tests/argumentGraphHttpLab.php tests/mediawikiEnvironment.php tests/argumentGraphMatchedPublicRevisions.json
           sha256sum "$WD_MATCHED_PUBLIC_CORPUS"
-          for entry in "A1:6058caa1aef5d82f21d65a132f5fafbd77b90cc0" "B1:d66585b01eefe5cd05b72996d6482e0af8c09e06" "B2:d66585b01eefe5cd05b72996d6482e0af8c09e06" "A2:6058caa1aef5d82f21d65a132f5fafbd77b90cc0"; do
+          for entry in "A1:6058caa1aef5d82f21d65a132f5fafbd77b90cc0" "B1:a7df79ab02c7e394402674fb1497fe1bf25e1d5f" "B2:a7df79ab02c7e394402674fb1497fe1bf25e1d5f" "A2:6058caa1aef5d82f21d65a132f5fafbd77b90cc0"; do
             label="${entry%%:*}"
             sha="${entry#*:}"
             git -C "$core" checkout --quiet --detach "$sha"
