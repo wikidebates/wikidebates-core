@@ -1489,15 +1489,6 @@ final class WDGraphHttpLab {
 				same($original[$argument], $snapshot($argument), 'Shared original survives profile toggle');
 				echo "WD_STANDARD_VECTOR_GRAPH_HTTP=PASS\n";
 			}
-			// Real native protection null revisions retain the original
-			// authenticated public subject without modifying its files.
-			$protected = $event('subject-protect');
-			check($protected['before']['revision'] !== $protected['after']['revision'], 'Actual protection null revision');
-			same($original[$project], $snapshot($project), 'Protection preserves original public project files');
-			$unprotected = $event('subject-unprotect');
-			check($unprotected['before']['revision'] !== $unprotected['after']['revision'], 'Actual unprotection null revision');
-			same($original[$project], $snapshot($project), 'Consecutive protection-only revisions preserve originals');
-			echo "WD_PROTECTION_REVISION_CACHE=PASS\n";
 			$this->assertReading($argument, 'created', 'vector-file');
 			$this->assertReading($argument, 'already-valid', 'fragment-cache');
 			$reading = $this->targetedFragmentFiles($argument);
@@ -1559,6 +1550,15 @@ final class WDGraphHttpLab {
 			}
 			$this->assertReading($argument, 'already-valid', 'fragment-cache');
 			same($reading, $this->targetedFragmentFiles($argument), 'Reading original survives runtime rotation');
+			// Real native protection null revisions retain the original
+			// authenticated public subject without modifying its files.
+			$protected = $event('subject-protect');
+			check($protected['before']['revision'] !== $protected['after']['revision'], 'Actual protection null revision');
+			same($original[$project], $snapshot($project), 'Protection preserves original public project files');
+			$unprotected = $event('subject-unprotect');
+			check($unprotected['before']['revision'] !== $unprotected['after']['revision'], 'Actual unprotection null revision');
+			same($original[$project], $snapshot($project), 'Consecutive protection-only revisions preserve originals');
+			echo "WD_PROTECTION_REVISION_CACHE=PASS\n";
 			$purge = $event('purge');
 			same($purge['before']['revision'], $purge['after']['revision'], 'Project purge has no own edit');
 			check($purge['before']['touched'] < $purge['after']['touched'], 'Real indirect touch');
