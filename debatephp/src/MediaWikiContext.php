@@ -60,7 +60,7 @@ final class MediaWikiContext implements ArgumentContext, SemanticProfilingContex
 		if (!$this->parser->incrementExpensiveFunctionCount()) {
 			return '';
 		}
-		$result = ArgumentMapCache::newFromServices()->readForParser($this->parser, $title);
+		$result = ArgumentMapCache::newFromServices()->readForParser($this->parser, $title, linkOnRedirect: true);
 		return $result['status'] === 'candidate' && $result['data']['language'] === $language
 			? ArgumentMapMarkup::full( MediaWikiDisplayedTitles::resolve( $this->parser, $result['data'] ) ) : '';
 	}
