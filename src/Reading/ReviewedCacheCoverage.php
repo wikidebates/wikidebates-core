@@ -38,17 +38,21 @@ final class ReviewedCacheCoverage {
 		HtmlStore::class => ['707e456c5e3308972814729be2c897345e1c3c9b',
 			'f0d034b5669467e98216e49c16d5887cc0e2857a', '0dcc079b22dc63fd8a3cd9bb87afbe93416492ce', '99a7502d0c38acff5a531fd2244470920db61b88',
 			'3c30abcec399bd37b0c0d02fe74b752af077a66e', 'c859dd16cedf82f458a3a1b8b18c84cd079c4f6a',
-			'7e8cd8f7cda276379ac611c521e0858c9cb5dec4', '487eda3b7dc5b02c931d14405540fba3505d1e03'],
+			'7e8cd8f7cda276379ac611c521e0858c9cb5dec4', '487eda3b7dc5b02c931d14405540fba3505d1e03',
+			'51680ea17dcf95dc77891051173b8348347f7f43'],
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
-			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd'],
+			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd', 'f0ad773bbfbc0d25d94bf79dad91fc4a77f89d64'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
 		GraphHtmlCache::class => '90b703c23c65c41730dfe6b6ac8f16d85f58792b',
 		GraphHtmlProfile::class => '988ab059746de06a18d48026fe175d1ef0efe105',
-		GraphFileRetention::class => '78867a16d7f4825425ec1d40e9ed2f19ad456ceb',
-		FragmentService::class => '86c303b6141c571478bbbcfadf28b86e92080a62',
-		RetainedHtmlReadingSource::class => '0baa7c3480b7524b3e6fd7d350752d1a9730e7a1',
+		// Native protection-only alias: original MAC and both historical/current
+		// public revisions remain required; pin the additional log/slot verifier.
+		GraphFileRetention::class => '414090797c067556128d7eefacacd5a65fb43df3',
+		ProtectionRevision::class => '448ddc48b1614648436e72b0807d7fe40e4cd276',
+		FragmentService::class => 'edaae5cd73791d4548e3f4006888c47d8ceae92d',
+		RetainedHtmlReadingSource::class => '55cdfe9efcd3112b82868a0edd4ae1c4301aa5a1',
 		FragmentStore::class => 'f032fee9f909f568ed41f0b71b13caa5575f14c6',
-		FileTransclusionWitness::class => '1b9f53feca9272d02c756699140a2a3bea105958',
+		FileTransclusionWitness::class => '5962ee1d21954b6fc97aa205045c10605bfdb087',
 		FileSecurityFence::class => '8afc59cb15df57c2781a270c645e5218b4b93ed0',
 		FileReplayPolicy::class => 'eb07b8e06e4640fc0bb8f32cfead83aa444e19a6',
 		LiteralFileReplayReview::class => 'b64f965e86811abcd059f52fd04bc794609872ad',
@@ -142,6 +146,9 @@ final class ReviewedCacheCoverage {
 			[$blobs[HtmlStore::class][5], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][6], $blobs[FileHooks::class][2]],
 			[$blobs[HtmlStore::class][7], $blobs[FileHooks::class][2]],
+			// Farm #1137: exact paired generation-race and RevDel handlers;
+			// no Store reader or seal validation was removed.
+			[$blobs[HtmlStore::class][8], $blobs[FileHooks::class][3]],
 		], true)) {
 			throw new \RuntimeException('Unsupported installed coverage Store/Hooks pair');
 		}
