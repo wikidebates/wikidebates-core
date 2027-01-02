@@ -162,9 +162,9 @@ The first real FR/EN transition sample (50 sources, 309 outgoing
 occurrences) had zero projection discrepancies. All 20 direct parent
 memberships matched; FR page IDs 11763 and 15660 had ordering-only
 differences, EN 9424 had a different selected debate and chain.
-Historical diagnostic (removed after SMW retirement): the focused
-sample selected FR 11763,15660 and EN 9424. Only the selected argument
-sources were initially audited. When navigation differs, bounded ID-only evidence
+Use `transition --focus-fr 11763,15660 --focus-en 9424` (both required
+when focusing; no sample-per-kind). Only the selected argument sources
+are initially audited. When navigation differs, bounded ID-only evidence
 distinguishes public current title resolution, missing staged edges,
 valid staged shortest/longer paths, and an unavailable path. It includes
 the observed root distance and a fresh audit of up to 40 involved public
@@ -221,7 +221,6 @@ The descriptor now also includes the exact ordered list `pilot_titles`
 configured title list to equal the approved list. Widening the scope
 changes the v2 production-domain hash and invalidates the old seal.
 
-Historical only (publisher removed after the first pilot):
 The dedicated PHP campaign mode `navigation-checkpoint` is separate
 from the experimental bilingual launcher. It requires the original
 private completed state, expected database, campaign ID, an explicit
@@ -638,5 +637,3 @@ incremental writer certification or approval publisher in this change. A
 future reviewed producer must validate the exact literal guard for every
 changed source before renewable write authority can be considered. Move,
 restore, import and low-level write coverage are unchanged.
-
-The original pilot reader and its isolated SMW fixture are archived at Core 6058caa1aef5d82f21d65a132f5fafbd77b90cc0. Legacy settings remain refusal-only; the current reviewed reader and its cache format are unchanged.

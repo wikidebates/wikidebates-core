@@ -38,12 +38,8 @@ foreach ( [ 'DebateCompletion', 'PublicSearchPage', 'NativeSearchRanking', 'Sear
 	}
 }
 
-require_once __DIR__ . '/SearchBenchmarkSupport.php';
-
 /** Paired live comparison of equivalent classification policies, not a ranking experiment. */
 class BenchmarkSearchClassification extends Maintenance {
-	use SearchBenchmarkSupport;
-
 	private const LEAVES = [
 		'cirrus_text' => [ 'cirrus.text' ],
 		'cirrus_completion' => [ 'cirrus.completion' ],
@@ -60,6 +56,39 @@ class BenchmarkSearchClassification extends Maintenance {
 		$this->addDescription( 'Compare reference, fast and fast-memo classification on frozen validation queries.' );
 		$this->addOption( 'socket', 'Private Unix socket.', true, true );
 		$this->addOption( 'output', 'New private JSON report.', true, true );
+	}
+
+	private static function cases( string $lang ): array {
+		$fixture = json_decode( file_get_contents( dirname( __DIR__ ) .
+			'/tests/fixtures/native-debate-validation-v1.json' ), true, 32, JSON_THROW_ON_ERROR );
+		$cases = $fixture['wikis'][$lang] ?? [];
+		if ( $fixture['version'] !== 1 || count( $cases ) !== 40 ) {
+			throw new RuntimeException( 'Unexpected validation fixture.' );
+		}
+		$ids = [];
+		foreach ( $cases as $case ) {
+			if ( !is_string( $case['id'] ?? null ) || isset( $ids[$case['id']] ) ||
+				!is_string( $case['query'] ?? null ) || !is_string( $case['kind'] ?? null ) ||
+				!NativeSearchRanking::supports( $case['query'] ) ) {
+				throw new RuntimeException( 'Invalid validation case.' );
+			}
+			$ids[$case['id']] = true;
+		}
+		return $cases;
+	}
+
+	private static function distribution( array $values ): array {
+		if ( !$values ) {
+			return [];
+		}
+		sort( $values, SORT_NUMERIC );
+		$n = count( $values );
+		return [
+			'n' => $n, 'mean_ms' => array_sum( $values ) / $n,
+			'median_ms' => $values[(int)ceil( .5 * $n ) - 1],
+			'p95_ms' => $values[(int)ceil( .95 * $n ) - 1],
+			'max_ms' => $values[$n - 1],
+		];
 	}
 
 	private static function summarize( string $lang, array $rows ): array {
@@ -204,7 +233,7 @@ class BenchmarkSearchClassification extends Maintenance {
 			$output === '' || file_exists( $output ) || is_link( $output ) || !is_dir( dirname( $output ) ) ) {
 			$this->fatalError( 'Unexpected wiki, socket or output path.' );
 		}
-		$cases = self::frozenCases( $lang, [ 'native-debate-validation-v1' ], false );
+		$cases = self::cases( $lang );
 		$context = RequestContext::getMain();
 		$context->setUser( $services->getUserFactory()->newAnonymous() );
 		$client = new SemanticSearchClient( $socket, 150 );

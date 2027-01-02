@@ -28,12 +28,8 @@ foreach ( [ 'DebateCompletion', 'PublicSearchPage', 'NativeSearchRanking', 'Grou
 	}
 }
 
-require_once __DIR__ . '/SearchBenchmarkSupport.php';
-
 /** Capture once, replay debate ranking policies on identical verified candidates. */
 class BenchmarkDebateRanking extends Maintenance {
-	use SearchBenchmarkSupport;
-
 	private const KINDS = [ 'prefix', 'keyword', 'question', 'paraphrase', 'orthography', 'name', 'negative' ];
 
 	public function __construct() {
@@ -46,8 +42,11 @@ class BenchmarkDebateRanking extends Maintenance {
 	}
 
 	private static function cases( string $language, bool $validation ): array {
-		$calibration = self::loadFixture( 'native-search-holdout-v1' );
-		$fixture = $validation ? self::loadFixture( 'native-debate-validation-v1' ) : $calibration;
+		$directory = dirname( __DIR__ ) . '/tests/fixtures/';
+		$calibration = json_decode( file_get_contents( $directory . 'native-search-holdout-v1.json' ),
+			true, 32, JSON_THROW_ON_ERROR );
+		$fixture = $validation ? json_decode( file_get_contents( $directory . 'native-debate-validation-v1.json' ),
+			true, 32, JSON_THROW_ON_ERROR ) : $calibration;
 		$seen = [];
 		if ( $validation ) {
 			foreach ( $calibration['wikis'][$language] as $case ) {
