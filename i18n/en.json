@@ -630,6 +630,7 @@
 	"wikidebates-post-move-retry-link": "Check again",
 	"wikidebates-graph-navigation-unavailable": "The argument's parent relationships are temporarily unavailable.",
 	"wk-summary-net-field-modify": "Modified $1",
+	"wk-summary-net-argument-summary-modify": "Modified the argument summary",
 	"wk-summary-net-keywords-add-many": "Added keywords: $1",
 	"wk-summary-net-keywords-remove-many": "Removed keywords: $1",
 	"wk-summary-net-section-add": "Added section “$1”",

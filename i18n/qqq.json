@@ -630,6 +630,7 @@
 	"wikidebates-file-security-fence-unavailable": "Administrative error shown when the pre-mutation security guard cannot withdraw global durable-file approval. The requested source visibility reduction is refused before mutation.",
 	"wikidebates-graph-navigation-unavailable": "Displayed when a reviewed native argument navigation read is unavailable; this does not establish that the argument is an orphan.",
 	"wk-summary-net-field-modify": "Automatic edit summary for field modify. $1, if used, is the configured field or item label, or a list of item labels.",
+	"wk-summary-net-argument-summary-modify": "Automatic edit summary for changing the argument summary (adding, editing or removing its content). No parameters.",
 	"wk-summary-net-keywords-add-many": "Automatic edit summary for keywords add many. $1, if used, is the configured field or item label, or a list of item labels.",
 	"wk-summary-net-keywords-remove-many": "Automatic edit summary for keywords remove many. $1, if used, is the configured field or item label, or a list of item labels.",
 	"wk-summary-net-section-add": "Automatic edit summary for section add. $1, if used, is the configured field or item label, or a list of item labels.",

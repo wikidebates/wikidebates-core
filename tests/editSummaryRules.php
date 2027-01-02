@@ -75,4 +75,20 @@ foreach ( [ 'Liste de débats', 'Texte libre', 'Page d\'utilisateur', 'Nouveau d
 verify( EditSummaryRules::build( 'New debate', 'en', 'en' ) === null, 'Creation form must not generate an editorial summary' );
 verify( EditSummaryRules::build( 'Argument', 'en', 'fr' )['rules'][0]['selector'] ===
 	'[name="Argument[established-name]"], [name^="Argument[established-name]["]', 'Exact English technical name with French UI' );
+// The text is a complete localized phrase, not "de" plus a label with an article.
+foreach ( [ 'fr', 'en' ] as $wiki ) {
+	foreach ( [ 'Argument', $wiki === 'fr' ? 'Résumé' : 'Summary', $wiki === 'fr' ? 'Débat dédié' : 'Dedicated debate' ] as $form ) {
+		foreach ( [ 'fr', 'fr-ca', 'en', 'en-gb' ] as $user ) {
+			$config = EditSummaryRules::build( $form, $wiki, $user );
+			$rules = array_column( $config['rules'], null, 'id' );
+			$rule = $rules['argument-summary'];
+			$expectedText = MessageCatalog::language( $user ) === 'fr' ?
+				'Modification du résumé de l’argument' : 'Modified the argument summary';
+			foreach ( [ 'add', 'remove', 'modify' ] as $operation ) {
+				$text = MessageCatalog::substitute( $config['messageTexts'][$rule['messages'][$operation]], [ $rule['label'] ] );
+				verify( $text === $expectedText, "Incorrect automatic argument summary: $wiki/$form/$user/$operation" );
+			}
+		}
+	}
+}
 echo json_encode( [ 'profiles' => $counts, 'audited_rule_bindings' => $checks, 'status' => 'pass' ], JSON_THROW_ON_ERROR ) . PHP_EOL;
