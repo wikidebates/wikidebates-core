@@ -724,6 +724,32 @@ class DebateRenderer {
 		return $out;
 	}
 
+	protected function wkBuildDiscussionUrl($pv = null, $lang = null) {
+		$prefix = $this->L($lang, 'urls', 'discussion_prefix');
+		return $this->wkBuildWikiUrlFromText($lang, 'discussion_prefix', $pv['rawTitle']);
+	}
+
+	protected function wkBuildQuoteAuthorValue($authors = null) {
+		$authors = trim(NativeText::field($authors), NativeText::ASCII_WHITESPACE);
+		if (($authors === '')) {
+			return null;
+		}
+		$out = [];
+		foreach (explode(',', $authors) as $a) {
+			$a = trim(NativeText::field($a), NativeText::ASCII_WHITESPACE);
+			if (($a !== '')) {
+				$out[count($out) + 1] = ['@type' => 'Person', 'name' => $a];
+			}
+		}
+		if ((count($out) === 0)) {
+			return null;
+		}
+		if ((count($out) === 1)) {
+			return $out[1];
+		}
+		return $out;
+	}
+
 	protected function renderDebateSchemaJSONLD($pv = null, $lang = null, $args = null, $maps = null, array $refRaw = []) {
 		$websiteNode = $this->wkBuildWebsiteNode($lang);
 		$breadcrumbNode = $this->wkBuildBreadcrumbNode($pv, $lang, 'debates_label');
@@ -739,18 +765,20 @@ class DebateRenderer {
 		else {
 			$questionText = $pv['rawTitle'];
 		}
-		// Reuse the lists decoded for the three visible sections.
-		$references = [];
+		$citations = [];
+		// Reuse the lists decoded for the three visible sections, rather
+		// than concatenating their serialized records and decoding again.
 		foreach ([
 			'bibliography' => 'wkBuildClaimCitationsFromBibliography',
 			'webliography' => 'wkBuildClaimCitationsFromWebliography',
 			'videography' => 'wkBuildClaimCitationsFromVideography'
 		] as $format => $builder) {
 			foreach (['pro', 'con', 'neutral'] as $side) {
-				$references[] = [$builder, $refRaw[$format][$side] ?? ''];
+				foreach ($this->$builder((string)($refRaw[$format][$side] ?? '')) as $node) {
+					$citations[count($citations) + 1] = $node;
+				}
 			}
 		}
-		$citations = $this->wkBuildSchemaCitations($references);
 		$pageNode = [
 			'@type' => [1 => 'WebPage', 2 => 'LearningResource'],
 			// Keep the existing graph identifier: related pages already reference it.

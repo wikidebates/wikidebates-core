@@ -812,8 +812,6 @@ fetchRow() is an array rather than the object returned by the query
 builder. matchesFence now normalizes the raw row; this regression
 prevented the MariaDB read-fence benchmark from running.
 
-Historical only (test-only entry retired; the ordinary repair and identical renewal tests remain, and the reviewed editorial carry-forward still uses its own guards).
-
 GraphRepairBatch::applyWithExperimentalRenewal is test-only. It reads
 an existing matching, unexpired experimental baseline under the
 control lock before the first graph write. It deliberately supports

@@ -577,21 +577,6 @@ final class GraphHtmlCache {
 		return $filtered;
 	}
 
-	/** Emit only after the caller has acquired its own live admission. */
-	private static function emitEntry(array $entry, $out, $context, string $diagnostic): void {
-		$out->forcePrivateCacheResponse();
-		foreach ($entry['headers'] as $name => $values) {
-			foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
-		}
-		header_remove('ETag');
-		header_remove('Last-Modified');
-		header('Cache-Control: private, no-store, max-age=0');
-		header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
-		self::diagnostic($context, $diagnostic);
-		$out->disable();
-		echo $entry['body'];
-	}
-
 	private static function diagnostic($context, string $state): void {
 		if (!headers_sent() && $context->getConfig()->get('MinervaFileCacheDebugHeaders')) {
 			header('X-Wikidebates-Graph-HTML-Cache: ' . $state);
@@ -747,7 +732,19 @@ final class GraphHtmlCache {
 				$hit = InterlanguageHtmlReplay::consume($store, $title, $pairIdentity, $pairVariant,
 					static function (array $entry) use ($out, $context, &$emissionStarted): void {
 						$emissionStarted = true;
-						self::emitEntry($entry, $out, $context, 'HIT; source=interlanguage');
+						$out->forcePrivateCacheResponse();
+						foreach ($entry['headers'] as $name => $values) {
+							foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
+						}
+						header_remove('ETag');
+						header_remove('Last-Modified');
+						header('Cache-Control: private, no-store, max-age=0');
+						header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+						// Distinct storage/provenance diagnostic. A response
+						// alone does not establish durable joint coverage.
+						self::diagnostic($context, 'HIT; source=interlanguage');
+						$out->disable();
+						echo $entry['body'];
 					}, $ready, $profileReady);
 				if ($hit) { return true; }
 			}
@@ -766,7 +763,17 @@ final class GraphHtmlCache {
 					// Keep the same live security lease until the ordinary
 					// response is handed off; never retry after emission starts.
 					$emissionStarted = true;
-					self::emitEntry($entry, $out, $context, 'HIT');
+					$out->forcePrivateCacheResponse();
+					foreach ($entry['headers'] as $name => $values) {
+						foreach ($values as $i => $value) { header($name . ': ' . $value, $i === 0); }
+					}
+					header_remove('ETag');
+					header_remove('Last-Modified');
+					header('Cache-Control: private, no-store, max-age=0');
+					header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+					self::diagnostic($context, 'HIT');
+					$out->disable();
+					echo $entry['body'];
 				});
 			};
 			$preserve = static fn(?array $entry, string $lookup): bool =>

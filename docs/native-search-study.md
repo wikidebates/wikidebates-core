@@ -91,12 +91,3 @@ a gold relevance set; the number of results is not precision or recall.
    live traffic until isolation, quotas or scheduling are demonstrated.
 7. Only then enable a scoped pilot using the coordinated Core/Farm deployment
    protocol. No changes to current duplicate behaviour are part of this phase.
-
-## Archived lexical prototype
-
-The standalone `maintenance/BenchmarkNativeSearchLexical.php` diagnostic
-had no maintained caller in Core or Farm. Its original implementation is
-preserved in Git at `6058caa1aef5d82f21d65a132f5fafbd77b90cc0`.
-Use the documented paired search studies for current comparisons. The
-archived diagnostic must not be interpreted as a current production benchmark.
-The historical data and study reports remain unchanged.

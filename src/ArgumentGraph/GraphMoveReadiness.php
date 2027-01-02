@@ -13,6 +13,18 @@ use Wikimedia\Rdbms\ILoadBalancer;
  * Readiness is an observation, not a certificate that can be reused later.
  */
 final class GraphMoveReadiness {
+	private const BUDGET_MS = 3000;
+	private const INTERVAL_MS = 125;
+
+	/**
+	 * Compatibility entry point for editorial callbacks. The committed SQL
+	 * journal and worker hint are independent of the web response. Do not
+	 * probe, poll or sleep here; an ordinary render validates its own read.
+	 */
+	public static function awaitAfterCommit( Title $title, int $id, int $revision ): bool {
+		return false;
+	}
+
 	/** Independently verify the exact current reader on an autocommit primary. */
 	public static function observeOnPrimary( DBConnRef $db, Title $title, int $id, int $revision,
 		string $language, string $contract ): string {
@@ -35,4 +47,31 @@ final class GraphMoveReadiness {
 			'unavailable' : 'pending';
 	}
 
+	/**
+	 * Internal scheduling primitive, with a controllable clock for tests.
+	 * No sleeping without an active worker, no retry of a known failure.
+	 * The ordinary reader still independently validates its next request.
+	 */
+	public static function waitUntilReady( callable $observe, callable $active,
+		?callable $clock = null, ?callable $sleep = null, float $budgetMs = self::BUDGET_MS ): bool {
+		$clock ??= static fn (): float => hrtime( true ) / 1e6;
+		$sleep ??= static function ( float $milliseconds ): void {
+			usleep( (int)ceil( $milliseconds * 1000 ) );
+		};
+		if ( !$active() ) {
+			return false;
+		}
+		$deadline = $clock() + min( self::BUDGET_MS, max( 0, $budgetMs ) );
+		while ( true ) {
+			$status = $observe();
+			if ( $status === 'ready' ) {
+				return true;
+			}
+			$remaining = $deadline - $clock();
+			if ( $status !== 'pending' || $remaining <= 0 || !$active() ) {
+				return false;
+			}
+			$sleep( min( self::INTERVAL_MS, $remaining ) );
+		}
+	}
 }

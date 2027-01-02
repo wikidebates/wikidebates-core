@@ -38,12 +38,8 @@ foreach ( [ 'DebateCompletion', 'PublicSearchPage', 'NativeSearchRanking', 'Sear
 	}
 }
 
-require_once __DIR__ . '/SearchBenchmarkSupport.php';
-
 /** Paired live comparison of ordinary and deferred debate relaxation. */
 class BenchmarkDeferredDebateSearch extends Maintenance {
-	use SearchBenchmarkSupport;
-
 	private const FIXTURES = [ 'native-search-holdout-v1', 'native-debate-validation-v1' ];
 
 	public function __construct() {
@@ -52,6 +48,40 @@ class BenchmarkDeferredDebateSearch extends Maintenance {
 		$this->addDescription( 'Compare the measured latency and results of deferred debate OR retrieval.' );
 		$this->addOption( 'socket', 'Private Unix socket.', true, true );
 		$this->addOption( 'output', 'New private JSON report.', true, true );
+	}
+
+	private static function cases( string $lang ): array {
+		$cases = $seen = [];
+		foreach ( self::FIXTURES as $name ) {
+			$file = dirname( __DIR__ ) . '/tests/fixtures/' . $name . '.json';
+			$data = json_decode( file_get_contents( $file ), true, 32, JSON_THROW_ON_ERROR );
+			if ( $data['version'] !== 1 || count( $data['wikis'][$lang] ?? [] ) !== 40 ) {
+				throw new RuntimeException( 'Unexpected frozen fixture.' );
+			}
+			foreach ( $data['wikis'][$lang] as $case ) {
+				if ( !is_string( $case['id'] ?? null ) || isset( $seen[$case['id']] ) ||
+					!is_string( $case['query'] ?? null ) || !NativeSearchRanking::supports( $case['query'] ) ) {
+					throw new RuntimeException( 'Invalid frozen case.' );
+				}
+				$seen[$case['id']] = true;
+				$cases[] = $case + [ 'fixture' => $name ];
+			}
+		}
+		return $cases;
+	}
+
+	private static function distribution( array $values ): array {
+		if ( !$values ) {
+			return [];
+		}
+		sort( $values, SORT_NUMERIC );
+		$n = count( $values );
+		return [
+			'n' => $n, 'mean_ms' => array_sum( $values ) / $n,
+			'median_ms' => $values[(int)ceil( .5 * $n ) - 1],
+			'p95_ms' => $values[(int)ceil( .95 * $n ) - 1],
+			'max_ms' => $values[$n - 1],
+		];
 	}
 
 	private static function capture( RequestContext $context, SemanticSearchClient $client, array $case, string $mode ): array {
@@ -177,7 +207,7 @@ class BenchmarkDeferredDebateSearch extends Maintenance {
 			$output === '' || file_exists( $output ) || is_link( $output ) || !is_dir( dirname( $output ) ) ) {
 			$this->fatalError( 'Unexpected wiki, socket or output path.' );
 		}
-		$cases = self::frozenCases( $lang, self::FIXTURES, true );
+		$cases = self::cases( $lang );
 		$context = RequestContext::getMain();
 		$context->setUser( $services->getUserFactory()->newAnonymous() );
 		$client = new SemanticSearchClient( $socket, 150 );
