@@ -57,50 +57,27 @@ final class GraphNavigationPilot {
 	}
 
 	public static function read( Parser $parser, PPFrame $frame, string $title, string $language ): ?ParentNavigation {
-		$config = MediaWikiServices::getInstance()->getMainConfig();
-		if ( GraphReadReview::enabled() ) {
-			$contract = GraphReadReview::configuredContract( $language );
-			$navigation = $contract === null ? null : self::readCurrent( $parser, $frame, RequestContext::getMain(),
-				$title, $language, $contract, true );
-			// A refused graph call can never become a neutral cache entry.
-			// Private projection expiry must remain independent of readers.
-			if ( $navigation === null && $parser->getOptions()->getRenderReason() !== 'wikidebates-argument-map' ) {
-				$frame->setVolatile();
-				GraphRenderCache::block( $parser );
-			}
-			return $navigation;
-		}
-		$review = $config->get( GraphNavigationReview::CONFIG );
-		if ( $review === false ) {
+		if ( !GraphReadReview::enabled() ) {
 			return null;
 		}
-		return self::readForView( $parser, $frame, RequestContext::getMain(), $title, $language,
-			$review, $config->get( GraphNavigationCache::PILOT_CONTRACT ) );
-	}
-
-	/**
-	 * Explicit request/approval boundary, also exercised on a disposable
-	 * MariaDB fixture. The web caller supplies trusted local configuration.
-	 */
-	public static function readForView( Parser $parser, PPFrame $frame, RequestContext $context,
-		string $title, string $language, mixed $review, mixed $configuredContract ): ?ParentNavigation {
-		$contract = GraphNavigationReview::contract( $review, $language );
-		if ( $contract === null || $contract !== $configuredContract ||
-			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ||
-			MediaWikiServices::getInstance()->getMainConfig()->get( GraphNavigationCache::PILOT_TITLES ) !==
-				$review['pilot_titles'] ) {
-			return null;
+		$contract = GraphReadReview::configuredContract( $language );
+		$navigation = $contract === null ? null : self::readCurrent( $parser, $frame, RequestContext::getMain(),
+			$title, $language, $contract );
+		// A refused graph call can never become a neutral cache entry.
+		if ( $navigation === null && $parser->getOptions()->getRenderReason() !== 'wikidebates-argument-map' ) {
+			$frame->setVolatile();
+			GraphRenderCache::block( $parser );
 		}
-		return self::readCurrent( $parser, $frame, $context, $title, $language, $contract, false );
+		return $navigation;
 	}
 
 	private static function readCurrent( Parser $parser, PPFrame $frame, RequestContext $context,
-		string $title, string $language, string $contract, bool $reviewed ): ?ParentNavigation {
+		string $title, string $language, string $contract ): ?ParentNavigation {
 		$page = $parser->getTitle();
 		$options = $parser->getOptions();
-		$api = $reviewed && $options->getRenderReason() === self::CURRENT_API_REASON;
+		$api = $options->getRenderReason() === self::CURRENT_API_REASON;
 		if ( !$page || $page->getNamespace() !== NS_MAIN || $page->isExternal() ||
-			( !$reviewed && !GraphNavigationCache::pilotTitle( $page ) ) || $page->getPrefixedText() !== $title ||
+			$page->getPrefixedText() !== $title ||
 			$parser->getOutputType() !== Parser::OT_HTML || $options->getIsPreview() ||
 			( !$api && $options->getRenderReason() !== 'page-view' ) ) {
 			return null;
@@ -108,8 +85,7 @@ final class GraphNavigationPilot {
 		if ( !$api ) {
 			$request = $context->getRequest();
 			if ( !$context->hasTitle() || !$context->getTitle()->equals( $page ) ||
-				$request->getMethod() !== 'GET' || $request->getVal( 'action', 'view' ) !== 'view' ||
-				( !$reviewed && ( !$context->getUser()->isAnon() || $parser->getUserIdentity()->getId() !== 0 ) ) ) {
+				$request->getMethod() !== 'GET' || $request->getVal( 'action', 'view' ) !== 'view' ) {
 				return null;
 			}
 			foreach ( [ 'oldid', 'diff', 'direction', 'section', 'veaction', 'printable' ] as $parameter ) {
@@ -150,8 +126,8 @@ final class GraphNavigationPilot {
 				return null;
 			}
 			$result = GraphParentNavigation::observeCurrent( $id, $page->getDBkey(), $revision, $language, $contract,
-				viewer: $reviewed ? $context->getAuthority() : null,
-				allowSnapshot: $reviewed && ( $api || !GraphMoveViewGate::requiresVerifiedView( $context->getOutput() ) ) );
+				viewer: $context->getAuthority(),
+				allowSnapshot: $api || !GraphMoveViewGate::requiresVerifiedView( $context->getOutput() ) );
 		} catch ( DBError | \RuntimeException $error ) {
 			return null;
 		}
@@ -187,7 +163,7 @@ final class GraphNavigationPilot {
 		// reached page's permission. Do not share SQL-rendered parser
 		// output with LinksUpdate or other request types until that broader
 		// cache/SMW coexistence contract has been reviewed.
-		$reviewedReuse = $reviewed && GraphRenderCache::enabled();
+		$reviewedReuse = GraphRenderCache::enabled();
 		GraphNavigationCache::record( $output, $result['cache_stamp'], !$reviewedReuse );
 		if ( $reviewedReuse ) {
 			GraphRenderCache::record( $parser, $contract, $result['repair_epoch'],

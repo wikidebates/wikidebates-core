@@ -43,7 +43,7 @@ final class ReviewedCacheCoverage {
 		FileHooks::class => ['6c0ed5cdfec9cb7c7c1cbe2d434c0613579ad7ca', 'c90842bd3d8ce297b773a7841b69d7bb477702b4',
 			'30c7bb72b1e8b9156369b5fb23bde283cf3089cd', 'f0ad773bbfbc0d25d94bf79dad91fc4a77f89d64'],
 		Prewarm::class => '23e182ff51ebf583779041a849b731db9601dd0d',
-		GraphHtmlCache::class => '90b703c23c65c41730dfe6b6ac8f16d85f58792b',
+		GraphHtmlCache::class => 'd42ca73f024ac4ca4ba6e16e5d7e7432a043ec59',
 		GraphHtmlProfile::class => '988ab059746de06a18d48026fe175d1ef0efe105',
 		// Native protection-only alias: original MAC and both historical/current
 		// public revisions remain required; pin the additional log/slot verifier.

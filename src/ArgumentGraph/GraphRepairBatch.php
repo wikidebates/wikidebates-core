@@ -316,19 +316,6 @@ final class GraphRepairBatch {
 	}
 
 	/**
-	 * Test-only experiment: carry an existing synthetic checkpoint across
-	 * one completely repaired, independently checked local batch. Never
-	 * issue a first checkpoint, extend its lifetime, or promote authority.
-	 * Ordinary apply/runCampaign continue to clear checkpoints.
-	 */
-	public function applyWithExperimentalRenewal( string $contract, string $language ): array {
-		if ( !preg_match( '/^[0-9a-f]{64}$/D', $contract ) || !in_array( $language, [ 'fr', 'en' ], true ) ) {
-			throw new \InvalidArgumentException( 'Invalid experimental renewal contract' );
-		}
-		return $this->applyChunk( true, [ 'contract' => $contract, 'language' => $language ] );
-	}
-
-	/**
 	 * An existing but nonpublic/inconsistent source or target cannot be
 	 * treated as an absent vertex. Defer experimental renewal WITHOUT
 	 * changing any staged row or acknowledging its token. The dirty
@@ -353,8 +340,8 @@ final class GraphRepairBatch {
 		return false;
 	}
 
-	private function renewalScopeSupported( string $language, bool $observationOnly = false ): bool {
-		$limit = $observationOnly && PHP_SAPI === 'cli' ? 100 : 25;
+	private function renewalScopeSupported( string $language ): bool {
+		$limit = PHP_SAPI === 'cli' ? 100 : 25;
 		if ( !$this->localOnly || !$this->prepared || count( $this->prepared ) > $limit ||
 			MediaWikiServices::getInstance()->getContentLanguage()->getCode() !== $language ) {
 			return false;
@@ -461,7 +448,7 @@ final class GraphRepairBatch {
 					if ( $this->hasUnavailablePublicInput() ) {
 						throw new GraphRepairAbort( 'unavailable-public-input' );
 					}
-					if ( !$final || !$this->renewalScopeSupported( $renewal['language'], $observationOnly ) ) {
+					if ( !$final || !$this->renewalScopeSupported( $renewal['language'] ) ) {
 						$renewalStatus = 'unsupported-scope';
 					} else {
 						$baselineUntil = GraphChangeJournal::lockedBaseline(
@@ -563,7 +550,7 @@ final class GraphRepairBatch {
 				] + ( $verified === null ? [] : [ 'verified' => $verified['sources'],
 					'verified_exclusions' => $verified['excluded'],
 					'deferred_terminal_occurrences' => $verified['deferred_terminal_occurrences'] ?? 0 ] ) + ( $renewal === null ? [] : [ 'renewal' => $renewalStatus,
-					'valid_until' => in_array( $renewalStatus, [ 'carried-forward', 'retained-pending' ], true ) ?
+					'valid_until' => $renewalStatus === 'carried-forward' ?
 						$until : null ] );
 			}, IDatabase::ATOMIC_CANCELABLE );
 		} catch ( GraphRepairAbort $e ) {
