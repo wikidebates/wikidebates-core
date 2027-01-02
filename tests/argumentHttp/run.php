@@ -664,15 +664,19 @@ try {
 	$partialRevision = revision( $currentPartialTitle, $editor );
 	$partialSelection = $partialRevision['pageid'] . ':' . $partialRevision['revid'];
 	$partials = $lang === 'fr'
-		? [ 'Considérer Dieu', 'Considérer Dieu comme', 'Considérer Dieu comme...', "Dieu n'est pas un objet" ]
-		: [ 'Considering God', 'Considering God as', 'Considering God as...', 'God is not an object' ];
+		? [ 'Considérer Dieu', 'Considérer Dieu comme', 'Considérer Dieu comme...', "Dieu n'est pas un objet",
+			'Considérer Dieu comme un objet posé devant nous est une attitude fausse, il doit être appréhendé dans une relation',
+			"Dieu n'est pas un objet, seule une rencontre permet de l'appréhend" ]
+		: [ 'Considering God', 'Considering God as', 'Considering God as...', 'God is not an object',
+			'Considering God as an object before us is mistaken, we must approach him through a personal',
+			'God is not an object, only an encounter allows us to know' ];
 	foreach ( $partials as $partialTitle ) {
 		$partial = jsonRequest( [ 'action' => 'wikidebatesargumentcandidates', 'q' => $partialTitle ] + $context,
 			$editor )['wikidebatesargumentcandidates'];
 		ensure( $partial['status'] === 'missing' && $partial['searchAvailable'] === true &&
 			( $partial['similar'][0]['selection'] ?? '' ) === $partialSelection &&
 			$partial['similar'][0]['title'] === $currentPartialTitle,
-			'Actual HTTP short current or renamed title returns the canonical identity first: ' . $partialTitle );
+			'Actual HTTP short or almost-complete current or renamed title returns the canonical identity first: ' . $partialTitle );
 	}
 	$dotted = jsonRequest( [ 'action' => 'wikidebatesargumentcandidates', 'q' => $childTitle . '.' ] + $context,
 		$editor )['wikidebatesargumentcandidates'];

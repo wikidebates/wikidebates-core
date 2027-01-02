@@ -53,6 +53,8 @@ final class SemanticCandidateRanking {
 	public static function partition( array $lexical, array $semantic, array $preferred = [] ): array {
 		$lexical = array_slice( $lexical, 0, self::VISIBLE_LIMIT );
 		$semantic = array_slice( $semantic, 0, self::SEMANTIC_LIMIT );
+		$preferred = array_slice( $preferred, 0, self::VISIBLE_LIMIT );
+		$lexical = array_merge( $preferred, $lexical );
 		$eligible = [];
 		foreach ( $lexical as $item ) {
 			$eligible[self::pageId( $item )] = true;
@@ -67,13 +69,17 @@ final class SemanticCandidateRanking {
 			$eligible[self::pageId( $item )] = true;
 			$previous = $item['score'];
 		}
-		$primary = array_slice( $preferred, 0, self::VISIBLE_LIMIT );
+		// Put the strongest literal match first, then retain the original
+		// three semantic / two lexical interleaving whenever both supply hits.
+		// The other literal candidates enter the lexical queue, not all five
+		// visible slots at once. No semantic candidate is lost.
+		$primary = array_slice( $preferred, 0, 1 );
 		$seen = [];
 		foreach ( $primary as $item ) {
 			$seen[self::pageId( $item )] = true;
 		}
 		$secondary = [];
-		foreach ( self::merge( $lexical, $semantic, self::VISIBLE_LIMIT + self::SEMANTIC_LIMIT ) as $item ) {
+		foreach ( self::merge( $lexical, $semantic, 2 * self::VISIBLE_LIMIT + self::SEMANTIC_LIMIT ) as $item ) {
 			$id = self::pageId( $item );
 			if ( isset( $seen[$id] ) ) {
 				continue;

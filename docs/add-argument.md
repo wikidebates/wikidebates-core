@@ -292,7 +292,9 @@ Reuse PageTitleSuggestions for a bounded literal prefix lookup of current
 argument titles and verified direct aliases; ignore a trailing ellipsis for
 this lookup only. Supplement short inputs with a bounded Cirrus title-word
 intersection; recheck all significant words on the actual title and validate
-current literal argument identity and permissions. The five visible slots
-prefer up to five validated textual matches; existing lexical and semantic
-candidates remain accessible in the additional list. Semantic thresholds,
+current literal argument identity and permissions. The strongest validated textual match is immediately visible first. The
+remaining slots keep the original three semantic / two lexical interleaving
+when both sources supply eligible hits; up to five literal matches remain
+accessible along with all previous lexical and semantic candidates. The
+same behavior applies to an almost-complete literal prefix. Semantic thresholds,
 score gap, exact-title handling, attachment and creation guards are unchanged.

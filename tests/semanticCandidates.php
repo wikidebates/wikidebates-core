@@ -445,6 +445,20 @@ namespace {
 		'No duplicate or missing item' );
 	same( [ 'similar' => $l ], SemanticCandidateRanking::partition( $l, [] ), 'Lexical-only fallback stays unchanged' );
 	same( [ 'similar' => [] ], SemanticCandidateRanking::partition( [], [] ), 'Empty search has no disclosure' );
+	// Five literal hits must not hide all intelligent suggestions. Keep the
+	// top literal result and the old three semantic / two lexical allocation.
+	$preferred = array_map( $make, range( 300, 304 ) );
+	$hybrid = SemanticCandidateRanking::partition( $l, $s, $preferred );
+	same( [ '300:1', '200:1', '201:1', '301:1', '202:1' ], $ids( $hybrid ),
+		'Strong literal match first, three semantic results still immediately visible' );
+	same( 15, count( $hybrid['additionalSimilar'] ), 'All twenty validated hits remain accessible' );
+	$all = array_merge( $hybrid['similar'], $hybrid['additionalSimilar'] );
+	same( 20, count( array_unique( array_column( $all, 'selection' ) ) ), 'No duplicates or lost semantic or lexical hits' );
+	foreach ( $all as $item ) {
+		same( [ 'title', 'url', 'selection' ], array_keys( $item ), 'No score exposed by the new hybrid partition' );
+	}
+	same( $preferred, SemanticCandidateRanking::partition( $l, [], $preferred )['similar'],
+		'With AI unavailable, fill the visible list with literal matches' );
 	$boundary = SemanticCandidateRanking::partition( [], [
 		$make( 200 ) + [ 'score' => 0.98 ], $make( 201 ) + [ 'score' => 0.96 ],
 	] );
@@ -707,7 +721,11 @@ namespace {
 	$renamed = $add( 500, "Dieu n'est pas un objet, seule une rencontre permet de l'appréhender" );
 	$other = $add( 501, 'Dieu dépasse nos possibilités de compréhension' );
 	$hidden = $add( 502, 'Hidden prefix revision', '{{Argument}}', 1 );
+	$oldAlmostFull = 'Considérer Dieu comme un objet posé devant nous est une attitude fausse, il doit être appréhendé dans une relation';
+	$currentAlmostFull = "Dieu n'est pas un objet, seule une rencontre permet de l'appréhend";
 	PageTitleSuggestions::$matches = [
+		$oldAlmostFull => [ $renamed->getText() ],
+		$currentAlmostFull => [ $renamed->getText() ],
 		'Considérer Dieu comme' => [ $hidden->getText(), $renamed->getText(), $renamed->getText() ],
 		"Dieu n'est pas un objet" => [ $renamed->getText() ],
 	];
@@ -715,9 +733,11 @@ namespace {
 		$hit( 501, $other->getText(), 0.99 ),
 		$hit( 500, $renamed->getText(), 0.94 ),
 	] ];
-	foreach ( [ 'Considérer Dieu comme', 'Considérer Dieu comme...', 'Considérer Dieu comme…', "Dieu n'est pas un objet" ] as $q ) {
+	foreach ( [ 'Considérer Dieu comme', 'Considérer Dieu comme...', 'Considérer Dieu comme…',
+		"Dieu n'est pas un objet", $oldAlmostFull, $currentAlmostFull ] as $q ) {
 		$found = $find( $q );
-		same( '500:600', $found['similar'][0]['selection'], 'Literal current or historic prefix is visible first' );
+		same( '500:600', $found['similar'][0]['selection'], 'Literal current or historic prefix is visible first, including almost-complete input' );
+		check( in_array( '501:601', $ids( $found ), true ), 'Semantic-only candidate remains immediately visible' );
 		same( 1, count( array_filter( array_merge( $found['similar'], $found['additionalSimilar'] ?? [] ),
 			static fn ( array $item ): bool => $item['selection'] === '500:600' ) ), 'One canonical page, not duplicate results' );
 	}

@@ -264,7 +264,9 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 // Run the same FR/EN policy corpus as the standalone PHP tests, using the
 // actual AddArgument browser controller and the server-exported pattern.
 test( 'editorial punctuation is normalized for search and corrected only on Continue', async ( t ) => {
-	const cases = require( '../fixtures/editorial-title.json' );
+	// A one-word title still takes the immediate Continue path after the
+	// automatic search threshold changes to two words.
+	const cases = [ ...require( '../fixtures/editorial-title.json' ), [ 'Science.', 'Science' ] ];
 	const policy = require( '../../resources/editorial-title.json' );
 	const env = await environment(
 		'<form id="wk-addargument-form" data-state="idle"><input name="parent" value="10"><input name="relation" value="Pro argument">' +
