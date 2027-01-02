@@ -79,6 +79,29 @@ trait RendererSupport {
 		return ($this->L($lang, 'urls', 'wiki_base') . $this->context->uriEncode(($this->L($lang, 'urls', $prefixKey) . $text), 'WIKI'));
 	}
 
+	protected function wkBuildDiscussionUrl($pv = null, $lang = null) {
+		return $this->wkBuildWikiUrlFromText($lang, 'discussion_prefix', $pv['rawTitle']);
+	}
+
+	protected function wkBuildQuoteAuthorValue($raw = null) {
+		$out = [];
+		foreach ($this->csvValues(NativeText::field($raw), ',') as $author) {
+			$out[count($out) + 1] = ['@type' => 'Person', 'name' => $author];
+		}
+		return count($out) === 1 ? $out[1] : ($out ?: null);
+	}
+
+	/** Concatenate references in caller-supplied format/section order. */
+	protected function wkBuildSchemaCitations(array $references): array {
+		$citations = [];
+		foreach ($references as [$builder, $raw]) {
+			foreach ($this->$builder((string)$raw) as $node) {
+				$citations[count($citations) + 1] = $node;
+			}
+		}
+		return $citations;
+	}
+
 	protected function wkBuildWebsiteNode($lang = null) {
 		$homeUrl = $this->L($lang, 'urls', 'home');
 		$siteName = $this->L($lang, 'seo', 'site_name');
