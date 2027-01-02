@@ -6,12 +6,9 @@ use MediaWiki\MediaWikiServices;
 use MediaWiki\Extension\Wikidebates\Reading\GraphHtmlCache;
 use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Title\Title;
-use Wikimedia\Rdbms\DBConnRef;
-use Wikimedia\Rdbms\IDatabase;
-use Wikimedia\Rdbms\ILoadBalancer;
 
 /**
- * Cache validation for a bounded, explicitly configured navigation pilot.
+ * Cache boundary for reviewed navigation and refusal of retired pilot data.
  * It never authorizes a graph reader or publishes a checkpoint.
  *
  * Reject old HTML at read time instead of purging via page_touched:
@@ -22,29 +19,19 @@ final class GraphNavigationCache {
 	public const PILOT_TITLES = 'WikidebatesNativeGraphCachePilotTitles';
 	public const PILOT_CONTRACT = 'WikidebatesNativeGraphCachePilotContract';
 
-	/** Exact main-namespace DB keys only. Empty by default. */
-	public static function pilotTitle( ?Title $title ): bool {
-		// The disabled feature must not inspect titles, require graph
-		// services or add database work to an ordinary cached view.
-		$config = MediaWikiServices::getInstance()->getMainConfig();
-		$keys = $config->get( self::PILOT_TITLES );
-		if ( !is_array( $keys ) || $keys === [] || !$title ||
-			$title->getNamespace() !== NS_MAIN || $title->isExternal() ) {
-			return false;
-		}
-		return in_array( $title->getDBkey(), $keys, true );
-	}
-
-	/**
-	 * Conservative transition isolation across namespaces, including
-	 * homepages and transclusions. Not permanent graph-aware caching.
-	 */
+	/** Retired configuration remains a conservative refusal, never authority. */
 	public static function protectsTitle( ?Title $title ): bool {
-		return GraphReadReview::enabled() || self::pilotTitle( $title );
+		if ( GraphReadReview::enabled() ) {
+			return true;
+		}
+		$config = MediaWikiServices::getInstance()->getMainConfig();
+		return ($config->get( GraphNavigationReview::CONFIG ) ?? false) !== false ||
+			($config->get( self::PILOT_TITLES ) ?? []) !== [] ||
+			($config->get( self::PILOT_CONTRACT ) ?? false) !== false;
 	}
 
 	/**
-	 * Bypass the early conditional response for selected pilot pages.
+	 * Bypass the early conditional response for protected pages.
 	 * Requires the farm's OutputPage fix which honors the documented
 	 * hook veto; stock MW 1.43 ignores that return value.
 	 */
@@ -77,9 +64,7 @@ final class GraphNavigationCache {
 	}
 
 	/**
-	 * For a future authorized provider, after its complete current read.
-	 * Recording a stamp does NOT convert an experimental result into
-	 * production authority. No production provider calls this method yet.
+	 * Record the completed current read without granting authority.
 	 */
 	public static function record( ParserOutput $output, array $stamp, bool $limitExpiry = true ): void {
 		$previous = $output->getExtensionData( self::DATA_KEY );
@@ -96,41 +81,9 @@ final class GraphNavigationCache {
 		}
 	}
 
-	/** One current indexed statement, on a separate primary autocommit handle. */
-	public static function matchesOnPrimary( DBConnRef $db, mixed $stamp, int $pageId,
-		string $dbKey, int $revision, mixed $contract ): bool {
-		$now = time();
-		if ( !self::valid( $stamp ) || $stamp['page_id'] !== $pageId ||
-			$stamp['revision'] !== $revision || $stamp['title'] !== $dbKey ||
-			$stamp['contract'] !== $contract || $stamp['valid_until'] <= $now ) {
-			return false;
-		}
-		try {
-			if ( $db->getType() !== 'mysql' || $db->getReferenceRole() !== ILoadBalancer::DB_PRIMARY ||
-				$db->trxLevel() || $db->getFlag( IDatabase::DBO_TRX ) ) {
-				return false;
-			}
-			$matched = $db->newSelectQueryBuilder()->select( 'p.page_id' )->from( 'page', 'p' )
-				->join( 'revision', 'r', 'r.rev_id=p.page_latest AND r.rev_page=p.page_id' )
-				->join( GraphStore::PAGES, 'g', 'g.wagp_page=p.page_id' )
-				->where( [
-					'p.page_id' => $pageId, 'p.page_namespace' => NS_MAIN, 'p.page_title' => $dbKey,
-					'p.page_latest' => $revision, 'p.page_is_redirect' => 0,
-					'r.rev_deleted' => 0, 'p.page_touched=g.wagp_touched',
-					'g.wagp_revision=p.page_latest', 'g.wagp_title=p.page_title',
-					'g.wagp_valid_until>' . $db->addQuotes( $now ),
-					GraphChangeJournal::fencePredicate( $db, $contract, $now, $stamp['epoch'] ),
-				] )->caller( __METHOD__ )->fetchField();
-			return (int)$matched === $pageId && $stamp['valid_until'] > time() && !$db->trxLevel();
-		} catch ( \Wikimedia\Rdbms\DBError $error ) {
-			return false;
-		}
-	}
-
 	/**
 	 * MW 1.43 RejectParserCacheValue: no graph query on ordinary unmarked
-	 * pages. Reject unmarked/legacy fallback entries for pilot titles.
-	 * Marked values remain rejected if the pilot is disabled or narrowed.
+	 * pages. Retired pilot markers or configuration never admit cached output.
 	 */
 	public static function onRejectParserCacheValue( $output, $page, $options ): ?bool {
 		$renderStamp = $output->getExtensionData( GraphRenderCache::DATA_KEY );
@@ -143,24 +96,7 @@ final class GraphNavigationCache {
 			return GraphRenderCache::admits( $renderStamp, $page->getTitle(), (int)$page->getId(),
 				(int)$output->getCacheRevisionId(), (string)$page->getTouched(), 'page-view' ) ? null : false;
 		}
-		$stamp = $output->getExtensionData( self::DATA_KEY );
-		$title = $page->getTitle();
-		$pilot = self::pilotTitle( $title );
-		if ( $stamp === null ) {
-			return $pilot ? false : null;
-		}
-		if ( !$pilot || !self::valid( $stamp ) ) {
-			return false;
-		}
-		$services = MediaWikiServices::getInstance();
-		$contract = $services->getMainConfig()->get( self::PILOT_CONTRACT );
-		if ( $contract !== $stamp['contract'] || $stamp['valid_until'] <= time() ||
-			(int)$page->getLatest() !== $stamp['revision'] ) {
-			return false;
-		}
-		$db = $services->getDBLoadBalancer()->getConnection(
-			ILoadBalancer::DB_PRIMARY, [], false, ILoadBalancer::CONN_TRX_AUTOCOMMIT );
-		return self::matchesOnPrimary( $db, $stamp, (int)$page->getId(),
-			$title->getDBkey(), (int)$output->getCacheRevisionId(), $contract ) ? null : false;
+		return $output->getExtensionData( self::DATA_KEY ) !== null ||
+			self::protectsTitle( $page->getTitle() ) ? false : null;
 	}
 }

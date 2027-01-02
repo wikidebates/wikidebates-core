@@ -420,11 +420,10 @@ def main():
 	parser.add_argument("--mediawiki", required=True, type=Path)
 	parser.add_argument("--directory", required=True, type=Path)
 	parser.add_argument("--php", default="php")
-	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"], default="status")
+	parser.add_argument("--mode", choices=["status", "run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "rollback"], default="status")
 	parser.add_argument("--confirm")
 	parser.add_argument("--verified-repair", action="store_true")
 	parser.add_argument("--assess-seconds", type=int)
-	parser.add_argument("--sample-per-kind", type=int)
 	parser.add_argument("--experimental-checkpoint-seconds", type=int)
 	parser.add_argument("--reviewed-checkpoint-seconds", type=int)
 	parser.add_argument("--deployment-hold-id", help="Resume positive reviewed maintenance under a matching private deployment hold")
@@ -442,7 +441,6 @@ def main():
 		parser.add_argument("--" + language + "-review", type=Path)
 		parser.add_argument("--" + language + "-previous-review", type=Path)
 		parser.add_argument("--" + language + "-next-review", type=Path)
-		parser.add_argument("--focus-" + language, help="1-30 argument IDs for a focused transition diagnostic")
 		parser.add_argument("--refresh-" + language, help="Comma-separated known page IDs for targeted reconciliation")
 		parser.add_argument("--resume-initialized-" + language, help="Reviewed cold:initialized runtime SHA-256 pair")
 		selector = parser.add_mutually_exclusive_group()
@@ -501,16 +499,6 @@ def main():
 		(args.experimental_checkpoint_seconds == 0 and any(getattr(args, name) is not None
 			for name in ("repair_rounds", "renew_limit", "renew_before")))):
 		parser.error("--experimental-checkpoint-seconds requires maintain mode, 0–3600; zero revokes only")
-	focus = [args.focus_en, args.focus_fr]
-	if any(raw is not None for raw in focus):
-		if args.mode != "transition" or args.sample_per_kind is not None or any(
-			raw is None or not re.fullmatch(r"[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9}){0,29}", raw)
-			or max(map(int, raw.split(","))) > 4294967295
-			or len(set(raw.split(","))) != len(raw.split(",")) for raw in focus
-		):
-			parser.error("Provide distinct --focus-fr and --focus-en argument IDs in transition mode only")
-	if args.sample_per_kind is not None and (args.mode != "transition" or not 1 <= args.sample_per_kind <= 30):
-		parser.error("--sample-per-kind requires transition mode and 1-30")
 	if args.assess_seconds is not None and (args.mode != "assess" or not 1 <= args.assess_seconds <= 3600):
 		parser.error("--assess-seconds requires assess mode and 1–3600 seconds")
 	if args.verified_repair and args.mode != "reconcile":
@@ -564,7 +552,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		if plan.get("binding") != binding and not (args.mode == "maintain-reviewed" and
 			all(stable_binding_present(load(state_dir / (lang + ".json"))) for lang in languages)):
 			raise RuntimeError("Campaign settings differ; use the original selectors")
-	elif args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
+	elif args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "rollback"):
 		raise RuntimeError("Original campaign.json is required for migration, reconciliation or rollback")
 	else:
 		plan = {"binding": binding, "tokens": {language: secrets.token_hex(16) for language in languages},
@@ -676,13 +664,6 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				value = getattr(args, name)
 				if value is not None:
 					command.extend(["--" + name.replace("_", "-"), str(value)])
-		elif mode == "transition":
-			command.extend(["--state", str(state_dir / (language + ".json"))])
-			if args.sample_per_kind is not None:
-				command.extend(["--sample-per-kind", str(args.sample_per_kind)])
-			focus = getattr(args, "focus_" + language)
-			if focus is not None:
-				command.extend(["--transition-pages", focus])
 		elif mode == "assess":
 			command.extend(["--state", str(state_dir / (language + ".json"))])
 			if args.assess_seconds is not None:
@@ -720,7 +701,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 				process.terminate()
 				process.wait()
 				raise
-		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "maintain-reviewed": "maintained", "assess": "assessed", "transition": "transition-probed", "rollback": "rolled-back"}[mode]
+		expected_event = {"status": "status", "preflight": "preflight", "run": "complete", "migrate": "migrated", "reconcile": "reconciled", "maintain": "maintained", "maintain-reviewed": "maintained", "assess": "assessed", "rollback": "rolled-back"}[mode]
 		if code or not last or last.get("event") != expected_event:
 			raise RuntimeError(language + " " + mode + " stopped; see private log in " + str(reports))
 		if args.retain_review and mode == "maintain-reviewed" and (len(relation_starts) != 1 or
@@ -768,7 +749,7 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 		if plan["databases"] is not None and (args.mode != "maintain-reviewed" or
 			not any(stable_binding_present(value) for value in states.values())) and plan["databases"] != databases:
 			raise RuntimeError("Selected databases differ from original campaign")
-		if args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback") and plan["databases"] is None:
+		if args.mode in ("migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "rollback") and plan["databases"] is None:
 			raise RuntimeError("No previous installation preflight recorded")
 		if plan["databases"] is None:
 			plan["databases"] = databases
@@ -809,17 +790,16 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 			summary["status"] = "complete"
 			summary["handoff"] = "staged"
 			return 0
-		if args.mode in ("run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "transition", "rollback"):
+		if args.mode in ("run", "migrate", "reconcile", "maintain", "maintain-reviewed", "assess", "rollback"):
 			for language in languages:
 				if language in runtime_mismatches:
 					continue
 				try:
 					result = invoke(language, args.mode, databases[language])
 				except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-					if args.mode not in ("maintain", "maintain-reviewed", "assess", "transition"):
+					if args.mode not in ("maintain", "maintain-reviewed", "assess"):
 						raise
-					summary["wikis"][language][{"maintain": "maintenance_status", "maintain-reviewed": "maintenance_status", "assess": "assessment_status",
-						"transition": "transition_status"}[args.mode]] = "stopped"
+					summary["wikis"][language][{"maintain": "maintenance_status", "maintain-reviewed": "maintenance_status", "assess": "assessment_status"}[args.mode]] = "stopped"
 					summary["wikis"][language]["error_class"] = type(error).__name__
 					blocked = True
 					continue
@@ -843,13 +823,6 @@ def launch(args, php, mw, root, state_dir, inherited_fds=()):
 						summary["wikis"][language]["reviewed_maintenance_checkpoint_status"] = seal["status"]
 						blocked |= seal["status"] == "blocked" or status not in ("idle", "processed")
 					blocked |= status == "blocked"
-				if args.mode == "transition":
-					status = result.get("status")
-					if status not in ("sample-observed", "sample-discrepancies", "blocked") or \
-						result.get("runtime_rebound") is not False or result.get("checkpoint_written") is not False:
-						raise RuntimeError("Unexpected transition diagnostic")
-					summary["wikis"][language]["transition_status"] = status
-					blocked |= status != "sample-observed"
 				if args.mode == "assess":
 					status = result.get("status")
 					if status not in ("observed-clean", "blocked") or result.get("checkpoint_written") is not False:
