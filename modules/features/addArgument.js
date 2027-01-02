@@ -227,7 +227,7 @@
 		}
 		// Never leave actionable candidates from the previous title visible.
 		const words = value.match( /[\p{L}\p{N}]+/gu ) || [];
-		if ( composing || !value || ( !immediate && ( value.length < 15 || words.length < 3 ) ) ) {
+		if ( composing || !value || ( !immediate && ( value.length < 6 || words.length < 2 ) ) ) {
 			status( 'idle' );
 			return;
 		}

@@ -15,7 +15,7 @@ of page. FR and EN relation schemas:
 - Special:AddArgument?parent=PAGE_ID&relation=Pro%20argument (EN)
 
 It has a single Continue action and progressively enhanced title search
-(700 ms debounce, 15 characters, 3 words, cancellation, maximum 5 immediately
+(700 ms debounce, 6 characters, 2 words, cancellation, maximum 5 immediately
 visible results), with a native GET fallback. Exact matches are
 checked independently of the search index, including bounded redirects. Lexical
 candidates are restricted to the argument category and literal Argument template.
@@ -25,7 +25,8 @@ native full-text category filter, a bounded OR query of literal significant
 words, and title-overlap ranking of up to 30 candidates. Normalize accents and
 conservative plural variants for ranking. Reject multiword candidates unless
 at least two significant terms and at least half the query terms match;
-require a Dice score of at least 0.35. Only then perform category and revision
+require a Dice score of at least 0.35, except for complete containment of a
+short query of two or three significant terms. Only then perform category and revision
 reads. Revalidate the root template before suggesting at most five results.
 Zero suggestions is valid; never pad the list. Opposite claims can be
 lexically close, so no result is treated as semantic equivalence.
@@ -278,3 +279,22 @@ formula) is deliberately not rewritten: its actual production entry point
 must be verified separately. Submitting a pre-deployment uncorrected form is
 not silently retargeted. Raw action=edit and bulk bot/import paths are not
 rewritten by this human-facing convention.
+
+## Short-title recall and renamed titles (Core #585)
+
+The actual FR page 40074 was renamed to a title with very different words.
+The full old title resolved through redirect 40107, but a three-word start
+and its ellipsis variant missed it entirely. A current-title prefix could
+also be hidden by stronger semantic scores. Missing is not evidence that a
+partially entered title is an original argument.
+
+Reuse PageTitleSuggestions for a bounded literal prefix lookup of current
+argument titles and verified direct aliases; ignore a trailing ellipsis for
+this lookup only. Supplement short inputs with a bounded Cirrus title-word
+intersection; recheck all significant words on the actual title and validate
+current literal argument identity and permissions. The strongest validated textual match is immediately visible first. The
+remaining slots keep the original three semantic / two lexical interleaving
+when both sources supply eligible hits; up to five literal matches remain
+accessible along with all previous lexical and semantic candidates. The
+same behavior applies to an almost-complete literal prefix. Semantic thresholds,
+score gap, exact-title handling, attachment and creation guards are unchanged.

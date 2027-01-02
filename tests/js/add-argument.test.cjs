@@ -96,6 +96,10 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 	assert.equal( timers.size, 0 );
 	assert.equal( results.textContent, '', 'Short titles remain silent until Continue' );
 	assert.equal( input.form.dataset.state, 'idle' );
+	type( 'Dieu est' );
+	assert.equal( timers.size, 1, 'Two-word partial titles start a debounced search' );
+	type( 'Short' );
+	assert.equal( timers.size, 0, 'Returning to one word cancels the queued request' );
 	type( 'A third possible argument' );
 	assert.equal( results.querySelector( '.wk-addargument__status' ).dataset.state, 'exact', 'Cached results render without another debounce' );
 	assert.equal( requests.length, 2 );
@@ -260,7 +264,9 @@ test( 'debounced search displays explicit identity-bound POST buttons and drops 
 // Run the same FR/EN policy corpus as the standalone PHP tests, using the
 // actual AddArgument browser controller and the server-exported pattern.
 test( 'editorial punctuation is normalized for search and corrected only on Continue', async ( t ) => {
-	const cases = require( '../fixtures/editorial-title.json' );
+	// A one-word title still takes the immediate Continue path after the
+	// automatic search threshold changes to two words.
+	const cases = [ ...require( '../fixtures/editorial-title.json' ), [ 'Science.', 'Science' ] ];
 	const policy = require( '../../resources/editorial-title.json' );
 	const env = await environment(
 		'<form id="wk-addargument-form" data-state="idle"><input name="parent" value="10"><input name="relation" value="Pro argument">' +

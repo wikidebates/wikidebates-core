@@ -5,6 +5,7 @@ namespace MediaWiki\Extension\Wikidebates;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Extension\Wikidebates\Reading\ArgumentCategory;
+use MediaWiki\Extension\Wikidebates\Search\PageTitleSuggestions;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\SlotRecord;
 use MediaWiki\Status\Status;
@@ -307,6 +308,11 @@ final class ArgumentCandidates {
 			return 0.0;
 		}
 		$score = ( 2 * $shared ) / ( count( $a ) + count( $b ) );
+		// A few typed words are an incomplete title, not a complete claim.
+		// Do not reject an otherwise exact word subset merely for its length.
+		if ( count( $a ) >= 2 && count( $a ) <= 3 && $shared === count( $a ) ) {
+			return max( $score, self::MIN_TITLE_SCORE );
+		}
 		return $score >= self::MIN_TITLE_SCORE ? $score : 0.0;
 	}
 
@@ -322,13 +328,16 @@ final class ArgumentCandidates {
 		if ( $result['status'] !== 'missing' ) {
 			return $result;
 		}
+		$titleSearchAvailable = true;
+		$preferred = self::findTitleMatches( $context, $query, $parent, $titleSearchAvailable );
 		$result = self::findLexical( $context, $query, $parent, $result );
+		$result['searchAvailable'] = $result['searchAvailable'] && $titleSearchAvailable;
 		$services = MediaWikiServices::getInstance();
 		$config = $services->getMainConfig();
 		$socket = $settings === null
 			? $config->get( 'WikidebatesSemanticSearchSocket' ) : $settings['socket'];
 		if ( $socket === false || $socket === '' ) {
-			return $result;
+			return self::combine( $result, [], $preferred );
 		}
 		try {
 			$timeout = $settings === null
@@ -343,9 +352,12 @@ final class ArgumentCandidates {
 		if ( $semantic === null ) {
 			// Do not keep a degraded response in the browser's similarity cache.
 			$result['cacheable'] = false;
-			return $result;
 		}
-		$result = array_replace( $result, SemanticCandidateRanking::partition( $result['similar'], $semantic ) );
+		return self::combine( $result, $semantic ?? [], $preferred );
+	}
+
+	private static function combine( array $result, array $semantic, array $preferred ): array {
+		$result = array_replace( $result, SemanticCandidateRanking::partition( $result['similar'], $semantic, $preferred ) );
 		if ( !$result['searchAvailable'] ) {
 			$result['cacheable'] = false;
 			// Partial positive results remain actionable. Do not turn an incomplete
@@ -355,6 +367,96 @@ final class ArgumentCandidates {
 			}
 		}
 		return $result;
+	}
+
+	/**
+	 * Independent literal completion: current titles and direct historic aliases
+	 * on the primary, plus a bounded title-only intersection for short queries.
+	 * A renamed target need not share the old title's words to be reusable.
+	 */
+	private static function findTitleMatches(
+		IContextSource $context, string $query, array $parent, bool &$available
+	): array {
+		$prefix = trim( preg_replace( '/(?:\.{2,}|…+)$/u', '', $query ) ?? $query );
+		if ( mb_strlen( $prefix, 'UTF-8' ) < 6 ||
+			preg_match_all( '/[\p{L}\p{N}]+/u', $prefix ) < 2 ) {
+			return [];
+		}
+		$services = MediaWikiServices::getInstance();
+		$language = $services->getContentLanguage()->getCode();
+		$items = [];
+		$append = static function ( Title $title ) use ( $context, $query, $parent, $language, &$items ): void {
+			if ( $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
+				$title->equals( $parent['title'] ) ||
+				ArgumentCandidatePolarity::conflicts( $query, $title->getText(), $language ) ) {
+				return;
+			}
+			$argument = self::resolveArgument( $context, $title, $parent['config'], IDBAccessObject::READ_LATEST );
+			if ( $argument['status'] !== 'argument' || !$argument['title']->equals( $title ) ||
+				$argument['revision']->getVisibility() !== 0 ) {
+				return;
+			}
+			$items[$argument['revision']->getPageId()] = self::item( $argument );
+		};
+		try {
+			// Request a few extra names to allow for self, hidden or repurposed pages.
+			foreach ( PageTitleSuggestions::find( $context, 'arguments', $prefix, self::LIMIT * 2 ) as $name ) {
+				$title = self::title( $name );
+				if ( $title ) {
+					$append( $title );
+				}
+				if ( count( $items ) >= self::LIMIT ) {
+					return array_values( $items );
+				}
+			}
+		} catch ( \Throwable ) {
+			$available = false;
+		}
+		// In contrast to the normal broad full-text OR retrieval, require all
+		// significant words in the title for two- or three-term partial input.
+		$words = self::words( $prefix, $language );
+		if ( count( $words ) < 2 || count( $words ) > 3 ) {
+			return array_values( $items );
+		}
+		try {
+			$engine = $services->getSearchEngineFactory()->create();
+			if ( !$engine instanceof \CirrusSearch\CirrusSearch ) {
+				return array_values( $items );
+			}
+			$category = ArgumentCategory::dbKey( $services->getMainConfig() );
+			if ( !preg_match( '/^[\p{L}\p{N}_ -]+$/uD', $category ) ) {
+				return array_values( $items );
+			}
+			$term = implode( ' ', array_map( static fn ( string $word ): string =>
+				'intitle:"' . $word . '"', $words ) ) . ' incategory:"' . str_replace( '_', ' ', $category ) . '"';
+			$engine->setNamespaces( [ NS_MAIN ] );
+			$engine->setLimitOffset( self::SEARCH_LIMIT );
+			$engine->setShowSuggestion( false );
+			$matches = self::resultSet( $engine->searchText( $term ) );
+			if ( $matches === null ) {
+				$available = false;
+				return array_values( $items );
+			}
+			$db = $services->getConnectionProvider()->getPrimaryDatabase();
+			$expected = self::comparisonWords( $prefix, $language );
+			foreach ( array_slice( $matches->extractResults(), 0, self::SEARCH_LIMIT ) as $match ) {
+				$title = $match->getTitle();
+				// Cirrus may match a historical redirect: do not infer literal
+				// containment from that index hit alone.
+				if ( !$title || $title->getNamespace() !== NS_MAIN || $title->isExternal() ||
+					array_diff( $expected, self::comparisonWords( $title->getText(), $language ) ) ||
+					!ArgumentCategory::containsPage( $db, $title->getArticleID( IDBAccessObject::READ_LATEST ), $category ) ) {
+					continue;
+				}
+				$append( $title );
+				if ( count( $items ) >= self::LIMIT ) {
+					break;
+				}
+			}
+		} catch ( \Throwable ) {
+			$available = false;
+		}
+		return array_values( $items );
 	}
 
 	/** Null means the supplementary search was unavailable; [] means no validated hits. */

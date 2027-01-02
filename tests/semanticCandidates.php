@@ -62,6 +62,29 @@ namespace MediaWiki\Extension\Wikidebates\Reading {
 	}
 }
 
+namespace MediaWiki\Extension\Wikidebates\Search {
+	class PageTitleSuggestions {
+		public static array $matches = [];
+		public static function find( $context, string $kind, string $prefix, int $limit ): array {
+			\same( 'arguments', $kind, 'Reuse the native argument title provider' );
+			\same( 10, $limit, 'Bound the prefix candidate window' );
+			return self::$matches[$prefix] ?? [];
+		}
+	}
+}
+
+namespace CirrusSearch {
+	class CirrusSearch {
+		public function __construct( private \MediaWiki\MediaWikiServices $services ) {}
+		public function setNamespaces( array $namespaces ): void {}
+		public function setLimitOffset( int $limit ): void {}
+		public function setShowSuggestion( bool $flag ): void {}
+		public function searchText( string $query ): ?\ISearchResultSet {
+			return $this->services->searchText( $query );
+		}
+	}
+}
+
 namespace MediaWiki\Extension\Wikidebates {
 	class SemanticSearchClient {
 		public static int $calls = 0;
@@ -86,6 +109,9 @@ namespace MediaWiki {
 	class MediaWikiServices {
 		public array $pages = [];
 		public array $lexical = [];
+		public array $titleHits = [];
+		public array $terms = [];
+		public bool $cirrus = false;
 		public bool $lexicalFailure = false;
 		public string $language = 'en';
 		public int $searches = 0;
@@ -104,16 +130,17 @@ namespace MediaWiki {
 		public function getContentLanguage(): self { return $this; }
 		public function getCode(): string { return $this->language; }
 		public function getSearchEngineFactory(): self { return $this; }
-		public function create(): self { return $this; }
+		public function create(): self|\CirrusSearch\CirrusSearch { return $this->cirrus ? new \CirrusSearch\CirrusSearch( $this ) : $this; }
 		public function setNamespaces( array $namespaces ): void {}
 		public function setLimitOffset( int $limit ): void {}
 		public function setShowSuggestion( bool $flag ): void {}
 		public function searchText( string $query ): ?\ISearchResultSet {
 			$this->searches++;
+			$this->terms[] = $query;
 			if ( $this->lexicalFailure ) {
 				return null;
 			}
-			return new class( $this->lexical ) implements \ISearchResultSet {
+			return new class( str_starts_with( $query, 'intitle:' ) ? $this->titleHits : $this->lexical ) implements \ISearchResultSet {
 				public function __construct( private array $titles ) {}
 				public function extractResults(): array {
 					return array_map( static fn ( Title $title ) => new \CandidatePage( 0, $title ), $this->titles );
@@ -122,6 +149,7 @@ namespace MediaWiki {
 		}
 		public function getConnectionProvider(): self { return $this; }
 		public function getReplicaDatabase(): self { return $this; }
+		public function getPrimaryDatabase(): self { return $this; }
 		public function getWikiPageFactory(): self { return $this; }
 		public function newFromID( int $id, int $flags ): ?\CandidatePage {
 			\same( 1, $flags, 'Semantic identity must use primary' );
@@ -146,6 +174,7 @@ namespace {
 	use MediaWiki\Content\WikitextContent;
 	use MediaWiki\Context\IContextSource;
 	use MediaWiki\Extension\Wikidebates\ArgumentCandidates;
+	use MediaWiki\Extension\Wikidebates\Search\PageTitleSuggestions;
 	use MediaWiki\Extension\Wikidebates\SemanticCandidateRanking;
 	use MediaWiki\Extension\Wikidebates\SemanticSearchClient;
 	use MediaWiki\MediaWikiServices;
@@ -416,6 +445,20 @@ namespace {
 		'No duplicate or missing item' );
 	same( [ 'similar' => $l ], SemanticCandidateRanking::partition( $l, [] ), 'Lexical-only fallback stays unchanged' );
 	same( [ 'similar' => [] ], SemanticCandidateRanking::partition( [], [] ), 'Empty search has no disclosure' );
+	// Five literal hits must not hide all intelligent suggestions. Keep the
+	// top literal result and the old three semantic / two lexical allocation.
+	$preferred = array_map( $make, range( 300, 304 ) );
+	$hybrid = SemanticCandidateRanking::partition( $l, $s, $preferred );
+	same( [ '300:1', '200:1', '201:1', '301:1', '202:1' ], $ids( $hybrid ),
+		'Strong literal match first, three semantic results still immediately visible' );
+	same( 15, count( $hybrid['additionalSimilar'] ), 'All twenty validated hits remain accessible' );
+	$all = array_merge( $hybrid['similar'], $hybrid['additionalSimilar'] );
+	same( 20, count( array_unique( array_column( $all, 'selection' ) ) ), 'No duplicates or lost semantic or lexical hits' );
+	foreach ( $all as $item ) {
+		same( [ 'title', 'url', 'selection' ], array_keys( $item ), 'No score exposed by the new hybrid partition' );
+	}
+	same( $preferred, SemanticCandidateRanking::partition( $l, [], $preferred )['similar'],
+		'With AI unavailable, fill the visible list with literal matches' );
 	$boundary = SemanticCandidateRanking::partition( [], [
 		$make( 200 ) + [ 'score' => 0.98 ], $make( 201 ) + [ 'score' => 0.96 ],
 	] );
@@ -668,6 +711,51 @@ namespace {
 		same( $deniesExplanation, $find( $deniesExplanation )['exact']['title'],
 			'Exact title remains authoritative after dependency filtering' );
 	}
+
+	// Reproduce a renamed FR page whose canonical title no longer contains
+	// the words of the old prefix, plus a non-prefix EN word intersection.
+	$services->pages = [ 1 => $services->pages[1] ];
+	$services->lexical = [];
+	$services->language = 'fr';
+	SemanticSearchClient::$expectedWiki = 'fr';
+	$renamed = $add( 500, "Dieu n'est pas un objet, seule une rencontre permet de l'appréhender" );
+	$other = $add( 501, 'Dieu dépasse nos possibilités de compréhension' );
+	$hidden = $add( 502, 'Hidden prefix revision', '{{Argument}}', 1 );
+	$oldAlmostFull = 'Considérer Dieu comme un objet posé devant nous est une attitude fausse, il doit être appréhendé dans une relation';
+	$currentAlmostFull = "Dieu n'est pas un objet, seule une rencontre permet de l'appréhend";
+	PageTitleSuggestions::$matches = [
+		$oldAlmostFull => [ $renamed->getText() ],
+		$currentAlmostFull => [ $renamed->getText() ],
+		'Considérer Dieu comme' => [ $hidden->getText(), $renamed->getText(), $renamed->getText() ],
+		"Dieu n'est pas un objet" => [ $renamed->getText() ],
+	];
+	SemanticSearchClient::$response = [ 'status' => 'ok', 'candidates' => [
+		$hit( 501, $other->getText(), 0.99 ),
+		$hit( 500, $renamed->getText(), 0.94 ),
+	] ];
+	foreach ( [ 'Considérer Dieu comme', 'Considérer Dieu comme...', 'Considérer Dieu comme…',
+		"Dieu n'est pas un objet", $oldAlmostFull, $currentAlmostFull ] as $q ) {
+		$found = $find( $q );
+		same( '500:600', $found['similar'][0]['selection'], 'Literal current or historic prefix is visible first, including almost-complete input' );
+		check( in_array( '501:601', $ids( $found ), true ), 'Semantic-only candidate remains immediately visible' );
+		same( 1, count( array_filter( array_merge( $found['similar'], $found['additionalSimilar'] ?? [] ),
+			static fn ( array $item ): bool => $item['selection'] === '500:600' ) ), 'One canonical page, not duplicate results' );
+	}
+	SemanticSearchClient::$response = [ 'status' => 'busy', 'candidates' => [] ];
+	same( '500:600', $find( 'Considérer Dieu comme' )['similar'][0]['selection'], 'Literal prefix works with unavailable AI' );
+	$services->config['WikidebatesSemanticSearchSocket'] = false;
+	$services->language = 'en';
+	$services->cirrus = true;
+	$long = $add( 503, 'Experiments concerning quantum entanglement require large expensive carefully controlled instruments alongside extensive statistical analysis across independent laboratories' );
+	$incidental = $add( 504, 'Quantum physics explains many unusual phenomena' );
+	$services->titleHits = [ $incidental, $long ];
+	$services->terms = [];
+	same( '503:603', $find( 'quantum entanglement' )['similar'][0]['selection'], 'Title-only intersection retrieves a long title absent from full-text results' );
+	same( 'intitle:"quantum" intitle:"entanglement" incategory:"Arguments"', $services->terms[0], 'Literal bounded AND title query' );
+	check( ArgumentCandidates::titleScore( 'quantum entanglement', $long->getText(), 'en' ) > 0,
+		'A short complete word subset is not rejected by the Dice length penalty' );
+	same( 0.0, ArgumentCandidates::titleScore( 'quantum entanglement', $incidental->getText(), 'en' ),
+		'Incidental overlap remains rejected' );
 
 	echo "OK: semantic candidates, native fallback, exact priority, validation and ranking\n";
 }
