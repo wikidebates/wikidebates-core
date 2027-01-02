@@ -535,9 +535,9 @@
 				"en": "the argument summary"
 			},
 			"messages": {
-				"add": "wk-summary-net-field-modify",
-				"remove": "wk-summary-net-field-modify",
-				"modify": "wk-summary-net-field-modify"
+				"add": "wk-summary-net-argument-summary-modify",
+				"remove": "wk-summary-net-argument-summary-modify",
+				"modify": "wk-summary-net-argument-summary-modify"
 			}
 		},
 		"topic": {

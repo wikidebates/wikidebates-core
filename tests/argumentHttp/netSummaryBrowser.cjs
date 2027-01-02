@@ -20,6 +20,9 @@ const proSection = fr ? 'Arguments pour' : 'Pro arguments';
 const conSection = fr ? 'Arguments contre' : 'Con arguments';
 const keywordSection = fr ? 'Mots-clés' : 'Keywords';
 const refSection = fr ? 'Références' : 'References';
+const summarySection = fr ? 'Résumé' : 'Summary';
+const summaryField = fr ? 'résumé' : 'summary';
+const changedSummary = fr ? 'Modification du résumé de l’argument' : 'Modified the argument summary';
 const marker = section => '/* ' + section + ' */ ';
 const replacement = ( a, b ) => fr ? 'Remplacement de « ' + a + ' » par « ' + b + ' »' : 'Replaced “' + a + '” with “' + b + '”';
 const modifiedArgument = fr ? 'Modification de l’argument « WD summary A »' : 'Modified argument “WD summary A”';
@@ -226,6 +229,18 @@ async function main() {
 				assert.match( source, new RegExp( label + '\\s*=\\s*WD summary alias' ), 'Explicit alias preserved' );
 				assert.doesNotMatch( source, new RegExp( label + '\\s*=\\s*WD summary B(?:\\s*\\||\\s*\\})' ), 'Redundant direct title normalized by the real server' );
 
+				const argumentTarget = 'WD net summary argument ' + skin;
+				await open( summarySection, argumentTarget );
+				await waitSummary( marker( summarySection ) );
+				const argumentSummary = form.locator( 'textarea[name="Argument[' + summaryField + ']"]' );
+				await argumentSummary.fill( '' );
+				await waitSummary( marker( summarySection ) + changedSummary );
+				await argumentSummary.fill( 'Original argument summary' );
+				await waitSummary( marker( summarySection ) );
+				await argumentSummary.fill( 'Updated argument summary' );
+				const argumentSource = await save( argumentTarget, marker( summarySection ) + changedSummary );
+				assert.ok( argumentSource.includes( 'Updated argument summary' ) );
+
 				const refTarget = 'WD net summary reference ' + skin;
 				await open( refSection, refTarget );
 				await waitSummary( marker( refSection ) );
@@ -243,7 +258,7 @@ async function main() {
 				assert.deepEqual( errors, [] );
 				console.log( JSON.stringify( { language: lang, skin, summary_publication: 'pass',
 					resolved_form_alias: skin === 'minerva', automatic_titles: 'pass', custom_labels: 'pass',
-					cross_role_move: 'pass', category_keywords: 'pass', reference_change: 'pass', manual_comment: 'pass' } ) );
+					cross_role_move: 'pass', category_keywords: 'pass', argument_summary_change: 'pass', reference_change: 'pass', manual_comment: 'pass' } ) );
 			} catch ( error ) {
 				console.error( 'Net summary browser diagnostics:', lang, skin, errors, await page.title(),
 					( await page.locator( 'body' ).innerText() ).slice( 0, 2500 ) );

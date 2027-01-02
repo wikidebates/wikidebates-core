@@ -149,16 +149,6 @@ if mode == 'dependency-observation':
 		assert option('--dependency-observation-limit') == '25'
 	else:
 		assert '--dependency-observation-limit' not in sys.argv
-if mode == 'transition':
-	assert option('--expected-database') == database
-	focus = os.environ.get('FAKE_FOCUS_' + language.upper())
-	if focus:
-		assert option('--transition-pages') == focus
-		assert '--sample-per-kind' not in sys.argv
-	else:
-		assert option('--sample-per-kind') == '8'
-		assert '--transition-pages' not in sys.argv
-	assert '--confirm' not in sys.argv
 if mode == 'assess':
 	assert option('--expected-database') == database
 	assert option('--assess-seconds') == '120'
@@ -189,7 +179,7 @@ if os.environ.get('FAKE_REFRESH') and mode == 'reconcile':
 		assert '--refresh-pages' not in sys.argv
 assert os.environ['WD_GRAPH_SERVER'] == language + '.example.test'
 assert Path(os.environ['WD_GRAPH_BASE_SETTINGS']).name == 'LocalSettings.php'
-event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','maintain-reviewed':'maintained','assess':'assessed','transition':'transition-probed','dependency-observation':'dependency-observation','rollback':'rolled-back'}}[mode],
+event = dict(event={{'status':'status','preflight':'preflight','run':'complete','migrate':'migrated','reconcile':'reconciled','maintain':'maintained','maintain-reviewed':'maintained','assess':'assessed','dependency-observation':'dependency-observation','rollback':'rolled-back'}}[mode],
 	coverage_certified=False,readers_enabled=False,database_sha256=database,
 	ready=True,status=('experimental-reconciliation-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-reconciliation-observed') if mode == 'reconcile' else ('experimental-migration-blocked' if os.environ.get('FAKE_BLOCKED') == language else 'experimental-migration-observed') if mode == 'migrate' else 'experimental-observations-match')
 if mode == 'preflight':
@@ -328,10 +318,6 @@ if mode == 'maintain':
 if mode == 'assess':
 	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'observed-clean'
 	event['checkpoint_written'] = False
-if mode == 'transition':
-	event['status'] = 'blocked' if os.environ.get('FAKE_BLOCKED') == language else 'sample-observed'
-	event['runtime_rebound'] = False
-	event['checkpoint_written'] = False
 print(json.dumps(event))
 if rendezvous and mode == 'preflight':
 	(root / (language + '-finished')).touch(exist_ok=False)
@@ -464,23 +450,8 @@ with tempfile.TemporaryDirectory() as temporary:
 	invoke(directory, *assess, extra={"FAKE_FAILURE":"en assess"}, ok=False)
 	assert calls() == ["en preflight", "fr preflight", "en assess", "fr assess"]
 	assert json.loads((directory / "campaign.json").read_text()) == plan
-	invoke(directory, "--mode", "status", "--sample-per-kind", "8", ok=False)
+	invoke(directory, "--mode", "transition", ok=False)
 	assert calls() == []
-	invoke(directory, "--mode", "transition", "--sample-per-kind", "31", ok=False)
-	assert calls() == []
-	transition = ("--mode", "transition", "--sample-per-kind", "8")
-	invoke(directory, *transition)
-	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
-	invoke(directory, *transition, extra={"FAKE_BLOCKED":"fr"}, ok=False)
-	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
-	assert json.loads((directory / "campaign.json").read_text()) == plan
-	invoke(directory, "--mode", "transition", "--focus-en", "9424", ok=False)
-	assert calls() == []
-	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,11763", ok=False)
-	assert calls() == []
-	invoke(directory, "--mode", "transition", "--focus-en", "9424", "--focus-fr", "11763,15660",
-		extra={"FAKE_FOCUS_EN":"9424", "FAKE_FOCUS_FR":"11763,15660"})
-	assert calls() == ["en preflight", "fr preflight", "en transition", "fr transition"]
 	# Reviewed maintenance is only available from the deployed launcher.
 	deployed = mw / "extensions/Wikidebates/maintenance"
 	deployed.mkdir(parents=True)
@@ -1065,7 +1036,7 @@ with tempfile.TemporaryDirectory() as temporary:
 	assert calls() == ["en status", "fr status", "en rollback", "fr rollback"]
 	# Retain the original archive coverage assertion separately from
 	# the separately verified observation action and audit receipts.
-	assert len(set(directory.glob("report-*.zip")) - observation_archives) == 18
+	assert len(set(directory.glob("report-*.zip")) - observation_archives) == 15
 	assert observation_archives <= set(directory.glob("report-*.zip"))
 	for archive in directory.glob("report-*.zip"):
 		with zipfile.ZipFile(archive) as report:

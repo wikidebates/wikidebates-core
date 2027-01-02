@@ -1028,10 +1028,6 @@ class ArgumentRenderer {
 		}
 	}
 
-	protected function wkBuildDiscussionUrl($pv = null, $lang = null) {
-		return $this->wkBuildWikiUrlFromText($lang, 'discussion_prefix', $pv['rawTitle']);
-	}
-
 	protected function wkAppendAllValidIds(array &$out, $titles = null, $suffix = null, $lang = null) {
 		$added = false;
 		foreach ($titles ?? [] as $title) {
@@ -1076,31 +1072,6 @@ class ArgumentRenderer {
 			return $out;
 		}
 		$this->wkAppendFirstValidId($out, $cache->objectionParents ?? [], '#claim', $lang);
-		return $out;
-	}
-
-	protected function wkBuildQuoteAuthorValue($raw = null) {
-		$raw = trim(NativeText::field($raw), NativeText::ASCII_WHITESPACE);
-		if (($raw === '')) {
-			return null;
-		}
-		$authors = $this->csvValues($raw, ',');
-		if ((count($authors) === 0)) {
-			return null;
-		}
-		if ((count($authors) === 1)) {
-			return ['@type' => 'Person', 'name' => $authors[1]];
-		}
-		$out = [];
-		foreach ($authors as $one) {
-			$one = trim(NativeText::field($one), NativeText::ASCII_WHITESPACE);
-			if (($one !== '')) {
-				$out[count($out) + 1] = ['@type' => 'Person', 'name' => $one];
-			}
-		}
-		if ((count($out) === 0)) {
-			return null;
-		}
 		return $out;
 	}
 
@@ -1198,17 +1169,12 @@ class ArgumentRenderer {
 		$isPartOf = $this->wkBuildClaimIsPartOf($lang, $cache);
 		$parts = SchemaData::argumentParts($args, $maps, $pv['pageUrl'], $lang,
 			fn(string $title): string => $this->wkFullUrl($this->canonicalTitle($title)), $this->context);
-		$citations = [];
-		foreach ([
-			'wkBuildClaimCitationsFromQuotes' => '_quotes_wikitext',
-			'wkBuildClaimCitationsFromBibliography' => 'bibliography',
-			'wkBuildClaimCitationsFromWebliography' => 'webliography',
-			'wkBuildClaimCitationsFromVideography' => 'videography'
-		] as $builder => $field) {
-			foreach ($this->$builder((string)($args[$field] ?? '')) as $node) {
-				$citations[count($citations) + 1] = $node;
-			}
-		}
+		$citations = $this->wkBuildSchemaCitations([
+			['wkBuildClaimCitationsFromQuotes', $args['_quotes_wikitext'] ?? ''],
+			['wkBuildClaimCitationsFromBibliography', $args['bibliography'] ?? ''],
+			['wkBuildClaimCitationsFromWebliography', $args['webliography'] ?? ''],
+			['wkBuildClaimCitationsFromVideography', $args['videography'] ?? '']
+		]);
 		$pageNode = [
 			'@type' => [1 => 'WebPage', 2 => 'LearningResource'],
 			'@id' => $pv['pageUrl'],

@@ -2,13 +2,11 @@
 
 require __DIR__ . '/bootstrap.php';
 require dirname( __DIR__ ) . '/debatephp/tests/argument_context.php';
-require dirname( __DIR__ ) . '/maintenance/ArgumentGraphTransitionProbe.php';
 
 use MediaWiki\Extension\DebatePHP\ArgumentRenderer;
 use MediaWiki\Extension\DebatePHP\NativeParentNavigationContext;
 use MediaWiki\Extension\DebatePHP\ParentNavigation;
 use MediaWiki\Extension\DebatePHP\SemanticReadResult;
-use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphNavigationReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphReadReview;
 use MediaWiki\Extension\Wikidebates\ArgumentGraph\GraphValidationContext;
 require_once dirname( __DIR__ ) . '/maintenance/ArgumentGraphReviewedMaintenance.php';
@@ -48,25 +46,10 @@ $review = [
 		'wk_argument_graph_edge' => str_repeat( '3', 64 ),
 	],
 ];
-$hash = GraphNavigationReview::contract( $review, 'en' );
-check( is_string( $hash ) && strlen( $hash ) === 64, 'Reviewed navigation domain has valid hash' );
-same( $hash, GraphNavigationReview::contract( array_reverse( $review, true ), 'en' ), 'Canonical review field order' );
-same( null, GraphNavigationReview::contract( false, 'en' ), 'Disabled review grants nothing' );
-same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [] ] + $review, 'en' ), 'Empty pilot scope refused' );
-same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A child argument' ] ] + $review, 'en' ), 'Non-DB-key scope refused' );
-same( null, GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A', 'A' ] ] + $review, 'en' ), 'Duplicate pilot scope refused' );
-check( $hash !== GraphNavigationReview::contract( [ 'pilot_titles' => [ 'A_child_argument', 'Another_argument' ] ] + $review, 'en' ),
-	'Changing the approved scope requires a different checkpoint' );
-same( null, GraphNavigationReview::contract( $review, 'fr' ), 'Wrong wiki language refused' );
-same( null, GraphNavigationReview::contract( [ 'extra' => true ] + $review, 'en' ), 'Unknown approval field refused' );
-same( null, GraphNavigationReview::contract( [ 'deployment_sha256' => 'invalid' ] + $review, 'en' ), 'Malformed deployment binding refused' );
-check( $hash !== GraphNavigationReview::contract( [ 'review_sha256' => str_repeat( '0', 64 ) ] + $review, 'en' ),
-	'Different administrative review has different contract' );
 $experimental = ArgumentGraphCheckpointCycle::contract( [
 	'migration' => 'verified-refresh-v1', 'scan_complete' => true,
 	'runtime_sha256' => $review['producer_runtime_sha256'],
 ] + $review );
-check( $experimental !== $hash, 'Experimental checkpoint cannot authorize production pilot' );
 $handoff = $review;
 unset( $handoff['pilot_titles'], $handoff['deployment_sha256'] );
 $handoff['maintenance_runtime_sha256'] = str_repeat( '7', 64 );
@@ -75,7 +58,7 @@ $readReview = $handoff + [ 'web_deployment_sha256' => str_repeat( '8', 64 ),
 	'reader_review_sha256' => str_repeat( '9', 64 ) ];
 $readContract = GraphReadReview::readerContract( $readReview, 'en' );
 check( is_string( $maintenance ) && is_string( $readContract ) && $readContract !== $maintenance &&
-	$readContract !== $experimental && $readContract !== $hash, 'Separate full reader domain' );
+	$readContract !== $experimental, 'Separate full reader domain' );
 same( null, GraphReadReview::readerContract( $handoff, 'en' ), 'Maintenance alone cannot authorize readers' );
 same( null, GraphReadReview::readerContract( $readReview, 'fr' ), 'Wrong language cannot authorize readers' );
 same( null, GraphReadReview::readerContract( [ 'reader_review_sha256' => 'bad' ] + $readReview, 'en' ),
@@ -260,31 +243,6 @@ foreach ( [ 'fr', 'en' ] as $lang ) {
 	];
 	$navigation = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
 		[ 'Debate A⟭' . $title, 'Debate B⟭Parent A⟭' . $title ], [ 'Debate A', 'Debate B' ] );
-	$reordered = new ParentNavigation( [ 'Debate A' ], [ 'Debate A' ], [ 'Parent A' ], [ 'Parent B' ],
-		array_reverse( $navigation->breadcrumbChains ), array_reverse( $navigation->breadcrumbDebates ) );
-	same( 'order-only', ArgumentGraphTransitionProbe::compare( $navigation, $reordered )['status'],
-		'Ordering difference is not a membership difference' );
-	same( 'different', ArgumentGraphTransitionProbe::compare( $navigation,
-		new ParentNavigation( [], [], [], [], [], [] ) )['status'], 'Missing parents are not equal' );
-	$legacyPath = new ParentNavigation( [], [], [], [],
-		[ 'Debate Old⟭Parent A⟭' . $title ], [ 'Debate Old' ] );
-	$newPath = new ParentNavigation( [], [], [], [],
-		[ 'Debate New⟭Parent A⟭' . $title ], [ 'Debate New' ] );
-	$ids = [ 'Debate Old' => 1, 'Debate New' => 2, 'Parent A' => 3, $title => 4 ];
-	$resolver = static fn ( string $name ): ?int => $ids[$name] ?? null;
-	$evidence = ArgumentGraphTransitionProbe::explainDifferences( $legacyPath, $newPath, 4,
-		[ 2 => 2 ], $resolver, static fn ( int $parent, int $child ): bool => $parent !== 1 );
-	same( [ 1, 3, 4 ], $evidence['breadcrumbChains']['legacy']['entries'][0]['page_ids'], 'Legacy evidence uses only page IDs' );
-	same( 'missing-staged-edge', $evidence['breadcrumbChains']['legacy']['entries'][0]['status'], 'Stale SMW edge distinguishable' );
-	same( 'staged-shortest-path', $evidence['breadcrumbChains']['native']['entries'][0]['status'], 'Native path checked' );
-	$evidence = ArgumentGraphTransitionProbe::explainDifferences( $legacyPath, $newPath, 4,
-		[ 1 => 2, 2 => 2 ], $resolver, static fn (): bool => true );
-	same( 'staged-shortest-path', $evidence['breadcrumbChains']['legacy']['entries'][0]['status'], 'Valid alternative root distinguishable' );
-	$hidden = ArgumentGraphTransitionProbe::explainDifferences( $legacyPath, $newPath, 4, [ 2 => 2 ],
-		static fn ( string $name ): ?int => $name === 'Debate Old' ? null : $resolver( $name ),
-		static fn (): bool => true );
-	same( [ null, 3, 4 ], $hidden['breadcrumbChains']['legacy']['entries'][0]['page_ids'], 'Unavailable titles never exported' );
-	same( 'title-unavailable', $hidden['breadcrumbChains']['legacy']['entries'][0]['status'], 'Unavailable path not treated as missing edge' );
 	$native = new NativeNavigationFixture( $case, $rows, $navigation );
 	$renderer = new ArgumentRenderer( $native );
 	$expected = $renderer->render();

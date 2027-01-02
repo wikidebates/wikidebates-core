@@ -630,6 +630,7 @@
 	"wikidebates-post-move-retry-link": "Vérifier à nouveau",
 	"wikidebates-graph-navigation-unavailable": "Les relations parentes de cet argument sont temporairement indisponibles.",
 	"wk-summary-net-field-modify": "Modification de $1",
+	"wk-summary-net-argument-summary-modify": "Modification du résumé de l’argument",
 	"wk-summary-net-keywords-add-many": "Ajout des mots-clés : $1",
 	"wk-summary-net-keywords-remove-many": "Suppression des mots-clés : $1",
 	"wk-summary-net-section-add": "Ajout de la rubrique « $1 »",
